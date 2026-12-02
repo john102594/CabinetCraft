@@ -1,0 +1,15 @@
+# Faster linker for Linux: mold links several times faster than GNU ld, which is most of the
+# waiting time when only the GUI crate changes.
+#
+# Install once per machine:
+#   Debian/Ubuntu: sudo apt install mold
+#   Fedora:        sudo dnf install mold
+#   Arch:          sudo pacman -S mold
+#
+# Other platforms keep their default linker. If mold is missing, linking fails: install it or
+# drop these two sections.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=mold"]

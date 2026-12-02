@@ -35,6 +35,7 @@ The core must stay independent of any UI. CLI, GUI and MCP are adapters over the
 
 - Rust 1.95 or newer.
 - Linux GUI build: `libxkbcommon-dev` and `libwayland-dev` (Debian/Ubuntu).
+- Linux: `mold` linker (`apt install mold`). `.cargo/config.toml` uses it for faster links; remove those sections if you prefer the default linker.
 - Optional: Blender 4.x or newer for the render sidecar.
 
 ## Build and test

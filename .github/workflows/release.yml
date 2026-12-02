@@ -33,7 +33,7 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev mold
       - run: cargo build --release --locked --target ${{ matrix.target }} --bin dowel-craft --bin dowel-craft-console
 
       - name: Archive (Linux, macOS)
