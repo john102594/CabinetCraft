@@ -964,7 +964,7 @@ fn gola_cuts_the_doors_and_adds_two_strips() {
     s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 600, "material": "Chipboard 16", "drawers": [0, 0, 0], "gola": true})).unwrap();
     let parts = build(&s.project).unwrap();
     let drawer_gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola" && p.owner == 2).collect();
-    assert_eq!(drawer_gola.len(), 4, "a horizontal and a vertical strip in each of the two gaps");
+    assert_eq!(drawer_gola.len(), 2, "the back of the recess in each of the two gaps");
     let fronts: Vec<_> = parts.iter().filter(|p| p.owner == 2 && p.kind == Kind::Drawer).collect();
     assert_eq!(fronts.len(), 3);
 }
