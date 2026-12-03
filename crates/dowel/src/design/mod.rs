@@ -1205,7 +1205,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         };
         let floor = if i == 0 { c.plinth + t } else { front_y - g };
         let lift = (floor + 3.0 + bm.thickness - (front_y + 20.0)).max(0.0);
-        let bh = hf - 40.0 - lift;
+        // A gola strip sits above this front and hangs down in front of the box: the box is shorter.
+        let gola_above = c.gola && i + 1 < drawers.len();
+        let bh = hf - 40.0 - lift - if gola_above { 55.0 } else { 0.0 };
         if !(hf > 0.0 && fw > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
@@ -1220,9 +1222,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         add(Kind::Body, wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
         add(Kind::Body, wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
         add(Kind::Body, rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
-        // Gola: a strip in the gap above this front, so the next drawer's handle recess is behind its own edge.
-        if c.gola && i + 1 < drawers.len() {
+        // Gola between fronts: a horizontal floor and the vertical back of the recess, which hangs in front of
+        // the box below (hence the shorter box).
+        if gola_above {
             add(Kind::Body, rect("Gola", m, fw, GOLA, Texture::Horizontal, &[], edge), [fx0 + dg, front_y + hf, d - GOLA], [fw, t, GOLA])?;
+            add(Kind::Body, rect("Gola", m, fw, GOLA, Texture::Vertical, &[], edge), [fx0 + dg, front_y + hf - GOLA, d - GOLA_SETBACK - t], [fw, GOLA, t])?;
         }
         front_y += hf + dg;
     }
