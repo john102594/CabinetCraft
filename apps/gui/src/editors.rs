@@ -384,6 +384,21 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             set("doors", json!(doors));
         }
         ui.end_row();
+        caption(ui, "Gola profile").on_hover_text(crate::i18n::t("Handleless front: doors cut at the top, two strips inside; a wide gap between drawer fronts"));
+        let mut gola = c.gola;
+        if ui.checkbox(&mut gola, "").changed() {
+            set("gola", json!(gola));
+        }
+        ui.end_row();
+        if c.doors > 0 {
+            caption(ui, "Door overhang").on_hover_text(crate::i18n::t("How far the doors hang below the cabinet, mm"));
+            let mut over = c.door_overhang;
+            let r = crate::expr::add(ui, &mut over, |d| d.range(0.0..=200.0).suffix(crate::i18n::t(" mm")));
+            if (r.drag_stopped() || (r.changed() && !r.dragged())) && over != c.door_overhang {
+                set("door_overhang", json!(over));
+            }
+            ui.end_row();
+        }
         for (key, label, value, edges) in [
             ("material", "Material", Some(c.material.clone()), false),
             ("door_material", "Door material", c.door_material.clone(), false),

@@ -935,6 +935,33 @@ fn auto_drawer_fronts() {
     assert!(s.execute("cabinet.set", &json!({"id": 1, "doors": 1})).is_err());
 }
 
+/// Gola instead of handles: the doors are cut 70 mm at the top, two strips inside make the recess and the door
+/// stands 10 mm above the horizontal strip; the overhang makes the doors hang below the carcass.
+#[test]
+fn gola_cuts_the_doors_and_adds_two_strips() {
+    let mut s = Session::new(Project::new("Gola"));
+    s.execute("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 600, "material": "Chipboard 16", "doors": 2, "gola": true})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let doors: Vec<_> = parts.iter().filter(|p| p.kind == Kind::Door).collect();
+    assert_eq!(doors.len(), 2);
+    // Cut at the top under the 70 mm strips, bottom at the 2 mm gap.
+    let top = 800.0 - 16.0 - 70.0 + 10.0;
+    assert!(doors.iter().all(|d| (d.size[1] - (top - 2.0)).abs() < 1e-9), "{:?}", doors[0].size);
+    let gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
+    assert_eq!(gola.len(), 2, "a horizontal and a vertical strip");
+    let floor = gola.iter().find(|p| (p.size[1] - 16.0).abs() < 1e-9).expect("the horizontal strip");
+    let back = gola.iter().find(|p| (p.size[1] - 70.0).abs() < 1e-9).expect("the vertical strip");
+    let door_top = doors[0].origin[1] + doors[0].size[1];
+    assert!((door_top - (floor.origin[1] + floor.size[1]) - 10.0).abs() < 1e-9, "the door stands 10 mm above the floor");
+    assert!((back.origin[2] + back.size[2] - (600.0 - 30.0)).abs() < 1e-9, "the vertical strip is 30 mm behind the front");
+    // The overhang makes the doors hang 15 mm below the carcass.
+    s.execute("cabinet.set", &json!({"id": 1, "door_overhang": 15})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts.iter().find(|p| p.kind == Kind::Door).unwrap();
+    assert!((door.origin[1] + 15.0 - 2.0).abs() < 1e-9 && (door.size[1] - (top + 13.0)).abs() < 1e-9, "{:?} {:?}", door.origin, door.size);
+}
+
 /// Opening fronts: a double door turns on its outer edges, a drawer takes its box along; two neighbouring doors
 /// hinged towards each other hit when open, a lone door doesn't.
 #[test]
