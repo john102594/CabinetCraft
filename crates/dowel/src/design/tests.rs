@@ -926,6 +926,11 @@ fn auto_drawer_fronts() {
     fronts.sort_by(f64::total_cmp);
     // 820 − 100 plinth − 2 + 2 outer gaps − 2 + 2 between = 712 mm for three: 237, 237 and 238 on top.
     assert_eq!(fronts, [237.0, 237.0, 238.0]);
+    // A 16 mm drawer bottom must not sink into the carcass bottom: the box is lifted.
+    let bottom = parts.iter().find(|p| p.panel.name == "Drawer bottom").expect("a drawer bottom");
+    let carcass = parts.iter().find(|p| p.panel.name == "Bottom").expect("a carcass bottom");
+    let top = carcass.origin[1] + carcass.size[1];
+    assert!(bottom.origin[1] >= top - 1e-9, "the drawer bottom at {} is inside the carcass bottom up to {top}", bottom.origin[1]);
     // With doors there is no fixed space: refused.
     assert!(s.execute("cabinet.set", &json!({"id": 1, "doors": 1})).is_err());
 }

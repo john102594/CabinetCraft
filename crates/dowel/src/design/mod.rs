@@ -1181,14 +1181,22 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     for (i, &hf) in drawers.iter().enumerate() {
         let fw = fx1 - fx0 - 2.0 * g;
         let bw = dsw - 2.0 * RAIL_GAP;
-        let bh = hf - 40.0;
         let bd = drawer_depth;
+        // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
+        // or the drawer below: the box is lifted, and the sides get shorter.
+        let bm = match &c.back {
+            Some(n) => p.material(n)?,
+            None => m,
+        };
+        let floor = if i == 0 { c.plinth + t } else { front_y - g };
+        let lift = (floor + 3.0 + bm.thickness - (front_y + 20.0)).max(0.0);
+        let bh = hf - 40.0 - lift;
         if !(hf > 0.0 && fw > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
         let facade = rect("Drawer front", dm, fw, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
         add(Kind::Drawer, facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
-        let (bx, by, bz) = (dsx + RAIL_GAP, front_y + 20.0, d - bd);
+        let (bx, by, bz) = (dsx + RAIL_GAP, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
         add(Kind::Body, side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
@@ -1196,10 +1204,6 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let wall = |name| rect(name, m, bw - 2.0 * t, bh, Texture::Horizontal, &[TOP], edge);
         add(Kind::Body, wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
         add(Kind::Body, wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
-        let bm = match &c.back {
-            Some(n) => p.material(n)?,
-            None => m,
-        };
         add(Kind::Body, rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
         front_y += hf + g;
     }
