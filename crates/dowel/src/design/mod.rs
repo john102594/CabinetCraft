@@ -1147,7 +1147,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         if c.doors > 0 {
             return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
         }
-        front_heights(&c.drawers, h - c.plinth - 2.0 * dg, dg * (c.drawers.len() - 1) as f64)?
+        // With a gola the top front also leaves a gap under the top panel for its profile.
+        let space = if c.gola { h - t - c.plinth - 2.0 * dg } else { h - c.plinth - 2.0 * dg };
+        front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
     } else {
         c.drawers.clone()
     };
@@ -1193,8 +1195,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
     let fx0 = if c.drawer_section == 0 { 0.0 } else { dsx - t / 2.0 };
     let fx1 = if c.drawer_section + 1 == sections.len() { w } else { dsx + dsw + t / 2.0 };
+    // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
+    let fw = fx1 - fx0 - 2.0 * g;
     for (i, &hf) in drawers.iter().enumerate() {
-        let fw = fx1 - fx0 - 2.0 * dg;
         let bw = dsw - 2.0 * RAIL_GAP;
         let bd = drawer_depth;
         // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
@@ -1212,7 +1215,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
         let facade = rect("Drawer front", dm, fw, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Drawer, facade, [fx0 + dg, front_y, d], [fw, hf, dm.thickness])?;
+        add(Kind::Drawer, facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
         let (bx, by, bz) = (dsx + RAIL_GAP, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
@@ -1225,9 +1228,17 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         // Gola between fronts: only the back of the recess, standing behind the gap; the top edge of the front
         // below is the hook. It rises into the drawer above, whose box is lifted to clear it.
         if c.gola && i + 1 < drawers.len() {
-            add(Kind::Body, rect("Gola", m, fw, GOLA, Texture::Vertical, &[], edge), [fx0 + dg, front_y + hf, d - GOLA_SETBACK - t], [fw, GOLA, t])?;
+            add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Vertical, &[], edge), [dsx, front_y + hf, d - GOLA_SETBACK - t], [dsw, GOLA, t])?;
         }
         front_y += hf + dg;
+    }
+    // The profile above the top drawer: the strip stands from its edge up to the top panel.
+    if c.gola && !drawers.is_empty() {
+        let top_edge = front_y - dg;
+        let height = (h - t) - top_edge;
+        if height > 0.0 {
+            add(Kind::Body, rect("Gola", m, dsw, height, Texture::Vertical, &[], edge), [dsx, top_edge, d - GOLA_SETBACK - t], [dsw, height, t])?;
+        }
     }
 
     if c.doors > 0 {
