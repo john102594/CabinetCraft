@@ -1147,8 +1147,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         if c.doors > 0 {
             return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
         }
-        // With a gola the top front also leaves a gap under the top panel for its profile.
-        let space = if c.gola { h - t - c.plinth - 2.0 * dg } else { h - c.plinth - 2.0 * dg };
+        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
+        let space = if c.gola { h - t - c.plinth - dg - (GOLA - GOLA_LIP) } else { h - c.plinth - 2.0 * dg };
         front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
     } else {
         c.drawers.clone()
@@ -1207,10 +1207,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             None => m,
         };
         let floor = if i == 0 { c.plinth + t } else { front_y - g };
-        // A gola strip stands on the front below this one, behind the gap: the box starts above it.
+        // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
         let gola_below = c.gola && i > 0;
-        let lift = (floor + 3.0 + bm.thickness - (front_y + 20.0)).max(0.0) + if gola_below { GOLA } else { 0.0 };
-        let bh = hf - 40.0 - lift;
+        let lift = (floor + 3.0 + bm.thickness - (front_y + 20.0)).max(0.0) + if gola_below { 25.0 } else { 0.0 };
+        // Every front has a profile above it: in the gap, or the one under the top panel.
+        let bh = hf - 40.0 - lift - if c.gola { 10.0 } else { 0.0 };
         if !(hf > 0.0 && fw > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
@@ -1225,20 +1226,20 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         add(Kind::Body, wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
         add(Kind::Body, wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
         add(Kind::Body, rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
-        // Gola between fronts: only the back of the recess, standing behind the gap; the top edge of the front
-        // below is the hook. It rises into the drawer above, whose box is lifted to clear it.
+        // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
+        // the vertical back standing on it, behind the gap.
         if c.gola && i + 1 < drawers.len() {
-            add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Vertical, &[], edge), [dsx, front_y + hf, d - GOLA_SETBACK - t], [dsw, GOLA, t])?;
+            let lip = front_y + hf - GOLA_LIP;
+            add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Horizontal, &[], edge), [dsx, lip - t, d - GOLA], [dsw, t, GOLA])?;
+            add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Vertical, &[], edge), [dsx, lip, d - GOLA_SETBACK - t], [dsw, GOLA, t])?;
         }
         front_y += hf + dg;
     }
-    // The profile above the top drawer: the strip stands from its edge up to the top panel.
+    // The same profile above the top drawer, under the top panel.
     if c.gola && !drawers.is_empty() {
-        let top_edge = front_y - dg;
-        let height = (h - t) - top_edge;
-        if height > 0.0 {
-            add(Kind::Body, rect("Gola", m, dsw, height, Texture::Vertical, &[], edge), [dsx, top_edge, d - GOLA_SETBACK - t], [dsw, height, t])?;
-        }
+        let lip = (front_y - dg) - GOLA_LIP;
+        add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Horizontal, &[], edge), [dsx, lip - t, d - GOLA], [dsw, t, GOLA])?;
+        add(Kind::Body, rect("Gola", m, dsw, GOLA, Texture::Vertical, &[], edge), [dsx, lip, d - GOLA_SETBACK - t], [dsw, GOLA, t])?;
     }
 
     if c.doors > 0 {
