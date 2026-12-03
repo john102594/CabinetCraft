@@ -4,6 +4,11 @@
 
 use crate::contour::{self, Seg};
 use crate::design::{Kind, Part};
+use crate::geom::Frame;
+use crate::panel::Groove;
+use i_overlay::core::fill_rule::FillRule;
+use i_overlay::core::overlay_rule::OverlayRule;
+use i_overlay::float::single::SingleFloatOverlay;
 
 /// Maximum chord deviation from the arc, mm.
 pub const TOLERANCE: f64 = 0.1;
@@ -194,31 +199,31 @@ pub fn build(parts: &[Part], skip: impl Fn(&Part) -> bool) -> Mesh {
         if skip(part) {
             continue;
         }
-        let rings = match rings(&part.panel.segs) {
+        let base = match rings(&part.panel.segs) {
             Ok(r) => r,
             Err(e) => {
                 m.errors.push((pi, e));
                 continue;
             }
         };
-        let pts = merge(&rings);
         let t = part.panel.thickness;
         let w = |p: [f64; 2], z: f64| f.apply([p[0], p[1], z]).map(|v| v as f32);
         let n = |v: [f64; 3]| f.dir(v).map(|v| v as f32);
         let pi = pi as u32;
-        let tris = triangulate(&pts);
+        // Grooves that open on a face: the front when they reach the thickness, the back when they start at zero.
+        // A groove inside the panel is solid and stays invisible.
+        let front: Vec<&Groove> = part.panel.grooves.iter().filter(|g| g.z[1] >= t - 1e-6).collect();
+        let back: Vec<&Groove> = part.panel.grooves.iter().filter(|g| g.z[0] <= 1e-6 && g.z[1] < t - 1e-6).collect();
         // Faces: the front face (z = t) points along panel +Z, the back face opposite.
-        for (z, normal, flip) in [(t, [0.0, 0.0, 1.0], false), (0.0, [0.0, 0.0, -1.0], true)] {
-            let base = m.vertices.len() as u32;
-            m.vertices.extend(pts.iter().map(|&p| Vertex { pos: w(p, z), normal: n(normal), uv: [p[0] as f32, p[1] as f32], part: pi }));
-            for tri in &tris {
-                let [a, b, c] = tri.map(|i| base + i as u32);
-                m.indices.extend(if flip { [a, c, b] } else { [a, b, c] });
-            }
+        for poly in cut(&base, &front) {
+            face(&mut m, &poly, f, t, [0.0, 0.0, 1.0], false, pi);
+        }
+        for poly in cut(&base, &back) {
+            face(&mut m, &poly, f, 0.0, [0.0, 0.0, -1.0], true, pi);
         }
         // Edge faces: a quad per chord, normal outward — to the right of the traversal
         // (outer contour counter-clockwise, cutouts clockwise).
-        for ring in &rings {
+        for ring in &base {
             let (pts, k) = (&ring.pts, ring.pts.len());
             for i in 0..k {
                 let (a, b) = (pts[i], pts[(i + 1) % k]);
@@ -238,15 +243,126 @@ pub fn build(parts: &[Part], skip: impl Fn(&Part) -> bool) -> Mesh {
             }
             m.lines.extend(ring.corners.iter().map(|&c| (w(pts[c], 0.0), w(pts[c], t), pi)));
         }
+        for g in &front {
+            pocket(&mut m, f, &base, g, t, true, pi);
+        }
+        for g in &back {
+            pocket(&mut m, f, &base, g, t, false, pi);
+        }
     }
     m
+}
+
+/// One face of a panel: `poly` at panel depth `z`, `normal` in panel axes.
+fn face(m: &mut Mesh, poly: &[[f64; 2]], f: Frame, z: f64, normal: [f64; 3], flip: bool, part: u32) {
+    let tris = triangulate(poly);
+    let base = m.vertices.len() as u32;
+    let n = f.dir(normal).map(|v| v as f32);
+    m.vertices.extend(poly.iter().map(|&p| Vertex { pos: f.apply([p[0], p[1], z]).map(|v| v as f32), normal: n, uv: [p[0] as f32, p[1] as f32], part }));
+    for tri in &tris {
+        let [a, b, c] = tri.map(|i| base + i as u32);
+        m.indices.extend(if flip { [a, c, b] } else { [a, b, c] });
+    }
+}
+
+/// The mouth of a groove in panel axes: the strip from its edge into the panel.
+fn mouth(g: &Groove) -> Option<[[f64; 2]; 4]> {
+    let [a, b] = g.path;
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dy);
+    if len < 1e-9 {
+        return None;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    let (nx, ny) = (-uy, ux);
+    let [s0, s1] = g.across;
+    let at = |along: f64, across: f64| [a[0] + ux * along + nx * across, a[1] + uy * along + ny * across];
+    Some([at(0.0, s0), at(len, s0), at(len, s1), at(0.0, s1)])
+}
+
+/// Rings of one shape from a boolean result: the largest contour is the outer one, the rest are cut-outs.
+fn shape_rings(mut contours: Vec<Vec<[f64; 2]>>) -> Vec<Ring> {
+    let mut rings: Vec<Ring> = contours.drain(..).filter(|c| c.len() >= 3).map(|pts| Ring { pts, corners: Vec::new() }).collect();
+    let Some(outer) = (0..rings.len()).max_by(|&a, &b| area(&rings[a].pts).abs().total_cmp(&area(&rings[b].pts).abs())) else {
+        return Vec::new();
+    };
+    rings.swap(0, outer);
+    for (i, r) in rings.iter_mut().enumerate() {
+        if (area(&r.pts) > 0.0) != (i == 0) {
+            r.reverse();
+        }
+    }
+    rings
+}
+
+/// Panel faces with the given grooves cut out of them. A groove can split a face in two, so the
+/// result is a list of polygons. Parts of the contour outside the panel are clipped away.
+fn cut(base: &[Ring], grooves: &[&Groove]) -> Vec<Vec<[f64; 2]>> {
+    let mouths: Vec<Vec<[f64; 2]>> = grooves.iter().filter_map(|g| mouth(g).map(Vec::from)).collect();
+    if mouths.is_empty() {
+        return vec![merge(base)];
+    }
+    let subject: Vec<Vec<[f64; 2]>> = base.iter().map(|r| r.pts.clone()).collect();
+    let shapes = subject.overlay(&mouths, OverlayRule::Difference, FillRule::NonZero);
+    shapes.into_iter().map(|shape| merge(&shape_rings(shape))).filter(|p| p.len() >= 3).collect()
+}
+
+/// A groove as a pocket: the floor at the groove depth and the walls from the mouth down to it.
+/// The mouth sits a hair outside the face and the walls a hair inside, so nothing is coplanar with the panel.
+fn pocket(m: &mut Mesh, f: Frame, base: &[Ring], g: &Groove, t: f64, front: bool, part: u32) {
+    let Some(c) = mouth(g) else { return };
+    let floor = if front { g.z[0] } else { g.z[1] };
+    let outer = if front { t + 0.05 } else { -0.05 };
+    let w = |p: [f64; 2], z: f64| f.apply([p[0], p[1], z]).map(|v| v as f32);
+    let n = |v: [f64; 3]| f.dir(v).map(|v| v as f32);
+    // Floor: the groove strip clipped to the panel, facing out of it.
+    let subject: Vec<Vec<[f64; 2]>> = base.iter().map(|r| r.pts.clone()).collect();
+    for shape in subject.overlay(&[Vec::from(c)], OverlayRule::Intersect, FillRule::NonZero) {
+        let poly = merge(&shape_rings(shape));
+        if poly.len() >= 3 {
+            face(m, &poly, f, floor, [0.0, 0.0, if front { 1.0 } else { -1.0 }], front, part);
+        }
+    }
+    // Walls: from the mouth to the floor, facing the middle of the groove. Corners are pulled a hair
+    // towards the middle so a wall never lies exactly in a face of the panel (no z-fighting at the edge).
+    let mid = [(c[0][0] + c[2][0]) / 2.0, (c[0][1] + c[2][1]) / 2.0];
+    let inward = |p: [f64; 2]| {
+        let (dx, dy) = (mid[0] - p[0], mid[1] - p[1]);
+        let l = dx.hypot(dy);
+        if l < 1e-9 { p } else { [p[0] + dx / l * 0.02, p[1] + dy / l * 0.02] }
+    };
+    for i in 0..4 {
+        let (p, q) = (inward(c[i]), inward(c[(i + 1) % 4]));
+        let (ex, ey) = ((c[i][0] + c[(i + 1) % 4][0]) / 2.0 - mid[0], (c[i][1] + c[(i + 1) % 4][1]) / 2.0 - mid[1]);
+        let l = ex.hypot(ey);
+        if l < 1e-9 {
+            continue;
+        }
+        let nw = n([ex / l, ey / l, 0.0]);
+        let base = m.vertices.len() as u32;
+        for (pt, z) in [(p, outer), (q, outer), (q, floor), (p, floor)] {
+            m.vertices.push(Vertex { pos: w(pt, z), normal: nw, uv: [pt[0] as f32, z as f32], part });
+        }
+        m.indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::geom::Frame;
-    use crate::panel::{Panel, Texture};
+    use crate::panel::{Groove, Panel, Texture};
+
+    fn square() -> Vec<Seg> {
+        let pts = [[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
+        (0..4).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % 4] }).collect()
+    }
+
+    fn grooved(across: [f64; 2], z: [f64; 2]) -> Part {
+        let mut p = part(square(), (100.0, 100.0));
+        p.panel.grooves.push(Groove { name: "g".into(), path: [[0.0, 0.0], [100.0, 0.0]], across, z });
+        p
+    }
 
     fn part(segs: Vec<Seg>, size: (f64, f64)) -> Part {
         let panel = Panel {
@@ -270,6 +386,20 @@ mod tests {
         m.indices
             .chunks(3)
             .filter(|t| m.vertices[t[0] as usize].normal == normal)
+            .map(|t| {
+                let [a, b, c] = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos.map(f64::from));
+                let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+                let x = crate::geom::cross(u, v);
+                (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt() / 2.0
+            })
+            .sum()
+    }
+
+    /// Area of the triangles that lie in the plane y = `y` (the frame of `part` turns thickness into −Y).
+    fn area_at(m: &Mesh, y: f32) -> f64 {
+        m.indices
+            .chunks(3)
+            .filter(|t| t.iter().all(|&i| (m.vertices[i as usize].pos[1] - y).abs() < 1e-3))
             .map(|t| {
                 let [a, b, c] = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos.map(f64::from));
                 let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
@@ -350,6 +480,35 @@ mod tests {
             assert!(tris.iter().all(|t| area(&[pts[t[0]], pts[t[1]], pts[t[2]]]) >= -1e-9), "{}: inverted triangle", p.name);
         }
         eprintln!("cut-outs: {holes}");
+    }
+
+    #[test]
+    fn groove_is_cut_into_the_face() {
+        // A 10 mm channel along the bottom edge, 10 mm deep, on the front face: the face loses the strip,
+        // the back face stays whole and the floor of the channel is drawn 6 mm from the back.
+        let m = build(&[grooved([0.0, 10.0], [6.0, 16.0])], |_| false);
+        assert!((area_at(&m, -16.0) - 9000.0).abs() < 1e-3, "front {}", area_at(&m, -16.0));
+        assert!((area_at(&m, 0.0) - 10000.0).abs() < 1e-3, "back {}", area_at(&m, 0.0));
+        assert!((area_at(&m, -6.0) - 1000.0).abs() < 1e-3, "floor {}", area_at(&m, -6.0));
+    }
+
+    #[test]
+    fn inset_groove_splits_the_face() {
+        // A channel 20 mm from the edge splits the front face in two islands; both are drawn and the
+        // back face is untouched.
+        let m = build(&[grooved([20.0, 30.0], [6.0, 16.0])], |_| false);
+        assert!((area_at(&m, -16.0) - 9000.0).abs() < 1e-3, "front {}", area_at(&m, -16.0));
+        assert!((area_at(&m, 0.0) - 10000.0).abs() < 1e-3, "back {}", area_at(&m, 0.0));
+        assert!((area_at(&m, -6.0) - 1000.0).abs() < 1e-3, "floor {}", area_at(&m, -6.0));
+        assert!(m.errors.is_empty(), "{:?}", m.errors);
+    }
+
+    #[test]
+    fn back_groove_leaves_the_front_whole() {
+        let m = build(&[grooved([0.0, 10.0], [0.0, 4.0])], |_| false);
+        assert!((area_at(&m, -16.0) - 10000.0).abs() < 1e-3, "front {}", area_at(&m, -16.0));
+        assert!((area_at(&m, 0.0) - 9000.0).abs() < 1e-3, "back {}", area_at(&m, 0.0));
+        assert!((area_at(&m, -4.0) - 1000.0).abs() < 1e-3, "floor {}", area_at(&m, -4.0));
     }
 
     #[test]
