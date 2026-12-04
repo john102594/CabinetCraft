@@ -238,6 +238,10 @@ impl App {
                 if ui.button(crate::i18n::t("Model analysis")).clicked() {
                     self.analyze();
                 }
+                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
+                    self.method_list = dowel::design::methods::load();
+                    self.methods = true;
+                }
                 if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Run a Bazis script…"))).clicked() {
                     self.pick_script();
                 }

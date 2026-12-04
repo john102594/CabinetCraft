@@ -540,6 +540,9 @@ struct App {
     /// The "How to use" and "About" windows are open.
     help: bool,
     about: bool,
+    /// "Manufacturing methods" window: open, and the library being edited.
+    methods: bool,
+    method_list: Vec<design::Method>,
     /// The active selection-modifying tool (the "Tools" palette).
     modify: Option<tools::Modify>,
     /// Edging: edge banding, "Trim", allowance.
@@ -633,6 +636,8 @@ impl Default for App {
             show_doors: true,
             error: None,
             status: String::new(),
+            methods: false,
+            method_list: Vec::new(),
             new_material: NewMaterial { name: crate::i18n::t("Chipboard 16"), thickness: 16.0, sheet: (2800.0, 2070.0), coef: 1.2, texture: None },
             new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0),
             adding: (false, false),
@@ -1070,6 +1075,7 @@ impl eframe::App for App {
         self.cabinet_window(&ctx);
         self.script_window(&ctx);
         self.problems_window(&ctx);
+        self.methods_window(&ctx);
         self.take_screenshot(&ctx);
     }
 }
@@ -2403,6 +2409,84 @@ impl App {
             // A long name must not spill onto neighbouring parts.
             painter.with_clip_rect(r).text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), Color32::BLACK);
         }
+    }
+
+    /// "Manufacturing methods": the global library of construction rules, edited here and copied into projects
+    /// when a cabinet uses one.
+    fn methods_window(&mut self, ctx: &egui::Context) {
+        use crate::i18n::t;
+        if !self.methods {
+            return;
+        }
+        let mut open = true;
+        let mut save = false;
+        egui::Window::new(t("Manufacturing methods")).open(&mut open).default_width(560.0).show(ctx, |ui| {
+            ui.weak(t("The library is global to this machine; every project keeps a copy of the methods it uses."));
+            ui.separator();
+            let mut remove = None;
+            for i in 0..self.method_list.len() {
+                let m = &mut self.method_list[i];
+                egui::CollapsingHeader::new(if m.name.is_empty() { t("(no name)") } else { m.name.clone() }).id_salt(("method", i)).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(t("Name"));
+                        ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(220.0));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(t("Panel priority"));
+                        for (p, label) in [(design::Priority::Sides, "sides"), (design::Priority::TopBottom, "top and bottom")] {
+                            ui.selectable_value(&mut m.priority, p, t(label));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(t("Drawer box, mm"));
+                        for (label, v, min, max) in [("top", &mut m.drawers.top, 0.0, 200.0), ("side", &mut m.drawers.side, 0.0, 100.0), ("bottom", &mut m.drawers.bottom, 0.0, 100.0)] {
+                            ui.label(t(label));
+                            ui.add(egui::DragValue::new(v).range(min..=max).speed(0.5));
+                        }
+                    });
+                    let mut on = m.gola.is_some();
+                    if ui.checkbox(&mut on, t("Gola profile")).changed() {
+                        m.gola = on.then(design::Gola::default);
+                    }
+                    if let Some(g) = &mut m.gola {
+                        ui.horizontal(|ui| {
+                            for (label, v) in [("strip", &mut g.strip), ("lip", &mut g.lip), ("setback", &mut g.setback), ("gap", &mut g.gap)] {
+                                ui.label(t(label));
+                                ui.add(egui::DragValue::new(v).range(0.0..=200.0).speed(0.5));
+                            }
+                        });
+                    }
+                    if ui.button(t("Delete method")).clicked() {
+                        remove = Some(i);
+                    }
+                });
+            }
+            if let Some(i) = remove {
+                self.method_list.remove(i);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.button(t("New method")).clicked() {
+                    let mut n = 1;
+                    let name = loop {
+                        let name = format!("{} {n}", t("Method"));
+                        if !self.method_list.iter().any(|m| m.name == name) {
+                            break name;
+                        }
+                        n += 1;
+                    };
+                    self.method_list.push(design::Method { name, ..Default::default() });
+                }
+                save = ui.button(t("Save library")).clicked();
+            });
+        });
+        if save {
+            match design::methods::save(&self.method_list) {
+                Ok(()) => self.status = t("Methods saved"),
+                Err(e) => self.status = e,
+            }
+        }
+        self.methods = open;
     }
 
     /// `--screenshot file.png`: after a few frames save the window and exit.

@@ -27,7 +27,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("edge.add", "{name, thickness, article?, width?, price?: per metre}"),
     ("edge.set", "{name, ...fields} — change an edge banding (price per metre and so on)"),
     ("edge.remove", "{name} — delete an edge banding; refused while parts use it"),
-    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, doors?, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, position?: [x,y,z]} → {id}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
+    ("method.list", "the global manufacturing methods (the library of this machine)"),
+    ("method.add", "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null} — add or replace a method in the global library"),
+    ("method.set", "same as method.add"),
+    ("method.remove", "{name} — delete it from the global library; projects keep their copies"),
+    ("method.use", "{name} — copy a global method into the project (the cabinet then references it)"),
+    ("method.apply", "{name} — refresh the project's copy from the global library"),
+    ("method.status", "the project's methods and whether each matches the global library"),
+    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, doors?, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
     ("cabinet.set", "{id, ...cabinet fields} — change the parameters"),
     ("cabinet.remove", "{id}"),
     ("shelf.add", "{cabinet, height, section?}"),
@@ -321,6 +328,49 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
             pr.edges.push(e);
         }
+        "method.list" => return Ok(json!({ "methods": methods::load() })),
+        "method.add" | "method.set" => {
+            let m: Method = serde_json::from_value(p.clone()).map_err(|e| format!("method: {e}"))?;
+            if m.name.trim().is_empty() {
+                return Err("a method needs a name".into());
+            }
+            if !(m.drawers.top >= 0.0 && m.drawers.side >= 0.0 && m.drawers.bottom >= 0.0) {
+                return Err("drawer rules cannot be negative".into());
+            }
+            if let Some(g) = m.gola
+                && !(g.strip > 0.0 && g.lip >= 0.0 && g.setback >= 0.0 && g.gap >= 0.0)
+            {
+                return Err("gola: strip > 0, lip, setback and gap ≥ 0".into());
+            }
+            let list = methods::upsert(m.clone())?;
+            return Ok(json!({ "method": m, "revision": m.revision(), "methods": list }));
+        }
+        "method.remove" => {
+            let name = s(p, "name")?;
+            let list = methods::remove(name)?;
+            return Ok(json!({ "methods": list }));
+        }
+        "method.use" | "method.apply" => {
+            let name = s(p, "name")?;
+            let m = methods::load().into_iter().find(|m| m.name == name).ok_or_else(|| format!("no method “{name}” in the library"))?;
+            match pr.methods.iter_mut().find(|x| x.name == m.name) {
+                Some(slot) => *slot = m.clone(),
+                None => pr.methods.push(m.clone()),
+            }
+            return Ok(json!({ "method": m, "revision": m.revision() }));
+        }
+        "method.status" => {
+            let global = methods::load();
+            let list: Vec<Value> = pr
+                .methods
+                .iter()
+                .map(|m| {
+                    let current = global.iter().find(|g| g.name == m.name).is_some_and(|g| g.revision() == m.revision());
+                    json!({ "name": m.name, "revision": m.revision(), "current": current })
+                })
+                .collect();
+            return Ok(json!({ "methods": list }));
+        }
         "cabinet.add" => {
             let id = pr.next_id();
             let mut v = p.clone();
@@ -329,12 +379,15 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if c.name.is_empty() {
                 c.name = crate::i18n::t(format!("Cabinet {id}"));
             }
+            ensure_method(pr, c.method.as_deref())?;
             pr.cabinets.push(c);
             return Ok(json!({ "id": id }));
         }
         "cabinet.set" => {
             let c = cabinet_mut(pr, p, "id")?;
             *c = patch(&*c, p, "id")?;
+            let name = c.method.clone();
+            ensure_method(pr, name.as_deref())?;
         }
         "cabinet.remove" => {
             let id = idx(p, "id")? as u32;
@@ -826,4 +879,18 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         },
     }
     Ok(json!({ "id": id }))
+}
+
+/// Bring a method into the project when a cabinet names one that is only in the global library.
+fn ensure_method(pr: &mut Project, name: Option<&str>) -> Result<(), String> {
+    let Some(name) = name else { return Ok(()) };
+    if pr.methods.iter().any(|m| m.name == name) {
+        return Ok(());
+    }
+    let m = methods::load()
+        .into_iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| format!("no method “{name}”: create it in Utilities → Manufacturing methods"))?;
+    pr.methods.push(m);
+    Ok(())
 }

@@ -384,6 +384,12 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             set("doors", json!(doors));
         }
         ui.end_row();
+        caption(ui, "Method").on_hover_text(crate::i18n::t("Manufacturing method of this cabinet"));
+        let method_names: Vec<String> = project.methods.iter().map(|m| m.name.clone()).collect();
+        if let Some(v) = choose(ui, ("cab_method", id), c.method.as_deref(), &method_names, true) {
+            set("method", json!(v));
+        }
+        ui.end_row();
         caption(ui, "Gola profile").on_hover_text(crate::i18n::t("Handleless front: doors cut at the top, two strips inside; a wide gap between drawer fronts"));
         let mut gola = c.gola;
         if ui.checkbox(&mut gola, "").changed() {

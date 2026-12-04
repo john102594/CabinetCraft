@@ -415,6 +415,8 @@ impl App {
         let project = &s.project;
         let names: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
         let edges: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
+        // Manufacturing methods come from the global library; the project keeps a copy when one is used.
+        let methods: Vec<String> = design::methods::load().into_iter().map(|m| m.name).collect();
         let a = &mut nc.args;
         let num = |a: &Value, k: &str| a.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let (mut open, mut create) = (true, false);
@@ -447,6 +449,17 @@ impl App {
                 let mut doors = a.get("doors").and_then(Value::as_u64).unwrap_or(0);
                 ui.add(egui::DragValue::new(&mut doors).range(0..=8));
                 a["doors"] = json!(doors);
+                ui.end_row();
+                crate::editors::caption(ui, "Method").on_hover_text(t("Manufacturing method: panel priority, drawer rules and gola profile"));
+                let value = a.get("method").and_then(Value::as_str).map(str::to_owned);
+                if let Some(v) = crate::editors::choose(ui, ("new_cab", "method"), value.as_deref(), &methods, true) {
+                    match v {
+                        Some(name) => a["method"] = json!(name),
+                        None => {
+                            a.as_object_mut().map(|o| o.remove("method"));
+                        }
+                    }
+                }
                 ui.end_row();
                 crate::editors::caption(ui, "Shelves");
                 // As many as fit with at least 50 mm between them.

@@ -935,6 +935,40 @@ fn auto_drawer_fronts() {
     assert!(s.execute("cabinet.set", &json!({"id": 1, "doors": 1})).is_err());
 }
 
+/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
+/// method, not from constants.
+#[test]
+fn method_rules_build_the_cabinet() {
+    let mut s = Session::new(Project::new("Methods"));
+    s.execute("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+    s.project.methods.push(Method { name: "Top bottom".into(), priority: Priority::TopBottom, ..Default::default() });
+    s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 500, "material": "Chipboard 16", "method": "Top bottom"})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let top = parts.iter().find(|p| p.panel.name == "Top panel").unwrap();
+    assert!((top.size[0] - 600.0).abs() < 1e-9, "the top runs the full width: {:?}", top.size);
+    let side = parts.iter().find(|p| p.panel.name == "Left side").unwrap();
+    assert!((side.size[1] - (800.0 - 2.0 * 16.0)).abs() < 1e-9, "the sides fit between: {:?}", side.size);
+    // The default method keeps the sides running through.
+    s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 500, "material": "Chipboard 16", "position": [700.0, 0.0, 0.0]})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let top = parts.iter().filter(|p| p.panel.name == "Top panel").nth(1).unwrap();
+    assert!((top.size[0] - (600.0 - 32.0)).abs() < 1e-9);
+    // Gola dimensions come from the method.
+    s.project.methods.push(Method { name: "Gola 60".into(), gola: Some(Gola { strip: 60.0, lip: 8.0, setback: 25.0, gap: 30.0 }), ..Default::default() });
+    s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 500, "material": "Chipboard 16", "doors": 2, "gola": true, "method": "Gola 60", "position": [1400.0, 0.0, 0.0]})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let strip = parts.iter().find(|p| p.owner == 3 && p.panel.name == "Gola" && (p.size[1] - 16.0).abs() < 1e-9).unwrap();
+    assert!((strip.size[2] - 60.0).abs() < 1e-9, "the horizontal strip is 60 deep: {:?}", strip.size);
+    // A method that is not in the project is an error, not a silent default.
+    assert!(s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 500, "material": "Chipboard 16", "method": "Nope"})).is_err());
+    // The revision follows the rules, not the name.
+    let mut a = Method { name: "A".into(), ..Default::default() };
+    let b = Method { name: "B".into(), ..Default::default() };
+    assert_eq!(a.revision(), b.revision());
+    a.priority = Priority::TopBottom;
+    assert_ne!(a.revision(), b.revision());
+}
+
 /// Gola instead of handles: the doors are cut 70 mm at the top, two strips inside make the recess and the door
 /// stands 10 mm above the horizontal strip; the overhang makes the doors hang below the carcass.
 #[test]
