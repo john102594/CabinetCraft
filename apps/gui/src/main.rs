@@ -2438,6 +2438,19 @@ impl App {
                         }
                     });
                     ui.horizontal(|ui| {
+                        ui.label(t("Doors"));
+                        for (mount, label) in [(design::Mount::Overlay, "overlay"), (design::Mount::Half, "half overlay"), (design::Mount::Inset, "inset")] {
+                            ui.selectable_value(&mut m.doors.mount, mount, t(label));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(t("Door extra, mm"));
+                        for (label, v) in [("below", &mut m.doors.bottom), ("above", &mut m.doors.top), ("sides", &mut m.doors.side)] {
+                            ui.label(t(label));
+                            ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.5));
+                        }
+                    });
+                    ui.horizontal(|ui| {
                         ui.label(t("Drawer box, mm"));
                         for (label, v, min, max) in [("top", &mut m.drawers.top, 0.0, 200.0), ("side", &mut m.drawers.side, 0.0, 100.0), ("bottom", &mut m.drawers.bottom, 0.0, 100.0)] {
                             ui.label(t(label));

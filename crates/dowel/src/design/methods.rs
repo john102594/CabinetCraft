@@ -17,6 +17,38 @@ pub enum Priority {
     TopBottom,
 }
 
+/// How a door sits on the carcass.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Mount {
+    /// Covers the side edges.
+    #[default]
+    Overlay,
+    /// Up to the middle of the side thickness.
+    Half,
+    /// Inside the opening, flush with the front.
+    Inset,
+}
+
+/// Door rules, mm: how the doors sit and how far they pass the carcass.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct DoorRule {
+    pub mount: Mount,
+    /// Extra height below the carcass (a shadow line, a finger edge).
+    pub bottom: f64,
+    /// Extra height above the carcass.
+    pub top: f64,
+    /// Extra width on each side.
+    pub side: f64,
+}
+
+impl Default for DoorRule {
+    fn default() -> Self {
+        DoorRule { mount: Mount::Overlay, bottom: 0.0, top: 0.0, side: 0.0 }
+    }
+}
+
 /// Drawer box rules, mm.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(default)]
@@ -62,6 +94,7 @@ pub struct Method {
     pub name: String,
     pub note: String,
     pub priority: Priority,
+    pub doors: DoorRule,
     pub drawers: DrawerRule,
     /// Some — the fronts are handleless with this profile.
     pub gola: Option<Gola>,

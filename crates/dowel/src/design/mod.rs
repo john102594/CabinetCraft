@@ -24,7 +24,7 @@ pub mod fronts;
 pub mod analysis;
 pub mod motion;
 pub use commands::{COMMANDS, Session};
-pub use methods::{DrawerRule, Gola, Method, Priority};
+pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 
 /// Native project file `.dcraft`.
 pub fn is_project_file(path: &std::path::Path) -> bool {
@@ -1264,17 +1264,31 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
 
     if c.doors > 0 {
         let n = c.doors as f64;
-        // Gola: the doors are cut at the top and the overhang makes them hang below the carcass.
-        let top = match go { Some(go) => h - t - go.strip + go.lip, None => h - g };
-        let bottom = front_y - c.door_overhang;
-        let (dw, dh) = ((w - (n + 1.0) * g) / n, top - bottom);
-        if !(dw > 0.0 && dh > 0.0 && g >= 0.0) {
-            return Err(format!("{} doors with a {g} mm gap do not fit above the drawers", c.doors));
+        // The door rule comes from the method; without one the cabinet keeps its own overhang.
+        let rule = method.map_or(DoorRule { bottom: c.door_overhang, ..Default::default() }, |m| m.doors);
+        let (ex, ey) = match rule.mount {
+            Mount::Overlay => (0.0, 0.0),
+            Mount::Half => (t / 2.0, 0.0),
+            Mount::Inset => (t, t),
+        };
+        let left = ex + g - rule.side;
+        let right = w - ex - g + rule.side;
+        // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
+        let bottom = if rule.mount == Mount::Inset && c.drawers.is_empty() { c.plinth + t + g - rule.bottom } else { front_y - rule.bottom };
+        // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
+        let top = match go {
+            Some(go) => h - t - go.strip + go.lip,
+            None => h - ey - g + rule.top,
+        };
+        let (dw, dh) = ((right - left - (n - 1.0) * g) / n, top - bottom);
+        if !(dw > 0.0 && dh > 0.0) {
+            return Err(format!("{} doors with a {g} mm gap do not fit", c.doors));
         }
+        let z = if rule.mount == Mount::Inset { d - dm.thickness } else { d };
         for i in 0..c.doors {
-            let x = g + i as f64 * (dw + g);
+            let x = left + i as f64 * (dw + g);
             let door = rect("Door", dm, dw, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-            add(Kind::Door, door, [x, bottom, d], [dw, dh, dm.thickness])?;
+            add(Kind::Door, door, [x, bottom, z], [dw, dh, dm.thickness])?;
         }
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
         // sides and under the top panel.

@@ -935,6 +935,40 @@ fn auto_drawer_fronts() {
     assert!(s.execute("cabinet.set", &json!({"id": 1, "doors": 1})).is_err());
 }
 
+/// Door methods: mount (overlay, half, inset) and the extra height above and below the carcass.
+#[test]
+fn door_methods_set_mount_and_overhangs() {
+    let mut s = Session::new(Project::new("Doors"));
+    s.execute("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+    let methods = [
+        Method { name: "Recta".into(), ..Default::default() },
+        Method { name: "Bajo 10".into(), doors: DoorRule { bottom: 10.0, ..Default::default() }, ..Default::default() },
+        Method { name: "Alto 10".into(), doors: DoorRule { top: 10.0, ..Default::default() }, ..Default::default() },
+        Method { name: "Encastrada".into(), doors: DoorRule { mount: Mount::Inset, ..Default::default() }, ..Default::default() },
+    ];
+    for (i, m) in methods.into_iter().enumerate() {
+        s.project.methods.push(m);
+        s.execute("cabinet.add", &json!({"width": 600, "height": 800, "depth": 500, "material": "Chipboard 16", "doors": 2, "method": "Recta", "position": [0.0, i as f64 * 900.0, 0.0]})).unwrap();
+    }
+    // Give each cabinet its own method.
+    for (i, name) in ["Recta", "Bajo 10", "Alto 10", "Encastrada"].iter().enumerate() {
+        s.execute("cabinet.set", &json!({"id": i as u32 + 1, "method": name})).unwrap();
+    }
+    let parts = build(&s.project).unwrap();
+    let door = |owner: u32| parts.iter().find(|p| p.owner == owner && p.kind == Kind::Door).unwrap();
+    // Overlay, flush: 2 mm gap at the edges.
+    let (r, b, a) = (door(1), door(2), door(3));
+    assert!((r.size[1] - 796.0).abs() < 1e-9 && (r.origin[1] - 2.0).abs() < 1e-9, "recta {:?} {:?}", r.origin, r.size);
+    // 10 mm below the carcass and 10 mm above.
+    assert!((b.size[1] - 806.0).abs() < 1e-9 && (b.origin[1] - (900.0 - 8.0)).abs() < 1e-9, "bajo {:?} {:?}", b.origin, b.size);
+    assert!((a.size[1] - 806.0).abs() < 1e-9 && (a.origin[1] - (1800.0 + 2.0)).abs() < 1e-9, "alto {:?} {:?}", a.origin, a.size);
+    // Inset: inside the opening, flush with the front.
+    let e = door(4);
+    assert!((e.size[0] - (600.0 - 32.0 - 4.0 - 2.0) / 2.0).abs() < 1e-9, "ancho {}", e.size[0]);
+    assert!((e.size[1] - (800.0 - 32.0 - 4.0)).abs() < 1e-9, "alto {}", e.size[1]);
+    assert!((e.origin[2] - (500.0 - 16.0)).abs() < 1e-9, "z {}", e.origin[2]);
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]
