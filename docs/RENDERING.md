@@ -17,6 +17,39 @@ Project/Assembly
 
 `crates/dowel` owns the export and the `RenderRequest` model. Blender is invoked as an external process; it is not linked into the application.
 
+## Available now: native PNG helper (three-d)
+
+`apps/render` is a small `dowel-render` binary that loads a `.dcraft`, builds the
+same parts as the viewport and renders a studio image with three-d/OpenGL. It is a
+separate process, so the design viewport stays on wgpu and the CLI/GUI do not link
+a second windowing/OpenGL stack.
+
+- **Framing:** an orbit camera fitted to the actual vertices (not the bounding-box
+  corners), so L-shaped kitchens fill the frame. Default 38° yaw, 22° pitch, 35°
+  vertical field of view.
+- **Quality:** PBR (`PhysicalMaterial`), ACES tone mapping, sRGB output, a
+  directional key with a shadow map plus fill and ambient light, a floor and a
+  backdrop. 2× supersampling; 1600×1000 by default.
+- **Materials:** a name-based palette for the common board names (taupe, white,
+  glossy white, countertop, walnut, oak, grey, black). Textures and a catalog are
+  still to come.
+- **Window:** a winit 0.28 window with `with_visible(false)` passed to
+  `three_d::Window::from_winit_window`, so batch renders do not flash.
+
+```sh
+cargo build -p dowel-render
+cargo run -p dowel-craft -- render project.dcraft -o project.png \
+  [--width 1600] [--height 1000] [--view yaw,pitch]
+```
+
+The GUI has the same action in **File → Export → Render image (PNG) beside the
+project**: it saves pending edits, writes `<project>.png` next to the `.dcraft`
+and reports the path in the status bar.
+
+Both adapters look for the helper next to the running binary; `DOWEL_RENDER`
+overrides the path. The helper needs an OpenGL 3.3 context and a display server
+(Wayland or X11); offscreen EGL/headless rendering is not wired yet.
+
 ## Phase 1 — Blender sidecar
 
 1. Export the scene as **glTF/GLB** (preferred) or OBJ + MTL.

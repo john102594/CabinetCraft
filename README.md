@@ -27,6 +27,7 @@ apps/gui            egui/wgpu desktop app
 apps/cli            command-line app
 apps/mcp            MCP server (stdio)
 apps/console        Windows console helper
+apps/render         three-d PNG render helper (OpenGL, separate process)
 ```
 
 The core must stay independent of any UI. CLI, GUI and MCP are adapters over the same commands.

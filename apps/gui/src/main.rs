@@ -442,7 +442,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 9] = [
+const EXPORTS: [(&str, &str); 10] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -452,6 +452,7 @@ const EXPORTS: [(&str, &str); 9] = [
     ("drawings", "Drawings: assembly and parts (printable HTML)…"),
     ("drawings_pdf", "Drawings (PDF)…"),
     ("cards_pdf", "Cutting maps (PDF)…"),
+    ("render", "Render image (PNG) beside the project"),
 ];
 
 /// Side panel: margin from the edges and scrolling.
@@ -857,7 +858,43 @@ impl App {
         Ok(())
     }
 
+    /// Renders the open project next to its `.dcraft` with the external `dowel-render`
+    /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
+    fn render_image(&mut self) {
+        if self.session.is_none() {
+            self.error =
+                Some("The Bazis model is read-only: use “Make editable”, then render".into());
+            return;
+        }
+        let Some(path) = self
+            .path
+            .clone()
+            .filter(|p| dowel::design::is_project_file(p))
+        else {
+            self.error = Some("Save the project as a .dcraft file first, then render".into());
+            return;
+        };
+        if self.dirty
+            && let Err(e) = self.save_to(path.clone())
+        {
+            self.error = Some(e);
+            return;
+        }
+        let out = path.with_extension("png");
+        match dowel_craft_cli::render::run(&path, &out, 1600, 1000, None) {
+            Ok(()) => {
+                self.error = None;
+                self.status = format!("Rendered: {}", out.display());
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     fn export(&mut self, what: &str) {
+        if what == "render" {
+            self.render_image();
+            return;
+        }
         let (ext, filter) = match what {
             "html" => ("html", "Cutting maps"),
             "xml" => ("xml", "BAZIS-Cutting project"),
