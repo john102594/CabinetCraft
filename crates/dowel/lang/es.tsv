@@ -982,3 +982,12 @@ Overlay	De sobreponer
 Inset	Encastrada
 Sliding	Corrediza
 two leaves, two tracks, 50 mm overlap	dos hojas, dos rieles, solape de 50 mm
+Sliding door	Puerta corredera
+Sliding doors	Puertas correderas
+Sliding doors {}	Puertas correderas {}
+Sliding top track	Riel superior de puerta corredera
+Sliding bottom guide	Guía inferior de puerta corredera
+Sliding roller	Rodillo de puerta corredera
+Sliding anti-jump	Anti-salto de puerta corredera
+Sliding floor guide	Guía de piso de puerta corredera
+Sliding door stopper	Tope de puerta corredera
