@@ -4,7 +4,7 @@ dowel-craft designs cabinet furniture: wardrobes, kitchens, chests of drawers, s
 
 ## The window
 
-- **Top** — the icon bar (new, open, save, undo, export, analysis) and the menus “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
+- **Top** — the icon bar (new, open, save, undo, export, analysis) and the menus “Libraries”, “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
 - **Left** — the “Tools” palette (what you can create and how to change it), “Project” (materials and edge banding), “Hardware” (model library by folders).
 - **Centre** — “3D”, with the “4 windows” button: front, left, top and 3D at once (each with transparency and other modes; the corner button maximizes a window), “Parts” (table), “Cutting” (sheet maps).
 - **Right** — “Model structure” (what the item consists of) and “Properties” of the selection.
@@ -47,6 +47,16 @@ dowel-craft designs cabinet furniture: wardrobes, kitchens, chests of drawers, s
 - **The grid** in 3D is infinite and its spacing grows when you zoom out. Toggle it with F7 or the grid icon at the bottom right; spacing and major lines — the gear or “Edit → Settings…”, which also has the program language (English by default) and the **interface scale** (75–200%: the whole window larger or smaller). New parts and cabinets get names in the chosen language.
 - **Drawer front height “auto”:** the “auto” checkbox in a cabinet's drawer list, or `0` / `auto` in the “Drawers into an opening” heights (e.g. `140 auto auto`). Auto fronts share the free height (of the opening, or of a cabinet front without doors) equally in whole mm; the rounding remainder goes to the top one.
 - **The 3D grid** lies on the floor and moves to a wall only when you look almost level with the floor (the Front and Left views); zooming out goes 10 → 20 → 50 → 100 mm.
+
+## Libraries
+
+- **The “Libraries” menu** (the first one) opens “Material - boards…” and “Material - edge bandings…” — the tables of the boards and edge bandings stored on this computer; “Manufacturing methods…” sits in the same menu.
+- **The library is global.** It is kept in the program's config folder (Linux `~/.config/dowel-craft`, Windows `%APPDATA%\dowel-craft`; `DOWEL_CONFIG_DIR` overrides it), not in a project. A missing library file simply means an empty library.
+- **A project keeps the copies it uses.** Choosing a material or edge banding from the library copies it into the project once; the `.dcraft` then opens the same on a computer that has no library.
+- **Editing the library never changes a project.** When a project copy differs from the library, its card shows “library copy differs”: “Update from library” replaces the copy, “Save to library” writes the project entry back into the library.
+- **In a library window:** the table lists the entries, the form below edits the selected one (Advanced shows the remaining fields), and New, Duplicate, Delete and Save manage the list; OK and Cancel close the window. Library changes are stored on this computer, not in a project, and Ctrl+Z does not undo them.
+- **Pickers** list the project's entries first, then the library's under a “Library” heading; pick one there and it is imported into the project at once.
+- **Older projects** have no library entries: open one and press “Save to library” on the boards and edge bandings you want to reuse in new projects.
 
 ## Model structure
 
