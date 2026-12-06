@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+mod catalog;
 mod chrome;
 mod docs;
 mod editors;
@@ -544,6 +545,8 @@ struct App {
     /// "Manufacturing methods" window: open, and the library being edited.
     methods: bool,
     method_list: Vec<design::Method>,
+    /// "Bibliotecas" windows (board materials and edge bandings of this machine).
+    catalog: catalog::State,
     /// The active selection-modifying tool (the "Tools" palette).
     modify: Option<tools::Modify>,
     /// Edging: edge banding, "Trim", allowance.
@@ -639,6 +642,7 @@ impl Default for App {
             status: String::new(),
             methods: false,
             method_list: Vec::new(),
+            catalog: catalog::State::default(),
             new_material: NewMaterial { name: crate::i18n::t("Chipboard 16"), thickness: 16.0, sheet: (2800.0, 2070.0), coef: 1.2, texture: None },
             new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0),
             adding: (false, false),
@@ -1113,6 +1117,7 @@ impl eframe::App for App {
         self.script_window(&ctx);
         self.problems_window(&ctx);
         self.methods_window(&ctx);
+        self.catalog_windows(&ctx);
         self.take_screenshot(&ctx);
     }
 }

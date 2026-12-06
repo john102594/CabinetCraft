@@ -110,6 +110,55 @@ pub fn choose(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, va
     (chosen.as_deref() != value).then_some(chosen)
 }
 
+/// A material or edge banding chosen in a picker: the name, and whether it comes from the library and
+/// has to be copied into the project first (`material.use` / `edge.use`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pick {
+    pub name: Option<String>,
+    pub import: bool,
+}
+
+/// Picker over the project's names plus the library ones the project does not have yet.
+fn choose_pick(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &[String], library: &[String], none: bool) -> Option<Pick> {
+    let mut chosen = value.map(str::to_owned);
+    let mut import = false;
+    egui::ComboBox::from_id_salt(key).width(VALUE_W).selected_text(value.map_or_else(|| "—".to_string(), str::to_owned)).show_ui(ui, |ui| {
+        if none {
+            ui.selectable_value(&mut chosen, None, "—");
+        }
+        // User data: never translated.
+        for n in project {
+            ui.selectable_value(&mut chosen, Some(n.clone()), n);
+        }
+        let extra: Vec<&String> = library.iter().filter(|n| !project.contains(n)).collect();
+        if !extra.is_empty() {
+            ui.separator();
+            ui.weak(crate::i18n::t("Library"));
+            for n in extra {
+                if ui.selectable_label(chosen.as_deref() == Some(n.as_str()), n).clicked() {
+                    chosen = Some(n.clone());
+                    import = true;
+                }
+            }
+        }
+    });
+    (chosen.as_deref() != value).then_some(Pick { name: chosen, import })
+}
+
+/// Board material: the project's own and the library's.
+pub fn choose_material(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &Project, none: bool) -> Option<Pick> {
+    let in_project: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
+    let library: Vec<String> = design::catalog::load_materials().into_iter().map(|m| m.name).collect();
+    choose_pick(ui, key, value, &in_project, &library, none)
+}
+
+/// Edge banding: the project's own and the library's.
+pub fn choose_edge(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &Project, none: bool) -> Option<Pick> {
+    let in_project: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
+    let library: Vec<String> = design::catalog::load_edges().into_iter().map(|e| e.name).collect();
+    choose_pick(ui, key, value, &in_project, &library, none)
+}
+
 fn materials(p: &Project) -> Vec<String> {
     p.materials.iter().map(|m| m.name.clone()).collect()
 }

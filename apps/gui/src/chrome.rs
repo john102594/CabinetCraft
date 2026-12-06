@@ -104,6 +104,13 @@ impl App {
         let editable = self.session.is_some();
         let selected = !self.targets().is_empty();
         egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button(crate::i18n::t("Libraries"), |ui| {
+                for kind in [crate::catalog::Kind::Materials, crate::catalog::Kind::Edges] {
+                    if ui.button(crate::i18n::t(kind.title())).clicked() {
+                        self.catalog.open = Some(kind);
+                    }
+                }
+            });
             ui.menu_button(crate::i18n::t("File"), |ui| {
                 if ui.button(crate::i18n::t("New project")).clicked() {
                     self.new_project();
