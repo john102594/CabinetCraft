@@ -53,6 +53,10 @@ impl App {
     /// Make document `i` active (in `docs` the active one is a placeholder in its slot).
     pub(crate) fn switch_doc(&mut self, i: usize) {
         if i == self.active || i >= self.docs.len() {
+            // The tab of the initial blank project also leaves the start page: seed it like a new one.
+            if self.start && i == self.active && self.current_is_blank() {
+                self.seed_library();
+            }
             self.start = false;
             return;
         }
@@ -85,7 +89,7 @@ impl App {
                     let (materials, edges) = (cabinetcraft_core::design::catalog::load_materials(), cabinetcraft_core::design::catalog::load_edges());
                     p.materials.iter().all(|m| materials.contains(m)) && p.edges.iter().all(|e| edges.contains(e))
                 };
-                only_library && p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty()
+                only_library && p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty() && p.sliding.is_empty()
             })
     }
 

@@ -899,8 +899,12 @@ impl App {
     /// The new project opens in a new tab; open ones are left untouched.
     fn new_project(&mut self) {
         self.add_doc(docs::Doc::empty());
-        // The library is optional: with no entries the new project stays blank. Tests never touch the
-        // library of the person running them (the GUI tests run without one).
+        self.seed_library();
+    }
+
+    /// Copies every library material and edge banding into the active project. The library is optional: with no
+    /// entries the project stays blank. Tests never touch the library of the person running them.
+    fn seed_library(&mut self) {
         if !self.settings.seed_library || cfg!(test) {
             return;
         }

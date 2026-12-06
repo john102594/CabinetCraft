@@ -397,7 +397,10 @@ impl App {
         match action {
             Some("open") => self.open_dialog(),
             Some("new") => {
-                if !self.current_is_blank() {
+                if self.current_is_blank() {
+                    // The project created at startup is still empty: seed it instead of opening a second blank tab.
+                    self.seed_library();
+                } else {
                     self.new_project();
                 }
                 self.leave_start();
