@@ -1,10 +1,10 @@
-//! Command line entry point: `dowel-render <project.dcraft> -o out.png`.
+//! Command line entry point: dowel-render <project.dcraft> -o out.png.
 
 use std::path::PathBuf;
 
-use dowel_render::{Options, View, render};
+use dowel_render::{Options, Preset, View, render};
 
-const USAGE: &str = "usage: dowel-render <project.dcraft> -o out.png [--width 1600] [--height 1000] [--view yaw,pitch] [--ss 3] [--no-shadows]";
+const USAGE: &str = "usage: dowel-render <project.dcraft> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--no-shadows] [--no-ceiling]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,7 +25,7 @@ fn main() {
                 && (*i == 0
                     || !matches!(
                         args[i - 1].as_str(),
-                        "-o" | "--width" | "--height" | "--view" | "--ss"
+                        "-o" | "--width" | "--height" | "--view" | "--ss" | "--target" | "--zoom"
                     ))
         })
         .map(|(_, a)| a);
@@ -47,6 +47,11 @@ fn main() {
             .unwrap_or_else(|_| fail("--height: a positive number is required")),
         None => dowel_render::DEFAULT_HEIGHT,
     };
+    let front = args.iter().any(|a| a == "--front");
+    let detail = args.iter().any(|a| a == "--detail");
+    if front && detail {
+        fail("--front and --detail are mutually exclusive");
+    }
     let view = match value("--view") {
         Some(v) => {
             let mut parts = v.split(',');
@@ -57,16 +62,47 @@ fn main() {
                 _ => fail("--view: expected yaw,pitch in degrees, for example 38,22"),
             }
         }
+        None if detail => View { yaw: 24.0, pitch: 10.0 },
         None => View::default(),
+    };
+    let target = value("--target").map(|v| {
+        let mut parts = v.split(',');
+        let x = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
+        let y = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
+        let z = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
+        match (x, y, z) {
+            (Some(x), Some(y), Some(z)) if x.is_finite() && y.is_finite() && z.is_finite() => {
+                [x, y, z]
+            }
+            _ => fail("--target: expected x,y,z in project millimetres"),
+        }
+    });
+    let zoom = match value("--zoom") {
+        Some(v) => match v.trim().parse::<f32>() {
+            Ok(z) if z > 0.0 && z.is_finite() => z,
+            _ => fail("--zoom: a positive number is required"),
+        },
+        None => dowel_render::DEFAULT_ZOOM,
+    };
+    let preset = if front {
+        Preset::Front
+    } else if detail {
+        Preset::Detail
+    } else {
+        Preset::ThreeQuarter
     };
     let options = Options {
         width,
         height,
         view,
         shadows: !args.iter().any(|a| a == "--no-shadows"),
+        ceiling: !args.iter().any(|a| a == "--no-ceiling"),
         supersample: value("--ss")
             .and_then(|v| v.parse().ok())
             .unwrap_or(dowel_render::DEFAULT_SUPERSAMPLE),
+        preset,
+        target,
+        zoom,
     };
     match render(PathBuf::from(project).as_path(), &output, &options) {
         Ok(report) => {

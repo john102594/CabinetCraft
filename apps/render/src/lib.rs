@@ -16,15 +16,25 @@ use winit::event_loop::EventLoop;
 use winit::window::WindowBuilder;
 
 /// Output width, pixels.
-pub const DEFAULT_WIDTH: u32 = 1600;
+pub const DEFAULT_WIDTH: u32 = 2400;
 /// Output height, pixels.
-pub const DEFAULT_HEIGHT: u32 = 1000;
+pub const DEFAULT_HEIGHT: u32 = 1500;
 /// Camera yaw from the front (+Z) towards +X, degrees.
 pub const DEFAULT_YAW: f32 = 38.0;
 /// Camera pitch above the floor, degrees.
 pub const DEFAULT_PITCH: f32 = 22.0;
-/// Vertical field of view, degrees.
+/// Vertical field of view for the three-quarter and detail views, degrees.
 pub const FOV_Y: f32 = 35.0;
+/// Narrow field of view for the near-orthographic front view, degrees.
+pub const FRONT_FOV_Y: f32 = 12.0;
+/// Default detail zoom.
+pub const DEFAULT_ZOOM: f32 = 2.0;
+/// Minimum room height, mm.
+const ROOM_MIN_HEIGHT: f32 = 2400.0;
+/// Clearance between the tallest part and the ceiling, mm.
+const ROOM_CLEARANCE: f32 = 200.0;
+/// Keep the camera this far below the ceiling, mm.
+const CEILING_CAMERA_CLEARANCE: f32 = 500.0;
 /// Directional shadow map size, pixels.
 const SHADOW_TEXTURE: u32 = 4096;
 /// Internal supersampling factor for the default render.
@@ -72,6 +82,18 @@ impl View {
     }
 }
 
+/// Camera preset for the PNG helper.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Preset {
+    /// Three-quarter orbit view fitted to the whole product.
+    #[default]
+    ThreeQuarter,
+    /// Near-orthographic view from the front (+Z).
+    Front,
+    /// Closer perspective view around an optional target point.
+    Detail,
+}
+
 /// Render parameters.
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -80,8 +102,16 @@ pub struct Options {
     pub view: View,
     /// Cast a shadow from the key light.
     pub shadows: bool,
+    /// Add the studio ceiling and its fill light.
+    pub ceiling: bool,
     /// Render at this multiple of the output size and downscale (1 disables it).
     pub supersample: u32,
+    /// Camera preset.
+    pub preset: Preset,
+    /// Focus point for the Detail preset, project millimetres.
+    pub target: Option<[f32; 3]>,
+    /// Detail zoom factor (1 keeps the fitted distance, 2 is twice as close).
+    pub zoom: f32,
 }
 
 impl Default for Options {
@@ -91,7 +121,11 @@ impl Default for Options {
             height: DEFAULT_HEIGHT,
             view: View::default(),
             shadows: true,
+            ceiling: true,
             supersample: DEFAULT_SUPERSAMPLE,
+            preset: Preset::ThreeQuarter,
+            target: None,
+            zoom: DEFAULT_ZOOM,
         }
     }
 }
@@ -482,6 +516,65 @@ fn corners(lo: Vec3, hi: Vec3) -> [Vec3; 8] {
     ]
 }
 
+/// Fits the product while keeping the camera below the ceiling. A high orbit
+/// camera would otherwise sit above the room and the ceiling would block the view.
+#[allow(clippy::too_many_arguments)]
+fn room_view(
+    points: &[Vec3],
+    lo: Vec3,
+    hi: Vec3,
+    aspect: f32,
+    view: View,
+    fov_y: f32,
+    ceiling_y: f32,
+    ceiling_on: bool,
+) -> (View, CameraFit) {
+    let mut view = view.clamped();
+    loop {
+        let fit = fit_camera_points(points, lo, hi, aspect, view, fov_y);
+        if !ceiling_on
+            || fit.eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE
+            || view.pitch <= -85.0
+        {
+            return (view, fit);
+        }
+        view.pitch -= 1.0;
+    }
+}
+
+/// Close-up camera around a focus point. The zoom divides the fitted distance;
+/// the near plane is relaxed so a detail of a front does not clip the carcass.
+#[allow(clippy::too_many_arguments)]
+fn detail_camera(
+    points: &[Vec3],
+    lo: Vec3,
+    hi: Vec3,
+    aspect: f32,
+    view: View,
+    focus: Vec3,
+    zoom: f32,
+    ceiling_y: f32,
+    ceiling_on: bool,
+) -> CameraFit {
+    let (view, full) = room_view(points, lo, hi, aspect, view, FOV_Y, ceiling_y, ceiling_on);
+    let distance = (full.distance / zoom.clamp(0.25, 8.0)).max(1.0);
+    let radius = (hi - lo).magnitude() * 0.5;
+    let mut pitch = view.pitch;
+    loop {
+        let eye = focus + View { yaw: view.yaw, pitch }.direction() * distance;
+        if !ceiling_on || eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE || pitch <= -85.0 {
+            return CameraFit {
+                eye,
+                target: focus,
+                z_near: (distance - radius * 0.6).max(1.0),
+                z_far: distance + radius * 2.0,
+                distance,
+            };
+        }
+        pitch -= 1.0;
+    }
+}
+
 /// Renders project_path into output (PNG).
 pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<Report, String> {
     let text = std::fs::read_to_string(project_path)
@@ -544,46 +637,114 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
 
     let center = (lo + hi) * 0.5;
     let radius = (hi - lo).magnitude() * 0.5;
-    let studio = cyclorama(&context, center, lo, hi, radius)?;
-    let floor = porcelain_floor(&context, center, lo, hi, radius)?;
+    let ceiling_y = ceiling_height(lo, hi);
+    let floor_y = lo.y - 0.2;
+    let wall_z = lo.z - (radius * 0.03).max(25.0);
+    let wall_top = (hi.y + radius * 2.5).max(ceiling_y);
+    let room_width = (hi.x - lo.x) + radius * 8.0;
+    let room_depth = radius * 12.0;
+    let wall = wall(&context, center, lo, hi, radius, floor_y, wall_z, wall_top)?;
+    let floor = porcelain_floor(&context, center, hi, lo, radius, floor_y, wall_z)?;
+    let skirting = baseboard(&context, center, floor_y, wall_z, room_width)?;
+    let ceiling_mesh = if options.ceiling {
+        Some(ceiling(&context, center, ceiling_y, room_width, wall_z, room_depth)?)
+    } else {
+        None
+    };
 
     let points: Vec<Vec3> = groups
         .iter()
         .flat_map(|group| group.positions.iter().copied())
         .collect();
     let aspect = render_width as f32 / render_height as f32;
-    let fit = fit_camera_points(&points, lo, hi, aspect, options.view, FOV_Y);
+    let (fit, fov_y) = match options.preset {
+        Preset::Front => {
+            let view = View { yaw: 0.0, pitch: 0.0 };
+            (
+                fit_camera_points(&points, lo, hi, aspect, view, FRONT_FOV_Y),
+                FRONT_FOV_Y,
+            )
+        }
+        Preset::Detail => {
+            let view = if options.view == View::default() {
+                View { yaw: 24.0, pitch: 10.0 }
+            } else {
+                options.view
+            };
+            let focus = options.target.map(|t| vec3(t[0], t[1], t[2])).unwrap_or(vec3(
+                center.x + (hi.x - lo.x) * 0.2,
+                lo.y + (hi.y - lo.y) * 0.45,
+                hi.z,
+            ));
+            (
+                detail_camera(
+                    &points,
+                    lo,
+                    hi,
+                    aspect,
+                    view,
+                    focus,
+                    options.zoom,
+                    ceiling_y,
+                    options.ceiling,
+                ),
+                FOV_Y,
+            )
+        }
+        Preset::ThreeQuarter => {
+            let (_, fit) = room_view(
+                &points,
+                lo,
+                hi,
+                aspect,
+                options.view,
+                FOV_Y,
+                ceiling_y,
+                options.ceiling,
+            );
+            (fit, FOV_Y)
+        }
+    };
 
     // A small procedural studio: a graded dome with two softboxes. It gives the
     // glossy boards something to reflect and fills the shadow side with neutral light.
     let environment_map = studio_environment(&context);
-    let ambient = AmbientLight::new_with_environment(&context, 0.38, Srgba::WHITE, &environment_map);
+    let ambient = AmbientLight::new_with_environment(&context, 0.40, Srgba::WHITE, &environment_map);
     let mut key = DirectionalLight::new(
         &context,
-        2.2,
+        1.9,
         Srgba::new(255, 247, 235, 255),
         vec3(0.55, -1.0, -0.72).normalize(),
     );
     let fill = DirectionalLight::new(
         &context,
-        0.45,
+        0.70,
         Srgba::new(220, 230, 244, 255),
         vec3(-0.85, -0.50, 0.60).normalize(),
     );
     let rim = DirectionalLight::new(
         &context,
-        1.8,
+        1.4,
         Srgba::new(255, 250, 242, 255),
         vec3(-0.25, -0.30, 0.92).normalize(),
     );
     // Large, unattenuated point lights act as softboxes: their direction changes
     // across a panel, so flat fronts get a gentle falloff and a real specular
     // highlight instead of the constant response of a directional light.
+    let light_ceiling = if options.ceiling {
+        ceiling_y - 120.0
+    } else {
+        f32::MAX
+    };
     let softbox = PointLight::new(
         &context,
-        1.0,
+        0.7,
         Srgba::new(255, 244, 228, 255),
-        center + vec3(-1.8, 2.8, 1.7) * radius,
+        vec3(
+            center.x - 1.8 * radius,
+            (center.y + 2.8 * radius).min(light_ceiling),
+            center.z + 1.7 * radius,
+        ),
         Attenuation {
             constant: 1.0,
             linear: 0.0,
@@ -592,27 +753,41 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     );
     let back_softbox = PointLight::new(
         &context,
-        1.0,
+        0.8,
         Srgba::new(228, 236, 250, 255),
-        center + vec3(1.2, 2.2, -3.0) * radius,
+        vec3(
+            center.x + 1.2 * radius,
+            (center.y + 2.2 * radius).min(light_ceiling),
+            center.z - 3.0 * radius,
+        ),
         Attenuation {
             constant: 1.0,
             linear: 0.0,
             quadratic: 0.0,
         },
     );
+    // A warm upward bounce so the ceiling reads as gypsum, not as a dark lid.
+    let bounce = DirectionalLight::new(
+        &context,
+        1.5,
+        Srgba::new(255, 242, 224, 255),
+        vec3(0.0, 1.0, 0.0),
+    );
     if options.shadows {
         key.generate_shadow_map(SHADOW_TEXTURE, meshes.iter())
             .map_err(|e| format!("shadow map: {e}"))?;
     }
-    let lights: Vec<&dyn Light> = vec![&ambient, &key, &fill, &rim, &softbox, &back_softbox];
+    let mut lights: Vec<&dyn Light> = vec![&ambient, &key, &fill, &rim, &softbox, &back_softbox];
+    if options.ceiling {
+        lights.push(&bounce);
+    }
 
     let mut camera = Camera::new_perspective(
         Viewport::new_at_origo(render_width, render_height),
         fit.eye,
         fit.target,
         vec3(0.0, 1.0, 0.0),
-        Rad(FOV_Y.to_radians()),
+        Rad(fov_y.to_radians()),
         fit.z_near,
         fit.z_far,
     );
@@ -638,11 +813,14 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     );
     let target = RenderTarget::new(color.as_color_target(None), depth.as_depth_target());
     target.clear(ClearState::color_and_depth(0.74, 0.735, 0.72, 1.0, 1.0));
-    let objects: Vec<&dyn Object> = meshes
+    let mut objects: Vec<&dyn Object> = meshes
         .iter()
         .map(|mesh| mesh as &dyn Object)
-        .chain([&studio as &dyn Object, &floor as &dyn Object])
+        .chain([&wall as &dyn Object, &floor as &dyn Object, &skirting as &dyn Object])
         .collect();
+    if let Some(ceiling_mesh) = &ceiling_mesh {
+        objects.push(ceiling_mesh as &dyn Object);
+    }
     target.render(&camera, &objects, &lights);
     let depth = target.read_depth();
     let pixels: Vec<[u8; 4]> = target.read_color();
@@ -658,10 +836,10 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // and the line where the product meets the floor get a soft darkening that
     // the shadow map alone cannot provide.
     let depth = downsample_depth(&depth, render_width, render_height, width, height, supersample);
-    let screen_camera = ScreenCamera::new(fit, width, height, aspect);
-    let world_radius = ((hi - lo).magnitude() * 0.04).clamp(8.0, 140.0);
+    let screen_camera = ScreenCamera::new(fit, width, height, aspect, fov_y);
+    let world_radius = ((hi - lo).magnitude() * 0.012).clamp(6.0, 45.0);
     let ao = screen_ao(&depth, &screen_camera, world_radius);
-    apply_ao(&mut image, &ao, 0.9);
+    apply_ao(&mut image, &ao, 1.0);
     image
         .save_with_format(output, image::ImageFormat::Png)
         .map_err(|e| format!("{}: {e}", output.display()))?;
@@ -731,7 +909,7 @@ struct ScreenCamera {
 }
 
 impl ScreenCamera {
-    fn new(fit: CameraFit, width: u32, height: u32, aspect: f32) -> Self {
+    fn new(fit: CameraFit, width: u32, height: u32, aspect: f32, fov_y: f32) -> Self {
         let forward = (fit.target - fit.eye).normalize();
         let right = camera_right(forward);
         let up = right.cross(forward);
@@ -739,7 +917,7 @@ impl ScreenCamera {
             fit,
             width,
             height,
-            tan_y: (FOV_Y.to_radians() * 0.5).tan(),
+            tan_y: (fov_y.to_radians() * 0.5).tan(),
             aspect,
             forward,
             right,
@@ -891,8 +1069,8 @@ fn screen_ao(depth: &[f32], camera: &ScreenCamera, world_radius: f32) -> Vec<f32
                 let falloff = 1.0 - distance / world_radius;
                 occlusion += falloff * gap.max(facing * 0.3);
             }
-            let factor = 1.0 - 0.55 * (occlusion / OFFSETS.len() as f32);
-            ao[index] = factor.clamp(0.55, 1.0);
+            let factor = 1.0 - 0.70 * (occlusion / OFFSETS.len() as f32);
+            ao[index] = factor.clamp(0.45, 1.0);
         }
     }
     // A tiny box blur keeps the occlusion soft instead of pixelated.
@@ -930,27 +1108,27 @@ pub fn apply_ao(image: &mut image::RgbaImage, ao: &[f32], strength: f32) {
 }
 
 /// Cream porcelain floor: one 600 mm tile per texture repeat, thin grout lines.
-/// It sits a hair above the sweep so the tiles read as a real floor, not a gradient.
+/// It sits a hair below the cabinet feet so the boards do not z-fight with it.
 fn porcelain_floor(
     context: &Context,
     center: Vec3,
-    lo: Vec3,
     hi: Vec3,
+    lo: Vec3,
     radius: f32,
+    floor_y: f32,
+    z_back: f32,
 ) -> Result<Gm<Mesh, PhysicalMaterial>, String> {
     let width = (hi.x - lo.x) + radius * 8.0;
     let depth = radius * 12.0;
     let left = center.x - width * 0.5;
-    let z_back = lo.z - (radius * 0.02).max(10.0);
     let z_front = z_back + depth;
-    let y = lo.y - 0.45;
     let tile = 600.0f32;
     let corners = [(left, z_back), (left + width, z_back), (left + width, z_front), (left, z_front)];
     let mut positions = Vec::with_capacity(4);
     let mut normals = Vec::with_capacity(4);
     let mut uvs = Vec::with_capacity(4);
     for (x, z) in corners {
-        positions.push(vec3(x, y, z));
+        positions.push(vec3(x, floor_y, z));
         normals.push(vec3(0.0, 1.0, 0.0));
         uvs.push(vec2(x / tile, z / tile));
     }
@@ -965,7 +1143,7 @@ fn porcelain_floor(
         name: "porcelanato crema".into(),
         albedo: Srgba::new(228, 220, 204, 255),
         albedo_texture: Some(tile_texture()),
-        roughness: 0.3,
+        roughness: 0.36,
         metallic: 0.0,
         ..Default::default()
     };
@@ -994,110 +1172,102 @@ fn tile_texture() -> CpuTexture {
     rgba_texture("porcelanato crema", size, size, rgba)
 }
 
-/// A seamless studio sweep: a vertical wall, a quarter-round cove and a floor
-/// in one mesh. The baked vertical gradient makes the wall-to-floor transition
-/// read as a cyclorama instead of two intersecting planes.
-fn cyclorama(
+/// Vertical plaster wall. It is a plain rectangle: no cove, no curve.
+#[allow(clippy::too_many_arguments)]
+fn wall(
     context: &Context,
     center: Vec3,
     lo: Vec3,
     hi: Vec3,
     radius: f32,
+    floor_y: f32,
+    wall_z: f32,
+    wall_top: f32,
 ) -> Result<Gm<Mesh, PhysicalMaterial>, String> {
     let width = (hi.x - lo.x) + radius * 8.0;
-    let floor_y = lo.y - 0.5;
-    let z_back = lo.z - (radius * 0.03).max(25.0);
-    let z_front = center.z + radius * 7.0;
-    let cove = (radius * 0.35).clamp(60.0, 900.0);
-    let y_wall = floor_y + cove;
-    let y_top = hi.y + radius * 2.5;
-    let z_center = z_back + cove;
-
-    // Cross-section in the Z-Y plane, from wall top to floor front, with the
-    // inward normal for each point. The cove joins the two with a quarter arc.
-    let mut section: Vec<([f32; 2], [f32; 2])> = Vec::new();
-    section.push(([z_back, y_top], [1.0, 0.0]));
-    section.push(([z_back, y_wall], [1.0, 0.0]));
-    let steps = 16;
-    for i in 1..=steps {
-        let angle = std::f32::consts::PI + std::f32::consts::FRAC_PI_2 * i as f32 / steps as f32;
-        let (sin, cos) = angle.sin_cos();
-        section.push(([z_center + cove * cos, floor_y + cove + cove * sin], [-cos, -sin]));
-    }
-    section.push(([z_front, floor_y], [0.0, 1.0]));
-
-    // Cumulative length gives an even gradient across wall, cove and floor.
-    let mut lengths = Vec::with_capacity(section.len());
-    let mut total = 0.0;
-    for pair in section.windows(2) {
-        let (a, b) = (pair[0].0, pair[1].0);
-        total += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
-        lengths.push(total);
-    }
-    let total = total.max(1.0);
-
-    let left = center.x - width * 0.5;
-    let right = center.x + width * 0.5;
-    let mut positions = Vec::with_capacity(section.len() * 2);
-    let mut normals = Vec::with_capacity(section.len() * 2);
-    let mut uvs = Vec::with_capacity(section.len() * 2);
-    let mut indices = Vec::new();
-    for (j, ([z, y], [nz, ny])) in section.iter().enumerate() {
-        let v = if j == 0 { 0.0 } else { lengths[j - 1] / total };
-        positions.push(vec3(left, *y, *z));
-        normals.push(vec3(0.0, *ny, *nz));
-        uvs.push(vec2(0.0, v));
-        positions.push(vec3(right, *y, *z));
-        normals.push(vec3(0.0, *ny, *nz));
-        uvs.push(vec2(1.0, v));
-        if j > 0 {
-            let a = ((j - 1) * 2) as u32;
-            let b = (j * 2) as u32;
-            indices.extend([a, b, a + 1, a + 1, b, b + 1]);
-        }
-    }
-
-    let cpu = CpuMesh {
-        positions: Positions::F32(positions),
-        indices: Indices::U32(indices),
-        normals: Some(normals),
-        uvs: Some(uvs),
+    let height = (wall_top - floor_y).max(100.0);
+    let mut square = CpuMesh::square();
+    let transform = Mat4::from_translation(vec3(center.x, floor_y + height * 0.5, wall_z))
+        * Mat4::from_nonuniform_scale(width * 0.5, height * 0.5, 1.0);
+    square
+        .transform(transform)
+        .map_err(|e| format!("wall: {e}"))?;
+    let material = CpuMaterial {
+        name: "warm plaster wall".into(),
+        albedo: Srgba::new(214, 210, 202, 255),
+        roughness: 0.92,
+        metallic: 0.0,
         ..Default::default()
     };
+    let mut physical = PhysicalMaterial::new_opaque(context, &material);
+    physical.render_states.cull = Cull::Back;
+    Ok(Gm::new(Mesh::new(context, &square), physical))
+}
+
+/// Straight, thin skirting board covering the wall/floor joint.
+fn baseboard(
+    context: &Context,
+    center: Vec3,
+    floor_y: f32,
+    wall_z: f32,
+    width: f32,
+) -> Result<Gm<Mesh, PhysicalMaterial>, String> {
+    let height = 70.0;
+    let depth = 12.0;
+    let mut cube = CpuMesh::cube();
+    let transform = Mat4::from_translation(vec3(
+        center.x,
+        floor_y + height * 0.5,
+        wall_z + depth * 0.5 + 0.5,
+    )) * Mat4::from_nonuniform_scale(width * 0.5, height * 0.5, depth * 0.5);
+    cube
+        .transform(transform)
+        .map_err(|e| format!("baseboard: {e}"))?;
     let material = CpuMaterial {
-        name: "studio cyclorama".into(),
-        albedo: Srgba::WHITE,
-        albedo_texture: Some(studio_texture()),
-        roughness: 0.78,
+        name: "painted skirting".into(),
+        albedo: Srgba::new(238, 234, 226, 255),
+        roughness: 0.55,
         metallic: 0.0,
         ..Default::default()
     };
     Ok(Gm::new(
-        Mesh::new(context, &cpu),
+        Mesh::new(context, &cube),
         PhysicalMaterial::new_opaque(context, &material),
     ))
 }
 
-/// Baked studio sweep gradient: deeper neutral at the top of the wall, a lift
-/// through the cove and a light warm floor.
-fn studio_texture() -> CpuTexture {
-    let height = 512u32;
-    let mut rgba = Vec::with_capacity((height * 4) as usize);
-    for row in 0..height {
-        let t = row as f32 / (height - 1) as f32;
-        let top = [151.0, 150.0, 148.0];
-        let mid = [178.0, 175.0, 169.0];
-        let floor = [198.0, 194.0, 187.0];
-        let color = if t < 0.45 {
-            mix_rgb(top, mid, smoothstep(0.0, 0.45, t))
-        } else {
-            mix_rgb(mid, floor, smoothstep(0.45, 0.92, t))
-        };
-        for _ in 0..4 {
-            rgba.extend_from_slice(&color_to_bytes(color));
-        }
-    }
-    rgba_texture("studio sweep gradient", 4, height, rgba)
+/// Plain ceiling slab at ceiling_y, seen from below. It closes the room and
+/// bounces a little warm light back down.
+fn ceiling(
+    context: &Context,
+    center: Vec3,
+    ceiling_y: f32,
+    width: f32,
+    z_back: f32,
+    depth: f32,
+) -> Result<Gm<Mesh, PhysicalMaterial>, String> {
+    let mut square = CpuMesh::square();
+    let transform = Mat4::from_translation(vec3(center.x, ceiling_y, z_back + depth * 0.5))
+        * Mat4::from_angle_x(Rad(std::f32::consts::FRAC_PI_2))
+        * Mat4::from_nonuniform_scale(width * 0.5, depth * 0.5, 1.0);
+    square
+        .transform(transform)
+        .map_err(|e| format!("ceiling: {e}"))?;
+    let material = CpuMaterial {
+        name: "warm plaster ceiling".into(),
+        albedo: Srgba::new(236, 232, 224, 255),
+        roughness: 0.95,
+        metallic: 0.0,
+        ..Default::default()
+    };
+    let mut physical = PhysicalMaterial::new_opaque(context, &material);
+    physical.render_states.cull = Cull::Back;
+    Ok(Gm::new(Mesh::new(context, &square), physical))
+}
+
+/// Room ceiling height: a standard room, always above the tallest part.
+pub fn ceiling_height(lo: Vec3, hi: Vec3) -> f32 {
+    (hi.y + ROOM_CLEARANCE).max(lo.y + ROOM_MIN_HEIGHT)
 }
 
 fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
@@ -1332,8 +1502,7 @@ mod tests {
     fn uv_tiling_turns_millimetres_into_repeats() {
         let uvs = vec![vec2(0.0, 0.0), vec2(600.0, 800.0), vec2(-300.0, 200.0)];
         let tiled = tile_uvs(&uvs, [600.0, 800.0]);
-        assert_eq!(tiled[0], vec2(0.0, 0.0));
-        assert_eq!(tiled[1], vec2(1.0, 1.0));
+        assert_eq!(tiled[0], vec2(0.0, 0.0));        assert_eq!(tiled[1], vec2(1.0, 1.0));
         assert_eq!(tiled[2], vec2(-0.5, 0.25));
         // Invalid tiles are guarded so the UVs never divide by zero.
         assert!(tile_uvs(&uvs, [0.0, 0.0]).iter().all(|uv| uv.x.is_finite() && uv.y.is_finite()));
@@ -1381,7 +1550,51 @@ mod tests {
             width,
             height,
             width as f32 / height as f32,
+            FOV_Y,
         )
+    }
+
+    #[test]
+    fn ceiling_sits_above_the_product() {
+        let lo = vec3(0.0, 0.0, -15.0);
+        let hi = vec3(3000.0, 2200.0, 615.0);
+        let ceiling = ceiling_height(lo, hi);
+        assert!(ceiling >= hi.y + 200.0);
+        let (view, fit) = room_view(
+            &corners(lo, hi),
+            lo,
+            hi,
+            1.6,
+            View::default(),
+            FOV_Y,
+            ceiling,
+            true,
+        );
+        assert!(fit.eye.y < ceiling, "the camera must stay in the room");
+        assert!(view.pitch < View::default().pitch, "a high orbit is lowered for the ceiling");
+    }
+
+    #[test]
+    fn detail_camera_keeps_its_focus_and_stays_in_the_room() {
+        let lo = vec3(0.0, 0.0, -15.0);
+        let hi = vec3(3000.0, 2200.0, 615.0);
+        let ceiling = ceiling_height(lo, hi);
+        let focus = vec3(2100.0, 990.0, 615.0);
+        let fit = detail_camera(
+            &corners(lo, hi),
+            lo,
+            hi,
+            1.6,
+            View::default(),
+            focus,
+            2.0,
+            ceiling,
+            true,
+        );
+        assert_eq!(fit.target, focus);
+        assert!(fit.eye.y < ceiling);
+        assert!(fit.distance > 0.0);
+        assert!(fit.z_far > fit.z_near);
     }
 
     #[test]

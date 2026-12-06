@@ -442,7 +442,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 10] = [
+const EXPORTS: [(&str, &str); 12] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -453,7 +453,42 @@ const EXPORTS: [(&str, &str); 10] = [
     ("drawings_pdf", "Drawings (PDF)…"),
     ("cards_pdf", "Cutting maps (PDF)…"),
     ("render", "Render image (PNG) beside the project"),
+    ("render_views", "Render 3 views: 3/4, front, detail"),
+    ("render_settings", "Render settings…"),
 ];
+
+/// Output name for a render: <project>-front.png, <project>-detail.png, <project>-34.png.
+fn render_path(project: &std::path::Path, suffix: &str) -> PathBuf {
+    let stem = project
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "render".into());
+    project.with_file_name(format!("{stem}{suffix}.png"))
+}
+
+/// Dialog choices to helper arguments. The angle is only sent for the orbit and
+/// detail views; the front view is always straight on.
+fn render_options(
+    settings: &settings::RenderSettings,
+    view: settings::RenderView,
+) -> dowel_craft_cli::render::RenderOptions {
+    dowel_craft_cli::render::RenderOptions {
+        width: if settings.width >= 320 { settings.width } else { 2400 },
+        height: if settings.height >= 200 { settings.height } else { 1500 },
+        view: if settings.custom_angle && view != settings::RenderView::Front {
+            Some((settings.yaw, settings.pitch))
+        } else {
+            None
+        },
+        shadows: settings.shadows,
+        ceiling: settings.ceiling,
+        front: view == settings::RenderView::Front,
+        detail: view == settings::RenderView::Detail,
+        target: None,
+        zoom: None,
+        supersample: None,
+    }
+}
 
 /// Side panel: margin from the edges and scrolling.
 fn side(ui: &mut egui::Ui, id: &str, body: impl FnOnce(&mut egui::Ui)) {
@@ -530,6 +565,8 @@ struct App {
     quitting: bool,
     /// The "Settings" window is open (language, grid).
     drafting: bool,
+    /// The "Render settings" window is open.
+    render_settings: bool,
     /// The start page is shown (instead of the work panes), like the "Start" tab in cadcraft.
     start: bool,
     /// Parts hidden with the eye icon in "Model structure" (not drawn in 3D or the front view).
@@ -647,6 +684,7 @@ impl Default for App {
             modify: None,
             start: false,
             drafting: false,
+            render_settings: false,
             docs: vec![docs::Doc::empty()],
             active: 0,
             dirty: false,
@@ -861,6 +899,15 @@ impl App {
     /// Renders the open project next to its `.dcraft` with the external `dowel-render`
     /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
     fn render_image(&mut self) {
+        self.render_now(false);
+    }
+
+    /// Render the three standard views in one action: 3/4, front and detail.
+    fn render_three_views(&mut self) {
+        self.render_now(true);
+    }
+
+    fn render_now(&mut self, three: bool) {
         if self.session.is_none() {
             self.error =
                 Some("The Bazis model is read-only: use “Make editable”, then render".into());
@@ -880,19 +927,55 @@ impl App {
             self.error = Some(e);
             return;
         }
-        let out = path.with_extension("png");
-        match dowel_craft_cli::render::run(&path, &out, 1600, 1000, None) {
-            Ok(()) => {
-                self.error = None;
-                self.status = format!("Rendered: {}", out.display());
+        let render = self.settings.render.clone();
+        let jobs: Vec<(settings::RenderView, &str)> = if three {
+            vec![
+                (settings::RenderView::ThreeQuarter, "-34"),
+                (settings::RenderView::Front, "-front"),
+                (settings::RenderView::Detail, "-detail"),
+            ]
+        } else {
+            let suffix = match render.view {
+                settings::RenderView::ThreeQuarter => "",
+                settings::RenderView::Front => "-front",
+                settings::RenderView::Detail => "-detail",
+            };
+            vec![(render.view, suffix)]
+        };
+        let mut rendered = Vec::new();
+        for (view, suffix) in jobs {
+            let out = render_path(&path, suffix);
+            let options = render_options(&render, view);
+            match dowel_craft_cli::render::run(&path, &out, &options) {
+                Ok(()) => rendered.push(out),
+                Err(e) => {
+                    self.error = Some(e);
+                    return;
+                }
             }
-            Err(e) => self.error = Some(e),
         }
+        self.error = None;
+        self.status = if rendered.len() == 1 {
+            format!("Rendered: {}", rendered[0].display())
+        } else {
+            format!(
+                "Rendered 3 views: {}",
+                rendered.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+            )
+        };
     }
 
     fn export(&mut self, what: &str) {
         if what == "render" {
             self.render_image();
+            return;
+        }
+        if what == "render_views" {
+            self.render_three_views();
+            return;
+        }
+        if what == "render_settings" {
+            self.render_settings = true;
             return;
         }
         let (ext, filter) = match what {
@@ -1113,6 +1196,7 @@ impl eframe::App for App {
         self.script_window(&ctx);
         self.problems_window(&ctx);
         self.methods_window(&ctx);
+        self.render_settings_window(&ctx);
         self.take_screenshot(&ctx);
     }
 }
@@ -2574,7 +2658,29 @@ fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::free_name;
+    use super::{free_name, render_options, render_path};
+    use crate::settings::{RenderSettings, RenderView};
+
+    #[test]
+    fn render_outputs_use_view_suffixes() {
+        let project = std::path::Path::new("/tmp/kitchen.dcraft");
+        assert_eq!(render_path(project, ""), project.with_file_name("kitchen.png"));
+        assert_eq!(render_path(project, "-front"), project.with_file_name("kitchen-front.png"));
+        assert_eq!(render_path(project, "-detail"), project.with_file_name("kitchen-detail.png"));
+    }
+
+    #[test]
+    fn render_options_follow_the_dialog() {
+        let s = RenderSettings { shadows: false, ceiling: false, custom_angle: true, yaw: 12.0, pitch: 8.0, ..Default::default() };
+        let orbit = render_options(&s, RenderView::ThreeQuarter);
+        assert!(!orbit.shadows);
+        assert!(!orbit.ceiling);
+        assert_eq!(orbit.view, Some((12.0, 8.0)));
+        assert!(!orbit.front && !orbit.detail);
+        let front = render_options(&s, RenderView::Front);
+        assert!(front.front);
+        assert_eq!(front.view, None, "the front view is straight on");
+    }
 
     #[test]
     fn free_name_skips_taken() {

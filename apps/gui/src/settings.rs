@@ -21,6 +21,51 @@ pub struct Settings {
     pub keys: BTreeMap<String, String>,
     /// Size of the whole window's text and controls: 1 is normal, 1.25 is a quarter larger.
     pub scale: f32,
+    /// PNG render dialog choices.
+    pub render: RenderSettings,
+}
+
+/// View chosen in the render dialog.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum RenderView {
+    /// Fitted three-quarter view.
+    #[default]
+    ThreeQuarter,
+    /// Near-orthographic front elevation.
+    Front,
+    /// Close-up of the project centre or a typed target.
+    Detail,
+}
+
+/// Render settings kept between launches and used by File -> Export -> Render.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct RenderSettings {
+    pub shadows: bool,
+    pub ceiling: bool,
+    pub width: u32,
+    pub height: u32,
+    pub view: RenderView,
+    /// Use the yaw/pitch below instead of the preset default.
+    pub custom_angle: bool,
+    pub yaw: f32,
+    pub pitch: f32,
+}
+
+impl Default for RenderSettings {
+    fn default() -> Self {
+        Self {
+            shadows: true,
+            ceiling: true,
+            width: 2400,
+            height: 1500,
+            view: RenderView::ThreeQuarter,
+            custom_angle: false,
+            yaw: 38.0,
+            pitch: 22.0,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -73,6 +118,9 @@ impl Settings {
         if !(0.5..=3.0).contains(&s.scale) {
             s.scale = 1.0;
         }
+        if s.render.width == 0 || s.render.height == 0 {
+            s.render = RenderSettings::default();
+        }
         s
     }
 
@@ -94,5 +142,34 @@ impl Settings {
         if let Err(e) = res {
             eprintln!("[settings] {}: {e}", f.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_files_get_render_defaults() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.render.shadows);
+        assert!(s.render.ceiling);
+        assert_eq!((s.render.width, s.render.height), (2400, 1500));
+        assert_eq!(s.render.view, RenderView::ThreeQuarter);
+    }
+
+    #[test]
+    fn render_settings_round_trip() {
+        let mut s = Settings::default();
+        s.render.view = RenderView::Detail;
+        s.render.width = 2000;
+        s.render.height = 1250;
+        s.render.shadows = false;
+        s.render.custom_angle = true;
+        s.render.yaw = 20.0;
+        s.render.pitch = 10.0;
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.render, s.render);
     }
 }

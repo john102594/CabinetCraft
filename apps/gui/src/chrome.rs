@@ -404,6 +404,79 @@ impl App {
         self.show_pane(Pane::Model);
     }
 
+    /// File -> Export -> Render settings: output size, view, shadows and ceiling.
+    pub(crate) fn render_settings_window(&mut self, ctx: &egui::Context) {
+        let before = self.settings.render.clone();
+        let mut open = self.render_settings;
+        let mut render_one = false;
+        let mut render_three = false;
+        egui::Window::new(crate::i18n::t("Render settings"))
+            .id(egui::Id::new("render_settings_window"))
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.heading(crate::i18n::t("Resolution"));
+                let r = &mut self.settings.render;
+                for (w, h, label) in [
+                    (1600, 1000, "1600 × 1000"),
+                    (2000, 1250, "2000 × 1250"),
+                    (2400, 1500, "2400 × 1500"),
+                ] {
+                    if ui.radio(r.width == w && r.height == h, label).clicked() {
+                        r.width = w;
+                        r.height = h;
+                    }
+                }
+                ui.separator();
+                ui.heading(crate::i18n::t("View"));
+                for (view, label) in [
+                    (crate::settings::RenderView::ThreeQuarter, "3/4 view"),
+                    (crate::settings::RenderView::Front, "Front view"),
+                    (crate::settings::RenderView::Detail, "Detail view"),
+                ] {
+                    ui.radio_value(&mut r.view, view, crate::i18n::t(label));
+                }
+                ui.add_enabled_ui(r.view != crate::settings::RenderView::Front, |ui| {
+                    ui.checkbox(&mut r.custom_angle, crate::i18n::t("Custom yaw / pitch"));
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("Yaw"));
+                        ui.add(egui::DragValue::new(&mut r.yaw).speed(1.0).range(-180.0..=180.0).suffix("°"));
+                        ui.label(crate::i18n::t("Pitch"));
+                        ui.add(egui::DragValue::new(&mut r.pitch).speed(1.0).range(-85.0..=85.0).suffix("°"));
+                    });
+                });
+                ui.separator();
+                ui.heading(crate::i18n::t("Scene"));
+                ui.checkbox(&mut r.shadows, crate::i18n::t("Shadows"));
+                ui.checkbox(&mut r.ceiling, crate::i18n::t("Ceiling"));
+                ui.weak(crate::i18n::t(
+                    "The 2 mm gap between doors is the project geometry; the render only improves its readability.",
+                ));
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("Render image")).clicked() {
+                        render_one = true;
+                    }
+                    if ui.button(crate::i18n::t("Render 3 views")).clicked() {
+                        render_three = true;
+                    }
+                });
+                ui.weak(crate::i18n::t(
+                    "3 views writes <project>-34.png, <project>-front.png and <project>-detail.png next to the project.",
+                ));
+            });
+        self.render_settings = open;
+        if self.settings.render != before {
+            self.settings.save();
+        }
+        if render_one {
+            self.render_image();
+        }
+        if render_three {
+            self.render_three_views();
+        }
+    }
+
     /// The "How to use" and "About" windows.
     pub(crate) fn help_windows(&mut self, ctx: &egui::Context) {
         let before = self.settings.grid;

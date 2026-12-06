@@ -1,14 +1,50 @@
-//! PNG render by the separate `dowel-render` helper (three-d, OpenGL).
+//! PNG render by the separate dowel-render helper (three-d, OpenGL).
 //!
 //! The GUI and the CLI must not link a second windowing/OpenGL stack, so the
 //! helper is launched as a child process. It is expected next to the running
-//! program (the same `target/debug` or install directory).
+//! program (the same target/debug or install directory).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Path to the helper: the `DOWEL_RENDER` override, then a sibling of the
-/// running binary, then the bare name (resolved through `PATH`).
+/// Options passed to the dowel-render helper.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderOptions {
+    pub width: u32,
+    pub height: u32,
+    /// Orbit angles in degrees; none keeps the helper preset default.
+    pub view: Option<(f32, f32)>,
+    pub shadows: bool,
+    pub ceiling: bool,
+    pub front: bool,
+    pub detail: bool,
+    /// Detail focus point in project millimetres.
+    pub target: Option<[f32; 3]>,
+    /// Detail zoom factor.
+    pub zoom: Option<f32>,
+    /// Supersampling factor; none keeps the helper default.
+    pub supersample: Option<u32>,
+}
+
+impl Default for RenderOptions {
+    fn default() -> Self {
+        Self {
+            width: 2400,
+            height: 1500,
+            view: None,
+            shadows: true,
+            ceiling: true,
+            front: false,
+            detail: false,
+            target: None,
+            zoom: None,
+            supersample: None,
+        }
+    }
+}
+
+/// Path to the helper: the DOWEL_RENDER override, then a sibling of the
+/// running binary, then the bare name (resolved through PATH).
 pub fn helper() -> PathBuf {
     if let Some(path) = std::env::var_os("DOWEL_RENDER") {
         return PathBuf::from(path);
@@ -29,14 +65,8 @@ pub fn helper() -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Renders `project` to `output`; `view` is `(yaw, pitch)` in degrees.
-pub fn run(
-    project: &Path,
-    output: &Path,
-    width: u32,
-    height: u32,
-    view: Option<(f32, f32)>,
-) -> Result<(), String> {
+/// Renders project to output with the given options.
+pub fn run(project: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
     let helper = helper();
     let mut command = Command::new(&helper);
     command
@@ -44,11 +74,34 @@ pub fn run(
         .arg("-o")
         .arg(output)
         .arg("--width")
-        .arg(width.to_string())
+        .arg(options.width.to_string())
         .arg("--height")
-        .arg(height.to_string());
-    if let Some((yaw, pitch)) = view {
+        .arg(options.height.to_string());
+    if let Some((yaw, pitch)) = options.view {
         command.arg("--view").arg(format!("{yaw},{pitch}"));
+    }
+    if options.front {
+        command.arg("--front");
+    }
+    if options.detail {
+        command.arg("--detail");
+    }
+    if let Some(target) = options.target {
+        command
+            .arg("--target")
+            .arg(format!("{},{},{}", target[0], target[1], target[2]));
+    }
+    if let Some(zoom) = options.zoom {
+        command.arg("--zoom").arg(zoom.to_string());
+    }
+    if let Some(supersample) = options.supersample {
+        command.arg("--ss").arg(supersample.to_string());
+    }
+    if !options.shadows {
+        command.arg("--no-shadows");
+    }
+    if !options.ceiling {
+        command.arg("--no-ceiling");
     }
     #[cfg(windows)]
     {
@@ -59,7 +112,7 @@ pub fn run(
     let result = command.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!(
-                "{}: not found; build the render helper with `cargo build -p dowel-render`",
+                "{}: not found; build the render helper with 'cargo build -p dowel-render'",
                 helper.display()
             )
         } else {

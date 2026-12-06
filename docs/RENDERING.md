@@ -26,28 +26,39 @@ a second windowing/OpenGL stack.
 
 - **Framing:** an orbit camera fitted to the actual vertices (not the bounding-box
   corners), so L-shaped kitchens fill the frame. Default 38° yaw, 22° pitch, 35°
-  vertical field of view, 5% air around the silhouette.
+  vertical field of view, 5% air around the silhouette. When the ceiling is on,
+  the camera is lowered until it sits inside the room, so a high orbit cannot look
+  down through the slab.
 - **Quality:** PBR (`PhysicalMaterial`), Cook-Torrance GGX, ACES tone mapping,
-  sRGB output, 3× supersampling by default (1600×1000). Whites are kept just below
-  clipping instead of burning out.
+  sRGB output, 3× supersampling by default (2400×1500). Whites are kept below
+  clipping; only small specular highlights reach 255.
 - **Lights:** IBL from a procedural studio environment plus a warm key, a cool
-  fill, a rim and two large unattenuated point lights used as softboxes. The key
-  light owns a 4096² shadow map.
-- **Background:** one seamless cyclorama mesh (wall, quarter-round cove and floor)
-  with a baked vertical gradient. Products sit on it and cast a contact shadow
-  without a visible wall/floor seam.
+  fill, a rim, two large unattenuated point lights used as softboxes and a warm
+  upward bounce that lights the ceiling like a real room. The key light owns a
+  4096² shadow map.
+- **Background:** a straight vertical plaster wall, a straight cream porcelain
+  floor and a thin rectangular skirting board. There is no cove and no curved
+  wall/floor transition. The optional plain ceiling closes the room from above.
 - **Window:** a winit 0.28 window with `with_visible(false)` passed to
   `three_d::Window::from_winit_window`, so batch renders do not flash.
 
 ```sh
 cargo build -p dowel-render
 cargo run -p dowel-craft -- render project.dcraft -o project.png \
-  [--width 1600] [--height 1000] [--view yaw,pitch] [--ss 3] [--no-shadows]
+  [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
+  [--front | --detail] [--target x,y,z] [--zoom 2] \
+  [--no-shadows] [--no-ceiling]
 ```
 
-The GUI has the same action in **File → Export → Render image (PNG) beside the
-project**: it saves pending edits, writes `<project>.png` next to the `.dcraft`
-and reports the path in the status bar.
+The GUI has the same action through **File → Export**:
+
+- **Render settings…** opens the dialog described below;
+- **Render image (PNG) beside the project** uses those settings and writes
+  `<project>.png` (or `<project>-front.png` / `<project>-detail.png`);
+- **Render 3 views** writes `<project>-34.png`, `<project>-front.png` and
+  `<project>-detail.png` next to the `.dcraft`.
+
+It saves pending edits first and reports the paths in the status bar.
 
 Both adapters look for the helper next to the running binary; `DOWEL_RENDER`
 overrides the path. The helper needs an OpenGL 3.3 context and a display server
@@ -90,26 +101,50 @@ Missing `texture_size` defaults to 1000 × 1000 mm. The texture is not copied in
 the project: moving the project to another machine keeps the paths relative and
 they must resolve there as well.
 
-### Edges and occlusion
+### Views and the app dialog
 
-The core mesh has hard panel edges; the renderer does not invent bevel geometry.
-Crisp edges are read through 3× supersampling, the rim light and a contact
-occlusion pass. After the render, the depth buffer is used to compute a small
-screen-space ambient occlusion (panel joints, recesses and floor contact), which
-is multiplied into the image before it is saved. It is a contact/AO aid, not a
-full SSAO or ray-traced solution.
+The helper accepts:
+
+- `--view yaw,pitch`: any orbit angle in degrees;
+- `--front`: a near-orthographic front elevation (12° field of view, straight on);
+- `--detail`: a close-up around `--target x,y,z` (project millimetres) with
+  `--zoom` (default 2). Without a target it focuses on the right-hand base front;
+- `--no-shadows` and `--no-ceiling` to turn those off;
+- `--ss n` to change supersampling.
+
+**File → Export → Render settings…** stores its choices in
+`~/.config/dowel-craft/settings.json` (or `%APPDATA%\dowel-craft`) as a
+`render` object: resolution preset (1600×1000, 2000×1250 or 2400×1500), view
+(3/4, front, detail), optional custom yaw/pitch, shadows and ceiling. The Render
+buttons read that object, so the next launch keeps the same setup. The helper
+defaults to 2400×1500 with shadows and ceiling on.
+
+### Edges and door gaps
+
+The core mesh has hard panel edges; the renderer does not invent bevel geometry
+or move the furniture. Crisp edges are read through 3× supersampling, the rim
+light and a contact-occlusion pass. The default 2400×1500 output plus the small
+AO radius keeps panel joints and the 2 mm door gaps visible at print size.
+
+The 2 mm gap between doors is the project geometry. The renderer does not widen
+it or draw a fake black line: changing the gap is a design decision, not a
+render setting.
 
 ### Known limitations
 
 - three-d 0.19 `PhysicalMaterial` has no clearcoat channel, so lacquered boards
   use low roughness instead of a second specular lobe.
 - three-d has no area lights or soft-shadow filtering. The studio uses
-  directional and point lights; shadow edges stay fairly crisp.
+  directional and point lights; shadow edges stay fairly crisp. The ceiling is a
+  plain slab, not a lamp with a luminous panel.
 - The environment is procedural (a graded dome with two softboxes), not an HDRI,
   and there is no screen-space reflection of the product in the floor.
 - No normal/bump maps are generated from the albedo; grain is colour only.
 - The AO pass runs on the CPU after the GPU render; it is deterministic and cheap
-  at the output resolution but not a physically based GI solution.
+  at the output resolution but not a physically based GI solution. The door gap
+  stays exactly the project's 2 mm; only resolution and AO make it easier to see.
+- With the ceiling on, tall rooms get a lower camera so the slab cannot block the
+  view. Use `--no-ceiling` (or the dialog switch) to keep a high orbit.
 
 ## Phase 1 — Blender sidecar
 
@@ -194,5 +229,7 @@ attribution and license compliance.
 
 The three-d helper has unit tests for the material palette, texture tile
 resolution, texture path resolution, PNG decoding, UV tiling, the fitted camera,
-the studio dome, depth linearization, contact occlusion and the AO application.
-It does not need a GPU or a display for those tests.
+the room-aware camera and ceiling, the detail camera, the studio dome, depth
+linearization, contact occlusion and the AO application. It does not need a GPU
+or a display for those tests. The GUI tests the render settings defaults and the
+dialog-to-helper option mapping.
