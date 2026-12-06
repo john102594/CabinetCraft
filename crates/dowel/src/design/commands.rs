@@ -27,6 +27,20 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("edge.add", "{name, thickness, article?, width?, price?: per metre}"),
     ("edge.set", "{name, ...fields} — change an edge banding (price per metre and so on)"),
     ("edge.remove", "{name} — delete an edge banding; refused while parts use it"),
+    ("material.library", "the global board materials (the library of this machine)"),
+    ("material.library_add", "{name, thickness, article?, sheet?: [length, width], coef?, trim?: edge trim, kerf?: saw kerf, price?: per m², price_per_sheet?: true — show the price per sheet, weight?: kg per m², description?, grain?: true — the board has a grain direction, color?: [r, g, b], transparency?: 0–100 %, gloss?: 0–100 %} — add or replace a board material in the global library"),
+    ("material.library_set", "same as material.library_add"),
+    ("material.library_remove", "{name} — delete it from the global library; projects keep their copies"),
+    ("material.use", "{name} — copy a global material into the project, replacing the project's copy of the same name"),
+    ("material.push", "{name} — copy a project material into the global library (an entry of the same name is replaced)"),
+    ("material.status", "the project's materials and whether each matches the global library"),
+    ("edge.library", "the global edge bandings (the library of this machine)"),
+    ("edge.library_add", "{name, thickness, article?, width?, price?: per metre, description?, texture?: image file, color?: [r, g, b], transparency?: 0–100 %, gloss?: 0–100 %} — add or replace an edge banding in the global library"),
+    ("edge.library_set", "same as edge.library_add"),
+    ("edge.library_remove", "{name} — delete it from the global library; projects keep their copies"),
+    ("edge.use", "{name} — copy a global edge banding into the project, replacing the project's copy of the same name"),
+    ("edge.push", "{name} — copy a project edge banding into the global library (an entry of the same name is replaced)"),
+    ("edge.status", "the project's edge bandings and whether each matches the global library"),
     ("method.list", "the global manufacturing methods (the library of this machine)"),
     ("method.add", "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null} — add or replace a method in the global library"),
     ("method.set", "same as method.add"),
@@ -222,6 +236,40 @@ fn item<T: Item>(list: &mut Vec<T>, next_id: u32, cmd: &str, p: &Value, what: &s
     Ok(Value::Null)
 }
 
+/// A board material fit for the global library: named, with positive sizes and a per-cent finish.
+fn check_material(m: &Material) -> Result<(), String> {
+    if m.name.trim().is_empty() {
+        return Err("a material needs a name".into());
+    }
+    if !(m.thickness > 0.0 && m.sheet.0 > 0.0 && m.sheet.1 > 0.0 && m.coef > 0.0) {
+        return Err("thickness, sheet size and factor must be greater than zero".into());
+    }
+    if m.price < 0.0 || m.weight < 0.0 {
+        return Err("price and weight cannot be negative".into());
+    }
+    if !(0.0..=100.0).contains(&m.transparency) || !(0.0..=100.0).contains(&m.gloss) {
+        return Err("transparency and gloss are percentages from 0 to 100".into());
+    }
+    Ok(())
+}
+
+/// An edge banding fit for the global library: named, with a positive thickness and a per-cent finish.
+fn check_edge(e: &EdgeMaterial) -> Result<(), String> {
+    if e.name.trim().is_empty() {
+        return Err("an edge banding needs a name".into());
+    }
+    if e.thickness <= 0.0 {
+        return Err("thickness must be greater than zero".into());
+    }
+    if e.price < 0.0 {
+        return Err("price cannot be negative".into());
+    }
+    if !(0.0..=100.0).contains(&e.transparency) || !(0.0..=100.0).contains(&e.gloss) {
+        return Err("transparency and gloss are percentages from 0 to 100".into());
+    }
+    Ok(())
+}
+
 fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
     match cmd {
         "project.rename" => pr.name = s(p, "name")?.into(),
@@ -327,6 +375,88 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 return Err("price and weight cannot be negative".into());
             }
             pr.edges.push(e);
+        }
+        "material.library" => return Ok(json!({ "materials": catalog::load_materials() })),
+        "material.library_add" | "material.library_set" => {
+            let m: Material = serde_json::from_value(p.clone()).map_err(|e| format!("material: {e}"))?;
+            check_material(&m)?;
+            return Ok(json!({ "materials": catalog::upsert_material(m)? }));
+        }
+        "material.library_remove" => {
+            let name = s(p, "name")?;
+            return Ok(json!({ "materials": catalog::remove_material(name)? }));
+        }
+        "material.use" => {
+            let name = s(p, "name")?;
+            let m = catalog::load_materials()
+                .into_iter()
+                .find(|m| m.name == name)
+                .ok_or_else(|| format!("no material “{name}” in the library"))?;
+            match pr.materials.iter_mut().find(|x| x.name == m.name) {
+                Some(slot) => *slot = m.clone(),
+                None => pr.materials.push(m.clone()),
+            }
+            return Ok(json!({ "material": m, "materials": pr.materials }));
+        }
+        "material.push" => {
+            let name = s(p, "name")?;
+            let m = pr.material(name)?.clone();
+            check_material(&m)?;
+            return Ok(json!({ "material": m, "materials": catalog::upsert_material(m)? }));
+        }
+        "material.status" => {
+            let library = catalog::load_materials();
+            let list: Vec<Value> = pr
+                .materials
+                .iter()
+                .map(|m| {
+                    // A missing library entry is not current: the library has nothing to compare with.
+                    let current = library.iter().find(|l| l.name == m.name).is_some_and(|l| l == m);
+                    json!({ "name": m.name, "current": current })
+                })
+                .collect();
+            return Ok(json!({ "materials": list }));
+        }
+        "edge.library" => return Ok(json!({ "edges": catalog::load_edges() })),
+        "edge.library_add" | "edge.library_set" => {
+            let e: EdgeMaterial = serde_json::from_value(p.clone()).map_err(|e| format!("edge banding: {e}"))?;
+            check_edge(&e)?;
+            return Ok(json!({ "edges": catalog::upsert_edge(e)? }));
+        }
+        "edge.library_remove" => {
+            let name = s(p, "name")?;
+            return Ok(json!({ "edges": catalog::remove_edge(name)? }));
+        }
+        "edge.use" => {
+            let name = s(p, "name")?;
+            let e = catalog::load_edges()
+                .into_iter()
+                .find(|e| e.name == name)
+                .ok_or_else(|| format!("no edge banding “{name}” in the library"))?;
+            match pr.edges.iter_mut().find(|x| x.name == e.name) {
+                Some(slot) => *slot = e.clone(),
+                None => pr.edges.push(e.clone()),
+            }
+            return Ok(json!({ "edge": e, "edges": pr.edges }));
+        }
+        "edge.push" => {
+            let name = s(p, "name")?;
+            let e = pr.edges.iter().find(|e| e.name == name).cloned().ok_or_else(|| format!("no edge banding “{name}”"))?;
+            check_edge(&e)?;
+            return Ok(json!({ "edge": e, "edges": catalog::upsert_edge(e)? }));
+        }
+        "edge.status" => {
+            let library = catalog::load_edges();
+            let list: Vec<Value> = pr
+                .edges
+                .iter()
+                .map(|e| {
+                    // A missing library entry is not current: the library has nothing to compare with.
+                    let current = library.iter().find(|l| l.name == e.name).is_some_and(|l| l == e);
+                    json!({ "name": e.name, "current": current })
+                })
+                .collect();
+            return Ok(json!({ "edges": list }));
         }
         "method.list" => return Ok(json!({ "methods": methods::load() })),
         "method.add" | "method.set" => {
