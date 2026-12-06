@@ -964,3 +964,14 @@ Panels for production	Paneles para producción
 The library is global to this machine; every project keeps a copy of the methods it uses.	La biblioteca es global para este equipo; cada proyecto guarda una copia de los métodos que usa.
 Thick.	Esp.
 grain	veta
+Ceiling	Techo
+Custom yaw / pitch	Ángulo personalizado (giro / inclinación)
+Pitch	Inclinación
+Render 3 views	Renderizar 3 vistas
+Render image	Renderizar imagen
+Render settings	Ajustes de render
+Resolution	Resolución
+Scene	Escena
+Shadows	Sombras
+Sliding door hardware	Herrajes de puerta corredera
+Yaw	Giro
