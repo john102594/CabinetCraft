@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
-# Builds "Dowel Craft.app" (the program, Info.plist, icon) in DIR. macOS only: needs sips, iconutil, codesign.
-# Usage: scripts/macos-app.sh path/to/dowel-craft VERSION DIR
+# Builds "CabinetCraft.app" (the program, Info.plist, icon) in DIR. macOS only: needs sips, iconutil, codesign.
+# Usage: scripts/macos-app.sh path/to/cabinetcraft VERSION DIR
 set -euo pipefail
 bin=$1 version=$2 dir=$3
-app="$dir/Dowel Craft.app"
+app="$dir/CabinetCraft.app"
 icon="$(dirname "$0")/../apps/gui/assets/icon.png"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/dowel-craft"
+cp "$bin" "$app/Contents/MacOS/cabinetcraft"
 # The PNG render helper is launched by the app and must live beside it.
-helper="$(dirname "$bin")/dowel-render"
-[ -f "$helper" ] && cp "$helper" "$app/Contents/MacOS/dowel-render"
+helper="$(dirname "$bin")/cabinetcraft-render"
+[ -f "$helper" ] && cp "$helper" "$app/Contents/MacOS/cabinetcraft-render"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -26,10 +26,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Dowel Craft</string>
-  <key>CFBundleDisplayName</key><string>Dowel Craft</string>
-  <key>CFBundleIdentifier</key><string>io.github.shoman4eg.dowelcraft</string>
-  <key>CFBundleExecutable</key><string>dowel-craft</string>
+  <key>CFBundleName</key><string>CabinetCraft</string>
+  <key>CFBundleDisplayName</key><string>CabinetCraft</string>
+  <key>CFBundleIdentifier</key><string>io.github.john102594.cabinetcraft</string>
+  <key>CFBundleExecutable</key><string>cabinetcraft</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>

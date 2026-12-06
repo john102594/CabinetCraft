@@ -50,7 +50,7 @@ Fork **dowelcraft** and keep its `crates/dowel` domain as the core. Build Cabine
 ## Consequences
 
 - CabinetCraft inherits dowelcraft's alpha status and API churn.
-- The package names remain `dowel` / `dowel-craft` until the rename milestone.
+- The package names were `dowel` / `dowel-craft` until the rename milestone; they are now `cabinetcraft-core` / `cabinetcraft`.
 - The upstream `NOTICE.md` and MIT license must be preserved.
 - Blender is an optional external renderer, not an embedded library; GPL review is required before bundling.
 - Third-party catalogue textures need a separate redistribution review.

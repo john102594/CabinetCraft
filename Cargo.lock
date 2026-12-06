@@ -716,6 +716,75 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
 
 [[package]]
+name = "cabinetcraft"
+version = "0.5.0"
+dependencies = [
+ "cabinetcraft-cli",
+ "cabinetcraft-core",
+ "cabinetcraft-mcp",
+ "craft-ui",
+ "eframe",
+ "egui",
+ "embed-resource",
+ "image",
+ "interprocess",
+ "png 0.17.16",
+ "rfd",
+ "script",
+ "serde",
+ "serde_json",
+ "widestring",
+]
+
+[[package]]
+name = "cabinetcraft-cli"
+version = "0.5.0"
+dependencies = [
+ "cabinetcraft-core",
+ "script",
+ "serde_json",
+]
+
+[[package]]
+name = "cabinetcraft-console"
+version = "0.5.0"
+
+[[package]]
+name = "cabinetcraft-core"
+version = "0.5.0"
+dependencies = [
+ "ab_glyph",
+ "encoding_rs",
+ "flate2",
+ "i_overlay",
+ "interprocess",
+ "serde",
+ "serde_json",
+ "widestring",
+]
+
+[[package]]
+name = "cabinetcraft-mcp"
+version = "0.5.0"
+dependencies = [
+ "cabinetcraft-core",
+ "interprocess",
+ "script",
+ "serde_json",
+ "tiny-skia 0.11.4",
+]
+
+[[package]]
+name = "cabinetcraft-render"
+version = "0.5.0"
+dependencies = [
+ "cabinetcraft-core",
+ "image",
+ "three-d",
+ "winit 0.28.7",
+]
+
+[[package]]
 name = "calendrical_calculations"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1086,75 +1155,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d4b8a88685455ed29a21542a33abd9cb6510b6b129abadabdcef0f4c55bc8f61"
 dependencies = [
  "litrs",
-]
-
-[[package]]
-name = "dowel"
-version = "0.5.0"
-dependencies = [
- "ab_glyph",
- "encoding_rs",
- "flate2",
- "i_overlay",
- "interprocess",
- "serde",
- "serde_json",
- "widestring",
-]
-
-[[package]]
-name = "dowel-craft"
-version = "0.5.0"
-dependencies = [
- "craft-ui",
- "dowel",
- "dowel-craft-cli",
- "dowel-craft-mcp",
- "eframe",
- "egui",
- "embed-resource",
- "image",
- "interprocess",
- "png 0.17.16",
- "rfd",
- "script",
- "serde",
- "serde_json",
- "widestring",
-]
-
-[[package]]
-name = "dowel-craft-cli"
-version = "0.5.0"
-dependencies = [
- "dowel",
- "script",
- "serde_json",
-]
-
-[[package]]
-name = "dowel-craft-console"
-version = "0.5.0"
-
-[[package]]
-name = "dowel-craft-mcp"
-version = "0.5.0"
-dependencies = [
- "dowel",
- "interprocess",
- "script",
- "serde_json",
- "tiny-skia 0.11.4",
-]
-
-[[package]]
-name = "dowel-render"
-version = "0.5.0"
-dependencies = [
- "dowel",
- "image",
- "three-d",
- "winit 0.28.7",
 ]
 
 [[package]]
@@ -3769,7 +3769,7 @@ name = "script"
 version = "0.5.0"
 dependencies = [
  "boa_engine",
- "dowel",
+ "cabinetcraft-core",
  "encoding_rs",
  "serde_json",
 ]

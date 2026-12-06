@@ -1,12 +1,12 @@
 [package]
-name = "dowel-craft-console"
+name = "cabinetcraft-console"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Windows only in practice: shipped as dowel-craft.com next to dowel-craft.exe.
+# Windows only in practice: shipped as cabinetcraft.com next to cabinetcraft.exe.
 [[bin]]
-name = "dowel-craft-console"
+name = "cabinetcraft-console"
 path = "src/main.rs"
 
 [lints]

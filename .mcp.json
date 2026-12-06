@@ -1,8 +1,8 @@
 {
   "mcpServers": {
-    "dowel-craft": {
+    "cabinetcraft": {
       "type": "stdio",
-      "command": "./target/release/dowel-craft",
+      "command": "./target/release/cabinetcraft",
       "args": ["mcp"]
     }
   }

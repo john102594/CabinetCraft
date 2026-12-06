@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use dowel::design::{self, Part, Session};
+use cabinetcraft_core::design::{self, Part, Session};
 use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string};
 use serde_json::{Value, json};
 
@@ -82,7 +82,7 @@ impl Host {
         let p = Path::new(path);
         let rel: PathBuf = p.components().filter(|c| matches!(c, Component::Normal(_))).collect();
         if p.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(dowel::i18n::t(format!("path “{path}” leaves the script folder")));
+            return Err(cabinetcraft_core::i18n::t(format!("path “{path}” leaves the script folder")));
         }
         // An absolute path inside the sandbox is allowed; otherwise the name is taken relative to the sandbox.
         if p.is_absolute() && p.starts_with(&self.opts.sandbox) {
@@ -96,7 +96,7 @@ impl Host {
         match cmd {
             "parts" => Ok(Value::Array((0..self.parts.len()).map(|i| Self::key(&self.parts, i)).collect())),
             "part" => {
-                let i = self.find(&a).ok_or_else(|| dowel::i18n::t("the part no longer exists"))?;
+                let i = self.find(&a).ok_or_else(|| cabinetcraft_core::i18n::t("the part no longer exists"))?;
                 Ok(self.part_json(i))
             }
             "revision" => Ok(json!(self.revision)),
@@ -136,7 +136,7 @@ impl Host {
                 }
                 let data = text(&a["data"]);
                 let r = if cmd == "fs.write" {
-                    dowel::write(&p, data)
+                    cabinetcraft_core::write(&p, data)
                 } else {
                     use std::io::Write;
                     std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(data.as_bytes()))

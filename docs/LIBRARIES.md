@@ -34,10 +34,13 @@ entry again (`material.use`, `edge.use`). A copy that differs from the library i
 
 The folder is resolved in this order:
 
-1. `DOWEL_CONFIG_DIR` — used as the folder itself (tests and portable installs);
-2. `$XDG_CONFIG_HOME/dowel-craft`;
-3. `%APPDATA%\dowel-craft` on Windows;
-4. `~/.config/dowel-craft` otherwise.
+1. `CABINETCRAFT_CONFIG_DIR` — used as the folder itself (tests and portable installs);
+2. `$XDG_CONFIG_HOME/cabinetcraft`;
+3. `%APPDATA%\cabinetcraft` on Windows;
+4. `~/.config/cabinetcraft` otherwise.
+
+The former `dowel-craft` folder (and the older `basis-craft`) is moved to `cabinetcraft` on first use, so
+libraries, settings and recent files carry over; if the move fails, the known files are copied.
 
 A missing or unreadable file is an empty library, not an error. Writing creates the folder and rewrites the whole
 file.

@@ -11,7 +11,7 @@
 ## Workspace
 
 ```
-crates/dowel
+crates/dowel        `cabinetcraft-core`
   src/design/        project model, cabinets, fronts, free panels, commands
   src/design/commands.rs  command dispatch and JSON parameters
   src/design/catalog.rs   global board and edge-band libraries (materials.json, edges.json)

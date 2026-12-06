@@ -27,7 +27,7 @@ Opened {}	Открыт {}
 Models	Модели
 Parts imported: {}	Импортировано деталей: {}
 The Bazis model is open read-only	Модель Базиса открыта только для просмотра
-dowel-craft project	Проект dowel-craft
+cabinetcraft project	Проект cabinetcraft
 Saved: {}	Сохранено: {}
 Cutting maps	Карты раскроя
 BAZIS-Cutting project	Проект БАЗИС-Раскроя
@@ -266,7 +266,6 @@ Version {} · cabinet furniture design	Версия {} · проектирова
 Open a sample	Открыть пример
 How to use	Как пользоваться
 Files you open and save will appear here.	Здесь появятся файлы, которые вы открывали и сохраняли.
-How to use dowel-craft	Как пользоваться dowel-craft
 Version {}	Версия {}
 Cabinet furniture design compatible with Bazis-Mebelshchik: .b3d, XML for BAZIS-Cutting, cutting maps, specification.	Проектирование корпусной мебели, совместимое с Базис-Мебельщиком: .b3d, XML для БАЗИС-Раскроя, карты раскроя, спецификация.
 Icons and window shell follow cadcraft (storytold), see NOTICE.md.	Иконки и оболочка — по образцу cadcraft (storytold), см. NOTICE.md.
@@ -621,7 +620,7 @@ the contour is empty	контур пуст
 the contour is not closed: nothing continues from point {}	контур не замкнут: от точки {} нет продолжения
 the cut-out at ({}, {}) lies outside the panel	вырез у точки ({}, {}) лежит вне панели
 the doors do not fit	двери не помещаются
-the dowel-craft window is not running or not reachable ({}: {})	окно dowel-craft не запущено или недоступно ({}: {})
+the CabinetCraft window is not running or not reachable ({}: {})	окно CabinetCraft не запущено или недоступно ({}: {})
 the edges at this vertex are on one line	торцы в этой вершине лежат на одной прямой
 the fillet/chamfer size {} must be greater than zero	размер скругления/фаски {} должен быть больше нуля
 the opening already has “{}” — delete it or choose another opening	в проёме уже стоит «{}» — удалите её или выберите другой проём
@@ -696,29 +695,29 @@ yes	да
 “{}”: {} holes hit no panel	«{}»: {} отверстий не попали ни в одну панель
 Top panel	Крыша
 Oversize	Размер
-dowel-craft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	dowel-craft — проектирование мебели и раскрой; читает модели Базис-Мебельщика
-  dowel-craft [file]                                  the window (with a file — open it)	  dowel-craft [файл]                                  окно (с файлом — открыть его)
-  dowel-craft mcp                                     MCP server for AI (stdio)	  dowel-craft mcp                                     MCP-сервер для ИИ (stdio)
-  dowel-craft --version                               version	  dowel-craft --version                               версия
-  --lang ru (or DOWEL_LANG=ru)                        Russian messages and documents	  --lang ru (или DOWEL_LANG=ru)                       сообщения и документы на русском
+cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	cabinetcraft — проектирование мебели и раскрой; читает модели Базис-Мебельщика
+  cabinetcraft [file]                                   the window (with a file — open it)	  cabinetcraft [файл]                                   окно (с файлом — открыть его)
+  cabinetcraft mcp                                      MCP server for AI (stdio)	  cabinetcraft mcp                                      MCP-сервер для ИИ (stdio)
+  cabinetcraft --version                                version	  cabinetcraft --version                                версия
+  --lang ru (or CABINETCRAFT_LANG=ru)                   Russian messages and documents	  --lang ru (или CABINETCRAFT_LANG=ru)                  сообщения и документы на русском
 A model is a Bazis .b3d file or your own .dcraft project:	Модель — файл Базиса .b3d или свой проект .dcraft:
-  dowel-craft spec    <model> [-o out.csv]            parts list	  dowel-craft spec    <модель> [-o out.csv]           спецификация деталей
-  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]	  dowel-craft cut     <модель> [-o карты.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
-                                                     sheet cutting: maps and “Panels for production” (HTML to print)	                                                     раскрой: карты и «Панели в производство» (HTML для печати)
-  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]	  dowel-craft smeta   <модель> [-o smeta.csv] [--coef 1.2]
-                                                     board (m²) and edge banding (m) usage, like the Bazis estimate	                                                     расход плит (м²) и кромки (м), как смета Базиса
-  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]	  dowel-craft raskroy <модель> [-o проект.xml] [--sheet 2800x2070]
-                                                     a BAZIS-Raskroy project (XML)	                                                     проект для БАЗИС-Раскроя (XML)
-  dowel-craft dump    <file.b3d> [depth]              the Bazis model tree	  dowel-craft dump    <файл.b3d> [глубина]            дерево модели Базиса
+  cabinetcraft spec    <model> [-o out.csv]             parts list	  cabinetcraft spec    <модель> [-o out.csv]            спецификация деталей
+  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]	  cabinetcraft cut     <модель> [-o карты.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+                                                        sheet cutting: maps and “Panels for production” (HTML to print)	                                                        раскрой: карты и «Панели в производство» (HTML для печати)
+  cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]	  cabinetcraft smeta   <модель> [-o smeta.csv] [--coef 1.2]
+                                                        board (m²) and edge banding (m) usage, like the Bazis estimate	                                                        расход плит (м²) и кромки (м), как смета Базиса
+  cabinetcraft raskroy <model> [-o project.xml] [--sheet 2800x2070]	  cabinetcraft raskroy <модель> [-o проект.xml] [--sheet 2800x2070]
+                                                        a BAZIS-Raskroy project (XML)	                                                        проект для БАЗИС-Раскроя (XML)
+  cabinetcraft dump    <file.b3d> [depth]               the Bazis model tree	  cabinetcraft dump    <файл.b3d> [глубина]             дерево модели Базиса
 Your own project:	Свой проект:
-  dowel-craft import <file.b3d> [-o project.dcraft]  Bazis model → your project (parts become editable)	  dowel-craft import <файл.b3d> [-o проект.dcraft]   модель Базиса → свой проект (детали можно править)
-  dowel-craft b3d <project.dcraft> [-o model.b3d]     your project → a Bazis-Mebelshchik model	  dowel-craft b3d <проект.dcraft> [-o модель.b3d]     свой проект → модель Базис-Мебельщика
-  dowel-craft script <project.dcraft> <script.js>     run a Bazis script on the project and save it	  dowel-craft script <проект.dcraft> <скрипт.js>      выполнить скрипт Базиса над проектом и сохранить
-  dowel-craft check <model>                           model check: overlaps, fasteners, sizes	  dowel-craft check <модель>                          анализ модели: пересечения, крепёж, размеры
-  dowel-craft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)	  dowel-craft drawings <модель> [-o чертежи.html|.pdf] сборочный и рабочие чертежи деталей (A4; .pdf — без браузера)
-  dowel-craft design <project.dcraft> <command> ['{json parameters}']	  dowel-craft design <проект.dcraft> <команда> ['{json-параметры}']
-                                                     run a command; the file is created if missing	                                                     выполнить команду; файл создаётся, если его нет
-  dowel-craft design --help                          the list of commands	  dowel-craft design --help                          список команд
+  cabinetcraft import <file.b3d> [-o project.dcraft]    Bazis model → your project (parts become editable)	  cabinetcraft import <файл.b3d> [-o проект.dcraft]     модель Базиса → свой проект (детали можно править)
+  cabinetcraft b3d <project.dcraft> [-o model.b3d]      your project → a Bazis-Mebelshchik model	  cabinetcraft b3d <проект.dcraft> [-o модель.b3d]      свой проект → модель Базис-Мебельщика
+  cabinetcraft script <project.dcraft> <script.js>      run a Bazis script on the project and save it	  cabinetcraft script <проект.dcraft> <скрипт.js>       выполнить скрипт Базиса над проектом и сохранить
+  cabinetcraft check <model>                            model check: overlaps, fasteners, sizes	  cabinetcraft check <модель>                           анализ модели: пересечения, крепёж, размеры
+  cabinetcraft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)	  cabinetcraft drawings <модель> [-o чертежи.html|.pdf] сборочный и рабочие чертежи деталей (A4; .pdf — без браузера)
+  cabinetcraft design <project.dcraft> <command> ['{json parameters}']	  cabinetcraft design <проект.dcraft> <команда> ['{json-параметры}']
+                                                        run a command; the file is created if missing	                                                        выполнить команду; файл создаётся, если его нет
+  cabinetcraft design --help                            the list of commands	  cabinetcraft design --help                            список команд
 Sheet size and factor come from a .dcraft project unless --sheet and --coef are given.	Формат листа и коэффициент из проекта .dcraft используются, если не заданы --sheet и --coef.
 error: {}	ошибка: {}
 {}: not a number “{}”	{}: не число «{}»
@@ -740,7 +739,7 @@ fastener holes without a board (not exported): {}	отверстий крепе�
 map {}: {}%	карта {}: {}%
 does not fit a sheet: No. {} “{}” {}x{}	не помещается на лист: № {} «{}» {}x{}
 Project commands:	Команды проекта:
-a command is required, see dowel-craft design --help	нужна команда, см. dowel-craft design --help
+a command is required, see cabinetcraft design --help	нужна команда, см. cabinetcraft design --help
 connected to the window: window_disconnect first (or open the file in the window)	подключено к окну: сначала window_disconnect (или откройте файл в окне)
 the “command” parameter is required	нужен параметр «command»
 Saved: {}	Сохранено: {}
@@ -825,7 +824,7 @@ Auto fronts share the free height of the cabinet front equally (a cabinet withou
 Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening	Высоты фасадов снизу вверх через пробел; 0 или «авто» — такие фасады поровну делят остаток проёма
 3D model (OBJ) for visualisation…	3D-модель (OBJ) для визуализации…
 OBJ 3D model	3D-модель OBJ
-  dowel-craft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)	  dowel-craft obj <модель> [-o модель.obj]             3D-модель для визуализации (OBJ + MTL, мм)
+  cabinetcraft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)	  cabinetcraft obj <модель> [-o модель.obj]             3D-модель для визуализации (OBJ + MTL, мм)
 Replace with	Заменить на
 Delete, replace	Удалить, заменить
 Texture	Текстура

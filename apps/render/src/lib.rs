@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use dowel::design::{self, Material, Part, Project};
-use dowel::mesh;
+use cabinetcraft_core::design::{self, Material, Part, Project};
+use cabinetcraft_core::mesh;
 use three_d::*;
 use winit::dpi::LogicalSize;
 use winit::event_loop::EventLoop;
@@ -381,7 +381,7 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
             tile,
         },
         Err(error) => {
-            eprintln!("dowel-render: texture for \"{name}\" skipped: {error}");
+            eprintln!("cabinetcraft-render: texture for \"{name}\" skipped: {error}");
             Surface {
                 look,
                 texture: None,
@@ -583,7 +583,7 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let parts = design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
     let mesh = mesh::build(&parts, |_| false);
     for (index, error) in &mesh.errors {
-        eprintln!("dowel-render: part {index}: {error}");
+        eprintln!("cabinetcraft-render: part {index}: {error}");
     }
     let groups = groups(&parts, &mesh);
     let Some((lo, hi)) = bounds(&groups) else {
@@ -1368,7 +1368,7 @@ fn studio_environment(context: &Context) -> TextureCubeMap {
 fn hidden_window(width: u32, height: u32) -> Result<Window, String> {
     let event_loop = EventLoop::new();
     let winit_window = WindowBuilder::new()
-        .with_title("dowel-render")
+        .with_title("cabinetcraft-render")
         .with_visible(false)
         .with_inner_size(LogicalSize::new(width, height))
         .build(&event_loop)
@@ -1380,8 +1380,8 @@ fn hidden_window(width: u32, height: u32) -> Result<Window, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dowel::geom::Frame;
-    use dowel::panel::{Panel, Texture};
+    use cabinetcraft_core::geom::Frame;
+    use cabinetcraft_core::panel::{Panel, Texture};
     use std::io::Cursor;
 
     fn part(material: &str) -> Part {

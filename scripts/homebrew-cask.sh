@@ -3,27 +3,27 @@
 set -euo pipefail
 version="${1#v}"
 dir="$2"
-sum() { sha256sum "$dir/dowel-craft-$1.tar.gz" | cut -d' ' -f1; }
+sum() { sha256sum "$dir/cabinetcraft-$1.tar.gz" | cut -d' ' -f1; }
 cat <<RUBY
-cask "dowel-craft-app" do
+cask "cabinetcraft-app" do
   arch arm: "arm64", intel: "x86_64"
 
   version "${version}"
   sha256 arm:   "$(sum macos-arm64)",
          intel: "$(sum macos-x86_64)"
 
-  url "https://github.com/shoman4eg/dowelcraft/releases/download/v#{version}/dowel-craft-macos-#{arch}.tar.gz"
-  name "Dowel Craft"
+  url "https://github.com/john102594/CabinetCraft/releases/download/v#{version}/cabinetcraft-macos-#{arch}.tar.gz"
+  name "CabinetCraft"
   desc "Cabinet furniture design: parts, sheet cutting, drilling, drawings"
-  homepage "https://github.com/shoman4eg/dowelcraft"
+  homepage "https://github.com/john102594/CabinetCraft"
 
   depends_on macos: ">= :big_sur"
 
-  app "dowel-craft-macos-#{arch}/Dowel Craft.app"
+  app "cabinetcraft-macos-#{arch}/CabinetCraft.app"
 
   caveats <<~EOS
-    Dowel Craft is not notarized by Apple yet. If macOS refuses to open it, run:
-      xattr -dr com.apple.quarantine "#{appdir}/Dowel Craft.app"
+    CabinetCraft is not notarized by Apple yet. If macOS refuses to open it, run:
+      xattr -dr com.apple.quarantine "#{appdir}/CabinetCraft.app"
   EOS
 end
 RUBY

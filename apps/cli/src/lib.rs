@@ -3,44 +3,44 @@ pub mod render;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use dowel::b3d::{self, Node};
-use dowel::design::{self, Project, Session};
-use dowel::job::{self, Job};
-use dowel::nest::Params;
-use dowel::panel;
-use dowel::i18n::t;
-use dowel::report;
+use cabinetcraft_core::b3d::{self, Node};
+use cabinetcraft_core::design::{self, Project, Session};
+use cabinetcraft_core::job::{self, Job};
+use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::panel;
+use cabinetcraft_core::i18n::t;
+use cabinetcraft_core::report;
 
-const USAGE: &str = "dowel-craft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
+const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
 
-  dowel-craft [file]                                  the window (with a file — open it)
-  dowel-craft mcp                                     MCP server for AI (stdio)
-  dowel-craft --version                               version
-  --lang ru (or DOWEL_LANG=ru)                        Russian messages and documents
+  cabinetcraft [file]                                   the window (with a file — open it)
+  cabinetcraft mcp                                      MCP server for AI (stdio)
+  cabinetcraft --version                                version
+  --lang ru (or CABINETCRAFT_LANG=ru)                   Russian messages and documents
 
 A model is a Bazis .b3d file or your own .dcraft project:
-  dowel-craft spec    <model> [-o out.csv]            parts list
-  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
-                                                     sheet cutting: maps and “Panels for production” (HTML to print)
-  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]
-                                                     board (m²) and edge banding (m) usage, like the Bazis estimate
-  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]
-                                                     a BAZIS-Raskroy project (XML)
-  dowel-craft dump    <file.b3d> [depth]              the Bazis model tree
+  cabinetcraft spec    <model> [-o out.csv]             parts list
+  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+                                                        sheet cutting: maps and “Panels for production” (HTML to print)
+  cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]
+                                                        board (m²) and edge banding (m) usage, like the Bazis estimate
+  cabinetcraft raskroy <model> [-o project.xml] [--sheet 2800x2070]
+                                                        a BAZIS-Raskroy project (XML)
+  cabinetcraft dump    <file.b3d> [depth]               the Bazis model tree
 
 Your own project:
-  dowel-craft import <file.b3d> [-o project.dcraft]  Bazis model → your project (parts become editable)
-  dowel-craft b3d <project.dcraft> [-o model.b3d]     your project → a Bazis-Mebelshchik model
-  dowel-craft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)
-  dowel-craft render <project.dcraft> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
-                                                     [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
-                                                     PNG render (three-d); the dowel-render helper sits next to the program
-  dowel-craft script <project.dcraft> <script.js>     run a Bazis script on the project and save it
-  dowel-craft check <model>                           model check: overlaps, fasteners, sizes
-  dowel-craft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)
-  dowel-craft design <project.dcraft> <command> ['{json parameters}']
-                                                     run a command; the file is created if missing
-  dowel-craft design --help                          the list of commands
+  cabinetcraft import <file.b3d> [-o project.dcraft]    Bazis model → your project (parts become editable)
+  cabinetcraft b3d <project.dcraft> [-o model.b3d]      your project → a Bazis-Mebelshchik model
+  cabinetcraft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)
+  cabinetcraft render <project.dcraft> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
+                                                        [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
+                                                        PNG render (three-d); the cabinetcraft-render helper sits next to the program
+  cabinetcraft script <project.dcraft> <script.js>      run a Bazis script on the project and save it
+  cabinetcraft check <model>                            model check: overlaps, fasteners, sizes
+  cabinetcraft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)
+  cabinetcraft design <project.dcraft> <command> ['{json parameters}']
+                                                        run a command; the file is created if missing
+  cabinetcraft design --help                            the list of commands
 
 Sheet size and factor come from a .dcraft project unless --sheet and --coef are given.";
 
@@ -49,7 +49,7 @@ fn usage() -> String {
     USAGE.lines().map(t).collect::<Vec<_>>().join("\n")
 }
 
-/// Commands handled here (the first argument of `dowel-craft`); anything else opens the window.
+/// Commands handled here (the first argument of `cabinetcraft`); anything else opens the window.
 pub fn is_command(name: &str) -> bool {
     matches!(name, "spec" | "cut" | "smeta" | "raskroy" | "dump" | "import" | "b3d" | "obj" | "render" | "script" | "check" | "drawings" | "design" | "help" | "--help" | "-h")
 }
@@ -80,7 +80,7 @@ fn num(args: &[String], key: &str) -> Result<Option<f64>, String> {
 fn sheet_arg(args: &[String]) -> Result<Option<(f64, f64)>, String> {
     let Some(s) = opt(args, "--sheet") else { return Ok(None) };
     // Bazis users may type the Russian letter for "x".
-    let s = s.replace(dowel::i18n::bazis("times"), "x");
+    let s = s.replace(cabinetcraft_core::i18n::bazis("times"), "x");
     let (a, b) = s.split_once(['x', '*']).ok_or_else(|| t("--sheet: LENGTHxWIDTH is required"))?;
     Ok(Some((a.parse().map_err(|_| t("--sheet: length"))?, b.parse().map_err(|_| t("--sheet: width"))?)))
 }
@@ -89,7 +89,7 @@ const DEFAULT_SHEET: (f64, f64) = (2800.0, 2070.0);
 
 fn write_or_print(args: &[String], text: &str) -> Result<(), String> {
     match opt(args, "-o") {
-        Some(out) => dowel::write(out, text).map_err(|e| format!("{out}: {e}")),
+        Some(out) => cabinetcraft_core::write(out, text).map_err(|e| format!("{out}: {e}")),
         None => {
             print!("{text}");
             Ok(())
@@ -107,22 +107,22 @@ fn run(args: &[String]) -> Result<(), String> {
             let job = Job::open(Path::new(path))?;
             let p = job.import();
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("dcraft"));
-            dowel::write(&out, p.save()).map_err(|e| format!("{}: {e}", out.display()))?;
+            cabinetcraft_core::write(&out, p.save()).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("{}", t(format!("parts {}, materials {} → {}", p.panels().len(), p.materials.len(), out.display())));
             return Ok(());
         }
         "b3d" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            let project = dowel::design::Project::load(&text)?;
+            let project = cabinetcraft_core::design::Project::load(&text)?;
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("b3d"));
-            dowel::write(&out, dowel::export::b3d(&project)?).map_err(|e| format!("{}: {e}", out.display()))?;
-            println!("{}", t(format!("parts {} → {}", dowel::design::build(&project)?.len(), out.display())));
+            cabinetcraft_core::write(&out, cabinetcraft_core::export::b3d(&project)?).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("{}", t(format!("parts {} → {}", cabinetcraft_core::design::build(&project)?.len(), out.display())));
             return Ok(());
         }
         "script" => {
             let js = args.get(2).ok_or_else(|| t("a script file is required"))?;
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            let mut s = dowel::design::Session::new(dowel::design::Project::load(&text)?);
+            let mut s = cabinetcraft_core::design::Session::new(cabinetcraft_core::design::Project::load(&text)?);
             let js_path = Path::new(js);
             let dir = js_path.parent().map(PathBuf::from).unwrap_or_default();
             let r = script::run(&mut s, &script::read_script(js_path)?, script::Options { sandbox: dir.clone(), script_dir: dir, ..Default::default() });
@@ -131,7 +131,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 return Err(t(format!("script: {e} (the project is unchanged)")));
             }
             if r.changes > 0 {
-                dowel::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
+                cabinetcraft_core::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
             }
             println!("{}", t(format!("changes: {}, dialogs: {}", r.changes, r.forms.len())));
             return Ok(());
@@ -223,26 +223,26 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "obj" => {
             let job = Job::open(Path::new(path))?;
-            let parts = dowel::job::parts(&job)?;
+            let parts = cabinetcraft_core::job::parts(&job)?;
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("obj"));
-            dowel::obj::save(&out, &parts, job.project.as_ref(), &job.name)?;
+            cabinetcraft_core::obj::save(&out, &parts, job.project.as_ref(), &job.name)?;
             println!("{}", t(format!("parts {} → {}", parts.len(), out.display())));
             return Ok(());
         }
         "drawings" => {
             let job = Job::open(Path::new(path))?;
-            let parts = dowel::job::parts(&job)?;
-            let pages = dowel::drawing::drawings(&parts, &job.name);
+            let parts = cabinetcraft_core::job::parts(&job)?;
+            let pages = cabinetcraft_core::drawing::drawings(&parts, &job.name);
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("drawings.html"));
-            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { dowel::pdf::from_svg_pages(&pages)? } else { report::document_html(&t(format!("{} — drawings", job.name)), &pages, "").into_bytes() };
-            dowel::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
-            println!("{}", t(format!("sheets {} → {}", parts.len().min(1) + dowel::panel::spec(&job.panels).len(), out.display())));
+            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { cabinetcraft_core::pdf::from_svg_pages(&pages)? } else { report::document_html(&t(format!("{} — drawings", job.name)), &pages, "").into_bytes() };
+            cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("{}", t(format!("sheets {} → {}", parts.len().min(1) + cabinetcraft_core::panel::spec(&job.panels).len(), out.display())));
             return Ok(());
         }
         "check" => {
             let job = Job::open(Path::new(path))?;
             let project = job.project.clone().unwrap_or_else(|| job.import());
-            let problems = dowel::design::analysis::analyze(&project)?;
+            let problems = cabinetcraft_core::design::analysis::analyze(&project)?;
             for p in &problems {
                 println!("{}: {}", p.kind, p.message);
             }
@@ -274,9 +274,9 @@ fn run(args: &[String]) -> Result<(), String> {
             write_or_print(args, &report::materials_csv(&rows))?;
         }
         "raskroy" => {
-            let xml = dowel::raskroy::project_xml(&job.name, &job.panels, sheet_for);
+            let xml = cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, sheet_for);
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("xml"));
-            dowel::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
+            cabinetcraft_core::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
             let holes: usize = job.panels.iter().map(|p| p.holes.len()).sum();
             println!("{}", t(format!("parts {}, drilling holes {holes} → {}", job.panels.len(), out.display())));
             if job.holes_lost > 0 {
@@ -299,8 +299,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("html"));
             // .pdf — cutting maps as PDF (no browser), otherwise HTML with the maps and "Panels for production".
-            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { dowel::pdf::from_svg_pages(&job::cards(&job, &cuts))? } else { job::document(&job, &cuts).into_bytes() };
-            dowel::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
+            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { cabinetcraft_core::pdf::from_svg_pages(&job::cards(&job, &cuts))? } else { job::document(&job, &cuts).into_bytes() };
+            cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("→ {}", out.display());
         }
         _ => return Err(USAGE.into()),
@@ -317,7 +317,7 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let cmd = rest.first().ok_or_else(|| t("a command is required, see dowel-craft design --help"))?;
+    let cmd = rest.first().ok_or_else(|| t("a command is required, see cabinetcraft design --help"))?;
     let params: serde_json::Value = match rest.get(1) {
         Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
         None => serde_json::json!({}),
@@ -333,7 +333,7 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
     let before = s.project.clone();
     let out = s.execute(cmd, &params)?;
     if s.project != before {
-        dowel::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
+        cabinetcraft_core::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
     }
     if !out.is_null() {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());

@@ -1,4 +1,4 @@
-//! PNG render by the separate dowel-render helper (three-d, OpenGL).
+//! PNG render by the separate cabinetcraft-render helper (three-d, OpenGL).
 //!
 //! The GUI and the CLI must not link a second windowing/OpenGL stack, so the
 //! helper is launched as a child process. It is expected next to the running
@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Options passed to the dowel-render helper.
+/// Options passed to the cabinetcraft-render helper.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
     pub width: u32,
@@ -43,16 +43,16 @@ impl Default for RenderOptions {
     }
 }
 
-/// Path to the helper: the DOWEL_RENDER override, then a sibling of the
-/// running binary, then the bare name (resolved through PATH).
+/// Path to the helper: the CABINETCRAFT_RENDER override (the former DOWEL_RENDER still works),
+/// then a sibling of the running binary, then the bare name (resolved through PATH).
 pub fn helper() -> PathBuf {
-    if let Some(path) = std::env::var_os("DOWEL_RENDER") {
+    if let Some(path) = std::env::var_os("CABINETCRAFT_RENDER").or_else(|| std::env::var_os("DOWEL_RENDER")) {
         return PathBuf::from(path);
     }
     let name = if cfg!(windows) {
-        "dowel-render.exe"
+        "cabinetcraft-render.exe"
     } else {
-        "dowel-render"
+        "cabinetcraft-render"
     };
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
@@ -112,7 +112,7 @@ pub fn run(project: &Path, output: &Path, options: &RenderOptions) -> Result<(),
     let result = command.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!(
-                "{}: not found; build the render helper with 'cargo build -p dowel-render'",
+                "{}: not found; build the render helper with 'cargo build -p cabinetcraft-render'",
                 helper.display()
             )
         } else {

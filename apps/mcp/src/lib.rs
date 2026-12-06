@@ -1,14 +1,14 @@
-//! dowel-craft MCP server: JSON-RPC 2.0 over stdio, one message per line.
+//! CabinetCraft MCP server: JSON-RPC 2.0 over stdio, one message per line.
 //! An AI agent designs furniture with the same commands as the window and the CLI (`Session::execute`).
 
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
 
-use dowel::design::{self, Kind, Project, Session};
-use dowel::job::{self, Job};
-use dowel::nest::Params;
-use dowel::i18n::t;
-use dowel::panel;
+use cabinetcraft_core::design::{self, Kind, Project, Session};
+use cabinetcraft_core::job::{self, Job};
+use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::i18n::t;
+use cabinetcraft_core::panel;
 use serde_json::{Value, json};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -42,12 +42,12 @@ struct Server {
     job: Job,
     path: Option<PathBuf>,
     /// Connected to an open window: commands go to its tab, reads come from its copy.
-    live: Option<dowel::live::Client>,
+    live: Option<cabinetcraft_core::live::Client>,
 }
 
 impl Default for Server {
     fn default() -> Self {
-        let p = Project::new(&dowel::i18n::t("New project"));
+        let p = Project::new(&cabinetcraft_core::i18n::t("New project"));
         Server {
             job: Job::from_project(p.clone()),
             session: Some(Session::new(p)),
@@ -67,7 +67,7 @@ fn text(s: impl Into<String>) -> Vec<Value> {
 fn tools() -> Value {
     let commands: String = design::COMMANDS.iter().map(|(n, h)| format!("\n- {n}: {h}")).collect();
     json!([
-        {"name": "window_connect", "description": "Connect to the open dowel-craft window: from then on command, run_script and project_save change the project in the window's active tab (the user sees it at once, Ctrl+Z in the window undoes it), and parts, cut, render_*, export read it. project_new/open/import are unavailable until window_disconnect.",
+        {"name": "window_connect", "description": "Connect to the open CabinetCraft window: from then on command, run_script and project_save change the project in the window's active tab (the user sees it at once, Ctrl+Z in the window undoes it), and parts, cut, render_*, export read it. project_new/open/import are unavailable until window_disconnect.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "window_disconnect", "description": "Disconnect from the window and work with your own copy of the project again.",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -122,7 +122,7 @@ impl Server {
             "initialize" => Ok(json!({
                 "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "dowel-craft", "version": env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name": "cabinetcraft", "version": env!("CARGO_PKG_VERSION")},
                 "instructions": "Cabinet furniture design and sheet cutting. First add a material (material.add) and an edge banding (edge.add), \
                                  then a cabinet (cabinet.add), shelves and partitions. Check the result with render_front, parts, cut."
             })),
@@ -200,7 +200,7 @@ impl Server {
         let str_arg = |k: &str| a.get(k).and_then(Value::as_str).ok_or_else(|| t(format!("the “{k}” parameter is required")));
         match name {
             "window_connect" => {
-                let mut c = dowel::live::Client::connect(&dowel::live::socket_path())?;
+                let mut c = cabinetcraft_core::live::Client::connect(&cabinetcraft_core::live::socket_path())?;
                 let info = c.call("window.info", &json!({}))?;
                 self.live = Some(c);
                 Ok(text(format!(
@@ -249,9 +249,9 @@ impl Server {
                 let s = self.session.as_ref().ok_or_else(|| t("a Bazis model is open — nothing to save"))?;
                 let path = match a.get("path").and_then(Value::as_str) {
                     Some(p) => PathBuf::from(p),
-                    None => self.path.clone().filter(|p| dowel::design::is_project_file(p)).ok_or_else(|| t("give a path"))?,
+                    None => self.path.clone().filter(|p| cabinetcraft_core::design::is_project_file(p)).ok_or_else(|| t("give a path"))?,
                 };
-                dowel::write(&path, s.project.save()).map_err(|e| format!("{}: {e}", path.display()))?;
+                cabinetcraft_core::write(&path, s.project.save()).map_err(|e| format!("{}: {e}", path.display()))?;
                 self.path = Some(path.clone());
                 Ok(text(t(format!("Saved: {}", path.display()))))
             }
@@ -275,12 +275,12 @@ impl Server {
                 let mut out: String = rows
                     .iter()
                     .map(|r| {
-                        let price = if r.price > 0.0 { format!(" × {} = {}", r.price, dowel::report::money_shown(r.qty * r.price)) } else { String::new() };
+                        let price = if r.price > 0.0 { format!(" × {} = {}", r.price, cabinetcraft_core::report::money_shown(r.qty * r.price)) } else { String::new() };
                         format!("{} — {} {}{price}\n", panel::material_name(&r.material), r.qty, r.unit)
                     })
                     .collect();
-                let (cost, weight) = dowel::report::totals(&rows);
-                out += &t(format!("Total: {}, weight {} kg", dowel::report::money_shown(cost), dowel::report::money_shown(weight)));
+                let (cost, weight) = cabinetcraft_core::report::totals(&rows);
+                out += &t(format!("Total: {}, weight {} kg", cabinetcraft_core::report::money_shown(cost), cabinetcraft_core::report::money_shown(weight)));
                 Ok(text(out))
             }
             "cut" => {
@@ -305,24 +305,24 @@ impl Server {
                         let cuts = job::cut(job, |m| job.params(m, p));
                         job::document(job, &cuts).into_bytes()
                     }
-                    "raskroy_xml" => dowel::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, p.sheet)),
-                    "spec_csv" => dowel::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
-                    "smeta_csv" => dowel::report::materials_csv(&job.estimate(1.2)).into_bytes(),
-                    "drawings_html" => dowel::report::document_html(&job.name, &dowel::drawing::drawings(&job::parts(job)?, &job.name), "").into_bytes(),
-                    "b3d" => dowel::export::b3d(job.project.as_ref().ok_or_else(|| t("b3d is written from your own project: open or import one"))?)?,
+                    "raskroy_xml" => cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, p.sheet)),
+                    "spec_csv" => cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
+                    "smeta_csv" => cabinetcraft_core::report::materials_csv(&job.estimate(1.2)).into_bytes(),
+                    "drawings_html" => cabinetcraft_core::report::document_html(&job.name, &cabinetcraft_core::drawing::drawings(&job::parts(job)?, &job.name), "").into_bytes(),
+                    "b3d" => cabinetcraft_core::export::b3d(job.project.as_ref().ok_or_else(|| t("b3d is written from your own project: open or import one"))?)?,
                     "obj" => {
-                        dowel::obj::save(&path, &job::parts(job)?, job.project.as_ref(), &job.name)?;
+                        cabinetcraft_core::obj::save(&path, &job::parts(job)?, job.project.as_ref(), &job.name)?;
                         return Ok(text(t(format!("Saved: {}", path.display()))));
                     }
                     k => return Err(t(format!("unknown document kind “{k}”"))),
                 };
-                dowel::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                cabinetcraft_core::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(text(t(format!("Saved: {}", path.display()))))
             }
             "run_script" => {
                 let s = self.session.as_mut().ok_or_else(|| t("a Bazis model is open — project_import first"))?;
                 let (source, dir) = match (a.get("source").and_then(Value::as_str), a.get("path").and_then(Value::as_str)) {
-                    (Some(src), _) => (src.to_string(), std::env::temp_dir().join("dowel-craft-mcp-script")),
+                    (Some(src), _) => (src.to_string(), std::env::temp_dir().join("cabinetcraft-mcp-script")),
                     (None, Some(p)) => {
                         let p = PathBuf::from(p);
                         (script::read_script(&p)?, p.parent().map(PathBuf::from).unwrap_or_default())
@@ -335,7 +335,7 @@ impl Server {
                 let mut t = r.log.join("\n");
                 t += &format!("\nchanges: {}, dialogs: {}", r.changes, r.forms.len());
                 match r.error {
-                    Some(e) => Err(format!("{t}\n{}", dowel::i18n::t(format!("Error: {e} (the model is unchanged)")))),
+                    Some(e) => Err(format!("{t}\n{}", cabinetcraft_core::i18n::t(format!("Error: {e} (the model is unchanged)")))),
                     None => Ok(text(t)),
                 }
             }
@@ -458,10 +458,10 @@ mod tests {
     fn window_mode_forwards_commands() {
         use interprocess::local_socket::{ListenerOptions, prelude::*};
         use std::io::{BufRead, BufReader};
-        let dir = std::env::temp_dir().join(format!("dowel-craft-mcp-live-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-mcp-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join(format!("w-{}.sock", std::process::id()));
-        let listener = ListenerOptions::new().name(dowel::live::name(&sock).unwrap()).create_sync().unwrap();
+        let listener = ListenerOptions::new().name(cabinetcraft_core::live::name(&sock).unwrap()).create_sync().unwrap();
         let window = std::thread::spawn(move || {
             let mut s = Session::new(Project::new("Window"));
             let conn = listener.accept().unwrap();
@@ -480,7 +480,7 @@ mod tests {
             }
             (seen, s.project.materials.len())
         });
-        let mut server = Server { live: Some(dowel::live::Client::connect(&sock).unwrap()), ..Default::default() };
+        let mut server = Server { live: Some(cabinetcraft_core::live::Client::connect(&sock).unwrap()), ..Default::default() };
         server.call("command", &json!({"command": "material.add", "params": {"name": "Chipboard 16", "thickness": 16}})).unwrap();
         assert!(server.call("project_new", &json!({"name": "x"})).is_err());
         // Reads come from the window's project: the material is there, no parts.

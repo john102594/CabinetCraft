@@ -1,7 +1,7 @@
 //! Project object editors: each change is a command (`cabinet.set` etc.), applied on release.
 
-use dowel::design::{self, Project};
-use dowel::panel::Texture;
+use cabinetcraft_core::design::{self, Project};
+use cabinetcraft_core::panel::Texture;
 use eframe::egui;
 use serde_json::{Value, json};
 
@@ -340,7 +340,7 @@ pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel
         ui.end_row();
         caption(ui, "Panel origin").on_hover_text(crate::i18n::t("Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"));
         if let Some(origin) = position_editor(ui, fp.frame.origin) {
-            set("frame", json!(dowel::geom::Frame { origin, ..fp.frame }));
+            set("frame", json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }));
         }
         ui.end_row();
     });
@@ -594,8 +594,8 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
 }
 
 /// Segment points for drawing (arcs as a polyline).
-fn seg_points(s: &dowel::contour::Seg) -> Vec<[f64; 2]> {
-    use dowel::contour::Seg;
+fn seg_points(s: &cabinetcraft_core::contour::Seg) -> Vec<[f64; 2]> {
+    use cabinetcraft_core::contour::Seg;
     match *s {
         Seg::Line { a, b } => vec![a, b],
         Seg::Arc { a, b, c, ccw } => {
@@ -627,10 +627,10 @@ pub struct ContourClick {
 
 /// Panel contour diagram (as in Bazis when edge banding: panel parallel to the screen). Banded edges —
 /// thick line with a thickness label, edge under the cursor — orange, vertices — circles.
-pub fn contour_view(ui: &mut egui::Ui, segs: &[dowel::contour::Seg], edges: &[dowel::panel::Edge], height: f32) -> Option<ContourClick> {
+pub fn contour_view(ui: &mut egui::Ui, segs: &[cabinetcraft_core::contour::Seg], edges: &[cabinetcraft_core::panel::Edge], height: f32) -> Option<ContourClick> {
     use egui::{Color32, Pos2, Stroke};
     let (resp, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::click());
-    let (lo, hi) = dowel::contour::bounds(segs)?;
+    let (lo, hi) = cabinetcraft_core::contour::bounds(segs)?;
     let area = resp.rect.shrink(18.0);
     let k = (area.width() as f64 / (hi[0] - lo[0]).max(1.0)).min(area.height() as f64 / (hi[1] - lo[1]).max(1.0));
     let off = egui::vec2((area.width() - ((hi[0] - lo[0]) * k) as f32) / 2.0, -(area.height() - ((hi[1] - lo[1]) * k) as f32) / 2.0);
@@ -666,7 +666,7 @@ pub fn contour_view(ui: &mut egui::Ui, segs: &[dowel::contour::Seg], edges: &[do
         painter.text(mid, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), Color32::from_rgb(20, 60, 160));
     }
     // Vertices: ends of line segments and arcs.
-    let vertices: Vec<[f64; 2]> = segs.iter().filter(|s| !matches!(s, dowel::contour::Seg::Circle { .. })).map(|s| dowel::contour::ends(s).0).collect();
+    let vertices: Vec<[f64; 2]> = segs.iter().filter(|s| !matches!(s, cabinetcraft_core::contour::Seg::Circle { .. })).map(|s| cabinetcraft_core::contour::ends(s).0).collect();
     let vertex = mouse.and_then(|m| vertices.iter().copied().filter(|&v| (to(v) - m).length() < 9.0).min_by(|a, b| (to(*a) - m).length().total_cmp(&(to(*b) - m).length())));
     for &v in &vertices {
         let hot = Some(v) == vertex;
@@ -675,7 +675,7 @@ pub fn contour_view(ui: &mut egui::Ui, segs: &[dowel::contour::Seg], edges: &[do
     if let Some(v) = vertex {
         resp.clone().on_hover_text(crate::i18n::t(format!("Vertex ({}, {})", v[0], v[1])));
     } else if let Some(i) = hovered {
-        let len = dowel::contour::length(&segs[i]);
+        let len = cabinetcraft_core::contour::length(&segs[i]);
         resp.clone().on_hover_text(crate::i18n::t(format!("Edge {i}: {len:.1} mm")));
     }
     let point = mouse.map(from)?;

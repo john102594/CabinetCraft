@@ -29,8 +29,8 @@ fn first_b3d(dir: &str) -> std::path::PathBuf {
 fn wardrobe() -> std::path::PathBuf {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../example");
     let is_wardrobe = |p: &Path| {
-        let Some(file) = std::fs::read(p).ok().and_then(|d| dowel::b3d::parse(&d).ok()) else { return false };
-        let ex = dowel::panel::panels(&file);
+        let Some(file) = std::fs::read(p).ok().and_then(|d| cabinetcraft_core::b3d::parse(&d).ok()) else { return false };
+        let ex = cabinetcraft_core::panel::panels(&file);
         ex.panels.len() == 11 && ex.blocks.len() == 17
     };
     std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "b3d")).find(|p| is_wardrobe(p)).unwrap_or(dir)
@@ -44,10 +44,10 @@ fn materials_match_bazis_estimate() {
         eprintln!("no reference/pairs/sanuzly — test skipped");
         return;
     };
-    let ex = dowel::panel::panels(&dowel::b3d::parse(&data).unwrap());
+    let ex = cabinetcraft_core::panel::panels(&cabinetcraft_core::b3d::parse(&data).unwrap());
     // Factors from the estimate: fronts 1, everything else 1.2.
-    let front = dowel::i18n::bazis("guess.door").split(',').next().unwrap();
-    let rows = dowel::panel::materials(&ex.panels, |m| if m.to_lowercase().starts_with(front) { 1.0 } else { 1.2 });
+    let front = cabinetcraft_core::i18n::bazis("guess.door").split(',').next().unwrap();
+    let rows = cabinetcraft_core::panel::materials(&ex.panels, |m| if m.to_lowercase().starts_with(front) { 1.0 } else { 1.2 });
     // Rows are found by the article after '\r' (the names are Russian).
     let qty = |article: &str| rows.iter().filter(|r| r.material.contains(&format!("\r{article}"))).map(|r| r.qty).collect::<Vec<_>>();
     for (article, want) in [
@@ -69,7 +69,7 @@ fn materials_match_bazis_estimate() {
 fn hardware_matches_bazis_estimate() {
     let p = first_b3d("reference/pairs/sanuzly");
     let Ok(data) = std::fs::read(&p) else { return };
-    let hw = dowel::panel::hardware(&dowel::b3d::parse(&data).unwrap());
+    let hw = cabinetcraft_core::panel::hardware(&cabinetcraft_core::b3d::parse(&data).unwrap());
     let qty = |article: &str| hw.iter().filter(|(n, _)| n.ends_with(&format!("\r{article}"))).map(|r| r.1).sum::<usize>();
     // Values from the estimate.
     for (article, want) in [("113706", 50), ("4*16", 116), ("4*20", 24), ("4*30", 107), ("9071313/9073662", 16),
@@ -87,12 +87,12 @@ fn hardware_matches_bazis_estimate() {
 fn import_basis_model_into_project() {
     let p = first_b3d("reference/pairs/kuhnya-24-04");
     let Ok(data) = std::fs::read(&p) else { return };
-    let ex = dowel::panel::panels(&dowel::b3d::parse(&data).unwrap());
+    let ex = cabinetcraft_core::panel::panels(&cabinetcraft_core::b3d::parse(&data).unwrap());
     let src = &ex.panels;
-    let project = dowel::design::import("Kitchen", src, &ex.blocks, &ex.panel_block);
+    let project = cabinetcraft_core::design::import("Kitchen", src, &ex.blocks, &ex.panel_block);
     assert_eq!(project.materials.len(), 3);
-    let project = dowel::design::Project::load(&project.save()).expect("saves and loads");
-    let parts = dowel::design::build(&project).unwrap();
+    let project = cabinetcraft_core::design::Project::load(&project.save()).expect("saves and loads");
+    let parts = cabinetcraft_core::design::build(&project).unwrap();
     assert_eq!(parts.len(), src.len());
     for (a, b) in src.iter().zip(&parts) {
         assert_eq!((a.cut_size(), &a.name, a.thickness), (b.panel.cut_size(), &b.panel.name, b.panel.thickness));
@@ -101,10 +101,10 @@ fn import_basis_model_into_project() {
         assert_eq!(a.bounds().unwrap().0, b.origin);
     }
     // Bazis blocks are preserved: there are blocks, and slabs lie in them.
-    let blocks = project.objects.iter().filter(|o| matches!(o, dowel::design::Object::Block(_))).count();
+    let blocks = project.objects.iter().filter(|o| matches!(o, cabinetcraft_core::design::Object::Block(_))).count();
     assert!(blocks > 0 && !ex.blocks.is_empty(), "{blocks} blocks of {}", ex.blocks.len());
     // A part can be moved to another material with a command.
-    let mut s = dowel::design::Session::new(project);
+    let mut s = cabinetcraft_core::design::Session::new(project);
     let other = s.project.materials[1].name.clone();
     s.execute("panel.set", &serde_json::json!({"id": 1, "material": other})).unwrap();
     assert!(s.execute("panel.set", &serde_json::json!({"id": 1, "material": "no such"})).is_err());
@@ -115,7 +115,7 @@ fn import_basis_model_into_project() {
 fn drilling_of_wardrobe() {
     let p = wardrobe();
     let Ok(data) = std::fs::read(&p) else { return };
-    let ex = dowel::panel::panels(&dowel::b3d::parse(&data).unwrap());
+    let ex = cabinetcraft_core::panel::panels(&cabinetcraft_core::b3d::parse(&data).unwrap());
     let holes: usize = ex.panels.iter().map(|p| p.holes.len()).sum();
     assert_eq!((holes, ex.holes_lost), (80, 0));
     for p in &ex.panels {
@@ -129,7 +129,7 @@ fn drilling_of_wardrobe() {
             }
         }
     }
-    let xml = dowel::raskroy::project_string("wardrobe", &ex.panels, |_| (2800.0, 2070.0));
+    let xml = cabinetcraft_core::raskroy::project_string("wardrobe", &ex.panels, |_| (2800.0, 2070.0));
     let n: usize = xml.matches("<DRILLING>").count();
     // <DRILLING> — both the per-part wrapper (11) and each hole (80).
     assert_eq!(n, 11 + 80);
@@ -146,11 +146,11 @@ fn all_samples_parse() {
     let mut panels = 0;
     let mut open_contours = Vec::new();
     for f in &files {
-        let file = dowel::b3d::parse(&std::fs::read(f).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+        let file = cabinetcraft_core::b3d::parse(&std::fs::read(f).unwrap()).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
         assert!(file.section("Header").is_some(), "{}: no Header", f.display());
         // Writing and reading back gives the same tree (A3: writing .b3d).
-        assert!(dowel::b3d::parse(&dowel::b3d::write(&file)).as_ref() == Ok(&file), "{}: writing changes the tree", f.display());
-        let ex = dowel::panel::panels(&file);
+        assert!(cabinetcraft_core::b3d::parse(&cabinetcraft_core::b3d::write(&file)).as_ref() == Ok(&file), "{}: writing changes the tree", f.display());
+        let ex = cabinetcraft_core::panel::panels(&file);
         assert!(ex.skipped.is_empty(), "{}: contours not parsed {:?}", f.display(), ex.skipped);
         for p in &ex.panels {
             let (l, w) = p.cut_size();
@@ -158,12 +158,12 @@ fn all_samples_parse() {
         }
         panels += ex.panels.len();
         // Every slab's contour chains into closed contours and yields a 3D mesh.
-        let parts: Vec<dowel::design::Part> = ex
+        let parts: Vec<cabinetcraft_core::design::Part> = ex
             .panels
             .iter()
-            .map(|p| dowel::design::Part { owner: 0, id: 0, kind: dowel::design::Kind::Body, panel: p.clone(), origin: [0.0; 3], size: [0.0; 3] })
+            .map(|p| cabinetcraft_core::design::Part { owner: 0, id: 0, kind: cabinetcraft_core::design::Kind::Body, panel: p.clone(), origin: [0.0; 3], size: [0.0; 3] })
             .collect();
-        let mesh = dowel::mesh::build(&parts, |_| false);
+        let mesh = cabinetcraft_core::mesh::build(&parts, |_| false);
         if !mesh.errors.is_empty() {
             let errors = mesh.errors.iter().map(|(i, e)| format!("“{}”: {e}", ex.panels[*i].name)).collect::<Vec<_>>();
             open_contours.push((f, errors.join("\n")));
@@ -181,7 +181,7 @@ fn all_samples_parse() {
 fn panel_positions_in_space() {
     let p = wardrobe();
     let Ok(data) = std::fs::read(&p) else { return };
-    let ex = dowel::panel::panels(&dowel::b3d::parse(&data).unwrap());
+    let ex = cabinetcraft_core::panel::panels(&cabinetcraft_core::b3d::parse(&data).unwrap());
     let b = |name: &str| ex.panels.iter().filter(|p| p.name == name).map(|p| p.bounds().unwrap()).collect::<Vec<_>>();
     // Shelves share the most frequent slab name; the left side is the leftmost slab.
     let shelf = &ex.panels.iter().max_by_key(|p| ex.panels.iter().filter(|q| q.name == p.name).count()).unwrap().name;
@@ -198,8 +198,8 @@ fn panel_positions_in_space() {
 #[test]
 fn analysis_respects_grooves() {
     let p = wardrobe();
-    let Ok(job) = dowel::job::Job::open(&p) else { return };
+    let Ok(job) = cabinetcraft_core::job::Job::open(&p) else { return };
     assert!(job.panels.iter().any(|p| !p.grooves.is_empty()), "the wardrobe has grooves");
-    let problems = dowel::design::analysis::analyze(&job.import()).unwrap();
+    let problems = cabinetcraft_core::design::analysis::analyze(&job.import()).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
 }

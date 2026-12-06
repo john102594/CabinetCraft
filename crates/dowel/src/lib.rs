@@ -1,6 +1,7 @@
-//! dowel-craft core: reading Bazis-Mebelshchik models, parts list, sheet cutting.
+//! CabinetCraft core: reading Bazis-Mebelshchik models, parts list, sheet cutting.
 
 pub mod b3d;
+pub mod config;
 pub mod contour;
 pub mod design;
 pub mod drawing;
@@ -59,7 +60,7 @@ mod tests {
     /// The file is replaced whole, and no temporary file is left beside it.
     #[test]
     fn write_replaces_the_file() {
-        let dir = std::env::temp_dir().join(format!("dowel-write-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-write-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("a.dcraft");
         super::write(&f, "first, longer").unwrap();

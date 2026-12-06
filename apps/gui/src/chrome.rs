@@ -40,7 +40,7 @@ pub fn remember(path: &Path) {
     list.retain(|p| *p != path);
     list.insert(0, path);
     list.truncate(RECENT_MAX);
-    let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| dowel::write(&file, serde_json::to_string_pretty(&list).unwrap_or_default()));
+    let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| cabinetcraft_core::write(&file, serde_json::to_string_pretty(&list).unwrap_or_default()));
     if let Err(e) = saved {
         eprintln!("[recent files] {}: {e}", file.display());
     }
@@ -113,7 +113,7 @@ impl App {
                 }
                 ui.separator();
                 if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
-                    self.method_list = dowel::design::methods::load();
+                    self.method_list = cabinetcraft_core::design::methods::load();
                     self.methods = true;
                 }
                 ui.menu_button(crate::i18n::t("Sub-methods"), |ui| {
@@ -219,7 +219,7 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Insert"), |ui| {
-                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !dowel::design::catalog::load_materials().is_empty());
+                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !cabinetcraft_core::design::catalog::load_materials().is_empty());
                 for (kind, label) in [("cabinet", "Floor cabinet"), ("wall", "Wall cabinet"), ("corner", "Corner unit"), ("countertop", "Countertop"), ("panel", "Free panel")] {
                     if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t(label))).clicked() {
                         if kind == "panel" { self.toggle_draw() } else { self.add_object(kind) }
@@ -500,7 +500,7 @@ impl App {
             ui.heading(crate::i18n::t("Language"));
             ui.horizontal(|ui| {
                 // Each language by its own name, whatever the current one.
-                for (code, label) in [("en", "English".to_string()), ("ru", dowel::i18n::ru("Russian")), ("es", "Español".to_string())] {
+                for (code, label) in [("en", "English".to_string()), ("ru", cabinetcraft_core::i18n::ru("Russian")), ("es", "Español".to_string())] {
                     if ui.radio(self.settings.language == code, label).clicked() {
                         language = Some(code);
                     }

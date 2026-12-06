@@ -6,8 +6,8 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 
 | ID | Feature | Priority | Status | Notes |
 |---|---|---|---|---|
-| CC-001 | Rename workspace packages, binaries, UI title and MCP server to CabinetCraft | P0 | todo | Keep `dowel` core name or rename to `cabinetcraft-core`; decide before publishing |
-| CC-002 | Adapt CI, release workflows and packaging to the new names | P0 | todo | Upstream workflows are in `.github/workflows` |
+| CC-001 | Rename workspace packages, binaries, UI title and MCP server to CabinetCraft | P0 | done | `cabinetcraft-core`, `cabinetcraft-cli`, `cabinetcraft-mcp`, `cabinetcraft`, `cabinetcraft-console`, `cabinetcraft-render`; config folder `~/.config/cabinetcraft` migrates from `dowel-craft` |
+| CC-002 | Adapt CI, release workflows and packaging to the new names | P0 | done | Workflows, WiX installer, macOS bundle and Homebrew scripts use the `cabinetcraft` binaries and assets |
 | CC-003 | Add a fixture wardrobe and a golden test for the current output | P0 | todo | Use a small 2-door project |
 | SD-001 | Sliding door domain and commands | P0 | todo | `sliding_door.add/set/remove/validate` |
 | SD-002 | Two-track layout with overlap and clearances | P0 | todo | 2 leaves, 50 mm overlap, top/bottom clearances |

@@ -12,22 +12,16 @@ use serde::{Deserialize, Serialize};
 
 use super::{EdgeMaterial, Material};
 
-/// Config directory: `DOWEL_CONFIG_DIR` when set (tests, portable installs), otherwise the user's one.
+/// Config directory: `CABINETCRAFT_CONFIG_DIR` (or the old `DOWEL_CONFIG_DIR`) when set, otherwise the user's one.
 pub fn config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("DOWEL_CONFIG_DIR").map(PathBuf::from) {
+    if let Some(dir) = crate::config::env_dir() {
         return Some(dir);
     }
     // Unit tests keep their library in a scratch folder, never in the one of the person running them.
     if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("dowel-craft-test-{}", std::process::id())));
+        return Some(std::env::temp_dir().join(format!("cabinetcraft-test-{}", std::process::id())));
     }
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-        return Some(dir.join("dowel-craft"));
-    }
-    if let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) {
-        return Some(dir.join("dowel-craft"));
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("dowel-craft"))
+    crate::config::dir()
 }
 
 /// The board-material library file.

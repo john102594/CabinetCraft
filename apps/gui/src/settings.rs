@@ -1,5 +1,5 @@
 //! Window settings kept between launches: fastener library folders, language.
-//! File: `~/.config/dowel-craft/settings.json` (or `$XDG_CONFIG_HOME/dowel-craft`, on Windows `%APPDATA%\dowel-craft`).
+//! File: `~/.config/cabinetcraft/settings.json` (or `$XDG_CONFIG_HOME/cabinetcraft`, on Windows `%APPDATA%\cabinetcraft`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -106,15 +106,8 @@ pub fn config_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
-    // Windows has no HOME, so settings go to %APPDATA%.
-    let base = std::env::var_os("XDG_CONFIG_HOME").or_else(|| std::env::var_os("APPDATA")).map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    let dir = base.join("dowel-craft");
-    // Settings, recent files etc. from the program's former name are migrated once.
-    let old = base.join("basis-craft");
-    if !dir.exists() && old.is_dir() {
-        let _ = std::fs::rename(&old, &dir);
-    }
-    Some(dir)
+    // Windows has no HOME, so settings go to %APPDATA%; former folders are migrated by the core.
+    cabinetcraft_core::config::dir()
 }
 
 fn file() -> Option<PathBuf> {
@@ -157,7 +150,7 @@ impl Settings {
     /// Write to disk; errors go to the terminal (they don't disturb the window).
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let res = f.parent().map(std::fs::create_dir_all).transpose().and_then(|_| dowel::write(&f, serde_json::to_string_pretty(self).unwrap_or_default()));
+        let res = f.parent().map(std::fs::create_dir_all).transpose().and_then(|_| cabinetcraft_core::write(&f, serde_json::to_string_pretty(self).unwrap_or_default()));
         if let Err(e) = res {
             eprintln!("[settings] {}: {e}", f.display());
         }

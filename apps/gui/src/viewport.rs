@@ -2,8 +2,8 @@
 //! "Wireframe", "Transparent"; front, left, top and axonometric views; LMB rotates, RMB pans,
 //! the wheel zooms. Renders into its own texture (with antialiasing and depth) and is shown as an image.
 
-use dowel::design::{Guide, Kind, Part};
-use dowel::mesh::{self, Mesh};
+use cabinetcraft_core::design::{Guide, Kind, Part};
+use cabinetcraft_core::mesh::{self, Mesh};
 use eframe::egui::{self, Color32, Pos2, Vec2};
 use eframe::egui_wgpu::{self, wgpu};
 use wgpu::util::DeviceExt;
@@ -206,11 +206,11 @@ fn resized(parts: &[Part], guides: &[Guide], i: usize, axes: [usize; 2], h: [i8;
 #[derive(Clone, Debug)]
 pub struct FurnView {
     pub id: u32,
-    pub frame: dowel::geom::Frame,
+    pub frame: cabinetcraft_core::geom::Frame,
     pub lo: [f64; 3],
     pub hi: [f64; 3],
     pub selected: bool,
-    pub mesh: std::sync::Arc<Vec<dowel::panel::Tri>>,
+    pub mesh: std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>,
 }
 
 impl PartialEq for FurnView {
@@ -499,7 +499,7 @@ struct Scene {
     lo: [f32; 3],
     hi: [f32; 3],
     /// Fitting triangles in project coordinates — for click picking: (triangle, object number).
-    furniture: Vec<(dowel::panel::Tri, u32)>,
+    furniture: Vec<(cabinetcraft_core::panel::Tri, u32)>,
 }
 
 struct Target {
@@ -673,7 +673,7 @@ fn push_vertex_uv(out: &mut Vec<u8>, pos: [f32; 3], normal: [f32; 3], rgba: [f32
 fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, lines: bool, depth: (bool, wgpu::CompareFunction), blend: bool) -> wgpu::RenderPipeline {
     let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("dowel-craft 3d"),
+        label: Some("cabinetcraft 3d"),
         layout: Some(layout),
         vertex: wgpu::VertexState {
             module,
@@ -744,7 +744,7 @@ fn grid_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::Buffer, 
 
 impl Gpu {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Gpu {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("dowel-craft 3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cabinetcraft 3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
             size: 96,
@@ -906,12 +906,12 @@ impl Scene {
         let moved = |part: usize, p: [f32; 3]| {
             let p = if selected.contains(&part) { std::array::from_fn(|k| p[k] + offset[k]) } else { p };
             match motion(part) {
-                Some((m, f)) => dowel::design::motion::moved(m, f, p.map(f64::from)).map(|v| v as f32),
+                Some((m, f)) => cabinetcraft_core::design::motion::moved(m, f, p.map(f64::from)).map(|v| v as f32),
                 None => p,
             }
         };
         let turned = |part: usize, n: [f32; 3]| match motion(part) {
-            Some((m, f)) => dowel::design::motion::turned(m, f, n.map(f64::from)).map(|v| v as f32),
+            Some((m, f)) => cabinetcraft_core::design::motion::turned(m, f, n.map(f64::from)).map(|v| v as f32),
             None => n,
         };
         let clash = |part: usize| opening.is_some_and(|o| o.f > 0.5 && o.clash.get(part).copied().unwrap_or(false));
@@ -934,7 +934,7 @@ impl Scene {
             let uv = match (tex, textures) {
                 (Some(i), Some(t)) => {
                     let tile = t[i].2;
-                    let vertical = parts[part].panel.texture == dowel::panel::Texture::Vertical;
+                    let vertical = parts[part].panel.texture == cabinetcraft_core::panel::Texture::Vertical;
                     let (a, b) = if vertical { (v.uv[1], v.uv[0]) } else { (v.uv[0], v.uv[1]) };
                     [a / tile[0] as f32, b / tile[1] as f32]
                 }
@@ -1025,7 +1025,7 @@ impl Scene {
         for f in furniture.iter().filter(|f| !f.mesh.is_empty()) {
             let c = if f.selected { [SELECTED[0], SELECTED[1], SELECTED[2], 1.0] } else { [0.62, 0.64, 0.68, 1.0] };
             for t in f.mesh.iter() {
-                let w: dowel::panel::Tri = t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
+                let w: cabinetcraft_core::panel::Tri = t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
                 let (a, b) = (std::array::from_fn::<f32, 3, _>(|k| w[1][k] - w[0][k]), std::array::from_fn::<f32, 3, _>(|k| w[2][k] - w[0][k]));
                 let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
@@ -1194,13 +1194,13 @@ impl Viewport {
         if matches!(t.plane, "door" | "drawers") {
             let hint = if t.plane == "door" { "click — a door in this opening" } else { "click — drawers in this opening" };
             painter.text(m + Vec2::new(12.0, 12.0), egui::Align2::LEFT_TOP, crate::i18n::t(hint), egui::FontId::proportional(12.0), ink);
-        } else if let Ok(pl) = serde_json::from_value::<dowel::design::Plane>(serde_json::json!(t.plane)) {
-            match dowel::design::fill::fill(parts, pl, at, t.thickness, t.gaps) {
+        } else if let Ok(pl) = serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane)) {
+            match cabinetcraft_core::design::fill::fill(parts, pl, at, t.thickness, t.gaps) {
                 Ok(f) => {
                     let (w, h) = match pl {
-                        dowel::design::Plane::Horizontal => (f.size[0], t.thickness),
-                        dowel::design::Plane::Vertical => (t.thickness, f.size[1]),
-                        dowel::design::Plane::Front => (f.size[0], f.size[1]),
+                        cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
+                        cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
+                        cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
                     };
                     let r = egui::Rect::from_two_pos(self.front_pos(rect, f.position[0], f.position[1]), self.front_pos(rect, f.position[0] + w, f.position[1] + h));
                     painter.rect(r, 0.0, Color32::from_rgba_unmultiplied(255, 170, 70, 90), egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)), egui::StrokeKind::Inside);
@@ -1510,7 +1510,7 @@ impl Viewport {
         };
         let mut markers = Vec::new();
         if let Some((i, axes)) = sized {
-            let f = parts[i].panel.frame.unwrap_or(dowel::geom::Frame::IDENTITY);
+            let f = parts[i].panel.frame.unwrap_or(cabinetcraft_core::geom::Frame::IDENTITY);
             let d = self.resize.map_or([0.0; 2], |(_, m)| self.screen_mm(axes, m));
             let (lo, hi) = resized(parts, &self.guides, i, axes, self.resize.map_or([0; 2], |(h, _)| h), d, 10.0 * f64::from(self.camera.mm_per_px));
             for hx in [-1i8, 0, 1] {
@@ -1797,7 +1797,7 @@ impl Viewport {
 pub struct Opening {
     /// Parts revision the motions were made for (with `f`, all a rebuild needs to compare).
     pub revision: u64,
-    pub motions: std::sync::Arc<Vec<Option<dowel::design::motion::Motion>>>,
+    pub motions: std::sync::Arc<Vec<Option<cabinetcraft_core::design::motion::Motion>>>,
     /// 0 — closed, 1 — fully open.
     pub f: f32,
     /// Parts that hit something when open (drawn red), by part index.
@@ -1814,7 +1814,7 @@ impl Opening {
     /// Where a part's point is shown at this opening.
     fn moved(&self, part: usize, p: [f64; 3]) -> [f64; 3] {
         match self.motions.get(part).copied().flatten() {
-            Some(m) => dowel::design::motion::moved(m, f64::from(self.f), p),
+            Some(m) => cabinetcraft_core::design::motion::moved(m, f64::from(self.f), p),
             None => p,
         }
     }
@@ -2032,11 +2032,11 @@ mod tests {
     /// Size handle: the edge follows the mouse offset and snaps to a neighbouring part's edge.
     #[test]
     fn marker_resizes_and_snaps() {
-        let mut s = dowel::design::Session::new(dowel::design::Project::new("t"));
+        let mut s = cabinetcraft_core::design::Session::new(cabinetcraft_core::design::Project::new("t"));
         s.execute("material.add", &serde_json::json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
         s.execute("panel.add", &serde_json::json!({"material": "Chipboard 16", "plane": "front", "size": [400, 600], "position": [0, 0, 0]})).unwrap();
         s.execute("panel.add", &serde_json::json!({"material": "Chipboard 16", "plane": "vertical", "size": [300, 700], "position": [500, 0, 0]})).unwrap();
-        let parts = dowel::design::build(&s.project).unwrap();
+        let parts = cabinetcraft_core::design::build(&s.project).unwrap();
         // Right edge of the first panel (X) by +93 mm: 493 snaps to 500 (within 10 mm).
         let (lo, hi) = resized(&parts, &[], 0, [0, 1], [1, 0], [93.0, 0.0], 10.0);
         assert_eq!((lo, hi), ([0.0, 0.0, 0.0], [500.0, 600.0, 16.0]));

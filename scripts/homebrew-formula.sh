@@ -3,39 +3,39 @@
 set -euo pipefail
 version="${1#v}"
 dir="$2"
-base="https://github.com/shoman4eg/dowelcraft/releases/download/v${version}"
-sum() { sha256sum "$dir/dowel-craft-$1.tar.gz" | cut -d' ' -f1; }
+base="https://github.com/john102594/CabinetCraft/releases/download/v${version}"
+sum() { sha256sum "$dir/cabinetcraft-$1.tar.gz" | cut -d' ' -f1; }
 cat <<RUBY
-class DowelCraft < Formula
+class CabinetCraft < Formula
   desc "Cabinet furniture design: parts, sheet cutting, drilling, drawings"
-  homepage "https://github.com/shoman4eg/dowelcraft"
+  homepage "https://github.com/john102594/CabinetCraft"
   version "${version}"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "${base}/dowel-craft-macos-arm64.tar.gz"
+      url "${base}/cabinetcraft-macos-arm64.tar.gz"
       sha256 "$(sum macos-arm64)"
     end
     on_intel do
-      url "${base}/dowel-craft-macos-x86_64.tar.gz"
+      url "${base}/cabinetcraft-macos-x86_64.tar.gz"
       sha256 "$(sum macos-x86_64)"
     end
   end
 
   on_linux do
     on_intel do
-      url "${base}/dowel-craft-linux-x86_64.tar.gz"
+      url "${base}/cabinetcraft-linux-x86_64.tar.gz"
       sha256 "$(sum linux-x86_64)"
     end
   end
 
   def install
-    bin.install "dowel-craft"
+    bin.install "cabinetcraft"
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/dowel-craft --version")
+    assert_match version.to_s, shell_output("#{bin}/cabinetcraft --version")
   end
 end
 RUBY

@@ -1,18 +1,18 @@
 [package]
-name = "dowel-render"
+name = "cabinetcraft-render"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "dowel-render"
+name = "cabinetcraft-render"
 path = "src/main.rs"
 
 [lints]
 workspace = true
 
 [dependencies]
-dowel = { workspace = true }
+cabinetcraft-core = { workspace = true }
 three-d = { version = "0.19", default-features = false, features = ["window"] }
 winit = "0.28"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }

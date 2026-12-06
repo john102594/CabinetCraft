@@ -34,23 +34,23 @@ jobs:
           key: ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev mold
-      - run: cargo build --release --locked --target ${{ matrix.target }} --bin dowel-craft --bin dowel-craft-console --bin dowel-render
+      - run: cargo build --release --locked --target ${{ matrix.target }} --bin cabinetcraft --bin cabinetcraft-console --bin cabinetcraft-render
 
       - name: Archive (Linux, macOS)
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          dir=dowel-craft-${{ matrix.name }}
+          dir=cabinetcraft-${{ matrix.name }}
           mkdir "$dir"
-          cp target/${{ matrix.target }}/release/dowel-craft target/${{ matrix.target }}/release/dowel-render README.md NOTICE.md LICENSE "$dir"/
+          cp target/${{ matrix.target }}/release/cabinetcraft target/${{ matrix.target }}/release/cabinetcraft-render README.md NOTICE.md LICENSE "$dir"/
           if [ "$RUNNER_OS" = macOS ]; then
-            scripts/macos-app.sh target/${{ matrix.target }}/release/dowel-craft "$(cargo pkgid -p dowel-craft | sed 's/.*[#@]//')" "$dir"
+            scripts/macos-app.sh target/${{ matrix.target }}/release/cabinetcraft "$(cargo pkgid -p cabinetcraft | sed 's/.*[#@]//')" "$dir"
             # Disk image: the app and an Applications link to drag it onto.
             # makehybrid + convert, not `create -srcfolder`, which is flaky on CI ("Resource busy").
             stage=$(mktemp -d)
-            ditto "$dir/Dowel Craft.app" "$stage/Dowel Craft.app"
+            ditto "$dir/CabinetCraft.app" "$stage/CabinetCraft.app"
             ln -s /Applications "$stage/Applications"
-            hdiutil makehybrid -hfs -hfs-volume-name "Dowel Craft" -hfs-openfolder "$stage" -o raw.dmg "$stage"
+            hdiutil makehybrid -hfs -hfs-volume-name "CabinetCraft" -hfs-openfolder "$stage" -o raw.dmg "$stage"
             hdiutil convert raw.dmg -format UDZO -o "$dir.dmg"
           fi
           tar czf "$dir.tar.gz" "$dir"
@@ -58,13 +58,13 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $dir = "dowel-craft-${{ matrix.name }}"
+          $dir = "cabinetcraft-${{ matrix.name }}"
           New-Item -ItemType Directory $dir | Out-Null
-          Copy-Item "target/${{ matrix.target }}/release/dowel-craft.exe" $dir
+          Copy-Item "target/${{ matrix.target }}/release/cabinetcraft.exe" $dir
           # Render helper (three-d): launched by the GUI/CLI, must sit next to the program.
-          Copy-Item "target/${{ matrix.target }}/release/dowel-render.exe" $dir
-          # Console twin: in cmd/PowerShell `dowel-craft` picks the .com, so command output reaches the terminal.
-          Copy-Item "target/${{ matrix.target }}/release/dowel-craft-console.exe" "$dir/dowel-craft.com"
+          Copy-Item "target/${{ matrix.target }}/release/cabinetcraft-render.exe" $dir
+          # Console twin: in cmd/PowerShell `cabinetcraft` picks the .com, so command output reaches the terminal.
+          Copy-Item "target/${{ matrix.target }}/release/cabinetcraft-console.exe" "$dir/cabinetcraft.com"
           Copy-Item README.md, NOTICE.md, LICENSE $dir
           Compress-Archive $dir "$dir.zip"
       - name: Installer (Windows)
@@ -73,27 +73,27 @@ jobs:
         run: |
           dotnet tool install --global wix --version 5.0.2
           wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
-          $version = (cargo pkgid -p dowel-craft) -replace '.*[#@]', ''
-          wix build packaging/windows/dowel-craft.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext `
-            -d "Version=$version" -d "BinDir=dowel-craft-${{ matrix.name }}" -d "IconPath=apps/gui/assets/icon.ico" `
-            -o "dowel-craft-${{ matrix.name }}.msi"
+          $version = (cargo pkgid -p cabinetcraft) -replace '.*[#@]', ''
+          wix build packaging/windows/cabinetcraft.wxs -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext `
+            -d "Version=$version" -d "BinDir=cabinetcraft-${{ matrix.name }}" -d "IconPath=apps/gui/assets/icon.ico" `
+            -o "cabinetcraft-${{ matrix.name }}.msi"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.name }}
           path: |
-            dowel-craft-*.tar.gz
-            dowel-craft-*.zip
-            dowel-craft-*.dmg
-            dowel-craft-*.msi
+            cabinetcraft-*.tar.gz
+            cabinetcraft-*.zip
+            cabinetcraft-*.dmg
+            cabinetcraft-*.msi
 
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     env:
-      # Fine-grained token with Contents: write on shoman4eg/homebrew-tap; without it the formula step is skipped.
+      # Fine-grained token with Contents: write on john102594/homebrew-tap; without it the formula step is skipped.
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
       - uses: actions/checkout@v4
@@ -105,7 +105,7 @@ jobs:
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes --prerelease dist/dowel-craft-*
+        run: gh release create "${{ github.ref_name }}" --repo "${{ github.repository }}" --title "${{ github.ref_name }}" --generate-notes --prerelease dist/cabinetcraft-*
       - name: Homebrew formula and cask
         if: env.TAP_TOKEN != ''
         env:
@@ -113,11 +113,11 @@ jobs:
         run: |
           # Committed through the API, so GitHub signs it.
           put() {
-            path=repos/shoman4eg/homebrew-tap/contents/$1
+            path=repos/john102594/homebrew-tap/contents/$1
             sha=$(gh api "$path" --jq .sha 2>/dev/null || true)
             gh api -X PUT "$path" -f message="$2 ${GITHUB_REF_NAME#v}" -f content="$(base64 -w0 "$3")" ${sha:+-f sha="$sha"}
           }
-          scripts/homebrew-formula.sh "$GITHUB_REF_NAME" dist > dowel-craft.rb
-          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" dist > dowel-craft-app.rb
-          put Formula/dowel-craft.rb dowel-craft dowel-craft.rb
-          put Casks/dowel-craft-app.rb dowel-craft-app dowel-craft-app.rb
+          scripts/homebrew-formula.sh "$GITHUB_REF_NAME" dist > cabinetcraft.rb
+          scripts/homebrew-cask.sh "$GITHUB_REF_NAME" dist > cabinetcraft-app.rb
+          put Formula/cabinetcraft.rb cabinetcraft cabinetcraft.rb
+          put Casks/cabinetcraft-app.rb cabinetcraft-app cabinetcraft-app.rb

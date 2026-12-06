@@ -28,7 +28,7 @@ fn substitute(input: &str) -> Option<String> {
             return Some(());
         }
         let w = word.to_lowercase();
-        if w != "mm" && w != dowel::i18n::bazis("unit.mm") {
+        if w != "mm" && w != cabinetcraft_core::i18n::bazis("unit.mm") {
             let value = VARS.with(|v| v.borrow().iter().find(|(names, _, _)| names.iter().any(|n| n.to_lowercase() == w)).map(|(_, x, _)| *x))?;
             out.push_str(&format!("({value})"));
         }
@@ -231,7 +231,7 @@ mod tests {
         assert_eq!(eval_math_expression("600+100"), Some(700.0));
         assert_eq!(eval_math_expression("600-4"), Some(596.0));
         assert_eq!(eval_math_expression("600 mm + 100"), Some(700.0));
-        assert_eq!(eval_math_expression(&format!("600 {} + 100", dowel::i18n::bazis("unit.mm"))), Some(700.0));
+        assert_eq!(eval_math_expression(&format!("600 {} + 100", cabinetcraft_core::i18n::bazis("unit.mm"))), Some(700.0));
         assert_eq!(eval_math_expression("(800 - 36) / 2"), Some(382.0));
         assert_eq!(eval_math_expression("1,5*2"), Some(3.0));
         assert_eq!(eval_math_expression("10/0"), None);
@@ -275,7 +275,7 @@ mod tests {
     /// Editor variables via Russian aliases (`<ru>/2`, `<ru>-100`, lowercase too); an unknown word is an error.
     #[test]
     fn variables_in_formulas() {
-        let (w, t, mm) = (dowel::i18n::bazis("alias.W"), dowel::i18n::bazis("alias.T"), dowel::i18n::bazis("unit.mm"));
+        let (w, t, mm) = (cabinetcraft_core::i18n::bazis("alias.W"), cabinetcraft_core::i18n::bazis("alias.T"), cabinetcraft_core::i18n::bazis("unit.mm"));
         with_vars(vec![(["W", w], 800.0, "width"), (["T", t], 16.0, "thickness")], || {
             assert_eq!(eval_math_expression(&format!("{w}/2")), Some(400.0));
             assert_eq!(eval_math_expression(&format!("{}-2*{t}", w.to_lowercase())), Some(768.0));

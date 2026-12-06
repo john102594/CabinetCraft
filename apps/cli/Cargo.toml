@@ -1,5 +1,5 @@
 [package]
-name = "dowel-craft-cli"
+name = "cabinetcraft-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 workspace = true
 
 [dependencies]
-dowel = { workspace = true }
+cabinetcraft-core = { workspace = true }
 script = { path = "../../crates/script" }
 serde_json = { workspace = true }

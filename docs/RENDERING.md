@@ -19,7 +19,7 @@ Project/Assembly
 
 ## Available now: native PNG helper (three-d)
 
-`apps/render` is a small `dowel-render` binary that loads a `.dcraft`, builds the
+`apps/render` is a small `cabinetcraft-render` binary that loads a `.dcraft`, builds the
 same parts as the viewport and renders a studio image with three-d/OpenGL. It is a
 separate process, so the design viewport stays on wgpu and the CLI/GUI do not link
 a second windowing/OpenGL stack.
@@ -43,8 +43,8 @@ a second windowing/OpenGL stack.
   `three_d::Window::from_winit_window`, so batch renders do not flash.
 
 ```sh
-cargo build -p dowel-render
-cargo run -p dowel-craft -- render project.dcraft -o project.png \
+cargo build -p cabinetcraft-render
+cargo run -p cabinetcraft -- render project.dcraft -o project.png \
   [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
   [--front | --detail] [--target x,y,z] [--zoom 2] \
   [--no-shadows] [--no-ceiling]
@@ -60,7 +60,7 @@ The GUI has the same action through **File → Export**:
 
 It saves pending edits first and reports the paths in the status bar.
 
-Both adapters look for the helper next to the running binary; `DOWEL_RENDER`
+Both adapters look for the helper next to the running binary; `CABINETCRAFT_RENDER`
 overrides the path. The helper needs an OpenGL 3.3 context and a display server
 (Wayland or X11); offscreen EGL/headless rendering is not wired yet.
 
@@ -113,7 +113,7 @@ The helper accepts:
 - `--ss n` to change supersampling.
 
 **File → Export → Render settings…** stores its choices in
-`~/.config/dowel-craft/settings.json` (or `%APPDATA%\dowel-craft`) as a
+`~/.config/cabinetcraft/settings.json` (or `%APPDATA%\cabinetcraft`) as a
 `render` object: resolution preset (1600×1000, 2000×1250 or 2400×1500), view
 (3/4, front, detail), optional custom yaw/pitch, shadows and ceiling. The Render
 buttons read that object, so the next launch keeps the same setup. The helper

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use dowel::library::ModelInfo;
+use cabinetcraft_core::library::ModelInfo;
 use eframe::egui::{self, Color32, Vec2};
 
 /// Model previews: path → egui texture.

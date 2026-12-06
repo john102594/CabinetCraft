@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use dowel::design::{Kind, Object, Part, Project};
+use cabinetcraft_core::design::{Kind, Object, Part, Project};
 use eframe::egui;
 use serde_json::json;
 

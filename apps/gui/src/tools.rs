@@ -1,7 +1,7 @@
 //! The "Tools" palette (like Tool Sets in cadcraft): icons by group, below them the parameters
 //! of the active tool. The hint on what to do next is in the status bar (`App::hint`).
 
-use dowel::design;
+use cabinetcraft_core::design;
 use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
 
@@ -721,7 +721,7 @@ impl App {
         let project = s.project.clone();
         ui.strong(crate::i18n::t("Fasteners"));
         let names = crate::editors::fastener_names(&project);
-        let mut cmds_def: Option<dowel::fasteners::Def> = None;
+        let mut cmds_def: Option<cabinetcraft_core::fasteners::Def> = None;
         crate::editors::props(ui, "fastener_params", |ui| {
             crate::editors::caption(ui, "Type");
             if let Some(Some(v)) = crate::editors::choose(ui, "fast_tool_kind", Some(&self.fastener_kind), &names, false) {
@@ -742,7 +742,7 @@ impl App {
                 crate::editors::caption(ui, "32 mm system").on_hover_text(crate::i18n::t("Spacing between points is a multiple of 32 mm and the points are centred on the joint, as drilling heads need"));
                 let mut on = def.grid > 0.0;
                 if ui.checkbox(&mut on, "").changed() {
-                    changed.grid = if on { dowel::fasteners::GRID } else { 0.0 };
+                    changed.grid = if on { cabinetcraft_core::fasteners::GRID } else { 0.0 };
                 }
                 ui.end_row();
                 // Spare holes make sense for a fastener drilled into the upright only (a shelf support).

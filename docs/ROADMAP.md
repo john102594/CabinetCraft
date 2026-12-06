@@ -5,9 +5,9 @@
 - [x] Clone dowelcraft as `CabinetCraft`.
 - [x] Keep `upstream` remote; no `origin` until the GitHub repo exists.
 - [x] Add project README, AGENTS.md, architecture, MCP and backlog docs.
-- [x] `cargo check -p dowel -p dowel-craft-mcp` passes.
-- [ ] Rename packages, binaries, UI title and MCP server name to CabinetCraft.
-- [ ] Adapt CI/release workflows to the new names.
+- [x] `cargo check -p cabinetcraft-core -p cabinetcraft-mcp` passes.
+- [x] Rename packages, binaries, UI title and MCP server name to CabinetCraft.
+- [x] Adapt CI/release workflows to the new names.
 - [ ] Add a first `.dcraft` fixture for regression tests.
 
 **Exit criterion:** `cargo check --workspace` and `cargo test --workspace` pass under the CabinetCraft names.

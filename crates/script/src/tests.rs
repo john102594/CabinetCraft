@@ -1,5 +1,5 @@
 use super::*;
-use dowel::design::Project;
+use cabinetcraft_core::design::Project;
 
 fn session() -> Session {
     let mut s = Session::new(Project::new("Script"));
@@ -9,7 +9,7 @@ fn session() -> Session {
 }
 
 fn opts() -> Options {
-    let dir = std::env::temp_dir().join(format!("dowel-craft-script-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("cabinetcraft-script-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     Options { sandbox: dir.clone(), script_dir: dir, ..Options::default() }
 }

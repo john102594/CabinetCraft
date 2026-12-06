@@ -1,5 +1,5 @@
 //! Manufacturing methods: named rules for how a cabinet is built. The library is global to the machine
-//! (`~/.config/dowel-craft/methods.json`); every project keeps the copies it uses, so a `.dcraft` opens the same
+//! (`~/.config/cabinetcraft/methods.json`); every project keeps the copies it uses, so a `.dcraft` opens the same
 //! everywhere and a changed method shows as out of date instead of silently rebuilding the furniture.
 
 use std::path::PathBuf;
@@ -112,15 +112,13 @@ impl Method {
     }
 }
 
-/// `~/.config/dowel-craft` (or `$XDG_CONFIG_HOME/dowel-craft`, on Windows `%APPDATA%\dowel-craft`).
+/// `~/.config/cabinetcraft` (or `$XDG_CONFIG_HOME/cabinetcraft`, on Windows `%APPDATA%\cabinetcraft`).
 pub fn config_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from) {
-        return Some(dir.join("dowel-craft"));
+    // Unit tests keep their library in a scratch folder, never in the one of the person running them.
+    if cfg!(test) {
+        return Some(std::env::temp_dir().join(format!("cabinetcraft-methods-test-{}", std::process::id())));
     }
-    if let Some(dir) = std::env::var_os("APPDATA").map(PathBuf::from) {
-        return Some(dir.join("dowel-craft"));
-    }
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config").join("dowel-craft"))
+    crate::config::dir()
 }
 
 /// The global library file.

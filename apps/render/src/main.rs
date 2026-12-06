@@ -1,10 +1,10 @@
-//! Command line entry point: dowel-render <project.dcraft> -o out.png.
+//! Command line entry point: cabinetcraft-render <project.dcraft> -o out.png.
 
 use std::path::PathBuf;
 
-use dowel_render::{Options, Preset, View, render};
+use cabinetcraft_render::{Options, Preset, View, render};
 
-const USAGE: &str = "usage: dowel-render <project.dcraft> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--no-shadows] [--no-ceiling]";
+const USAGE: &str = "usage: cabinetcraft-render <project.dcraft> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--no-shadows] [--no-ceiling]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -39,13 +39,13 @@ fn main() {
         Some(v) => v
             .parse()
             .unwrap_or_else(|_| fail("--width: a positive number is required")),
-        None => dowel_render::DEFAULT_WIDTH,
+        None => cabinetcraft_render::DEFAULT_WIDTH,
     };
     let height = match value("--height") {
         Some(v) => v
             .parse()
             .unwrap_or_else(|_| fail("--height: a positive number is required")),
-        None => dowel_render::DEFAULT_HEIGHT,
+        None => cabinetcraft_render::DEFAULT_HEIGHT,
     };
     let front = args.iter().any(|a| a == "--front");
     let detail = args.iter().any(|a| a == "--detail");
@@ -82,7 +82,7 @@ fn main() {
             Ok(z) if z > 0.0 && z.is_finite() => z,
             _ => fail("--zoom: a positive number is required"),
         },
-        None => dowel_render::DEFAULT_ZOOM,
+        None => cabinetcraft_render::DEFAULT_ZOOM,
     };
     let preset = if front {
         Preset::Front
@@ -99,7 +99,7 @@ fn main() {
         ceiling: !args.iter().any(|a| a == "--no-ceiling"),
         supersample: value("--ss")
             .and_then(|v| v.parse().ok())
-            .unwrap_or(dowel_render::DEFAULT_SUPERSAMPLE),
+            .unwrap_or(cabinetcraft_render::DEFAULT_SUPERSAMPLE),
         preset,
         target,
         zoom,
@@ -117,6 +117,6 @@ fn main() {
 }
 
 fn fail(message: &str) -> ! {
-    eprintln!("dowel-render: {message}");
+    eprintln!("cabinetcraft-render: {message}");
     std::process::exit(1)
 }

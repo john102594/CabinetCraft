@@ -1,4 +1,4 @@
-//! The window listens on a socket (`dowel::live`): MCP commands go to the open tab just like buttons —
+//! The window listens on a socket (`cabinetcraft_core::live`): MCP commands go to the open tab just like buttons —
 //! with undo (Ctrl+Z), the "*" mark and redraw. A request waits for a reply from the window's frame.
 
 use std::io::{BufRead, BufReader, Write};
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use dowel::design::Project;
+use cabinetcraft_core::design::Project;
 use eframe::egui;
 use interprocess::local_socket::{ListenerOptions, Stream, prelude::*};
 use serde_json::{Value, json};
@@ -21,7 +21,7 @@ const WAIT: Duration = Duration::from_secs(60);
 
 /// Listen on the socket; `None` — another window already listens on it or it couldn't be opened.
 pub fn listen(path: &Path, ctx: egui::Context) -> Option<Receiver<Request>> {
-    let name = match dowel::live::name(path) {
+    let name = match cabinetcraft_core::live::name(path) {
         Ok(n) => n,
         Err(e) => {
             eprintln!("[link] {}: {e}", path.display());
@@ -35,7 +35,7 @@ pub fn listen(path: &Path, ctx: egui::Context) -> Option<Receiver<Request>> {
             let _ = std::fs::remove_file(path);
         }
         _ => {
-            eprintln!("[link] {} is taken by another dowel-craft window", path.display());
+            eprintln!("[link] {} is taken by another CabinetCraft window", path.display());
             return None;
         }
     }
@@ -144,9 +144,9 @@ impl App {
             }
             "save" => {
                 let path = match params.get("path").and_then(Value::as_str) {
-                    Some(p) if dowel::design::is_project_file(Path::new(p)) => PathBuf::from(p),
+                    Some(p) if cabinetcraft_core::design::is_project_file(Path::new(p)) => PathBuf::from(p),
                     Some(_) => return Err(t("a project is saved to a .dcraft file")),
-                    None => self.path.clone().filter(|p| dowel::design::is_project_file(p)).ok_or_else(|| t("the project has no file yet: give a path or save it in the window (Ctrl+S)"))?,
+                    None => self.path.clone().filter(|p| cabinetcraft_core::design::is_project_file(p)).ok_or_else(|| t("the project has no file yet: give a path or save it in the window (Ctrl+S)"))?,
                 };
                 self.save_to(path.clone())?;
                 Ok(json!(path))
@@ -163,7 +163,7 @@ mod tests {
     /// An MCP client sends commands to the window: the material shows up in the open project, undone by the window's Ctrl+Z.
     #[test]
     fn commands_reach_the_open_window() {
-        let dir = std::env::temp_dir().join(format!("dowel-craft-live-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("test-{}.sock", std::process::id()));
         let mut app = App { live: listen(&path, egui::Context::default()), ..Default::default() };
@@ -173,7 +173,7 @@ mod tests {
         let client = std::thread::spawn({
             let path = path.clone();
             move || {
-                let mut c = dowel::live::Client::connect(&path).unwrap();
+                let mut c = cabinetcraft_core::live::Client::connect(&path).unwrap();
                 c.call("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
                 let bad = c.call("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap_err();
                 let p = c.call("project.get", &json!({})).unwrap();

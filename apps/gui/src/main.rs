@@ -1,4 +1,4 @@
-//! dowel-craft window: project on the left, front view / parts / cutting in the center.
+//! CabinetCraft window: project on the left, front view / parts / cutting in the center.
 //! All project changes go through `Session::execute`, the same commands as the CLI and the future MCP.
 
 // Windows release builds have no black console window (debug keeps it for `--screenshot` output and errors).
@@ -27,37 +27,37 @@ use craft_ui::docking::{Action, DockArea, DockStyle, Layout, Node, Permissions, 
 use craft_ui::layout::{SplitAxis, SplitSize};
 use editors::{Cmds, text_field};
 
-use dowel::design::{self, Part, Project, Session};
-use dowel::job::{self, Job, MaterialCut};
-use dowel::nest::Params;
-use dowel::panel::{self, Side};
+use cabinetcraft_core::design::{self, Part, Project, Session};
+use cabinetcraft_core::job::{self, Job, MaterialCut};
+use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::panel::{self, Side};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
-use dowel::i18n::bazis;
+use cabinetcraft_core::i18n::bazis;
 use serde_json::{Value, json};
 
 fn main() -> eframe::Result {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    // Language of commands and the MCP server: `--lang ru` or DOWEL_LANG=ru (the window keeps its own setting).
-    dowel::i18n::from_env();
+    // Language of commands and the MCP server: `--lang ru` or CABINETCRAFT_LANG=ru (the window keeps its own setting).
+    cabinetcraft_core::i18n::from_env();
     while let Some(i) = args.iter().position(|a| a == "--lang" || a.starts_with("--lang=")) {
         let (lang, n) = match args[i].strip_prefix("--lang=") {
             Some(l) => (l.to_string(), 1),
             None => (args.get(i + 1).filter(|l| !l.starts_with('-')).cloned().unwrap_or_default(), 2),
         };
-        dowel::i18n::set_language(&lang);
+        cabinetcraft_core::i18n::set_language(&lang);
         args.drain(i..(i + n).min(args.len()));
     }
     // One program: a command or `mcp` runs without a window; anything else (nothing, a file) opens the window.
     match args.first().map(String::as_str) {
         Some("mcp") => {
-            dowel_craft_mcp::serve();
+            cabinetcraft_mcp::serve();
             return Ok(());
         }
         Some("--version" | "-V") => {
             println!("CabinetCraft {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Some(c) if dowel_craft_cli::is_command(c) => std::process::exit(if dowel_craft_cli::main(&args) == std::process::ExitCode::SUCCESS { 0 } else { 1 }),
+        Some(c) if cabinetcraft_cli::is_command(c) => std::process::exit(if cabinetcraft_cli::main(&args) == std::process::ExitCode::SUCCESS { 0 } else { 1 }),
         _ => {}
     }
     let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
@@ -135,7 +135,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "dowel-craft",
+        "cabinetcraft",
         options,
         Box::new(move |cc| {
             // cadcraft theme; icon tooltips appear almost immediately.
@@ -146,7 +146,7 @@ fn main() -> eframe::Result {
             }
             // MCP commands go to the open tab (not for screenshots).
             if app.screenshot.is_none() {
-                app.live = live::listen(&dowel::live::socket_path(), cc.egui_ctx.clone());
+                app.live = live::listen(&cabinetcraft_core::live::socket_path(), cc.egui_ctx.clone());
             }
             Ok(Box::new(app))
         }),
@@ -310,14 +310,14 @@ fn script_control(ui: &mut egui::Ui, c: &Value, ev: &mut Vec<ScriptEvent>) {
 struct Library {
     /// Model folders; one tree per folder. Remembered in settings.
     dirs: Vec<String>,
-    models: Vec<dowel::library::ModelInfo>,
+    models: Vec<cabinetcraft_core::library::ModelInfo>,
     errors: Vec<String>,
     search: String,
     thumbs: library::Thumbs,
     /// Folders already scanned (otherwise scan when the tab is shown).
     scanned: bool,
     /// Background folder scan in progress: the result arrives here (the window doesn't freeze on hundreds of models).
-    pending: Option<std::sync::mpsc::Receiver<(Vec<dowel::library::ModelInfo>, Vec<String>)>>,
+    pending: Option<std::sync::mpsc::Receiver<(Vec<cabinetcraft_core::library::ModelInfo>, Vec<String>)>>,
 }
 
 impl Library {
@@ -335,7 +335,7 @@ impl Library {
         std::thread::spawn(move || {
             let (mut models, mut errors) = (Vec::new(), Vec::new());
             for d in &dirs {
-                let (m, e) = dowel::library::scan(std::path::Path::new(d));
+                let (m, e) = cabinetcraft_core::library::scan(std::path::Path::new(d));
                 if m.is_empty() && e.is_empty() {
                     errors.push(format!("no .fr3d models in “{d}”"));
                 }
@@ -472,8 +472,8 @@ fn render_path(project: &std::path::Path, suffix: &str) -> PathBuf {
 fn render_options(
     settings: &settings::RenderSettings,
     view: settings::RenderView,
-) -> dowel_craft_cli::render::RenderOptions {
-    dowel_craft_cli::render::RenderOptions {
+) -> cabinetcraft_cli::render::RenderOptions {
+    cabinetcraft_cli::render::RenderOptions {
         width: if settings.width >= 320 { settings.width } else { 2400 },
         height: if settings.height >= 200 { settings.height } else { 1500 },
         view: if settings.custom_angle && view != settings::RenderView::Front {
@@ -601,7 +601,7 @@ struct App {
     /// Settings kept between launches (fastener folders, language).
     settings: settings::Settings,
     /// Loaded fastener meshes: file → triangles.
-    meshes: std::collections::HashMap<String, std::sync::Arc<Vec<dowel::panel::Tri>>>,
+    meshes: std::collections::HashMap<String, std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>>,
     /// Fastener to place between panels.
     fastener_kind: String,
     /// Cam lock (Minifix) cup outside the cabinet (inside by default).
@@ -702,7 +702,7 @@ impl Default for App {
             edging: (None, true, 0.0),
             contour_tool: (ContourTool::Edge, 50.0),
             groove: (4.0, 8.0, 16.0, false),
-            fastener_kind: dowel::fasteners::library().first().map(|d| d.name.clone()).unwrap_or_default(),
+            fastener_kind: cabinetcraft_core::fasteners::library().first().map(|d| d.name.clone()).unwrap_or_default(),
             fastener_outside: false,
             library: Library::new(settings.library_dirs.clone()),
             script: None,
@@ -893,7 +893,7 @@ impl App {
             return;
         };
         let path = match (&self.path, ask) {
-            (Some(p), false) if dowel::design::is_project_file(p) => Some(p.clone()),
+            (Some(p), false) if cabinetcraft_core::design::is_project_file(p) => Some(p.clone()),
             _ => rfd::FileDialog::new().add_filter("CabinetCraft project", &["dcraft"]).set_file_name(format!("{}.dcraft", s.project.name)).save_file(),
         };
         if let Some(p) = path
@@ -906,7 +906,7 @@ impl App {
     /// Write our project to a file; it becomes the tab's file.
     fn save_to(&mut self, p: PathBuf) -> Result<(), String> {
         let s = self.session.as_ref().ok_or("The Bazis model is open read-only")?;
-        dowel::write(&p, s.project.save()).map_err(|e| format!("{}: {e}", p.display()))?;
+        cabinetcraft_core::write(&p, s.project.save()).map_err(|e| format!("{}: {e}", p.display()))?;
         self.status = format!("Saved: {}", p.display());
         self.dirty = false;
         chrome::remember(&p);
@@ -914,7 +914,7 @@ impl App {
         Ok(())
     }
 
-    /// Renders the open project next to its `.dcraft` with the external `dowel-render`
+    /// Renders the open project next to its `.dcraft` with the external `cabinetcraft-render`
     /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
     fn render_image(&mut self) {
         self.render_now(false);
@@ -934,7 +934,7 @@ impl App {
         let Some(path) = self
             .path
             .clone()
-            .filter(|p| dowel::design::is_project_file(p))
+            .filter(|p| cabinetcraft_core::design::is_project_file(p))
         else {
             self.error = Some("Save the project as a .dcraft file first, then render".into());
             return;
@@ -964,7 +964,7 @@ impl App {
         for (view, suffix) in jobs {
             let out = render_path(&path, suffix);
             let options = render_options(&render, view);
-            match dowel_craft_cli::render::run(&path, &out, &options) {
+            match cabinetcraft_cli::render::run(&path, &out, &options) {
                 Ok(()) => rendered.push(out),
                 Err(e) => {
                     self.error = Some(e);
@@ -1020,37 +1020,37 @@ impl App {
         let sheet = self.params.sheet;
         let bytes = match what {
             "html" => job::document(job, &self.cuts).into_bytes(),
-            "xml" => dowel::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, sheet)),
-            "spec" => dowel::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
-            "drawings_pdf" => match job::parts(job).and_then(|parts| dowel::pdf::from_svg_pages(&dowel::drawing::drawings(&parts, &job.name))) {
+            "xml" => cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, sheet)),
+            "spec" => cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
+            "drawings_pdf" => match job::parts(job).and_then(|parts| cabinetcraft_core::pdf::from_svg_pages(&cabinetcraft_core::drawing::drawings(&parts, &job.name))) {
                 Ok(b) => b,
                 Err(e) => return self.error = Some(e),
             },
-            "cards_pdf" => match dowel::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
+            "cards_pdf" => match cabinetcraft_core::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
                 Ok(b) => b,
                 Err(e) => return self.error = Some(e),
             },
             "drawings" => match job::parts(job) {
-                Ok(parts) => dowel::report::document_html(&job.name, &dowel::drawing::drawings(&parts, &job.name), "").into_bytes(),
+                Ok(parts) => cabinetcraft_core::report::document_html(&job.name, &cabinetcraft_core::drawing::drawings(&parts, &job.name), "").into_bytes(),
                 Err(e) => return self.error = Some(e),
             },
             "obj" => {
                 // Two files: the model and its materials (.mtl) next to it.
-                let r = job::parts(job).and_then(|parts| dowel::obj::save(&p, &parts, job.project.as_ref(), &job.name));
+                let r = job::parts(job).and_then(|parts| cabinetcraft_core::obj::save(&p, &parts, job.project.as_ref(), &job.name));
                 match r {
                     Ok(()) => self.status = format!("Saved: {}", p.display()),
                     Err(e) => self.error = Some(e),
                 }
                 return;
             }
-            "b3d" => match job.project.as_ref().map(dowel::export::b3d) {
+            "b3d" => match job.project.as_ref().map(cabinetcraft_core::export::b3d) {
                 Some(Ok(b)) => b,
                 Some(Err(e)) => return self.error = Some(e),
                 None => return self.error = Some("The Bazis model is read-only: use “Make editable”, then export".into()),
             },
-            _ => dowel::report::materials_csv(&job.estimate(1.2)).into_bytes(),
+            _ => cabinetcraft_core::report::materials_csv(&job.estimate(1.2)).into_bytes(),
         };
-        match dowel::write(&p, bytes) {
+        match cabinetcraft_core::write(&p, bytes) {
             Ok(()) => self.status = format!("Saved: {}", p.display()),
             Err(e) => self.error = Some(format!("{}: {e}", p.display())),
         }
@@ -1359,9 +1359,9 @@ impl App {
             self.settings.save();
         }
         // Estimate totals from the prices and weights set at materials, edge banding and fasteners.
-        let (cost, weight) = dowel::report::totals(&self.job.estimate(1.2));
+        let (cost, weight) = cabinetcraft_core::report::totals(&self.job.estimate(1.2));
         if cost > 0.0 || weight > 0.0 {
-            ui.label(crate::i18n::t(format!("Cost {}, weight {} kg", dowel::report::money_shown(cost), dowel::report::money_shown(weight))))
+            ui.label(crate::i18n::t(format!("Cost {}, weight {} kg", cabinetcraft_core::report::money_shown(cost), cabinetcraft_core::report::money_shown(weight))))
                 .on_hover_text(crate::i18n::t("Quantities with the usage factor × prices; weight of the parts. Details: File → Export → Material estimate"));
         }
 
@@ -1422,7 +1422,7 @@ impl App {
                         ui.end_row();
                         ui.label("");
                         if ui.small_button(crate::i18n::t("by article")).on_hover_text(crate::i18n::t("Find d(<article>)1.jpg in the texture folders (Baltlaminat)")).clicked() {
-                            match self.textures.dirs().iter().find_map(|d| dowel::library::find_texture(std::path::Path::new(d), &m.article)) {
+                            match self.textures.dirs().iter().find_map(|d| cabinetcraft_core::library::find_texture(std::path::Path::new(d), &m.article)) {
                                 Some(p) => cmds.push(("material.set", json!({ "name": m.name, "texture": p.display().to_string() }))),
                                 None => self.status = format!("No texture for article “{}”", m.article),
                             }
@@ -1716,17 +1716,17 @@ impl App {
 
     /// Fastener model mesh by source file (read once; if it fails to read, empty and drawn as a box).
     /// A cabinet leg's mesh, one per height (the same `Arc` every frame: the scene is not rebuilt).
-    fn leg_mesh(&mut self, h: f64) -> std::sync::Arc<Vec<dowel::panel::Tri>> {
+    fn leg_mesh(&mut self, h: f64) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
         // "\0" — no file path starts with it.
         let key = format!("\0leg {h}");
         self.meshes.entry(key).or_insert_with(|| std::sync::Arc::new(design::leg_mesh(h))).clone()
     }
 
-    fn furniture_mesh(&mut self, source: &str) -> std::sync::Arc<Vec<dowel::panel::Tri>> {
+    fn furniture_mesh(&mut self, source: &str) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
         if let Some(m) = self.meshes.get(source) {
             return m.clone();
         }
-        let mesh = match dowel::library::read(std::path::Path::new(source)) {
+        let mesh = match cabinetcraft_core::library::read(std::path::Path::new(source)) {
             Ok(m) => m.mesh,
             Err(e) => {
                 eprintln!("[hardware] {e}");
@@ -2330,7 +2330,7 @@ impl App {
         let opening = match &self.parts {
             Ok(parts) if f > 0.0 => {
                 if self.open_cache.as_ref().is_none_or(|c| c.revision != self.revision) {
-                    let hinge = dowel::i18n::bazis("library.hinge");
+                    let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
                     let hinges: Vec<[f64; 3]> = self.session.as_ref().map(|s| design::furniture(&s.project).into_iter().filter(|(fu, _)| fu.kind == hinge).map(|(_, fr)| fr.origin).collect()).unwrap_or_default();
                     let motions = design::motion::motions(parts, &hinges);
                     let mut clash = vec![false; parts.len()];
@@ -2374,7 +2374,7 @@ impl App {
         let boxes: Vec<viewport::FurnView> = list
             .into_iter()
             .map(|(f, frame)| {
-                let mesh = if f.source.is_empty() && f.kind == dowel::i18n::bazis("library.leg") { self.leg_mesh(f.hi[1]) } else { self.furniture_mesh(&f.source) };
+                let mesh = if f.source.is_empty() && f.kind == cabinetcraft_core::i18n::bazis("library.leg") { self.leg_mesh(f.hi[1]) } else { self.furniture_mesh(&f.source) };
                 viewport::FurnView { id: f.id, frame, lo: f.lo, hi: f.hi, selected: self.furniture_sel == Some(f.id), mesh }
             })
             .collect();

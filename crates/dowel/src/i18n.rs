@@ -17,7 +17,7 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// The code used in settings files, `DOWEL_LANG` and `<html lang>`.
+    /// The code used in settings files, `CABINETCRAFT_LANG` and `<html lang>`.
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
@@ -81,9 +81,10 @@ pub fn decimal_comma() -> bool {
     matches!(language(), Lang::Ru | Lang::Es)
 }
 
-/// Language from the `DOWEL_LANG` environment variable (CLI, MCP); English when unset.
+/// Language from the `CABINETCRAFT_LANG` environment variable (CLI, MCP); the former `DOWEL_LANG` still
+/// works. English when neither is set.
 pub fn from_env() {
-    if let Ok(l) = std::env::var("DOWEL_LANG") {
+    if let Ok(l) = std::env::var("CABINETCRAFT_LANG").or_else(|_| std::env::var("DOWEL_LANG")) {
         set_language(&l);
     }
 }

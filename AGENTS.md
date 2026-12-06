@@ -11,11 +11,11 @@ cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 ```
 
-Linux GUI builds need `libxkbcommon-dev` and `libwayland-dev`. The desktop app is `cargo run -p dowel-craft -- <project.dcraft>`.
+Linux GUI builds need `libxkbcommon-dev` and `libwayland-dev`. The desktop app is `cargo run -p cabinetcraft -- <project.dcraft>`.
 
 ## Architecture rules
 
-- `crates/dowel` is the domain core and must stay independent of the GUI, CLI and MCP.
+- `crates/dowel` (`cabinetcraft-core`) is the domain core and must stay independent of the GUI, CLI and MCP.
 - GUI, CLI and MCP are thin adapters over the same commands. Add a core command first, then expose it.
 - Keep the `.dcraft` format compatible unless the change is explicitly versioned and documented.
 - The workspace forbids `unsafe` code.

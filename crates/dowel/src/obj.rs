@@ -25,8 +25,8 @@ pub fn save(path: &std::path::Path, parts: &[Part], project: Option<&Project>, t
 /// Material library name in `mtllib`, e.g. "kitchen.mtl"; parts of a Bazis model have no project (no textures, no hardware).
 pub fn export(parts: &[Part], project: Option<&Project>, title: &str, mtl_file: &str) -> Obj {
     let mesh = crate::mesh::build(parts, |_| false);
-    let mut obj = format!("# dowel-craft — {title}\n# units: mm\nmtllib {mtl_file}\n");
-    let mut mtl = String::from("# dowel-craft materials\n");
+    let mut obj = format!("# CabinetCraft — {title}\n# units: mm\nmtllib {mtl_file}\n");
+    let mut mtl = String::from("# CabinetCraft materials\n");
     // Triangles by part.
     let mut tris: Vec<Vec<[u32; 3]>> = vec![Vec::new(); parts.len()];
     for &t in mesh.indices.as_chunks::<3>().0 {

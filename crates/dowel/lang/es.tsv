@@ -27,7 +27,7 @@ Opened {}	Abierto: {}
 Models	Modelos
 Parts imported: {}	Piezas importadas: {}
 The Bazis model is open read-only	El modelo de Bazis está abierto en solo lectura
-dowel-craft project	dowel-craft project
+cabinetcraft project	cabinetcraft project
 Saved: {}	Guardado: {}
 Cutting maps	Mapas de despiece
 BAZIS-Cutting project	Proyecto BAZIS-Cutting
@@ -266,7 +266,6 @@ Version {} · cabinet furniture design	Versión {} · diseño de muebles
 Open a sample	Abrir un ejemplo
 How to use	Cómo usar
 Files you open and save will appear here.	Los archivos que abra y guarde aparecerán aquí.
-How to use dowel-craft	Cómo usar dowel-craft
 Version {}	Versión {}
 Cabinet furniture design compatible with Bazis-Mebelshchik: .b3d, XML for BAZIS-Cutting, cutting maps, specification.	Diseño de muebles compatible con Bazis-Mebelshchik: .b3d, XML para BAZIS-Cutting, mapas de despiece, especificación.
 Icons and window shell follow cadcraft (storytold), see NOTICE.md.	Los iconos y el marco de la ventana siguen cadcraft (storytold); consulte NOTICE.md.
@@ -621,7 +620,7 @@ the contour is empty	el contorno está vacío
 the contour is not closed: nothing continues from point {}	el contorno no está cerrado: nada continúa desde el punto {}
 the cut-out at ({}, {}) lies outside the panel	el recorte en ({}, {}) queda fuera del panel
 the doors do not fit	las puertas no encajan
-the dowel-craft window is not running or not reachable ({}: {})	la ventana de dowel-craft no está en ejecución o no es accesible ({}: {})
+the CabinetCraft window is not running or not reachable ({}: {})	la ventana de CabinetCraft no está en ejecución o no es accesible ({}: {})
 the edges at this vertex are on one line	las aristas de este vértice están en una misma línea
 the fillet/chamfer size {} must be greater than zero	el tamaño de redondeo/chaflán {} debe ser mayor que cero
 the opening already has “{}” — delete it or choose another opening	la abertura ya tiene “{}” — elimínelo o elija otra abertura
@@ -696,29 +695,29 @@ yes	sí
 “{}”: {} holes hit no panel	“{}”: {} agujeros no intersectan ningún panel
 Top panel	Panel superior
 Oversize	Sobredimensionado
-dowel-craft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	dowel-craft — diseño de muebles y despiece de planchas; lee modelos de Bazis-Mebelshchik
-  dowel-craft [file]                                  the window (with a file — open it)	  dowel-craft [file]                                  la ventana (con un archivo — ábrala)
-  dowel-craft mcp                                     MCP server for AI (stdio)	  dowel-craft mcp                                     servidor MCP para IA (stdio)
-  dowel-craft --version                               version	  dowel-craft --version                               versión
-  --lang ru (or DOWEL_LANG=ru)                        Russian messages and documents	  --lang ru (or DOWEL_LANG=ru)                        mensajes y documentos en ruso
+cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	cabinetcraft — diseño de muebles y despiece de planchas; lee modelos de Bazis-Mebelshchik
+  cabinetcraft [file]                                   the window (with a file — open it)	  cabinetcraft [file]                                   la ventana (con un archivo — ábrala)
+  cabinetcraft mcp                                      MCP server for AI (stdio)	  cabinetcraft mcp                                      servidor MCP para IA (stdio)
+  cabinetcraft --version                                version	  cabinetcraft --version                                versión
+  --lang ru (or CABINETCRAFT_LANG=ru)                   Russian messages and documents	  --lang ru (or CABINETCRAFT_LANG=ru)                   mensajes y documentos en ruso
 A model is a Bazis .b3d file or your own .dcraft project:	Un modelo es un archivo .b3d de Bazis o su propio proyecto .dcraft:
-  dowel-craft spec    <model> [-o out.csv]            parts list	  dowel-craft spec    <model> [-o out.csv]            lista de piezas
-  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]	  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
-                                                     sheet cutting: maps and “Panels for production” (HTML to print)	                                                      despiece de planchas: mapas y “Paneles para producción” (HTML para imprimir)
-  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]	  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]
-                                                     board (m²) and edge banding (m) usage, like the Bazis estimate	                                                      consumo de tablero (m²) y de canto (m), como en el presupuesto de Bazis
-  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]	  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]
-                                                     a BAZIS-Raskroy project (XML)	                                                      un proyecto de BAZIS-Raskroy (XML)
-  dowel-craft dump    <file.b3d> [depth]              the Bazis model tree	  dowel-craft dump    <file.b3d> [depth]              el árbol del modelo de Bazis
+  cabinetcraft spec    <model> [-o out.csv]             parts list	  cabinetcraft spec    <model> [-o out.csv]             lista de piezas
+  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]	  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+                                                        sheet cutting: maps and “Panels for production” (HTML to print)	                                                        despiece de planchas: mapas y “Paneles para producción” (HTML para imprimir)
+  cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]	  cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]
+                                                        board (m²) and edge banding (m) usage, like the Bazis estimate	                                                        consumo de tablero (m²) y de canto (m), como en el presupuesto de Bazis
+  cabinetcraft raskroy <model> [-o project.xml] [--sheet 2800x2070]	  cabinetcraft raskroy <model> [-o project.xml] [--sheet 2800x2070]
+                                                        a BAZIS-Raskroy project (XML)	                                                        un proyecto de BAZIS-Raskroy (XML)
+  cabinetcraft dump    <file.b3d> [depth]               the Bazis model tree	  cabinetcraft dump    <file.b3d> [depth]               el árbol del modelo de Bazis
 Your own project:	Su propio proyecto:
-  dowel-craft import <file.b3d> [-o project.dcraft]  Bazis model → your project (parts become editable)	  dowel-craft import <file.b3d> [-o project.dcraft]  modelo de Bazis → su proyecto (las piezas se vuelven editables)
-  dowel-craft b3d <project.dcraft> [-o model.b3d]     your project → a Bazis-Mebelshchik model	  dowel-craft b3d <project.dcraft> [-o model.b3d]     su proyecto → un modelo de Bazis-Mebelshchik
-  dowel-craft script <project.dcraft> <script.js>     run a Bazis script on the project and save it	  dowel-craft script <project.dcraft> <script.js>     ejecute un script de Bazis en el proyecto y guárdelo
-  dowel-craft check <model>                           model check: overlaps, fasteners, sizes	  dowel-craft check <model>                           comprobación del modelo: superposiciones, fijaciones, tamaños
-  dowel-craft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)	  dowel-craft drawings <model> [-o drawings.html|.pdf] planos de ensamblaje y de piezas (A4; .pdf sin navegador)
-  dowel-craft design <project.dcraft> <command> ['{json parameters}']	  dowel-craft design <project.dcraft> <command> ['{json parameters}']
-                                                     run a command; the file is created if missing	                                                      ejecute un comando; el archivo se crea si no existe
-  dowel-craft design --help                          the list of commands	  dowel-craft design --help                          la lista de comandos
+  cabinetcraft import <file.b3d> [-o project.dcraft]    Bazis model → your project (parts become editable)	  cabinetcraft import <file.b3d> [-o project.dcraft]    modelo de Bazis → su proyecto (las piezas se vuelven editables)
+  cabinetcraft b3d <project.dcraft> [-o model.b3d]      your project → a Bazis-Mebelshchik model	  cabinetcraft b3d <project.dcraft> [-o model.b3d]      su proyecto → un modelo de Bazis-Mebelshchik
+  cabinetcraft script <project.dcraft> <script.js>      run a Bazis script on the project and save it	  cabinetcraft script <project.dcraft> <script.js>      ejecute un script de Bazis en el proyecto y guárdelo
+  cabinetcraft check <model>                            model check: overlaps, fasteners, sizes	  cabinetcraft check <model>                            comprobación del modelo: superposiciones, fijaciones, tamaños
+  cabinetcraft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)	  cabinetcraft drawings <model> [-o drawings.html|.pdf] planos de ensamblaje y de piezas (A4; .pdf sin navegador)
+  cabinetcraft design <project.dcraft> <command> ['{json parameters}']	  cabinetcraft design <project.dcraft> <command> ['{json parameters}']
+                                                        run a command; the file is created if missing	                                                        ejecute un comando; el archivo se crea si no existe
+  cabinetcraft design --help                            the list of commands	  cabinetcraft design --help                            la lista de comandos
 Sheet size and factor come from a .dcraft project unless --sheet and --coef are given.	El tamaño de la plancha y el factor provienen de un proyecto .dcraft a menos que se indiquen --sheet y --coef.
 error: {}	error: {}
 {}: not a number “{}”	{}: no es un número “{}”
@@ -740,7 +739,7 @@ fastener holes without a board (not exported): {}	agujeros de fijación sin tabl
 map {}: {}%	mapa {}: {}%
 does not fit a sheet: No. {} “{}” {}x{}	no cabe en una plancha: n.º {} “{}” {}x{}
 Project commands:	Comandos de proyecto:
-a command is required, see dowel-craft design --help	se requiere un comando, consulte dowel-craft design --help
+a command is required, see cabinetcraft design --help	se requiere un comando, consulte cabinetcraft design --help
 connected to the window: window_disconnect first (or open the file in the window)	conectado a la ventana: primero window_disconnect (o abra el archivo en la ventana)
 the “command” parameter is required	se requiere el parámetro “command”
 Disconnected from the window, working on our own copy of the project from now on.	Desconectado de la ventana; a partir de ahora se trabaja con nuestra propia copia del proyecto.
@@ -824,7 +823,7 @@ Auto fronts share the free height of the cabinet front equally (a cabinet withou
 Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening	Alturas de los frentes de abajo hacia arriba, separadas por espacios; 0 o “auto” — los frentes automáticos reparten el resto del hueco
 3D model (OBJ) for visualisation…	Modelo 3D (OBJ) para visualización…
 OBJ 3D model	Modelo 3D OBJ
-  dowel-craft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)	  dowel-craft obj <model> [-o model.obj]              Modelo 3D para visualización (OBJ + MTL, mm)
+  cabinetcraft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)	  cabinetcraft obj <model> [-o model.obj]              Modelo 3D para visualización (OBJ + MTL, mm)
 Replace with	Reemplazar por
 Delete, replace	Eliminar, reemplazar
 Tile along, mm	Mosaico a lo largo, mm

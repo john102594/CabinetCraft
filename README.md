@@ -2,7 +2,7 @@
 
 CabinetCraft is an independent fork of [dowelcraft](https://github.com/shoman4eg/dowelcraft), focused on production furniture: sliding doors, kitchen hardware, multi-piece assemblies, professional rendering and an LLM-ready MCP interface.
 
-> **Status:** early fork, based on upstream dowelcraft 0.5.0. The Rust package names are still `dowel` / `dowel-craft` until the rename milestone. Expect API and format churn.
+> **Status:** early fork, based on upstream dowelcraft 0.5.0. Expect API and format churn.
 
 ## Why this fork
 
@@ -21,13 +21,13 @@ QuadFurn was evaluated as an alternative. It is a good panel CAD with an optimiz
 ## Workspace
 
 ```
-crates/dowel        core domain: geometry, design, nesting, reports, exports, mesh
+crates/dowel        `cabinetcraft-core`: geometry, design, nesting, reports, exports, mesh
 crates/script       BAZIS-Script runtime (Boa)
-apps/gui            egui/wgpu desktop app
-apps/cli            command-line app
-apps/mcp            MCP server (stdio)
-apps/console        Windows console helper
-apps/render         three-d PNG render helper (OpenGL, separate process)
+apps/gui            `cabinetcraft`: egui/wgpu desktop app
+apps/cli            `cabinetcraft-cli`: command-line app
+apps/mcp            `cabinetcraft-mcp`: MCP server (stdio)
+apps/console        `cabinetcraft-console`: Windows console helper
+apps/render         `cabinetcraft-render`: three-d PNG render helper (OpenGL, separate process)
 ```
 
 The core must stay independent of any UI. CLI, GUI and MCP are adapters over the same commands.
@@ -57,10 +57,17 @@ cargo build --release
 Run the desktop app:
 
 ```sh
-cargo run -p dowel-craft -- path/to/project.dcraft
+cargo run -p cabinetcraft -- path/to/project.dcraft
 ```
 
-Run the CLI/MCP binaries from the workspace targets or install the built binary; see `README.upstream.md` for the upstream commands.
+Run a command through the same binary (commands and `mcp` work without a window):
+
+```sh
+cargo run -p cabinetcraft -- spec path/to/model.b3d -o parts.csv
+cargo run -p cabinetcraft -- mcp
+```
+
+Install the built binary (`target/release/cabinetcraft`) or use the packaged releases; see `README.upstream.md` for the upstream command reference.
 
 ## Upstream
 

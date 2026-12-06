@@ -1,8 +1,8 @@
 //! "Bibliotecas" windows: the board materials and edge bandings of this machine, Polyboard-style tables.
 //! The library is global; a project keeps the copies it uses (`material.use`, `material.push`).
 
-use dowel::design::catalog;
-use dowel::design::{EdgeMaterial, Material};
+use cabinetcraft_core::design::catalog;
+use cabinetcraft_core::design::{EdgeMaterial, Material};
 use eframe::egui;
 
 use crate::App;
@@ -537,7 +537,7 @@ fn materials_table(ui: &mut egui::Ui, list: &[Material], selected: Option<usize>
                 hit |= text_cell(ui, is_sel, or_dash(&m.description));
                 hit |= text_cell(ui, is_sel, &m.thickness.to_string());
                 hit |= ui.selectable_label(is_sel, if m.grain { "✔" } else { "—" }).on_hover_text(crate::i18n::t("The board has a grain direction")).clicked();
-                hit |= text_cell(ui, is_sel, &dowel::report::money_shown(m.price));
+                hit |= text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(m.price));
                 hit |= colour_cell(ui, is_sel, m.color);
                 hit |= text_cell(ui, is_sel, &percent(m.transparency));
                 hit |= text_cell(ui, is_sel, &percent(m.gloss));
@@ -582,7 +582,7 @@ fn edges_table(ui: &mut egui::Ui, list: &[EdgeMaterial], selected: Option<usize>
                 let mut hit = text_cell(ui, is_sel, &e.name);
                 hit |= text_cell(ui, is_sel, or_dash(&e.description));
                 hit |= text_cell(ui, is_sel, &e.thickness.to_string());
-                hit |= text_cell(ui, is_sel, &dowel::report::money_shown(e.price));
+                hit |= text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(e.price));
                 hit |= colour_cell(ui, is_sel, e.color);
                 hit |= text_cell(ui, is_sel, &percent(e.transparency));
                 hit |= text_cell(ui, is_sel, &percent(e.gloss));

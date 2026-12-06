@@ -51,7 +51,7 @@ CabinetCraft diseña muebles de armario: armarios, cocinas, cómodas y estanter�
 ## Bibliotecas
 
 - **El menú “Bibliotecas”** (el primero) abre “Material - tableros…” y “Material - cantos…” — las tablas de los tableros y cantos almacenados en este equipo; “Métodos de fabricación…” está en el mismo menú.
-- **La biblioteca es global.** Se guarda en la carpeta de configuración del programa (Linux `~/.config/dowel-craft`, Windows `%APPDATA%\dowel-craft`; `DOWEL_CONFIG_DIR` la sobrescribe), no en un proyecto. Que falte el archivo de biblioteca simplemente significa una biblioteca vacía.
+- **La biblioteca es global.** Se guarda en la carpeta de configuración del programa (Linux `~/.config/cabinetcraft`, Windows `%APPDATA%\cabinetcraft`; `CABINETCRAFT_CONFIG_DIR` la sobrescribe), no en un proyecto. Que falte el archivo de biblioteca simplemente significa una biblioteca vacía.
 - **Un proyecto conserva las copias que usa.** Elegir un material o un canto de la biblioteca lo copia al proyecto una vez; el `.dcraft` se abre entonces igual en un equipo que no tenga biblioteca.
 - **Editar la biblioteca nunca cambia un proyecto.** Cuando una copia del proyecto difiere de la biblioteca, su ficha muestra “la copia de la biblioteca difiere”: “Actualizar desde la biblioteca” sustituye la copia; “Guardar en la biblioteca” escribe la entrada del proyecto de vuelta en la biblioteca.
 - **En una ventana de biblioteca:** la tabla lista las entradas, el formulario inferior edita la seleccionada (“Avanzado” muestra los campos restantes), y Nuevo, Duplicar, Eliminar y Guardar gestionan la lista; Aceptar y Cancelar cierran la ventana. Los cambios de la biblioteca se guardan en este equipo, no en un proyecto, y Ctrl+Z no los deshace.

@@ -20,13 +20,13 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `run_script` | Run a BAZIS-Script on the project. |
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
-The `command` tool is the escape hatch: it accepts the same command names as `dowel-craft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
+The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
 
 ## Library commands
 
 Board materials and edge bandings have a machine-global library in the core (`design::catalog`). It lives next
 to the manufacturing methods: `materials.json` and `edges.json` in the config directory
-(`~/.config/dowel-craft`, `%APPDATA%\dowel-craft`, or `DOWEL_CONFIG_DIR`). Every project keeps copies of the
+(`~/.config/cabinetcraft`, `%APPDATA%\cabinetcraft`, or `CABINETCRAFT_CONFIG_DIR`). Every project keeps copies of the
 entries it uses, so a project never needs the library to build, and an older `.dcraft` loads unchanged.
 
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge

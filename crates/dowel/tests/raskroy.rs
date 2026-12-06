@@ -52,9 +52,9 @@ fn ours() -> Option<String> {
     let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "b3d")).collect();
     files.sort();
     files.into_iter().find_map(|p| {
-        let file = dowel::b3d::parse(&std::fs::read(&p).ok()?).ok()?;
-        let ex = dowel::panel::panels(&file);
-        let bytes = dowel::raskroy::project_xml("test", &ex.panels, |_| (2800.0, 2070.0));
+        let file = cabinetcraft_core::b3d::parse(&std::fs::read(&p).ok()?).ok()?;
+        let ex = cabinetcraft_core::panel::panels(&file);
+        let bytes = cabinetcraft_core::raskroy::project_xml("test", &ex.panels, |_| (2800.0, 2070.0));
         let xml = encoding_rs::WINDOWS_1251.decode(&bytes).0.into_owned();
         TAGS.iter().all(|t| xml.contains(&format!("<{t}>")) || xml.contains(&format!("<{t} "))).then_some(xml)
     })

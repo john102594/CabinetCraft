@@ -9,7 +9,7 @@ license = "MIT"
 rust-version = "1.95"
 
 [workspace.dependencies]
-dowel = { path = "crates/dowel" }
+cabinetcraft-core = { path = "crates/dowel" }
 flate2 = "1.1"
 encoding_rs = "0.8.35"
 serde = { version = "1", features = ["derive"] }
@@ -23,5 +23,5 @@ unsafe_code = "forbid"
 opt-level = 3
 [profile.dev.package.flate2]
 opt-level = 3
-[profile.dev.package.dowel]
+[profile.dev.package.cabinetcraft-core]
 opt-level = 2

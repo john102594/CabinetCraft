@@ -3,8 +3,8 @@
 
 use std::path::PathBuf;
 
-use dowel::design::{Project, Session};
-use dowel::job::Job;
+use cabinetcraft_core::design::{Project, Session};
+use cabinetcraft_core::job::Job;
 
 use crate::{App, Sel};
 
@@ -82,7 +82,7 @@ impl App {
             && self.session.as_ref().is_some_and(|s| {
                 let p = &s.project;
                 let only_library = {
-                    let (materials, edges) = (dowel::design::catalog::load_materials(), dowel::design::catalog::load_edges());
+                    let (materials, edges) = (cabinetcraft_core::design::catalog::load_materials(), cabinetcraft_core::design::catalog::load_edges());
                     p.materials.iter().all(|m| materials.contains(m)) && p.edges.iter().all(|e| edges.contains(e))
                 };
                 only_library && p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty()
