@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     /// Folders with fastener models (.fr3d); empty means the examples folder, if present.
@@ -21,6 +21,23 @@ pub struct Settings {
     pub keys: BTreeMap<String, String>,
     /// Size of the whole window's text and controls: 1 is normal, 1.25 is a quarter larger.
     pub scale: f32,
+    /// New projects start with every material and edge banding of the library (copied into the project).
+    pub seed_library: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            library_dirs: Vec::new(),
+            language: String::new(),
+            texture_dirs: Vec::new(),
+            grid: GridSettings::default(),
+            keys: BTreeMap::new(),
+            scale: 0.0,
+            // Unlike the derived default: new projects copy the library unless the person turns it off.
+            seed_library: true,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -94,5 +111,20 @@ impl Settings {
         if let Err(e) = res {
             eprintln!("[settings] {}: {e}", f.display());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Settings;
+
+    /// Settings files written before the option existed start with the library, like new installs.
+    #[test]
+    fn seeding_is_on_by_default() {
+        assert!(Settings::default().seed_library);
+        let s: Settings = serde_json::from_str("{\"language\": \"en\"}").unwrap();
+        assert!(s.seed_library);
+        let s: Settings = serde_json::from_str("{\"seed_library\": false}").unwrap();
+        assert!(!s.seed_library);
     }
 }

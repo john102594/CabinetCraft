@@ -818,6 +818,19 @@ impl App {
     /// The new project opens in a new tab; open ones are left untouched.
     fn new_project(&mut self) {
         self.add_doc(docs::Doc::empty());
+        // The library is optional: with no entries the new project stays blank.
+        if !self.settings.seed_library {
+            return;
+        }
+        // Each copy is a command, so undo and the parts build see them like any other change.
+        for m in design::catalog::load_materials() {
+            self.exec("material.use", json!({ "name": m.name }));
+        }
+        for e in design::catalog::load_edges() {
+            self.exec("edge.use", json!({ "name": e.name }));
+        }
+        // Nothing has been edited yet: closing the fresh project asks nothing.
+        self.dirty = false;
     }
 
     fn open_dialog(&mut self) {
@@ -1254,6 +1267,12 @@ impl App {
         if let Some(name) = text_field(ui, "project_name", &project.name) {
             cmds.push(("project.rename", json!({ "name": name })));
         }
+        // New projects copy the library; the choice is kept between launches.
+        let mut seed = self.settings.seed_library;
+        if ui.checkbox(&mut seed, egui::RichText::new(crate::i18n::t("new projects start with the library")).small()).on_hover_text(crate::i18n::t("A new project copies every material and edge banding of the library; each copy is a command, so undo and the parts build see them")).changed() {
+            self.settings.seed_library = seed;
+            self.settings.save();
+        }
         // Estimate totals from the prices and weights set at materials, edge banding and fasteners.
         let (cost, weight) = dowel::report::totals(&self.job.estimate(1.2));
         if cost > 0.0 || weight > 0.0 {
@@ -1295,6 +1314,9 @@ impl App {
         };
         let material_names: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
         let edge_names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
+        // The library of this machine, to tell which project copies differ from it.
+        let library_materials = design::catalog::load_materials();
+        let library_edges = design::catalog::load_edges();
         egui::CollapsingHeader::new(crate::i18n::t(format!("Materials ({})", project.materials.len()))).default_open(true).show(ui, |ui| {
             for m in &project.materials {
                 // Each material in its own frame so it doesn't blend with the new-material form.
@@ -1369,6 +1391,22 @@ impl App {
                             cmds.push(("material.set", json!({ "name": m.name, "weight": v })));
                         }
                         ui.end_row();
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button(crate::i18n::t("Save to library")).on_hover_text(crate::i18n::t("Add or replace this material in the library of this machine")).clicked() {
+                            match design::catalog::upsert_material(m.clone()) {
+                                Ok(_) => self.status = crate::i18n::t(format!("Saved to the library: “{}”", m.name)),
+                                Err(e) => self.error = Some(e),
+                            }
+                        }
+                        if design::catalog::material_outdated(m, &library_materials) {
+                            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("library copy differs"))
+                                .on_hover_text(crate::i18n::t("The library has another version of this material; the project keeps its own copy"));
+                            if ui.small_button(crate::i18n::t("Update from library")).clicked() {
+                                cmds.push(("material.use", json!({ "name": m.name })));
+                            }
+                        }
                     });
                 });
             }
@@ -1452,6 +1490,22 @@ impl App {
                             cmds.push(("edge.set", json!({ "name": e.name, "price": v })));
                         }
                         ui.end_row();
+                    });
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.small_button(crate::i18n::t("Save to library")).on_hover_text(crate::i18n::t("Add or replace this edge banding in the library of this machine")).clicked() {
+                            match design::catalog::upsert_edge(e.clone()) {
+                                Ok(_) => self.status = crate::i18n::t(format!("Saved to the library: “{}”", e.name)),
+                                Err(err) => self.error = Some(err),
+                            }
+                        }
+                        if design::catalog::edge_outdated(e, &library_edges) {
+                            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("library copy differs"))
+                                .on_hover_text(crate::i18n::t("The library has another version of this edge banding; the project keeps its own copy"));
+                            if ui.small_button(crate::i18n::t("Update from library")).clicked() {
+                                cmds.push(("edge.use", json!({ "name": e.name })));
+                            }
+                        }
                     });
                 });
             }
@@ -2051,17 +2105,22 @@ impl App {
             ui.separator();
             ui.heading(crate::i18n::t("Edge facing"));
             let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
-            if names.is_empty() {
+            let library_edges = design::catalog::load_edges();
+            if names.is_empty() && library_edges.is_empty() {
                 ui.weak(crate::i18n::t("Add edge banding in the “Project” panel."));
             }
             let (edge, clip, allowance) = &mut self.edging;
-            // The choice is kept for the window; one from another project (tab) is not offered here.
-            if edge.as_ref().is_none_or(|e| !names.contains(e)) {
+            // The choice is kept for the window; a banding of another project (tab) that the library doesn't have is not offered here.
+            if edge.as_ref().is_none_or(|e| !names.contains(e) && !library_edges.iter().any(|l| &l.name == e)) {
                 *edge = names.first().cloned();
             }
             ui.horizontal(|ui| {
-                if let Some(Some(v)) = editors::choose(ui, "edging", edge.as_deref(), &names, false) {
-                    *edge = Some(v);
+                if let Some(p) = editors::choose_edge(ui, "edging", edge.as_deref(), &project, false) {
+                    // A library banding is copied into the project first: the parts use their own copies.
+                    if p.import && let Some(name) = &p.name {
+                        cmds.push(("edge.use", json!({ "name": name })));
+                    }
+                    *edge = p.name;
                 }
                 ui.checkbox(clip, crate::i18n::t("Trim")).on_hover_text(crate::i18n::t("Blank reduced by the banding thickness: the part size is finished size"));
                 crate::expr::add(ui, allowance, |d| d.range(0.0..=10.0).speed(0.1).prefix(crate::i18n::t("allowance ")).suffix(crate::i18n::t(" mm")));
