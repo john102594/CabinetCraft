@@ -828,6 +828,10 @@ impl Gpu {
 
     /// Textures sized to the window; on resize — new ones, under the same egui texture id.
     fn ensure_target(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
+        // A window larger than the device limit (a 6K screen at 200 %) must not panic: the view renders
+        // smaller and egui scales it to the area.
+        let max = rs.device.limits().max_texture_dimension_2d;
+        let size = [size[0].clamp(1, max), size[1].clamp(1, max)];
         if self.target.as_ref().is_none_or(|t| t.size != size) {
             let tex = |samples: u32, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
                 rs.device

@@ -74,6 +74,18 @@ impl State {
         self.draft = None;
         self.sort = None;
         self.advanced = false;
+        // Polyboard shows the first entry at once: the table and its form are one dialog.
+        match kind {
+            Kind::Materials if !self.materials.is_empty() => {
+                self.selected = Some(0);
+                self.draft = Some(Draft::Material { original: Some(0), value: self.materials[0].clone() });
+            }
+            Kind::Edges if !self.edges.is_empty() => {
+                self.selected = Some(0);
+                self.draft = Some(Draft::Edge { original: Some(0), value: self.edges[0].clone() });
+            }
+            _ => {}
+        }
         self.error = None;
         self.status.clear();
     }
