@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
 
 use crate::icons::{Icon, tool};
-use crate::{App, FillTool, MenuAct, Pane};
+use crate::{App, DoorType, FillTool, MenuAct, Pane};
 
 
 /// Tool that modifies the selection: parameters below the palette, Enter applies.
@@ -90,7 +90,7 @@ impl App {
                 (Icon::PanelH, "horizontal", "Shelf: click into an opening in the front view"),
                 (Icon::PanelV, "vertical", "Partition: click into an opening in the front view"),
                 (Icon::PanelF, "front", "Front panel (back, false panel) into an opening"),
-                (Icon::Door, "door", "Door into an opening, with hinges and drilling"),
+                (Icon::Door, "door", "Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling"),
                 (Icon::Drawers, "drawers", "Drawers into an opening, with runners"),
             ] {
                 if tool(ui, can_add, icon, tip, fill == Some(plane)).clicked() {
@@ -361,12 +361,16 @@ impl App {
             },
         };
         let prev = self.fill.take();
+        // The last edge banding or the project's first one; none — a raw edge.
+        let edge = prev.as_ref().and_then(|f| f.edge.clone()).or_else(|| self.session.as_ref().and_then(|s| s.project.edges.first().map(|e| e.name.clone())));
         self.fill = Some(FillTool {
             plane,
             material,
             gaps: prev.as_ref().map_or([0.0; 4], |f| f.gaps),
+            door: prev.as_ref().map_or(DoorType::Simple, |f| f.door),
+            edge,
+            gap: prev.as_ref().map_or(2.0, |f| f.gap),
             mount: prev.as_ref().map_or("overlay", |f| f.mount),
-            double: prev.as_ref().is_some_and(|f| f.double),
             heights: prev.map_or_else(|| "140 280 280".into(), |f| f.heights),
         });
         self.show_3d_front(false);
@@ -598,7 +602,7 @@ impl App {
         let Some(s) = &self.session else { return };
         let project = &s.project;
         let Some(t) = &mut self.fill else { return };
-        let mut import = None;
+        let (mut import, mut import_edge) = (None, None);
         let title = match t.plane {
             "horizontal" => "Shelf into an opening",
             "vertical" => "Partition into an opening",
@@ -618,7 +622,33 @@ impl App {
                 }
             }
             ui.end_row();
-            if matches!(t.plane, "door" | "drawers") {
+            if t.plane == "door" {
+                crate::editors::caption(ui, "Type");
+                egui::ComboBox::from_id_salt("fill_door_type").width(120.0).selected_text(crate::i18n::t(t.door.label())).show_ui(ui, |ui| {
+                    for d in DoorType::ALL {
+                        ui.selectable_value(&mut t.door, d, crate::i18n::t(d.label()));
+                    }
+                });
+                ui.end_row();
+                crate::editors::caption(ui, "Edge banding");
+                if let Some(p) = crate::editors::choose_edge(ui, "fill_edge", t.edge.as_deref(), project, true) {
+                    if p.import {
+                        import_edge = p.name.clone();
+                    }
+                    t.edge = p.name;
+                }
+                ui.end_row();
+                if t.door == DoorType::Sliding {
+                    crate::editors::caption(ui, "Leaves");
+                    ui.weak(crate::i18n::t("two leaves, two tracks, 50 mm overlap"));
+                } else {
+                    crate::editors::caption(ui, "Gap");
+                    crate::expr::add(ui, &mut t.gap, |d| d.range(0.0..=50.0).suffix(crate::i18n::t(" mm")));
+                }
+                ui.end_row();
+                return;
+            }
+            if t.plane == "drawers" {
                 crate::editors::caption(ui, "Mounting");
                 ui.horizontal_wrapped(|ui| {
                     for (m, label) in [("overlay", "overlay"), ("half", "half overlay"), ("inset", "inset")] {
@@ -626,13 +656,8 @@ impl App {
                     }
                 });
                 ui.end_row();
-                if t.plane == "door" {
-                    crate::editors::caption(ui, "Leaves");
-                    ui.checkbox(&mut t.double, crate::i18n::t("double"));
-                } else {
-                    crate::editors::caption(ui, "Fronts, mm");
-                    ui.add(egui::TextEdit::singleline(&mut t.heights).desired_width(120.0)).on_hover_text(crate::i18n::t("Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening"));
-                }
+                crate::editors::caption(ui, "Fronts, mm");
+                ui.add(egui::TextEdit::singleline(&mut t.heights).desired_width(120.0)).on_hover_text(crate::i18n::t("Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening"));
                 ui.end_row();
                 return;
             }
@@ -650,6 +675,9 @@ impl App {
         // The panel is placed by a later click: a library entry has to be in the project by then.
         if let Some(name) = import {
             self.exec("material.use", json!({ "name": name }));
+        }
+        if let Some(name) = import_edge {
+            self.exec("edge.use", json!({ "name": name }));
         }
     }
 

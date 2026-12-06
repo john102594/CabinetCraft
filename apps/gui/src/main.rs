@@ -400,6 +400,44 @@ enum ContourTool {
     Groove,
 }
 
+/// Type of the door placed by the "into opening" tool.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DoorType {
+    /// One overlay leaf.
+    Simple,
+    /// Two overlay leaves meeting at the middle.
+    Double,
+    /// One overlay leaf, named explicitly (the same geometry as `Simple`).
+    Overlay,
+    /// One inset leaf, flush with the carcass front.
+    Inset,
+    /// A two-leaf sliding system in front of the opening.
+    Sliding,
+}
+
+impl DoorType {
+    const ALL: [DoorType; 5] = [DoorType::Simple, DoorType::Double, DoorType::Overlay, DoorType::Inset, DoorType::Sliding];
+
+    fn label(self) -> &'static str {
+        match self {
+            DoorType::Simple => "Simple",
+            DoorType::Double => "Double",
+            DoorType::Overlay => "Overlay",
+            DoorType::Inset => "Inset",
+            DoorType::Sliding => "Sliding",
+        }
+    }
+
+    /// `door.add` mounting: only the inset type sits inside the opening.
+    fn mount(self) -> &'static str {
+        if self == DoorType::Inset { "inset" } else { "overlay" }
+    }
+
+    fn double(self) -> bool {
+        self == DoorType::Double
+    }
+}
+
 /// Mode for placing a panel into an opening (like "~" in Bazis).
 struct FillTool {
     /// horizontal | vertical | front: a panel; door: a door; drawers: drawers.
@@ -407,9 +445,14 @@ struct FillTool {
     material: String,
     /// Gaps from the boundaries in contour axes (see the `panel.fill` command).
     gaps: [f64; 4],
-    /// Doors and drawers: overlay, half-overlay, inset.
+    /// Door type: simple, double, overlay, inset or sliding.
+    door: DoorType,
+    /// Door edge banding; none — a raw edge.
+    edge: Option<String>,
+    /// Gap between the door and the opening, mm.
+    gap: f64,
+    /// Drawers: overlay, half-overlay, inset.
     mount: &'static str,
-    double: bool,
     /// Drawer front heights from bottom to top, space-separated.
     heights: String,
 }
@@ -2296,7 +2339,11 @@ impl App {
     fn fill_at(&mut self, at: [f64; 2]) {
         let Some(t) = &self.fill else { return };
         let (cmd, args) = match t.plane {
-            "door" => ("door.add", json!({ "at": at, "material": t.material, "mount": t.mount, "double": t.double })),
+            // Sliding doors are a separate system in front of the opening, not a hinged leaf.
+            "door" if t.door == DoorType::Sliding => ("sliding_door.add", json!({
+                "at": at, "material": t.material, "edge": t.edge, "n": 2, "tracks": 2, "overlap": 50
+            })),
+            "door" => ("door.add", json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge })),
             "drawers" => {
                 // "auto" (in either language) or 0 — an auto front.
                 let auto = crate::i18n::t("auto").to_lowercase();

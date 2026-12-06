@@ -974,3 +974,11 @@ Scene	Escena
 Shadows	Sombras
 Sliding door hardware	Herrajes de puerta corredera
 Yaw	Giro
+Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling	Puerta en un hueco: sencilla, doble, de sobreponer, encastrada o corrediza, con bisagras y taladrado
+Gap	Luz
+Simple	Sencilla
+Double	Doble
+Overlay	De sobreponer
+Inset	Encastrada
+Sliding	Corrediza
+two leaves, two tracks, 50 mm overlap	dos hojas, dos rieles, solape de 50 mm
