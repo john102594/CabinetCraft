@@ -65,6 +65,9 @@
       <Component Id="Console" Guid="8C2B1F4E-6A3D-4E7B-9F10-5D2A7C9E3B61">
         <File Id="ConsoleCom" Source="$(var.BinDir)\dowel-craft.com" KeyPath="yes" />
       </Component>
+      <Component Id="Renderer" Guid="D4E7A1B2-9C35-4F68-8B21-6A3D5E7F9C42">
+        <File Id="RenderExe" Source="$(var.BinDir)\dowel-render.exe" KeyPath="yes" />
+      </Component>
       <!-- Several unversioned files: an explicit GUID (WIX0367). -->
       <Component Id="Docs" Guid="3F0C9E2A-5B7D-4C1E-9A6B-2D8E4F1A7C35">
         <File Id="License" Source="$(var.BinDir)\LICENSE" KeyPath="yes" />

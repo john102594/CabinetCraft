@@ -7,6 +7,9 @@ app="$dir/Dowel Craft.app"
 icon="$(dirname "$0")/../apps/gui/assets/icon.png"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/dowel-craft"
+# The PNG render helper is launched by the app and must live beside it.
+helper="$(dirname "$bin")/dowel-render"
+[ -f "$helper" ] && cp "$helper" "$app/Contents/MacOS/dowel-render"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

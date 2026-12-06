@@ -34,7 +34,7 @@ jobs:
           key: ${{ matrix.target }}
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev mold
-      - run: cargo build --release --locked --target ${{ matrix.target }} --bin dowel-craft --bin dowel-craft-console
+      - run: cargo build --release --locked --target ${{ matrix.target }} --bin dowel-craft --bin dowel-craft-console --bin dowel-render
 
       - name: Archive (Linux, macOS)
         if: runner.os != 'Windows'
@@ -42,7 +42,7 @@ jobs:
         run: |
           dir=dowel-craft-${{ matrix.name }}
           mkdir "$dir"
-          cp target/${{ matrix.target }}/release/dowel-craft README.md NOTICE.md LICENSE "$dir"/
+          cp target/${{ matrix.target }}/release/dowel-craft target/${{ matrix.target }}/release/dowel-render README.md NOTICE.md LICENSE "$dir"/
           if [ "$RUNNER_OS" = macOS ]; then
             scripts/macos-app.sh target/${{ matrix.target }}/release/dowel-craft "$(cargo pkgid -p dowel-craft | sed 's/.*[#@]//')" "$dir"
             # Disk image: the app and an Applications link to drag it onto.
@@ -61,6 +61,8 @@ jobs:
           $dir = "dowel-craft-${{ matrix.name }}"
           New-Item -ItemType Directory $dir | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/dowel-craft.exe" $dir
+          # Render helper (three-d): launched by the GUI/CLI, must sit next to the program.
+          Copy-Item "target/${{ matrix.target }}/release/dowel-render.exe" $dir
           # Console twin: in cmd/PowerShell `dowel-craft` picks the .com, so command output reaches the terminal.
           Copy-Item "target/${{ matrix.target }}/release/dowel-craft-console.exe" "$dir/dowel-craft.com"
           Copy-Item README.md, NOTICE.md, LICENSE $dir
