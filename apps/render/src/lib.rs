@@ -545,6 +545,7 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let center = (lo + hi) * 0.5;
     let radius = (hi - lo).magnitude() * 0.5;
     let studio = cyclorama(&context, center, lo, hi, radius)?;
+    let floor = porcelain_floor(&context, center, lo, hi, radius)?;
 
     let points: Vec<Vec3> = groups
         .iter()
@@ -640,7 +641,7 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let objects: Vec<&dyn Object> = meshes
         .iter()
         .map(|mesh| mesh as &dyn Object)
-        .chain([&studio as &dyn Object])
+        .chain([&studio as &dyn Object, &floor as &dyn Object])
         .collect();
     target.render(&camera, &objects, &lights);
     let depth = target.read_depth();
@@ -928,6 +929,71 @@ pub fn apply_ao(image: &mut image::RgbaImage, ao: &[f32], strength: f32) {
     }
 }
 
+/// Cream porcelain floor: one 600 mm tile per texture repeat, thin grout lines.
+/// It sits a hair above the sweep so the tiles read as a real floor, not a gradient.
+fn porcelain_floor(
+    context: &Context,
+    center: Vec3,
+    lo: Vec3,
+    hi: Vec3,
+    radius: f32,
+) -> Result<Gm<Mesh, PhysicalMaterial>, String> {
+    let width = (hi.x - lo.x) + radius * 8.0;
+    let depth = radius * 12.0;
+    let left = center.x - width * 0.5;
+    let z_back = lo.z - (radius * 0.02).max(10.0);
+    let z_front = z_back + depth;
+    let y = lo.y - 0.45;
+    let tile = 600.0f32;
+    let corners = [(left, z_back), (left + width, z_back), (left + width, z_front), (left, z_front)];
+    let mut positions = Vec::with_capacity(4);
+    let mut normals = Vec::with_capacity(4);
+    let mut uvs = Vec::with_capacity(4);
+    for (x, z) in corners {
+        positions.push(vec3(x, y, z));
+        normals.push(vec3(0.0, 1.0, 0.0));
+        uvs.push(vec2(x / tile, z / tile));
+    }
+    let cpu = CpuMesh {
+        positions: Positions::F32(positions),
+        indices: Indices::U32(vec![0, 2, 1, 0, 3, 2]),
+        normals: Some(normals),
+        uvs: Some(uvs),
+        ..Default::default()
+    };
+    let material = CpuMaterial {
+        name: "porcelanato crema".into(),
+        albedo: Srgba::new(228, 220, 204, 255),
+        albedo_texture: Some(tile_texture()),
+        roughness: 0.3,
+        metallic: 0.0,
+        ..Default::default()
+    };
+    Ok(Gm::new(
+        Mesh::new(context, &cpu),
+        PhysicalMaterial::new_opaque(context, &material),
+    ))
+}
+
+/// One cream tile with grout along the texture border, repeated per 600 mm.
+fn tile_texture() -> CpuTexture {
+    let size = 256u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let grout = x < 3 || y < 3 || x >= size - 3 || y >= size - 3;
+            let noise = ((x * 7 + y * 13) % 9) as i32 - 4;
+            let rgb = if grout {
+                [176, 168, 155]
+            } else {
+                [225 + noise, 217 + noise, 201 + noise]
+            };
+            rgba.extend_from_slice(&[rgb[0] as u8, rgb[1] as u8, rgb[2] as u8, 255]);
+        }
+    }
+    rgba_texture("porcelanato crema", size, size, rgba)
+}
+
 /// A seamless studio sweep: a vertical wall, a quarter-round cove and a floor
 /// in one mesh. The baked vertical gradient makes the wall-to-floor transition
 /// read as a cyclorama instead of two intersecting planes.
@@ -1019,9 +1085,9 @@ fn studio_texture() -> CpuTexture {
     let mut rgba = Vec::with_capacity((height * 4) as usize);
     for row in 0..height {
         let t = row as f32 / (height - 1) as f32;
-        let top = [166.0, 167.0, 170.0];
-        let mid = [184.0, 184.0, 185.0];
-        let floor = [196.0, 194.0, 190.0];
+        let top = [151.0, 150.0, 148.0];
+        let mid = [178.0, 175.0, 169.0];
+        let floor = [198.0, 194.0, 187.0];
         let color = if t < 0.45 {
             mix_rgb(top, mid, smoothstep(0.0, 0.45, t))
         } else {
