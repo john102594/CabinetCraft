@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use dowel_render::{Options, View, render};
 
-const USAGE: &str = "usage: dowel-render <project.dcraft> -o out.png [--width 1600] [--height 1000] [--view yaw,pitch] [--no-shadows]";
+const USAGE: &str = "usage: dowel-render <project.dcraft> -o out.png [--width 1600] [--height 1000] [--view yaw,pitch] [--ss 3] [--no-shadows]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,13 +64,15 @@ fn main() {
         height,
         view,
         shadows: !args.iter().any(|a| a == "--no-shadows"),
-        supersample: value("--ss").and_then(|v| v.parse().ok()).unwrap_or(2),
+        supersample: value("--ss")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(dowel_render::DEFAULT_SUPERSAMPLE),
     };
     match render(PathBuf::from(project).as_path(), &output, &options) {
         Ok(report) => {
             eprintln!(
-                "parts {}, triangles {}, materials {}, bounds {:?}..{:?}",
-                report.parts, report.triangles, report.materials, report.bounds.0, report.bounds.1
+                "parts {}, triangles {}, materials {}, textures {}, bounds {:?}..{:?}",
+                report.parts, report.triangles, report.materials, report.textures, report.bounds.0, report.bounds.1
             );
             println!("{}", output.display());
         }
