@@ -110,6 +110,16 @@ impl App {
                         self.catalog.open = Some(kind);
                     }
                 }
+                ui.separator();
+                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
+                    self.method_list = dowel::design::methods::load();
+                    self.methods = true;
+                }
+                ui.menu_button(crate::i18n::t("Sub-methods"), |ui| {
+                    for label in ["Carcass", "Material styles", "Edge styles", "Division", "Hardware", "Rack", "Groove and oversize", "Door", "Drawer", "Composite parts"] {
+                        ui.add_enabled(false, egui::Button::new(crate::i18n::t(label))).on_disabled_hover_text(crate::i18n::t("planned for the next stage"));
+                    }
+                });
             });
             ui.menu_button(crate::i18n::t("File"), |ui| {
                 if ui.button(crate::i18n::t("New project")).clicked() {
@@ -244,10 +254,6 @@ impl App {
             ui.menu_button(crate::i18n::t("Utilities"), |ui| {
                 if ui.button(crate::i18n::t("Model analysis")).clicked() {
                     self.analyze();
-                }
-                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
-                    self.method_list = dowel::design::methods::load();
-                    self.methods = true;
                 }
                 if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Run a Bazis script…"))).clicked() {
                     self.pick_script();
