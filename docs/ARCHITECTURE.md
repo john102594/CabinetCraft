@@ -14,6 +14,7 @@
 crates/dowel
   src/design/        project model, cabinets, fronts, free panels, commands
   src/design/commands.rs  command dispatch and JSON parameters
+  src/design/catalog.rs   global board and edge-band libraries (materials.json, edges.json)
   src/nest.rs        sheet cutting
   src/report.rs      reports and documents
   src/drawing.rs     drawings
@@ -32,6 +33,8 @@ apps/console         Windows console helper
 ## Data flow
 
 ```
+config dir (materials.json, edges.json)
+    -> design::catalog -> material.use / edge.use -> project copies
 .dcraft / .b3d
     -> Project (materials, edges, cabinets, free panels, blocks, hardware)
     -> design::build -> Vec<Part>
@@ -94,7 +97,7 @@ Suggested location: `apps/mcp`.
 
 ## Compatibility
 
-- `.dcraft` is JSON and currently unversioned; add a version field before changing semantics.
+- `.dcraft` is JSON tagged `"format": "dowel-craft/2"`; missing fields fall back to defaults, so older files load unchanged. Version the format for a breaking change.
 - BAZIS `.b3d`/`.fr3d` import/export must keep working; add fixtures.
 - Do not rename command names or JSON fields without a migration.
 

@@ -890,3 +890,21 @@ Panel by two corners: click a corner, then the opposite one (in 3D from the fron
 Panel by two corners	Панель по двум углам
 click the first corner	щёлкните в первый угол
 Click a corner, then the opposite one; corners of parts attract the mouse. Right click or Esc — cancel.	Щёлкните в угол, затем в противоположный; углы деталей притягивают мышь. Правая кнопка или Esc — отмена.
+Libraries	Библиотеки
+Material - boards…	Материал — плиты…
+Material - edge bandings…	Материал — кромка…
+Panel materials	Материалы для панелей
+Edge bandings	Кромки
+Manufacturing methods…	Способы изготовления…
+Sub-methods ▸	Подспособы ▸
+Save to library	Сохранить в библиотеку
+Update from library	Обновить из библиотеки
+Library copy differs	Копия в проекте отличается от библиотеки
+library copy differs	копия в проекте отличается от библиотеки
+Description	Описание
+Colour	Цвет
+Transparency	Прозрачность
+Gloss	Блеск
+Grain	Волокна
+Advanced	Дополнительно
+The library lives on this machine; every project keeps the materials it uses.	Библиотека хранится на этом компьютере; в каждом проекте — копии используемых материалов.
