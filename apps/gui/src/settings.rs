@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Folders with fastener models (.fr3d); empty means the examples folder, if present.
     pub library_dirs: Vec<String>,
-    /// Window language: "en" (default) or "ru".
+    /// Window language: "en" (default), "ru" or "es".
     pub language: String,
     /// Folders with texture images (.jpg, .png); empty means the example textures, if present.
     pub texture_dirs: Vec<String>,

@@ -1,0 +1,966 @@
+# Spanish interface table: english<TAB>spanish. {} marks an insertion.
+Start	Inicio
+Tools	Herramientas
+Front view	Vista frontal
+Front view (1)	Vista frontal (1)
+Parts	Piezas
+Cutting	Despiece
+Model structure	Estructura del modelo
+Project	Proyecto
+Properties	Propiedades
+Hardware	Herrajes
+Button	Botón
+no .fr3d models in “{}”	No hay modelos .fr3d en “{}”
+Cutting maps and production list (HTML)…	Mapas de despiece y lista de producción (HTML)…
+BAZIS-Cutting project (XML)…	Proyecto BAZIS-Cutting (XML)…
+Specification (CSV)…	Especificación (CSV)…
+Material estimate (CSV)…	Presupuesto de materiales (CSV)…
+Bazis-Mebelshchik model (.b3d)…	Modelo Bazis-Mebelshchik (.b3d)…
+Drawings: assembly and parts (printable HTML)…	Dibujos: ensamblaje y piezas (HTML imprimible)…
+Drawings (PDF)…	Dibujos (PDF)…
+Cutting maps (PDF)…	Mapas de despiece (PDF)…
+New project	Nuevo proyecto
+Front	Frontal
+Left	Izquierda
+Top	Superior
+Opened {}	Abierto: {}
+Models	Modelos
+Parts imported: {}	Piezas importadas: {}
+The Bazis model is open read-only	El modelo de Bazis está abierto en solo lectura
+dowel-craft project	dowel-craft project
+Saved: {}	Guardado: {}
+Cutting maps	Mapas de despiece
+BAZIS-Cutting project	Proyecto BAZIS-Cutting
+CSV table	Tabla CSV
+Bazis-Mebelshchik model	Modelo Bazis-Mebelshchik
+Drawings	Dibujos
+The Bazis model is read-only: use “Make editable”, then export	El modelo de Bazis es de solo lectura: use “Hacer editable” y luego exporte.
+Layout: {}	Disposición: {}
+Open… (.dcraft, .b3d, .fr3d)	Abrir… (.dcraft, .b3d, .fr3d)
+Save (Ctrl+S)	Guardar (Ctrl+S)
+Save as…	Guardar como…
+Undo (Ctrl+Z)	Deshacer (Ctrl+Z)
+Redo (Ctrl+Y)	Rehacer (Ctrl+Y)
+Export: cutting, BAZIS-Cutting, specification, estimate, .b3d, drawings	Exportar: despiece, BAZIS-Cutting, especificación, presupuesto, .b3d, planos
+Model analysis	Análisis del modelo
+Run a Bazis script (.js)	Ejecutar un script de Bazis (.js)
+Make editable: import the Bazis model into your own project	Hacer editable: importar el modelo de Bazis a tu propio proyecto
+{} — parts: {}	{} — piezas: {}
+(Bazis model, read-only)	(Modelo de Bazis, solo lectura)
+Materials ({})	Materiales ({})
+{} mm, sheet {}×{}, factor {}	{} mm, plancha {}×{}, factor {}
+none	ninguno
+texture: {}	textura: {}
+Choose an image	Seleccionar una imagen
+Image	Imagen
+by article	por artículo
+Find d(<article>)1.jpg in the textures folder (Baltlaminat)	Buscar d(<article>)1.jpg en la carpeta de texturas (Baltlaminat)
+No texture for article “{}” in “{}”	No hay textura para el artículo “{}” en “{}”
+tile	mosaico
+Texture image size on the part, mm: along the grain × across	Tamaño de la imagen de textura en la pieza, mm: a lo largo de la veta × transversalmente
+ mm	 mm
+Texture tile: along the grain × across	Mosaico de textura: a lo largo de la veta × transversalmente
+trim	recorte
+kerf	ancho de corte
+➕ New material	➕ Nuevo material
+Name	Nombre
+already exists — enter another name	ya existe — introduzca otro nombre
+Thickness, mm	Espesor, mm
+Sheet, mm	Plancha, mm
+Factor	Factor
+Add material	Añadir material
+Edge banding ({})	Canto ({})
+{} mm × {} mm	{} mm × {} mm
+➕ New edge banding	➕ Nuevo canto
+already exists — please enter another name	ya existe — introduzca otro nombre
+Thickness	Espesor
+Width	Ancho
+Add edge banding	Añadir canto
+Nothing selected	Nada seleccionado
+Delete ({})	Eliminar ({})
+Group into block	Agrupar en bloque
+Explode	Explotar
+Block — contents to the project root; cabinet, corner unit, countertop — into separate panels	Bloque — el contenido pasa a la raíz del proyecto; el mueble, el mueble esquinero y la encimera se dividen en paneles separados
+Clear selection	Limpiar selección
+Model analysis — problems: {}	Análisis del modelo — problemas: {}
+No problems: no intersections, fasteners and hardware in place, parts fit the sheet.	Sin problemas: no hay intersecciones, las fijaciones y los herrajes están en su sitio y las piezas caben en la plancha.
+Script: {}	Script: {}
+Script window	Ventana de script
+Apply	Aplicar
+Script changes into the model (one undo step)	Los cambios del script se aplican al modelo (un solo paso de deshacer)
+Undo	Deshacer
+Done. Changes: {}.	Hecho. Cambios: {}.
+Hardware folders ({})	Carpetas de herrajes ({})
+Remove the folder from the library (files are not deleted)	Quitar la carpeta de la biblioteca (los archivos no se eliminan)
++ Add folder…	+ Añadir carpeta…
+Refresh	Actualizar
+Rescan the folders (after adding files)	Volver a escanear las carpetas (después de añadir archivos)
+Search	Buscar
+Hardware “{}”	Herrajes “{}”
+View	Ver
+File	Archivo
+Size	Tamaño
+{} × {} × {} mm	{} × {} × {} mm
+Holes	Agujeros
+{} (missed panels: {})	{} (paneles omitidos: {})
+Origin X, Y, Z	Origen X, Y, Z
+Some holes hang in the air: push the model against a panel.	Algunos agujeros flotan en el aire: empuje el modelo contra un panel.
+Rotate	Girar
+Delete hardware	Eliminar herrajes
+Fasteners	Fijaciones
+Between selected	Entre los seleccionados
+Select two panels (Ctrl+click): the edge of one on the face of the other	Seleccione dos paneles (Ctrl+clic): el canto de uno sobre la cara del otro
+On all joints of the selection	En todas las uniones de la selección
+{} — panels {} and {}	{} — paneles {} y {}
+delete	eliminar
+Bazis model	Modelo de Bazis
+Cabinet: {}	Mueble: {}
+Corner unit: {}	Mueble esquinero: {}
+Countertop: {}	Encimera: {}
+Block: {}	Bloque: {}
+Panel: {}	Panel: {}
+Hardware: {}	Herrajes: {}
+Object {}	Objeto {}
+Parts selected: {}	Piezas seleccionadas: {}
+Select a part by clicking it in 3D, in the front view or in the model structure. Ctrl+click adds to the selection.	Seleccione una pieza haciendo clic sobre ella en la vista 3D, en la vista frontal o en la estructura del modelo. Ctrl+clic añade a la selección.
+Part	Pieza
+Material	Material
+Cut size	Medida de corte
+Size in project	Medida en proyecto
+Bounding box origin	Origen de la caja delimitadora
+Edge banding	Canto
+The Bazis model is read-only. “Make editable” is in the top bar.	El modelo de Bazis es de solo lectura. “Hacer editable” está en la barra superior.
+Cabinet “{}”	Mueble “{}”
+Explode into panels	Descomponer en paneles
+Parts become separate panels of a block; cabinet parameters stop applying	Las piezas se convierten en paneles separados dentro de un bloque; los parámetros del mueble dejan de aplicarse
+Corner unit “{}”	Mueble esquinero “{}”
+Countertop “{}”	Encimera “{}”
+Panel	Panel
+Edge facing	Orientación del canto
+Add edge banding in the “Project” panel.	Añada el canto en el panel “Proyecto”.
+Trim	Recorte
+Blank reduced by the banding thickness: the part size is finished size	El bruto se reduce en el espesor del canto: la medida de la pieza es la medida final
+allowance	sobrante
+Contour	Contorno
+Fillet	Redondeo
+Chamfer	Chaflán
+Cut-out	Recorte
+leg	pata
+radius	radio
+Click an edge to apply or remove the chosen banding.	Haga clic en un borde para aplicar o quitar el canto elegido.
+Click a vertex to fillet or chamfer the corner.	Haga clic en un vértice para redondear o achaflanar la esquina.
+Click inside the panel for a round cut-out centred there.	Haga clic dentro del panel para crear un recorte redondo centrado en ese punto.
+Size:	Tamaño:
+All edges	Todos los bordes
+Remove from all	Quitar de todos
+Empty. Add a material, then a module or a panel.	Vacío. Añada un material y luego un módulo o un panel.
+click — a door in this opening	clic — una puerta en este hueco
+click — drawers in this opening	clic — cajones en este hueco
+offset: X {} Y {}	desplazamiento: X {} Y {}
+Doors and fronts: show or hide (hide to look inside)	Puertas y frentes: mostrar u ocultar (ocultar para ver el interior)
+4 views: front, left, top and axonometric	4 vistas: frontal, izquierda, superior y axonométrica
+Item name	Nombre del elemento
+Length	Largo
+Default sheet	Plancha predeterminada
+Kerf	Ancho de corte
+Sheet trim	Recorte de plancha
+No parts to cut.	No hay piezas para cortar.
+Does not fit the sheet: No. {} “{}”	No cabe en la plancha: n.º {} “{}”
+Parts on sheet: {}, usage {}%	Piezas en la plancha: {}, uso {}%
+Offcut {}×{}	Retal {}×{}
+Move	Mover
+Copy	Copiar
+Mirror	Reflejar
+Mirror copy	Copia reflejada
+The Bazis model is read-only. Press the lock at the top to edit it.	El modelo de Bazis es de solo lectura. Pulse el candado de la parte superior para editarlo.
+First add a material in the “Project” panel — modules need it.	Primero, añada un material en el panel “Proyecto” — los módulos lo necesitan.
+Modules	Módulos
+Floor cabinet — placed to the right of the modules	Mueble bajo — se coloca a la derecha de los módulos
+Wall cabinet — above the floor ones	Mueble alto — sobre los muebles bajos
+Corner unit (L-shaped)	Mueble esquinero (en L)
+Countertop over the floor cabinets	Encimera sobre los muebles bajos
+Free panel — size and position in “Properties”	Panel libre — tamaño y posición en “Propiedades”
+Panels and fronts into an opening	Paneles y frentes en un hueco
+Shelf: click into an opening in the front view	Estante: clic en un hueco en la vista frontal
+Partition: click into an opening in the front view	Separador: clic en un hueco en la vista frontal
+Front panel (back, false panel) into an opening	Panel frontal (trasero, panel falso) en un hueco
+Door into an opening, with hinges and drilling	Puerta en un hueco, con bisagras y taladrado
+Drawers into an opening, with runners	Cajones en un hueco, con guías
+Hardware library (.fr3d): baskets, hinges, runners	Biblioteca de herrajes (.fr3d): cestas, bisagras, guías
+“{}” fasteners on all joints of the selected panels (type in the panel “Properties”)	Fijaciones “{}” en todas las uniones de los paneles seleccionados (tipo en “Propiedades” del panel)
+Modify selection	Modificar selección
+Move by dX, dY, dZ (or drag in the front view)	Mover por dX, dY, dZ (o arrastrar en la vista frontal)
+Copy with offset, as an array	Copiar con desplazamiento, como matriz
+Rotate about an axis through the selection centre	Girar alrededor de un eje que pasa por el centro de la selección
+Explode a cabinet, corner unit, countertop or block into separate panels	Descomponer un mueble, mueble esquinero, encimera o bloque en paneles separados
+Delete (Del)	Eliminar (Supr)
+Checks and scripts	Comprobaciones y scripts
+Model analysis: intersections, fasteners off panels, parts larger than the sheet	Análisis del modelo: intersecciones, fijaciones fuera de los paneles, piezas más grandes que la plancha
+Fasteners go between free panels: select them (cabinet parts — after “Explode”).	Las fijaciones van entre paneles libres: selecciónelas (piezas del mueble — tras “Descomponer”).
+Wall	Pared
+Shelf into an opening	Estante en un hueco
+Partition into an opening	Separador en un hueco
+Front panel into an opening	Panel frontal en un hueco
+Door into an opening	Puerta en un hueco
+Drawers into an opening	Cajones en un hueco
+Mounting	Montaje
+overlay	superpuesta
+half overlay	media superpuesta
+inset	embutida
+Leaves	Hojas
+double	doble
+Fronts, mm	Frentes, mm
+Gap left	Separación izquierda
+Gap right	Separación derecha
+Gap back	Separación trasera
+Gap front	Separación frontal
+Gap bottom	Separación inferior
+Gap top	Separación superior
+Select parts by clicking, then “Apply”.	Seleccione piezas haciendo clic y luego “Aplicar”.
+Copies	Copias
+Axis	Eje
+Across axis	Transversal al eje
+Angle	Ángulo
+Apply (Enter)	Aplicar (Intro)
+a shelf	un estante
+a partition	un separador
+a front panel	un panel frontal
+a door	una puerta
+drawers	cajones
+Click inside an opening in the front view to place {}. Esc exits the tool.	Haga clic dentro de un hueco en la vista frontal para colocar {}. Esc para salir de la herramienta.
+{}: select parts by clicking (Ctrl for several). Esc exits.	{}: seleccione piezas haciendo clic (Ctrl para seleccionar varias). Esc para salir.
+{}: set the parameters on the left and press “Apply” or Enter. Esc exits.	{}: configure los parámetros a la izquierda y pulse “Aplicar” o Intro. Esc para salir.
+The Bazis model is read-only. The lock at the top makes it editable.	El modelo de Bazis es de solo lectura. El candado de la parte superior permite editarlo.
+Start with a material: “Project” panel → “Materials”.	Comience con un material: panel “Proyecto” → “Materiales”.
+Pick a tool on the left or click a part. In 3D: left drag rotates, right drag pans, wheel zooms.	Elija una herramienta a la izquierda o haga clic en una pieza. En 3D: arrastrar con el botón izquierdo gira, con el derecho desplaza la vista y la rueda acerca o aleja.
+Drag the selected part with the mouse to move it along an axis. Properties are on the right. Del deletes, right click opens the menu, Esc clears the selection.	Arrastre la pieza seleccionada con el ratón para moverla a lo largo de un eje. Las propiedades están a la derecha. Supr elimina, el clic derecho abre el menú y Esc anula la selección.
+Open…	Abrir…
+Recent	Recientes
+empty so far	aún vacío
+Save	Guardar
+Export	Exportar
+Make editable	Hacer editable
+Exit	Salir
+Edit	Editar
+Redo	Rehacer
+Delete	Eliminar
+Axonometric	Axonométrica
+Camera: {}	Cámara: {}
+Zoom to fit	Ajustar al contenido
+4 views	4 vistas
+Doors and fronts	Puertas y frentes
+Insert	Insertar
+Floor cabinet	Mueble bajo
+Wall cabinet	Mueble alto
+Corner unit	Mueble esquinero
+Countertop	Encimera
+Free panel	Panel libre
+Hardware from the library…	Herrajes de la biblioteca…
+Modify	Modificar
+Utilities	Utilidades
+Run a Bazis script…	Ejecutar un script de Bazis…
+Help	Ayuda
+How to use the program	Cómo usar el programa
+About	Acerca de
+Version {} · cabinet furniture design	Versión {} · diseño de muebles
+Open a sample	Abrir un ejemplo
+How to use	Cómo usar
+Files you open and save will appear here.	Los archivos que abra y guarde aparecerán aquí.
+How to use dowel-craft	Cómo usar dowel-craft
+Version {}	Versión {}
+Cabinet furniture design compatible with Bazis-Mebelshchik: .b3d, XML for BAZIS-Cutting, cutting maps, specification.	Diseño de muebles compatible con Bazis-Mebelshchik: .b3d, XML para BAZIS-Cutting, mapas de despiece, especificación.
+Icons and window shell follow cadcraft (storytold), see NOTICE.md.	Los iconos y el marco de la ventana siguen cadcraft (storytold); consulte NOTICE.md.
+Wing X	Ala X
+Wing Z	Ala Z
+Height	Alto
+Depth	Profundidad
+Plinth	Zócalo
+Door gap	Separación de puertas
+Position X, Y, Z	Posición X, Y, Z
+Doors	Puertas
+Door material	Material de la puerta
+Back panel	Panel trasero
+Shelves (height from the bottom, mm):	Estantes (altura desde la parte inferior, mm):
++ Shelf	+ Estante
+Parts become separate panels of a block; module parameters stop applying	Las piezas se convierten en paneles separados de un bloque; los parámetros del módulo dejan de aplicarse.
+Delete corner unit	Eliminar mueble esquinero
+Explode into a panel	Descomponer en un panel
+Delete countertop	Eliminar encimera
+Purpose	Propósito
+Texture	Textura
+Dimensions	Dimensiones
+Panel origin	Origen del panel
+Contour corner (0, 0) on the back face; thickness runs along the panel Z axis	Esquina del contorno (0, 0) en la cara posterior; el espesor se extiende a lo largo del eje Z del panel
+Delete panel	Eliminar panel
+Carcass	Cuerpo del mueble
+Door	Puerta
+Drawer front	Frente de cajón
+along contour X	a lo largo del contorno X
+along contour Y	a lo largo del contorno Y
+no direction	sin dirección
+Drawer depth	Profundidad del cajón
+cabinet depth	profundidad del mueble
+Drilling for all cabinet joints; shelves on shelf supports	Taladrado para todas las uniones del mueble; estantes sobre soportes de estante
+Partitions (left face from the left edge, mm):	Separadores (cara izquierda desde el borde izquierdo, mm):
++ Partition in the middle	+ Separador en el centro
+Shelves (section, height from the bottom, mm):	Estantes (sección, altura desde la parte inferior, mm):
+section	sección
++ Shelf in section {}	+ Estante en la sección {}
+Drawers (front heights from the bottom up, mm):	Cajones (alturas de los frentes de cajón, de abajo hacia arriba, mm):
+in section	en la sección
++ Drawer	+ Cajón
+Delete cabinet	Eliminar mueble
+Vertex ({}, {})	Vértice ({}, {})
+Edge {}: {} mm	Borde {}: {} mm
+{} · {} mm · holes {}	{} · {} mm · agujeros {}
+model	modelo
+folder: {}	carpeta: {}
+Place	Colocar
+Placed to the right of the modules; then move it in “Properties”	Se coloca a la derecha de los módulos; después, muévalo en “Propiedades”
+Found: {}	Encontrado: {}
+Hidden lines removed	Líneas ocultas eliminadas
+Hidden lines thin	Líneas ocultas finas
+Frame	Marco
+X-ray	Rayos X
+Textured	Texturizado
+added above	añadido arriba
+Left view (2)	Vista izquierda (2)
+Top view (3)	Vista superior (3)
+Axonometric, 3D view (4)	Vista axonométrica, 3D (4)
+Zoom to fit (5): fit the model in the window	Ajustar a la ventana (5): encuadra el modelo en la ventana
+Display	Visualización
+Hidden lines removed: solid parts, only near edges visible	Líneas ocultas eliminadas: piezas sólidas, solo se ven los bordes próximos
+Hidden lines thin: solid, plus hidden edges as light lines	Líneas ocultas finas: sólido, además de los bordes ocultos como líneas tenues
+Wireframe: part edges only, see-through	Estructura alámbrica: solo los bordes de las piezas, transparente
+X-ray: translucent parts with each part's axes	Rayos X: piezas translúcidas con los ejes de cada pieza
+Textured: materials as images (Baltlaminat by article)	Texturizado: materiales como imágenes (Baltlaminat por artículo)
+3D is unavailable: the window started without a GPU (wgpu).	3D no está disponible: la ventana se inició sin una GPU (wgpu).
+Part contours not built ({}): {}	Contornos de las piezas no generados ({}): {}
+{} (not available now)	{} (no disponible por ahora)
+Error: {}	Error: {}
+The model was not changed.	El modelo no se modificó.
+{} ({})	{} ({})
+There is nothing here yet.	Todavía no hay nada aquí.
+To get started, create or open a project.	Para empezar, cree o abra un proyecto.
+Sheet, kerf and trim are set per material: “Project” panel → “Materials”.	La plancha, el ancho de corte y el recorte se definen por material: panel “Proyecto” → “Materiales”.
+Sheet for the Bazis model materials	Plancha para los materiales del modelo Bazis
+Reading hardware folders…	Leyendo carpetas de herrajes…
+Grid (F7)	Cuadrícula (F7)
+Grid	Cuadrícula
+Grid on (F7)	Cuadrícula activada (F7)
+Grid spacing	Espaciado de la cuadrícula
+Major line every	Línea principal cada
+When zoomed out the spacing grows 5× so lines do not merge.	Al reducir el zoom, el espaciado aumenta 5× para que las líneas no se fusionen.
+Close	Cerrar
+Close project	Cerrar proyecto
+Save changes to “{}”?	¿Guardar los cambios en “{}”?
+Don't save	No guardar
+Cancel	Cancelar
+Choose…	Elegir…
+Texture library: folders, previews, search	Biblioteca de texturas: carpetas, vistas previas, búsqueda
+Find d(<article>)1.jpg in the texture folders (Baltlaminat)	Buscar d(<article>)1.jpg en las carpetas de texturas (Baltlaminat)
+No texture for article “{}”	No hay textura para el artículo “{}”
+New material texture	Nueva textura de material
+Texture of material “{}”	Textura del material “{}”
+Texture folders ({})	Carpetas de texturas ({})
+No texture	Sin textura
+Reading texture folders…	Leyendo carpetas de texturas…
+Found: {}, showing the first {}	Encontrados: {}, mostrando los primeros {}
+Fasteners: choose a type (confirmat, cam lock, dowel…) and apply to the selected cabinet or panels	Fijaciones: elige un tipo (confirmat, cierre excéntrico, espiga…) y aplícalo al mueble o a los paneles seleccionados
+Type	Tipo
+Select a cabinet (click any of its parts) or several free panels (Ctrl+click) and press “Apply”. Holes with coordinates appear on both parts of every joint.	Selecciona un mueble (haz clic en cualquiera de sus piezas) o varios paneles libres (Ctrl+clic) y pulsa “Aplicar”. Los agujeros con coordenadas aparecen en ambas piezas de cada unión.
+Apply to selection	Aplicar a la selección
+“{}” fasteners: cabinets {}, panel joints {}	Fijaciones “{}”: muebles {}, uniones de paneles {}
+No joints found: panels must touch — the edge of one on the face of the other.	No se encontraron uniones: los paneles deben tocarse; el borde de uno debe quedar sobre la cara del otro.
+Fasteners: select a cabinet or panels (Ctrl for several) and press “Apply to selection”. Esc exits.	Fijaciones: selecciona un mueble o paneles (Ctrl para varios) y pulsa “Aplicar a la selección”. Esc para salir.
+Cabinet	Mueble
+Corner	Esquinero
+Shelf	Estante
+Partition	Separador
+Drawers	Cajones
+Library	Biblioteca
+Duplicate	Duplicar
+Mirrored	Espejado
+Block	Bloque
+Analyze	Analizar
+Script	Script
+offset: 0	desplazamiento: 0
+offset along {}: {} mm	desplazamiento a lo largo de {}: {} mm
+Model in 3D	Modelo en 3D
+Front view: place shelves, doors and drawers into openings, drag with the mouse	Vista frontal: coloca estantes, puertas y cajones en los huecos y arrástralos con el ratón
+Parts table: sizes, material, edge banding	Tabla de piezas: dimensiones, material, canto
+Sheet cutting maps	Mapas de corte de planchas
+Click to type a number or a formula: 600-4, (800-36)/2. Drag left or right to change.	Haz clic para escribir un número o una fórmula: 600-4, (800-36)/2. Arrastra a la izquierda o a la derecha para cambiar el valor.
+In a formula you can use: 	En una fórmula puedes usar: 
+width	ancho
+height	alto
+depth	profundidad
+plinth	zócalo
+material thickness	espesor del material
+wing X	ala X
+wing Z	ala Z
+length	largo
+thickness	espesor
+Back panels	Paneles traseros
+Show	Mostrar
+Hide in 3D and the front view (stays in parts and cutting)	Ocultar en 3D y en la vista frontal (se mantiene en piezas y despiece)
+Group name	Nombre del grupo
+Ungroup	Desagrupar
+Group	Agrupar
+Group the selection into a block: it moves and copies together	Agrupar la selección en un bloque: se mueve y se copia en conjunto
+Select a group (click its name) — its contents move one level up	Seleccionar un grupo (clic en su nombre): su contenido sube un nivel
+Show hidden	Mostrar ocultos
+New	Nuevo
+Open	Abrir
+Save as	Guardar como
+Edit model	Editar modelo
+Settings…	Configuración…
+Settings	Configuración
+Settings: language, grid	Configuración: idioma, cuadrícula
+Cam cup	Cazoleta excéntrica
+inside	interior
+outside	exterior
+Which face gets the ⌀15 cup: inside the carcass (top of the bottom, underside of the top) or outside. For free panels; “Apply” also changes fasteners already there	Qué cara recibe la cazoleta de ⌀15: dentro del cuerpo del mueble (cara superior del inferior, cara inferior del superior) o fuera. Para paneles libres; “Aplicar” también cambia las fijaciones ya existentes
+Back to four windows	Volver a cuatro ventanas
+Maximize this window	Maximizar esta ventana
+Model in 3D; the view bar has “4 windows”: front, left, top and 3D	Modelo en 3D; la barra de vistas tiene “4 ventanas”: frontal, izquierda, superior y 3D
+Model in 3D (Ctrl+1); the view bar has “4 windows”: front, left, top and 3D	Modelo en 3D (Ctrl+1); la barra de vistas tiene “4 ventanas”: frontal, izquierda, superior y 3D
+Parts table (Ctrl+3): sizes, material, edge banding	Tabla de piezas (Ctrl+3): medidas, material, canto
+Sheet cutting maps (Ctrl+4)	Mapas de despiece de planchas (Ctrl+4)
+Hidden lines removed (Alt+1): solid parts, only near edges visible	Líneas ocultas eliminadas (Alt+1): piezas sólidas, solo se ven los bordes cercanos
+Hidden thin (Alt+2): like solid plus hidden edges as light lines	Líneas ocultas finas (Alt+2): como sólido, más bordes ocultos como líneas tenues
+Wireframe (Alt+3): only part edges, see-through	Estructura alámbrica (Alt+3): solo bordes de piezas, se ve a través
+Transparent, X-ray (Alt+4): parts semi-transparent, each part axes shown	Transparente, rayos X (Alt+4): piezas semitransparentes, se muestran los ejes de cada pieza
+Textured (Alt+5): materials as images (Baltlaminat by article)	Texturizado (Alt+5): materiales como imágenes (Baltlaminat por artículo)
+Delete selection	Eliminar selección
+Grid: show or hide	Cuadrícula: mostrar u ocultar
+Tab: 3D	Pestaña: 3D
+Tab: front	Pestaña: frontal
+Tab: parts	Pestaña: piezas
+Tab: cutting	Pestaña: despiece
+Display: hidden lines removed	Visualización: líneas ocultas eliminadas
+Display: hidden thin	Visualización: líneas ocultas finas
+Display: wireframe	Visualización: estructura alámbrica
+Display: transparent	Visualización: transparente
+Display: textured	Visualización: texturizado
+Hotkeys	Atajos de teclado
+press a combination…	presione una combinación…
+not set	sin asignar
+Click and press a new combination. Esc cancels, Backspace clears	Haga clic y presione una nueva combinación. Esc cancela, Retroceso borra
+same as “{}”	igual que “{}”
+Reset all keys	Restablecer todas las teclas
+Grid on	Cuadrícula activada
+Remove the material from the project (if it is not used anywhere)	Eliminar el material del proyecto (si no se utiliza en ninguna parte)
+Remove the edge banding from the project (if no part uses it)	Eliminar el canto del proyecto (si ninguna pieza lo usa)
+Camera: front	Cámara: frontal
+Camera: left	Cámara: izquierda
+Camera: top	Cámara: superior
+Camera: axonometric	Cámara: axonométrica
+Russian	Ruso
+Language	Idioma
+Chipboard 16	Aglomerado 16
+PVC 0.4	PVC 0.4
+ specification	 especificación
+ drawings	 planos
+ cutting maps	 mapas de corte
+ estimate	 presupuesto
+the window did not answer within a minute (is a dialog open?)	la ventana no respondió en un minuto (¿hay un cuadro de diálogo abierto?)
+request: {}	solicitud: {}
+the window shows a Bazis model, read-only — press “Make editable”	la ventana muestra un modelo de Bazis, solo lectura — presione “Hacer editable”
+the “project” parameter is required	El parámetro “project” es obligatorio
+the project in the window changed while the script ran (an edit or another tab) — run the script again	El proyecto en la ventana cambió mientras se ejecutaba el script (una edición u otra pestaña); vuelva a ejecutar el script
+a project is saved to a .dcraft file	Un proyecto se guarda en un archivo .dcraft
+the project has no file yet: give a path or save it in the window (Ctrl+S)	El proyecto aún no tiene archivo: indique una ruta o guárdelo en la ventana (Ctrl+S)
+command {} failed	El comando {} falló
+<{} bytes>	<{} bytes>
+Assembly drawing	Plano de ensamblaje
+Ball-bearing runner {} mm (half a pair)	Guía de bolas {} mm (media pareja)
+Block {}	Bloque {}
+Bottom	Inferior
+Cabinet {}	Mueble {}
+Confirmat 7x50	Confirmat 7x50
+Corner bottom	Inferior esquinero
+Corner shelf	Estante esquinero
+Corner top	Superior esquinero
+Double door	Puerta doble
+Dowel 8x30	Espiga 8x30
+Drawer	Cajón
+Drawer back wall	Pared trasera del cajón
+Drawer bottom	Fondo del cajón
+Drawer front wall	Pared frontal del cajón
+Drawer side	Lateral del cajón
+Front {}	Frente {}
+Hinge	Bisagra
+Horizontal {}	Horizontal {}
+Left side	Lateral izquierdo
+Minifix 15 + dowel 8x30	Minifix 15 + espiga 8x30
+Minifix 15 cam	Excéntrica Minifix 15
+No system TrueType font (Segoe UI / Arial) found for PDF export	No se encontró ninguna fuente TrueType del sistema (Segoe UI / Arial) para la exportación a PDF
+Offcut	Retal
+Overlap	Solape
+Overlay hinge with soft close	Bisagra superpuesta con cierre suave
+Pos.	Pos.
+Qty	Cant.
+Right side	Lateral derecho
+Scale	Escala
+Sheet	Plancha
+Shelf support 5	Soporte de estante 5
+TriData: ends at {} (+{} of {})	TriData: termina en {} (+{} de {})
+Unnamed	Sin nombre
+Vertical {}	Vertical {}
+Wing X side	Lado X del ala
+Wing Z side	Lado Z del ala
+a block id is required	se requiere un id de bloque
+a part without a position	una pieza sin posición
+a partition at {} mm does not fit (free from {} to {} mm)	un separador en {} mm no cabe (libre de {} a {} mm)
+a shelf at {} mm does not fit (inside is {} mm)	un estante en {} mm no cabe (el interior es {} mm)
+a shelf at {} mm falls into the drawer zone (up to {} mm)	un estante en {} mm cae en la zona de cajones (hasta {} mm)
+a vertex at: [x, y] is required	se requiere un vértice en: [x, y]
+a {} mm front is too small for a box (≥ 100 mm is required)	un frente de {} mm es demasiado pequeño para una caja (se requiere ≥ 100 mm)
+above	arriba
+across the thickness the box {} ≠ the thickness {}	en el espesor, la caja {} ≠ el espesor {}
+allowance {} mm outside 0…50	sobrante de {} mm fuera de 0…50
+an old-format project with parts from a Bazis model: import the model again	un proyecto en formato antiguo con piezas de un modelo de Bazis: vuelva a importar el modelo
+axis: "x", "y" or "z"	eje: "x", "y" o "z"
+b3d: {} (offset {})	b3d: {} (desplazamiento {})
+back	atrás
+below	abajo
+block	bloque
+block {} “{}”: {}	bloque {} “{}”: {}
+box {}×{} cannot be built: depth from 250 to {} mm is required	la caja {}×{} no se puede construir: se requiere una profundidad de 250 a {} mm
+cabinet {} “{}”: {}	mueble {} “{}”: {}
+cabinet: {}	mueble: {}
+center: [x, y] is required	se requiere el centro: [x, y]
+corner unit {} “{}”: {}	mueble esquinero {} “{}”: {}
+count {} outside 1…500	cantidad {} fuera de 1…500
+countertop {} “{}”: {}	encimera {} “{}”: {}
+cut-out: radius > 0 or size: [width, height] > 0 is required	recorte: se requiere radio > 0 o tamaño: [ancho, alto] > 0
+data ends early, {} bytes needed	los datos terminan antes de tiempo, se necesitan {} bytes
+door {}×{} mm is too small	la puerta {}×{} mm es demasiado pequeña
+door: {}	puerta: {}
+drawer	cajón
+drawer {} (front {} mm, box {}×{}×{}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required	el cajón {} (frente de {} mm, caja de {}×{}×{}) no se puede construir: se requieren un frente ≥ 100 mm y una profundidad ≥ 250 mm
+drawers are higher than the cabinet: fronts up to {} mm with a height of {} mm	los cajones son más altos que el mueble: frentes de hasta {} mm con una altura de {} mm
+drawers: no section {} (there are {})	cajones: no existe la sección {} (hay {})
+drawers: {}	cajones: {}
+edge	canto
+edge banding “{}” already exists	el canto “{}” ya existe
+edge banding “{}” is on parts — remove or replace it there first	el canto “{}” está asignado a piezas — elimínelo o reemplácelo allí primero
+edge banding: {}	canto: {}
+empty contour	contorno vacío
+face	cara
+fastener: holes, step > 0, offset ≥ 0, 1 ≤ min ≤ max are required	fijación: se requieren agujeros, paso > 0, desplazamiento ≥ 0, 1 ≤ mín ≤ máx
+fastener: {}	fijación: {}
+fronts of {} mm do not fit the {} mm opening	los frentes de {} mm no encajan en el hueco de {} mm
+hardware {} “{}”: {}	herrajes {} “{}”: {}
+heights: at least one front height is required	alturas: se requiere al menos una altura de frente
+hi: [x,y,z] is required	hi: se requiere [x,y,z]
+ids: the list of object numbers is empty	ids: la lista de números de objeto está vacía
+length {} exceeds the rest of the file	el largo {} supera el resto del archivo
+lo: [x,y,z] is required	lo: se requiere [x,y,z]
+m	m
+material “{}” already exists	el material “{}” ya existe
+material “{}” is used by parts — replace it there first	el material “{}” se usa en piezas — reemplácelo allí primero
+material: {}	material: {}
+model check: overlapping panels, fasteners and hardware without a panel, parts larger than a sheet → [{}]	comprobación del modelo: paneles superpuestos, fijaciones y herrajes sin panel, piezas más grandes que una plancha → [{}]
+m²	m²
+name in the dictionary	nombre en el diccionario
+name index {} outside the dictionary	índice del nombre {} fuera del diccionario
+no BZ85 signature	no hay firma BZ85
+no block {}	no hay bloque {}
+no cabinet {}	no hay mueble {}
+no cabinet, corner unit or countertop {}	no hay mueble, mueble esquinero ni encimera {}
+no edge banding “{}”	no hay canto “{}”
+no fastener {}	no hay fijación {}
+no fastener “{}” in the catalogue	no hay fijación “{}” en el catálogo
+no material “{}”	no hay material “{}”
+no object {}	no hay objeto {}
+no opening bound {} of point {}	no hay límite de abertura {} del punto {}
+no panel {}	no hay panel {}
+no panel {}: change cabinet parts' edge banding with the cabinet's “edge” parameter or after “Explode”	no hay panel {}: cambie el canto de las piezas del mueble con el parámetro “edge” del mueble o después de “Explode”
+no panel {}: edit the contour of cabinet parts after “Explode”	no hay panel {}: edite el contorno de las piezas del mueble después de “Explode”
+no partition {}	no hay separador {}
+no section {} (there are {})	no hay sección {} (hay {})
+no sections	no hay secciones
+no shelf {}	no hay estante {}
+no {} {}	no hay {} {}
+nothing to undo/redo	nada que deshacer/rehacer
+object {} is a template: put it into a block after “Explode”	el objeto {} es una plantilla: introdúzcalo en un bloque después de “Explode”
+object {} is a template: rotate and mirror it after “Explode”	el objeto {} es una plantilla: gírelo y refléjelo después de “Explode”
+on the left	a la izquierda
+on the right	a la derecha
+only a corner between two lines can be filleted or chamfered	solo se puede redondear o achaflanar una esquina entre dos líneas
+only a rectangular panel can be resized; edit a shaped one by its contour	solo se puede redimensionar un panel rectangular; edite uno con forma mediante su contorno
+outside: true or false	outside: verdadero o falso
+panel size {}×{} must be greater than zero	el tamaño del panel {}×{} debe ser mayor que cero
+panel: {}	panel: {}
+panels {} and {} do not join: the edge of one must touch the face of the other	los paneles {} y {} no se pueden unir: el borde de uno debe tocar la cara del otro
+parameters: {}	parámetros: {}
+part	pieza
+part {} “{}”: {}	pieza {} “{}”: {}
+part “{}” has no position	la pieza “{}” no tiene posición
+part “{}” {}×{}×{} does not fit the box {}	la pieza “{}” {}×{}×{} no cabe en la caja {}
+part “{}”: the position does not match the box {} {}	la pieza “{}”: la posición no coincide con la caja {} {}
+pcs	pzas.
+project: unknown format “{}”	proyecto: formato desconocido “{}”
+project: {}	proyecto: {}
+radius or chamfer is required	se requiere un radio o un chaflán
+redo what was undone	rehacer lo deshecho
+segs is required	segs es obligatorio
+side	lado
+size {} must be greater than zero	el tamaño {} debe ser mayor que cero
+size {}×{} must be greater than zero	el tamaño {}×{} debe ser mayor que cero
+size {}×{}×{} with {} mm boards and a {} mm plinth leaves no inner space	el tamaño {}×{}×{} con tableros de {} mm y un zócalo de {} mm no deja espacio interior
+size: [a, b] is required	tamaño: [a, b] es obligatorio
+some are not drawn	algunos no están dibujados
+the bounds “{}” and “{}” do not overlap in depth	los límites “{}” y “{}” no se superponen en profundidad
+the contour box must start at (0, 0), it starts at {}	la caja del contorno debe comenzar en (0, 0); comienza en {}
+the contour crosses itself near ({}, {})	el contorno se cruza a sí mismo cerca de ({}, {})
+the contour is degenerate: zero area	el contorno es degenerado: área cero
+the contour is empty	el contorno está vacío
+the contour is not closed: nothing continues from point {}	el contorno no está cerrado: nada continúa desde el punto {}
+the cut-out at ({}, {}) lies outside the panel	el recorte en ({}, {}) queda fuera del panel
+the doors do not fit	las puertas no encajan
+the dowel-craft window is not running or not reachable ({}: {})	la ventana de dowel-craft no está en ejecución o no es accesible ({}: {})
+the edges at this vertex are on one line	las aristas de este vértice están en una misma línea
+the fillet/chamfer size {} must be greater than zero	el tamaño de redondeo/chaflán {} debe ser mayor que cero
+the opening already has “{}” — delete it or choose another opening	la abertura ya tiene “{}” — elimínelo o elija otra abertura
+the opening minus the offsets is empty: {}	la abertura menos los desplazamientos está vacía: {}
+the panel has {} edges, there is no edge {}	el panel tiene {} aristas, no existe la arista {}
+the panel is not along the project axes	el panel no está alineado con los ejes del proyecto
+the parameters must be an object	los parámetros deben ser un objeto
+the partitions leave a section {} mm wide	los separadores dejan una sección de {} mm de ancho
+the parts list: name, material, length, width, thickness, cabinet	la lista de piezas: nombre, material, largo, ancho, espesor, mueble
+the position axes are not a right-handed orthonormal frame: {}	los ejes de posición no forman una base ortonormal dextrógira: {}
+the project serialises	el proyecto se serializa
+the whole project as JSON	todo el proyecto como JSON
+the wings {}×{} must be at least 100 mm more than depth {} plus the board; inner height {} mm	las alas {}×{} deben ser al menos 100 mm mayores que la profundidad {} más el tablero; altura interior {} mm
+the “{}” parameter is missing	falta el parámetro “{}”
+there is no contour vertex at {}	no hay ningún vértice del contorno en {}
+thickness, sheet size and factor must be greater than zero	el espesor, el tamaño de la plancha y el factor deben ser mayores que cero
+tree too deep	árbol demasiado profundo
+undo the last change	deshacer el último cambio
+unknown command “{}”	comando desconocido “{}”
+unknown type {} of “{}”	tipo desconocido {} de “{}”
+window link: the window is closed	enlace de ventana: la ventana está cerrada
+window link: {}	enlace de ventana: {}
+writing to memory	escribiendo en memoria
+yes	sí
+{id, name?, material?, frame?: {}, ...fields} — a panel of the object tree	{id, name?, material?, frame?: {}, ...fields} — un panel del árbol de objetos
+{id, segs: [{Line:{}} | {Arc:{}} | {Circle:{}}]} — the whole contour (in panel axes); closure and self-intersections are checked	{id, segs: [{Line:{}} | {Arc:{}} | {Circle:{}}]} — el contorno completo (en los ejes del panel); se comprueban el cierre y las autointersecciones
+{name, holes: [{}], offset, step, min, max} — a custom fastener for the catalogue (joint coordinates: X into panel b, Y along b's normal, Z along the joint)	{name, holes: [{}], offset, step, min, max} — una fijación personalizada para el catálogo (coordenadas de la unión: X hacia el interior del panel b, Y a lo largo de la normal de b, Z a lo largo de la unión)
+{} doors with a {} mm gap do not fit above the drawers	{} puertas con una separación de {} mm no caben por encima de los cajones
+{} mm does not fit: the edges at the vertex are {} and {} mm	{} mm no cabe: los bordes del vértice miden {} y {} mm
+{} — a block of the object tree	{} — un bloque del árbol de objetos
+{} — a block with all its contents	{} — un bloque con todo su contenido
+{} — a fillet or chamfer of a corner between two lines	{} — un redondeo o chaflán de una esquina entre dos líneas
+{} — a round or rectangular cut-out	{} — un recorte redondo o rectangular
+{} — an axis-aligned rectangular panel fills the box (size handles); across the thickness the box equals the thickness	{} — un panel rectangular alineado con los ejes rellena la caja (controladores de tamaño); en el espesor, la caja coincide con el espesor
+{} — change a material	{} — cambiar un material
+{} — change the parameters	{} — cambiar los parámetros
+{} — delete a material; refused while it is in use	{} — eliminar un material; se rechaza mientras esté en uso
+{} — delete an edge banding; refused while parts use it	{} — eliminar un canto; se rechaza si lo usan piezas
+{} — delete objects	{} — eliminar objetos
+{} — edge banding on panel edges; null removes it	{} — canto en los bordes del panel; null lo elimina
+{} — explode a block: its contents move to the project root	{} — descomponer un bloque: su contenido pasa a la raíz del proyecto
+{} — explode a cabinet: its parts become panels of a block with the same number (likewise corner.explode, countertop.explode)	{} — descomponer un mueble: sus piezas se convierten en paneles de un bloque con el mismo número (lo mismo ocurre con corner.explode y countertop.explode)
+{} — move cabinets, units, countertops, panels, blocks	{} — mover muebles, unidades, encimeras, paneles, bloques
+{} — new size of a rectangular panel (edge banding is kept)	{} — nuevo tamaño de un panel rectangular (se conserva el canto)
+{} — rotate panels and blocks (templates after “Explode”)	{} — rotar paneles y bloques (plantillas después de “Descomponer”)
+{} — {} mm	{} — {} mm
+{} → {}	{} → {}
+{} → {} — copies offset by d, 2d, … (an array)	{} → {} — copias con un desplazamiento de d, 2d, … (una matriz)
+{} → {} — fasteners on every panel joint (like “Fasteners on joints” in Bazis). Cabinets and corner units have the fastener parameter	{} → {} — fijaciones en cada unión de paneles (como “Fijaciones en las uniones” en Bazis). Los muebles y los muebles esquineros tienen el parámetro de fijación
+{} → {} — group panels and blocks into a block	{} → {} — agrupar paneles y bloques en un bloque
+{} → {}. A door with hinges: a ⌀35 cup in the door, the plate in the side; the number of hinges depends on height	{} → {}. Una puerta con bisagras: una cazoleta de ⌀35 en la puerta, la placa en el lateral; el número de bisagras depende del alto
+{} → {}. A hardware model: its holes go into the panels it touches; move it with object.move/rotate	{} → {}. Un modelo de herraje: sus agujeros se insertan en los paneles que toca; muévalo con object.move/rotate
+{} → {}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]	{} → {}. Un panel que rellena el hueco entre las piezas más cercanas (las puertas no cuentan), como “~” en Bazis. horizontal — cara inferior a la altura y, separaciones [izquierda, derecha, posterior, frontal]; vertical — cara izquierda en x, separaciones [posterior, frontal, inferior, superior]; frontal — enrasado con el frente del hueco, separaciones [izquierda, derecha, inferior, superior]
+{} → {}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]	{} → {}. Un mueble alto: zócalo 0 y una posición con altura, p. ej. [0, 1400, 250]
+{} → {}. An L-shaped corner unit: wings along X and Z from the room corner	{} → {}. Un mueble esquinero en L: alas a lo largo de X y Z desde la esquina de la habitación
+{} → {}. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material	{} → {}. Tamaño del contorno: frontal — ancho×alto, horizontal — ancho×profundidad, vertical — profundidad×alto; el espesor proviene del material
+{} → {}. Drawers into an opening: boxes, fronts, runners with drilling in the sides	{} → {}. Cajones en un hueco: cajas, frentes de cajón y guías con taladrado en los laterales
+{} → {}. Holes with coordinates appear on both panels; built-in kinds: “Confirmat 7x50”, “Minifix 15 cam”, “Dowel 8x30”, “Shelf support 5”	{} → {}. Los agujeros con coordenadas aparecen en ambos paneles; tipos integrados: “Confirmat 7x50”, “Minifix 15 cam”, “Espiga 8x30”, “Soporte de estante 5”
+{}: no number {}	{}: no hay número {}
+{}: not UTF-8	{}: no es UTF-8
+Ø × depth	Ø × profundidad
+“edge” is an edge banding name or null	“edge” es un nombre de canto o null
+“{} {}” and “{} {}” overlap by {} mm	“{} {}” y “{} {}” se superponen en {} mm
+“{} {}” {}×{} does not fit a {}×{} sheet (trim {} mm)	“{} {}” {}×{} no cabe en una plancha de {}×{} (recorte {} mm)
+“{}” must be a number	“{}” debe ser un número
+“{}” must be a string	“{}” debe ser una cadena de texto
+“{}” must be a whole number ≥ 0	“{}” debe ser un número entero ≥ 0
+“{}” {}: no panel {} or {}	“{}” {}: no existe el panel {} ni {}
+“{}” {}: panels {} and {} no longer join	“{}” {}: los paneles {} y {} ya no se unen
+“{}”: hardware is not mirrored — insert the mirrored version from the library	“{}”: los herrajes no están reflejados — inserte la versión reflejada desde la biblioteca
+“{}”: hole ⌀{}×{} in “{}” goes outside the part (entry {}, end {})	“{}”: el agujero ⌀{}×{} en “{}” queda fuera de la pieza (entrada {}, fin {})
+“{}”: {} holes hit no panel	“{}”: {} agujeros no intersectan ningún panel
+Top panel	Panel superior
+Oversize	Sobredimensionado
+dowel-craft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	dowel-craft — diseño de muebles y despiece de planchas; lee modelos de Bazis-Mebelshchik
+  dowel-craft [file]                                  the window (with a file — open it)	  dowel-craft [file]                                  la ventana (con un archivo — ábrala)
+  dowel-craft mcp                                     MCP server for AI (stdio)	  dowel-craft mcp                                     servidor MCP para IA (stdio)
+  dowel-craft --version                               version	  dowel-craft --version                               versión
+  --lang ru (or DOWEL_LANG=ru)                        Russian messages and documents	  --lang ru (or DOWEL_LANG=ru)                        mensajes y documentos en ruso
+A model is a Bazis .b3d file or your own .dcraft project:	Un modelo es un archivo .b3d de Bazis o su propio proyecto .dcraft:
+  dowel-craft spec    <model> [-o out.csv]            parts list	  dowel-craft spec    <model> [-o out.csv]            lista de piezas
+  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]	  dowel-craft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+                                                     sheet cutting: maps and “Panels for production” (HTML to print)	                                                      despiece de planchas: mapas y “Paneles para producción” (HTML para imprimir)
+  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]	  dowel-craft smeta   <model> [-o smeta.csv] [--coef 1.2]
+                                                     board (m²) and edge banding (m) usage, like the Bazis estimate	                                                      consumo de tablero (m²) y de canto (m), como en el presupuesto de Bazis
+  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]	  dowel-craft raskroy <model> [-o project.xml] [--sheet 2800x2070]
+                                                     a BAZIS-Raskroy project (XML)	                                                      un proyecto de BAZIS-Raskroy (XML)
+  dowel-craft dump    <file.b3d> [depth]              the Bazis model tree	  dowel-craft dump    <file.b3d> [depth]              el árbol del modelo de Bazis
+Your own project:	Su propio proyecto:
+  dowel-craft import <file.b3d> [-o project.dcraft]  Bazis model → your project (parts become editable)	  dowel-craft import <file.b3d> [-o project.dcraft]  modelo de Bazis → su proyecto (las piezas se vuelven editables)
+  dowel-craft b3d <project.dcraft> [-o model.b3d]     your project → a Bazis-Mebelshchik model	  dowel-craft b3d <project.dcraft> [-o model.b3d]     su proyecto → un modelo de Bazis-Mebelshchik
+  dowel-craft script <project.dcraft> <script.js>     run a Bazis script on the project and save it	  dowel-craft script <project.dcraft> <script.js>     ejecute un script de Bazis en el proyecto y guárdelo
+  dowel-craft check <model>                           model check: overlaps, fasteners, sizes	  dowel-craft check <model>                           comprobación del modelo: superposiciones, fijaciones, tamaños
+  dowel-craft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)	  dowel-craft drawings <model> [-o drawings.html|.pdf] planos de ensamblaje y de piezas (A4; .pdf sin navegador)
+  dowel-craft design <project.dcraft> <command> ['{json parameters}']	  dowel-craft design <project.dcraft> <command> ['{json parameters}']
+                                                     run a command; the file is created if missing	                                                      ejecute un comando; el archivo se crea si no existe
+  dowel-craft design --help                          the list of commands	  dowel-craft design --help                          la lista de comandos
+Sheet size and factor come from a .dcraft project unless --sheet and --coef are given.	El tamaño de la plancha y el factor provienen de un proyecto .dcraft a menos que se indiquen --sheet y --coef.
+error: {}	error: {}
+{}: not a number “{}”	{}: no es un número “{}”
+--sheet: LENGTHxWIDTH is required	--sheet: se requiere LARGOxANCHO
+--sheet: length	--sheet: largo
+--sheet: width	--sheet: ancho
+parts {}, materials {} → {}	piezas {}, materiales {} → {}
+parts {} → {}	piezas {} → {}
+a script file is required	se requiere un archivo de script
+script: {} (the project is unchanged)	script: {} (el proyecto no se ha modificado)
+changes: {}, dialogs: {}	cambios: {}, diálogos: {}
+{} — drawings	{} — planos
+sheets {} → {}	planchas {} → {}
+problems: {}	problemas: {}
+boards skipped, contour not understood: {} ({})	tableros omitidos, contorno no reconocido: {} ({})
+parts {}, drilling holes {} → {}	piezas {}, agujeros taladrados {} → {}
+fastener holes without a board (not exported): {}	agujeros de fijación sin tablero (no exportados): {}
+{}: parts {}, sheets {}	{}: piezas {}, planchas {}
+map {}: {}%	mapa {}: {}%
+does not fit a sheet: No. {} “{}” {}x{}	no cabe en una plancha: n.º {} “{}” {}x{}
+Project commands:	Comandos de proyecto:
+a command is required, see dowel-craft design --help	se requiere un comando, consulte dowel-craft design --help
+connected to the window: window_disconnect first (or open the file in the window)	conectado a la ventana: primero window_disconnect (o abra el archivo en la ventana)
+the “command” parameter is required	se requiere el parámetro “command”
+Disconnected from the window, working on our own copy of the project from now on.	Desconectado de la ventana; a partir de ahora se trabaja con nuestra propia copia del proyecto.
+the “{}” parameter is required	se requiere el parámetro “{}”
+Disconnected from the window.	Desconectado de la ventana.
+An empty project is created. Add a material, an edge banding and a cabinet with commands.	Se ha creado un proyecto vacío. Añada un material, un canto y un mueble mediante comandos.
+Imported parts: {}, materials: {}. Save it with project_save and a .dcraft path.	Piezas importadas: {}, materiales: {}. Guárdelo con project_save y una ruta .dcraft.
+a Bazis model is open — nothing to save	hay un modelo Bazis abierto — no hay nada que guardar
+give a path	indique una ruta
+a Bazis model is open — it is read-only; create a project with project_new	hay un modelo Bazis abierto — es de solo lectura; cree un proyecto con project_new
+b3d is written from your own project: open or import one	b3d se escribe desde su propio proyecto: abra o importe uno
+unknown document kind “{}”	tipo de documento desconocido “{}”
+a Bazis model is open — project_import first	hay un modelo Bazis abierto — ejecute project_import primero
+source or path is required	se requiere el origen o la ruta
+Error: {} (the model is unchanged)	Error: {} (el modelo no se ha modificado)
+unknown tool “{}”	herramienta desconocida “{}”
+the project has no parts	el proyecto no tiene piezas
+cannot create the picture	no se puede crear la imagen
+no parts	no hay piezas
+path “{}” leaves the script folder	la ruta “{}” sale de la carpeta de scripts
+the part no longer exists	la pieza ya no existe
+Back panel groove	Ranura para el panel trasero
+back panel groove: offset {} mm and depth {} mm do not fit {} mm boards {} mm deep	ranura para el panel trasero: el desplazamiento de {} mm y la profundidad de {} mm no encajan en tableros de {} mm de espesor y {} mm de profundidad
+Groove	Ranura
+the panel has {} grooves, there is no groove {}	el panel tiene {} ranuras, no existe la ranura {}
+face: “back” or “front”, not “{}”	cara: “back” o “front”, no “{}”
+no panel {}: cabinet parts get grooves from the cabinet's “back_groove” or after “Explode”	no hay panel {}: las piezas del mueble obtienen las ranuras de “back_groove” del mueble o después de “Explode”
+groove: width > 0, offset ≥ 0 and 0 < depth < {} mm are required	ranura: se requieren ancho > 0, desplazamiento ≥ 0 y 0 < profundidad < {} mm
+edge {}: a groove runs along a straight edge of the panel	borde {}: una ranura recorre un borde recto del panel
+{id, segment: edge number, width, depth, offset?: from the edge, mm (0), face?: back|front} → {index}. A groove along a straight panel edge, the whole edge long	{id, segment: número de borde, width, depth, offset?: desde el borde, mm (0), face?: back|front} → {index}. Una ranura a lo largo de un borde recto del panel, en toda la longitud del borde
+{id, index} — remove a panel groove	{id, index} — eliminar una ranura del panel
+groove {}×{}	ranura {}×{}
+Back panel in grooves	Panel trasero en ranuras
+Grooves in the sides, bottom and top instead of nailing the back panel on; shelves and partitions stop in front of it	Ranuras en los laterales, el inferior y el superior en lugar de clavar el panel trasero; los estantes y separadores terminan delante de él.
+Groove from the back edge	Ranura desde el borde trasero
+Groove depth	Profundidad de la ranura
+width 	ancho 
+depth 	profundidad 
+from the edge 	desde el borde 
+front face	cara frontal
+Click a straight edge: the groove runs along it, the whole length.	Haga clic en un borde recto: la ranura lo recorre en toda su longitud.
+back panel groove: {} mm is narrower than the {} mm back panel	ranura para el panel trasero: {} mm es más estrecha que el panel trasero de {} mm
+Groove width	Ancho de la ranura
+back panel + 1	panel trasero + 1
+groove: {} mm from edge {} goes outside the panel	ranura: {} mm desde el borde {} queda fuera del panel
+32 mm system	Sistema de 32 mm
+Spacing between points is a multiple of 32 mm and the points are centred on the joint, as drilling heads need	La separación entre puntos es un múltiplo de 32 mm y los puntos están centrados en la unión, como necesitan los cabezales de taladrado.
+Spare holes	Agujeros adicionales
+below 	debajo 
+above 	encima 
+Extra holes 32 mm apart under and over each shelf support, so the shelf can be moved	Agujeros adicionales separados 32 mm por debajo y por encima de cada soporte de estante, para que el estante se pueda mover
+fastener: grid ≥ 0 and at most 10 spare holes each way are required	fijación: cuadrícula ≥ 0 y como máximo 10 agujeros de reserva en cada dirección
+Price	Precio
+Sum	Suma
+Weight, kg	Peso, kg
+Total	Total
+Total: {}, weight {} kg	Total: {}, peso {} kg
+price	precio
+weight	peso
+ /m²	 /m²
+ kg/m²	 kg/m²
+ /m	 /m
+{name, ...fields} — change an edge banding (price per metre and so on)	{name, ...fields} — cambiar un canto (precio por metro y demás)
+Price per piece	Precio por pieza
+Cost {}, weight {} kg	Costo {}, peso {} kg
+Quantities with the usage factor × prices; weight of the parts. Details: File → Export → Material estimate	Cantidades con el factor de utilización × precios; peso de las piezas. Detalles: Archivo → Exportar → Presupuesto de materiales
+by its parts	por sus piezas
+price and weight cannot be negative	el precio y el peso no pueden ser negativos
+Select the same material	Seleccionar el mismo material
+Every part made of the material of the clicked one	Todas las piezas fabricadas con el material del elemento en el que se hace clic
+Replace with…	Reemplazar por…
+In the whole project	En todo el proyecto
+Only in the selected objects	Solo en los objetos seleccionados
+{from, to, ids?} → {changed} — replace a material everywhere (carcass, doors, back panels, countertops, panels) or only in objects ids; changed counts template fields and panels	{from, to, ids?} → {changed} — reemplazar un material en todas partes (cuerpo del mueble, puertas, paneles traseros, encimeras, paneles) o solo en los objetos con esos ids; el recuento de cambios incluye los campos de la plantilla y los paneles
+{from, to, ids?} → {changed} — replace an edge banding everywhere or only in objects ids; changed counts template fields and panels	{from, to, ids?} → {changed} — reemplazar un canto en todas partes o solo en los objetos con esos ids; el recuento de cambios incluye los campos de la plantilla y los paneles
+auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights	Los frentes de cajón automáticos (alto 0) rellenan un mueble sin puertas; con puertas, indique las alturas
+drawer front heights cannot be negative	Las alturas de los frentes de cajón no pueden ser negativas
+auto drawer fronts: {} mm left for {} of them, at least 100 mm each is needed	Frentes de cajón automáticos: quedan {} mm para {} de ellos; se necesita un mínimo de 100 mm para cada uno
+auto	auto
+Auto fronts share the free height of the cabinet front equally (a cabinet without doors)	Los frentes automáticos reparten por igual la altura libre del frente del mueble (un mueble sin puertas)
+Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening	Alturas de los frentes de abajo hacia arriba, separadas por espacios; 0 o “auto” — los frentes automáticos reparten el resto del hueco
+3D model (OBJ) for visualisation…	Modelo 3D (OBJ) para visualización…
+OBJ 3D model	Modelo 3D OBJ
+  dowel-craft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)	  dowel-craft obj <model> [-o model.obj]              Modelo 3D para visualización (OBJ + MTL, mm)
+Replace with	Reemplazar por
+Delete, replace	Eliminar, reemplazar
+Tile along, mm	Mosaico a lo largo, mm
+Tile across, mm	Mosaico a lo ancho, mm
+Trim, mm	Recorte, mm
+Kerf, mm	Ancho de corte, mm
+Price per m²	Precio por m²
+Weight of 1 m², kg	Peso de 1 m², kg
+Price per metre	Precio por metro
+allowance 	 sobrante
+Ruler	Regla
+Ruler (M): click two points for each measurement — part corners and contour points snap; they stay until you leave (Esc or M)	Regla (M): haz clic en dos puntos para cada medición; las esquinas de las piezas y los puntos del contorno se ajustan; las mediciones permanecen hasta que salgas (Esc o M)
+{} mm	{} mm
+Open doors and drawers (O): see that nothing hits — parts that do turn red	Abrir puertas y cajones (O): comprueba que nada choque; las piezas que choquen se vuelven rojas
+Open doors and drawers	Abrir puertas y cajones
+Adjustable leg {} mm	Pata regulable {} mm
+Plinth on legs	Zócalo sobre patas
+Adjustable legs instead of the plinth board: the side panels stand on them	Patas regulables en lugar del tablero de zócalo: los paneles laterales se apoyan en ellas
+{axis: x|y|z, at: mm} → {index}. A guide line across the model: x — vertical in the front view, y — horizontal, z — depth; dragged and resized parts snap to it	{axis: x|y|z, at: mm} → {index}. Una línea guía que atraviesa el modelo: x — vertical en la vista frontal, y — horizontal, z — profundidad; las piezas que se arrastran o cambian de tamaño se ajustan a ella
+{index, at} — move a guide line	{index, at} — mover una línea guía
+remove every guide line	eliminar todas las líneas guía
+guide: {}	guía: {}
+no guide {}	sin guía {}
+axis must be x, y or z, not “{}”	El eje debe ser x, y o z, no “{}”
+Guide line (G): click a part edge in the front view or in 3D from the front, left or top, move the mouse or type the offset (-50 — to the other side), click or Enter places it; drag a line to move it; right click or Esc — cancel. Parts snap to them	Línea guía (G): haz clic en el borde de una pieza en la vista frontal o en 3D desde el frente, la izquierda o la parte superior; mueve el ratón o escribe el desplazamiento (-50 — hacia el otro lado); haz clic o pulsa Intro para colocarla; arrastra una línea para moverla; clic derecho o Esc — cancelar. Las piezas se ajustan a ellas
+Guide lines	Líneas guía
+Guides	Guías
+Add	Añadir
+Remove the guide line	Eliminar la línea guía
+Remove all guide lines	Eliminar todas las líneas guía
+Guide line at the edge	Línea guía en el borde
+Left edge	Borde izquierdo
+Right edge	Borde derecho
+Bottom edge	Borde inferior
+Top edge	Borde superior
+Back edge	Borde trasero
+Front edge	Borde frontal
+Guide lines: click in the front view — a vertical line, with Shift — a horizontal one; drag a line to move it. A Z line — by number on the left. Esc exits.	Líneas guía: haz clic en la vista frontal para una línea vertical; con Shift, para una horizontal; arrastra una línea para moverla. Una línea Z: mediante un número a la izquierda. Esc para salir.
+Interface scale	Escala de la interfaz
+or type a number	o escriba un número
+click a part edge	haga clic en el borde de una pieza
+Hide all	Ocultar todo
+Show all	Mostrar todo
+Hide: not drawn, nothing snaps to it	Ocultar: no se dibuja, nada se ajusta a él
+No guide lines yet: press G and click a part edge	Aún no hay líneas guía: presione G y haga clic en el borde de una pieza
+Remove all {} guide lines?	¿Eliminar las {} líneas guía?
+Remove all	Eliminar todo
+Guide lines…	Líneas guía…
+Open or create a project	Abrir o crear un proyecto
+Put the panels back	Volver a colocar los paneles
+per m²	por m²
+per sheet	por plancha
+New cabinet	Nuevo mueble
+Shelves	Estantes
+board	tablero
+legs	patas
+Create	Crear
+Drop here — out of the block, to the top level	Soltar aquí — fuera del bloque, al nivel superior
+Panel by two corners: click a corner, then the opposite one (in 3D from the front, left or top); its thickness is the material's	Panel por dos esquinas: haga clic en una esquina y luego en la opuesta (en 3D desde las vistas frontal, izquierda o superior); su espesor es el del material
+Panel by two corners	Panel por dos esquinas
+click the first corner	haga clic en la primera esquina
+Click a corner, then the opposite one; corners of parts attract the mouse. Right click or Esc — cancel.	Haga clic en una esquina y luego en la opuesta; las esquinas de las piezas atraen al ratón. Clic derecho o Esc — cancelar.
+Libraries	Bibliotecas
+Material - boards…	Material - tableros…
+Material - edge bandings…	Material - cantos…
+Panel materials	Materiales de panel
+Edge bandings	Cantos
+Manufacturing methods…	Métodos de fabricación…
+Sub-methods ▸	Sub-métodos ▸
+Save to library	Guardar en la biblioteca
+Update from library	Actualizar desde la biblioteca
+Library copy differs	La copia de la biblioteca difiere
+library copy differs	la copia de la biblioteca difiere
+Description	Descripción
+Colour	Color
+Transparency	Transparencia
+Gloss	Brillo
+Grain	Veta
+Advanced	Avanzado
+The library lives on this machine; every project keeps the materials it uses.	La biblioteca está en este equipo; cada proyecto conserva los materiales que usa.
+A new project copies every material and edge banding of the library; each copy is a command, so undo and the parts build see them	Un proyecto nuevo copia todos los materiales y cantos de la biblioteca; cada copia es un comando, de modo que Deshacer y la generación de piezas las reconocen.
+Add or replace this edge banding in the library of this machine	Añadir o reemplazar este canto en la biblioteca de este equipo
+Add or replace this material in the library of this machine	Añadir o reemplazar este material en la biblioteca de este equipo
+Advanced…	Avanzado…
+Another entry already has this name	Ya hay otra entrada con este nombre
+Article	Artículo
+Browse…	Examinar…
+Click to sort	Haga clic para ordenar
+Coefficient	Coeficiente
+Deleted	Eliminado
+Enter a name	Introduzca un nombre
+First add a material in the “Libraries” menu — modules need it.	Primero añada un material en el menú “Bibliotecas”; los módulos lo necesitan.
+Grain (Fibra)	Veta (Fibra)
+Images	Imágenes
+It is still kept per m², the sheet area does the conversion	Se sigue guardando por m²; el área de la plancha hace la conversión.
+Library saved	Biblioteca guardada
+OK	Aceptar
+Save library	Guardar biblioteca
+Saved	Guardado
+Select an entry to copy it	Seleccione una entrada para copiarla
+Select an entry to edit it, or press New.	Seleccione una entrada para editarla o haga clic en Nuevo.
+Select an entry to remove it from the library	Seleccione una entrada para eliminarla de la biblioteca
+Set it for this material; otherwise the general sheet setting is used	Configúrelo para este material; de lo contrario, se usa el ajuste general de la plancha.
+Sub-methods	Sub-métodos
+The board has a grain direction	El tablero tiene una dirección de veta
+The library has another version of this edge banding; the project keeps its own copy	La biblioteca tiene otra versión de este canto; el proyecto conserva su propia copia
+The library has another version of this material; the project keeps its own copy	La biblioteca tiene otra versión de este material; el proyecto conserva su propia copia
+The library is empty; press New to add the first entry.	La biblioteca está vacía; haga clic en Nuevo para añadir la primera entrada.
+The library is global to this machine; every project keeps the copies it uses (material.use, material.push).	La biblioteca es global para este equipo; cada proyecto conserva las copias que usa (material.use, material.push).
+The price is per sheet	El precio es por plancha
+There is nothing to save.	No hay nada que guardar.
+Use a colour; otherwise it is guessed from the name	Usa un color; de lo contrario, se deduce del nombre
+Width, mm	Ancho, mm
+new projects start with the library	los proyectos nuevos empiezan con la biblioteca
+per metre	por metro
+planned for the next stage	previsto para la siguiente etapa
+the general setting	la configuración general
+Saved to the library: “{}”	Guardado en la biblioteca: “{}”
+How to use CabinetCraft	Cómo usar CabinetCraft
+(no name)	(sin nombre)
+Delete method	Eliminar método
+Door extra, mm	Extra de puerta, mm
+Drawer box, mm	Caja de cajón, mm
+Gola profile	Perfil Gola
+Grooves	Ranuras
+Handleless front: doors cut at the top, two strips inside; a wide gap between drawer fronts	Frente sin tirador: puertas recortadas arriba, dos listones dentro; una separación amplia entre frentes de cajón
+How far the doors hang below the cabinet, mm	Cuánto cuelgan las puertas por debajo del mueble, mm
+Manufacturing method of this cabinet	Método de fabricación de este mueble
+Manufacturing method: panel priority, drawer rules and gola profile	Método de fabricación: prioridad de paneles, reglas de cajones y perfil Gola
+Manufacturing methods	Métodos de fabricación
+Method	Método
+Methods saved	Métodos guardados
+New method	Nuevo método
+PART No.	N.º de pieza
+Panel priority	Prioridad de paneles
+Panels for production	Paneles para producción
+The library is global to this machine; every project keeps a copy of the methods it uses.	La biblioteca es global para este equipo; cada proyecto guarda una copia de los métodos que usa.
+Thick.	Esp.
+grain	veta

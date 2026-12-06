@@ -54,7 +54,7 @@ fn main() -> eframe::Result {
             return Ok(());
         }
         Some("--version" | "-V") => {
-            println!("dowel-craft {}", env!("CARGO_PKG_VERSION"));
+            println!("CabinetCraft {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         Some(c) if dowel_craft_cli::is_command(c) => std::process::exit(if dowel_craft_cli::main(&args) == std::process::ExitCode::SUCCESS { 0 } else { 1 }),
@@ -130,7 +130,7 @@ fn main() -> eframe::Result {
         app.select(Some(i));
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("dowel-craft")
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("CabinetCraft")
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("bundled icon is a valid PNG")),
         ..Default::default()
     };
@@ -856,7 +856,7 @@ impl App {
         };
         let path = match (&self.path, ask) {
             (Some(p), false) if dowel::design::is_project_file(p) => Some(p.clone()),
-            _ => rfd::FileDialog::new().add_filter("dowel-craft project", &["dcraft"]).set_file_name(format!("{}.dcraft", s.project.name)).save_file(),
+            _ => rfd::FileDialog::new().add_filter("CabinetCraft project", &["dcraft"]).set_file_name(format!("{}.dcraft", s.project.name)).save_file(),
         };
         if let Some(p) = path
             && let Err(e) = self.save_to(p)
