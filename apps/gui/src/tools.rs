@@ -59,14 +59,15 @@ fn group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
 impl App {
     pub(crate) fn tools_panel(&mut self, ui: &mut egui::Ui) {
         let editable = self.session.is_some();
-        let has_material = self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty());
+        // A module needs a material: the project's own or one from the global library, copied in when used.
+        let has_material = self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !design::catalog::load_materials().is_empty());
         let selected = !self.targets().is_empty();
         let deletable = !self.delete_targets().is_empty();
         let explodable = self.targets().iter().any(|&id| self.explode_cmd(id).is_some());
         if !editable {
             ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("The Bazis model is read-only. Press the lock at the top to edit it."));
         } else if !has_material {
-            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("First add a material in the “Project” panel — modules need it."));
+            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("First add a material in the “Libraries” menu — modules need it."));
         }
         let fill = self.fill.as_ref().map(|f| f.plane);
         let mut pick = None;
@@ -287,6 +288,59 @@ impl App {
         }
     }
 
+    /// Material for a new object: the last one used, the project's first, or the library's first — copied into
+    /// the project, because panels and modules only name project entries.
+    fn default_material(&mut self) -> Option<String> {
+        let (last, first) = {
+            let Some(s) = &self.session else { return None };
+            let project = &s.project;
+            let last = self.draw_material.clone().filter(|m| project.materials.iter().any(|x| &x.name == m));
+            (last, project.materials.first().map(|m| m.name.clone()))
+        };
+        if let Some(name) = last.or(first) {
+            return Some(name);
+        }
+        let name = design::catalog::load_materials().into_iter().map(|m| m.name).next()?;
+        self.exec("material.use", json!({ "name": name }));
+        Some(name)
+    }
+
+    /// Edge banding for a new object: the project's first, or the library's first copied into the project.
+    fn default_edge(&mut self) -> Option<String> {
+        if let Some(name) = self.session.as_ref().and_then(|s| s.project.edges.first()).map(|e| e.name.clone()) {
+            return Some(name);
+        }
+        let name = design::catalog::load_edges().into_iter().map(|e| e.name).next()?;
+        self.exec("edge.use", json!({ "name": name }));
+        Some(name)
+    }
+
+    /// Copies the materials and edge bandings `args` names from the library into the project when it does not
+    /// have them: the object commands only accept project entries.
+    fn use_from_library(&mut self, args: &Value) {
+        let mut cmds: crate::editors::Cmds = Vec::new();
+        {
+            let Some(s) = &self.session else { return };
+            let project = &s.project;
+            let mut copied: Vec<&str> = Vec::new();
+            for key in ["material", "door_material", "back"] {
+                if let Some(name) = args.get(key).and_then(Value::as_str)
+                    && !project.materials.iter().any(|m| m.name == name)
+                    && !copied.contains(&name)
+                {
+                    copied.push(name);
+                    cmds.push(("material.use", json!({ "name": name })));
+                }
+            }
+            if let Some(name) = args.get("edge").and_then(Value::as_str).filter(|n| !project.edges.iter().any(|e| e.name == *n)) {
+                cmds.push(("edge.use", json!({ "name": name })));
+            }
+        }
+        for (cmd, name) in cmds {
+            self.exec(cmd, name);
+        }
+    }
+
     /// Toggle the "into opening" tool and show the front view, where it is clicked.
     pub(crate) fn toggle_fill(&mut self, plane: &'static str) {
         self.drawing = None;
@@ -298,10 +352,13 @@ impl App {
             self.fill = None;
             return;
         }
-        let material = match (&self.fill, self.session.as_ref().and_then(|s| s.project.materials.first())) {
-            (Some(f), _) => f.material.clone(),
-            (None, Some(m)) => m.name.clone(),
-            (None, None) => return,
+        let current = self.fill.as_ref().map(|f| f.material.clone());
+        let material = match current {
+            Some(m) => m,
+            None => match self.default_material() {
+                Some(m) => m,
+                None => return,
+            },
         };
         let prev = self.fill.take();
         self.fill = Some(FillTool {
@@ -315,13 +372,10 @@ impl App {
         self.show_3d_front(false);
     }
 
-    /// The panel tool on or off: the other tools step aside, the material is the last one used or the first one.
+    /// The panel tool on or off: the other tools step aside; the material is the last one used or the first one.
     pub(crate) fn toggle_draw(&mut self) {
         (self.fill, self.modify, self.fastening, self.ruler, self.guiding) = (None, None, false, None, None);
-        let names: Vec<String> = self.session.as_ref().map_or(Vec::new(), |s| s.project.materials.iter().map(|m| m.name.clone()).collect());
-        // The last material used, while the project still has it.
-        let last = self.draw_material.clone().filter(|m| names.contains(m));
-        self.drawing = if self.drawing.is_some() { None } else { last.or_else(|| names.first().cloned()) };
+        self.drawing = if self.drawing.is_some() { None } else { self.default_material() };
         if self.drawing.is_some() {
             self.show_3d_front(true);
         }
@@ -330,15 +384,23 @@ impl App {
     /// The panel tool's form: the material (its thickness is the panel's).
     fn draw_params(&mut self, ui: &mut egui::Ui) {
         let Some(s) = &self.session else { return };
-        let names: Vec<String> = s.project.materials.iter().map(|m| m.name.clone()).collect();
+        let project = &s.project;
+        let mut import = None;
         ui.strong(crate::i18n::t("Panel by two corners"));
         crate::editors::props(ui, "draw_params", |ui| {
             crate::editors::caption(ui, "Material");
-            if let Some(Some(m)) = crate::editors::choose(ui, "draw_mat", self.drawing.as_deref(), &names, false) {
-                self.drawing = Some(m);
+            if let Some(p) = crate::editors::choose_material(ui, "draw_mat", self.drawing.as_deref(), project, false) {
+                if p.import {
+                    import = p.name.clone();
+                }
+                self.drawing = p.name;
             }
             ui.end_row();
         });
+        // The panel is drawn by a later click: a library entry has to be in the project by then.
+        if let Some(name) = import {
+            self.exec("material.use", json!({ "name": name }));
+        }
         ui.weak(crate::i18n::t("Click a corner, then the opposite one; corners of parts attract the mouse. Right click or Esc — cancel."));
     }
 
@@ -363,10 +425,12 @@ impl App {
 
     /// New module or panel with default dimensions; placed to the right of the modules and selected at once.
     pub(crate) fn add_object(&mut self, kind: &str) {
+        // The last material used, the project's first or the library's first, copied into the project.
+        let Some(material) = self.default_material() else { return };
+        // A free panel gets no edge banding when it is created, so no default banding is copied for it.
+        let edge = if kind == "panel" { None } else { self.default_edge() };
         let Some(s) = &self.session else { return };
         let project = &s.project;
-        let Some(material) = project.materials.first().map(|m| m.name.clone()) else { return };
-        let edge = project.edges.first().map(|e| e.name.clone());
         let floor: Vec<&design::Cabinet> = project.cabinets.iter().filter(|c| c.position[1] <= 0.0).collect();
         // To the right of everything already there (cabinets, panels, furniture) with a 50 mm gap, otherwise the new one lands on top.
         let right = self.free_x();
@@ -413,8 +477,6 @@ impl App {
         };
         let Some(nc) = &mut self.new_cabinet else { return };
         let project = &s.project;
-        let names: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
-        let edges: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
         // Manufacturing methods come from the global library; the project keeps a copy when one is used.
         let methods: Vec<String> = design::methods::load().into_iter().map(|m| m.name).collect();
         let a = &mut nc.args;
@@ -467,11 +529,13 @@ impl App {
                 nc.shelves = nc.shelves.min(most);
                 ui.add(egui::DragValue::new(&mut nc.shelves).range(0..=most));
                 ui.end_row();
-                for (key, label, list, none) in [("material", "Material", &names, false), ("door_material", "Door material", &names, true), ("back", "Back panel", &names, true), ("edge", "Edge banding", &edges, true)] {
+                for (key, label, banding) in [("material", "Material", false), ("door_material", "Door material", false), ("back", "Back panel", false), ("edge", "Edge banding", true)] {
                     crate::editors::caption(ui, label);
                     let value = a.get(key).and_then(Value::as_str).map(str::to_owned);
-                    if let Some(v) = crate::editors::choose(ui, ("new_cab", key), value.as_deref(), list, none) {
-                        a[key] = json!(v);
+                    let picked = if banding { crate::editors::choose_edge(ui, ("new_cab", key), value.as_deref(), project, key != "material") } else { crate::editors::choose_material(ui, ("new_cab", key), value.as_deref(), project, key != "material") };
+                    if let Some(p) = picked {
+                        // A library entry goes into the arguments as is: `create_cabinet` copies it into the project first.
+                        a[key] = json!(p.name);
                     }
                     ui.end_row();
                 }
@@ -491,8 +555,9 @@ impl App {
         }
     }
 
-    /// Adds the cabinet from the "New cabinet" window with `shelves` shelves spaced evenly inside it — one undo step,
-    /// all or nothing — and selects it. A floor cabinet goes to the right of what is there now.
+    /// Adds the cabinet from the "New cabinet" window with `shelves` shelves spaced evenly inside it and selects it.
+    /// Materials and bandings from the library are copied into the project first, each its own undo step. A floor
+    /// cabinet goes to the right of what is there now.
     fn create_cabinet(&mut self, mut args: Value, shelves: u32) {
         let Some(s) = &self.session else { return };
         let (space, t) = (shelf_space(&s.project, &args), thickness(&s.project, &args));
@@ -502,6 +567,9 @@ impl App {
         if args.get("position").and_then(|p| p.get(1)).and_then(Value::as_f64).unwrap_or(0.0) <= 0.0 {
             args["position"][0] = json!(self.free_x());
         }
+        // Materials and edge bandings from the library are copied into the project first: `cabinet.add` only
+        // names project entries.
+        self.use_from_library(&args);
         if let Some(id) = self.exec_ret("cabinet.add", args).and_then(|v| v.get("id").and_then(Value::as_u64)) {
             self.select_object(id as u32);
         }
@@ -528,8 +596,9 @@ impl App {
     /// "Into opening" parameters: material, gaps or front type.
     fn fill_params(&mut self, ui: &mut egui::Ui) {
         let Some(s) = &self.session else { return };
-        let names: Vec<String> = s.project.materials.iter().map(|m| m.name.clone()).collect();
+        let project = &s.project;
         let Some(t) = &mut self.fill else { return };
+        let mut import = None;
         let title = match t.plane {
             "horizontal" => "Shelf into an opening",
             "vertical" => "Partition into an opening",
@@ -540,8 +609,13 @@ impl App {
         ui.strong(crate::i18n::t(title));
         crate::editors::props(ui, "fill_params", |ui| {
             crate::editors::caption(ui, "Material");
-            if let Some(Some(m)) = crate::editors::choose(ui, "fill_mat", Some(&t.material), &names, false) {
-                t.material = m;
+            if let Some(p) = crate::editors::choose_material(ui, "fill_mat", Some(&t.material), project, false) {
+                if p.import {
+                    import = p.name.clone();
+                }
+                if let Some(name) = p.name {
+                    t.material = name;
+                }
             }
             ui.end_row();
             if matches!(t.plane, "door" | "drawers") {
@@ -573,6 +647,10 @@ impl App {
                 ui.end_row();
             }
         });
+        // The panel is placed by a later click: a library entry has to be in the project by then.
+        if let Some(name) = import {
+            self.exec("material.use", json!({ "name": name }));
+        }
     }
 
     /// Parameters for move, copy, rotate, mirror and the "Apply" button (or Enter).
@@ -772,7 +850,7 @@ impl App {
         }
         match &self.session {
             None => "The Bazis model is read-only. The lock at the top makes it editable.".into(),
-            Some(s) if s.project.materials.is_empty() => "Start with a material: “Project” panel → “Materials”.".into(),
+            Some(s) if s.project.materials.is_empty() && design::catalog::load_materials().is_empty() => "Start with a material: “Libraries” menu → “Materials”.".into(),
             Some(_) if self.selection.is_empty() && self.furniture_sel.is_none() => {
                 "Pick a tool on the left or click a part. In 3D: left drag rotates, right drag pans, wheel zooms.".into()
             }
@@ -789,7 +867,12 @@ pub(crate) struct NewCabinet {
 
 /// Board thickness of the cabinet being set up (its material), mm.
 fn thickness(p: &design::Project, args: &Value) -> f64 {
-    args.get("material").and_then(Value::as_str).and_then(|m| p.material(m).ok()).map_or(16.0, |m| m.thickness)
+    let Some(name) = args.get("material").and_then(Value::as_str) else { return 16.0 };
+    if let Ok(m) = p.material(name) {
+        return m.thickness;
+    }
+    // The "New cabinet" window lists the library too: before "Create" the material is not in the project yet.
+    design::catalog::load_materials().into_iter().find(|m| m.name == name).map_or(16.0, |m| m.thickness)
 }
 
 /// Height inside the cabinet being set up, between the bottom and the top, mm.

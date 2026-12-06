@@ -159,8 +159,13 @@ pub fn choose_edge(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debu
     choose_pick(ui, key, value, &in_project, &library, none)
 }
 
-fn materials(p: &Project) -> Vec<String> {
-    p.materials.iter().map(|m| m.name.clone()).collect()
+/// Commands for a pick: the library copy first (when the name comes from the library), then the setter that
+/// names it — the setters only accept entries the project has.
+fn push_pick(cmds: &mut Cmds, set_cmd: &'static str, id: u32, key: &str, banding: bool, pick: Pick) {
+    if pick.import {
+        cmds.push((if banding { "edge.use" } else { "material.use" }, json!({ "name": &pick.name })));
+    }
+    cmds.push((set_cmd, json!({ "id": id, key: pick.name })));
 }
 
 /// Fastener names from the project catalog (without article number).
@@ -168,14 +173,11 @@ pub fn fastener_names(p: &Project) -> Vec<String> {
     p.defs().iter().map(|d| d.name.split('\r').next().unwrap_or(&d.name).to_string()).collect()
 }
 
-fn edges(p: &Project) -> Vec<String> {
-    p.edges.iter().map(|e| e.name.clone()).collect()
-}
-
 /// Corner module: all parameters.
 pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, cmds: &mut Cmds) {
     let id = c.id;
     let mut set = |key: &str, v: Value| cmds.push(("corner.set", json!({ "id": id, key: v })));
+    let mut picks: Cmds = Vec::new();
     props(ui, ("cg", id), |ui| {
         caption(ui, "Name");
         if let Some(n) = text_field(ui, ("corner_name", id), &c.name) {
@@ -205,20 +207,21 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
             set("fastener", json!(v));
         }
         ui.end_row();
-        let (mats, eds) = (materials(project), edges(project));
-        for (key, label, value, list, none) in [
-            ("material", "Material", Some(c.material.as_str()), &mats, false),
-            ("door_material", "Door material", c.door_material.as_deref(), &mats, true),
-            ("back", "Back panel", c.back.as_deref(), &mats, true),
-            ("edge", "Edge banding", c.edge.as_deref(), &eds, true),
+        for (key, label, value, banding) in [
+            ("material", "Material", Some(c.material.as_str()), false),
+            ("door_material", "Door material", c.door_material.as_deref(), false),
+            ("back", "Back panel", c.back.as_deref(), false),
+            ("edge", "Edge banding", c.edge.as_deref(), true),
         ] {
             caption(ui, label);
-            if let Some(v) = choose(ui, (key, "corner", id), value, list, none) {
-                set(key, json!(v));
+            let picked = if banding { choose_edge(ui, (key, "corner", id), value, project, key != "material") } else { choose_material(ui, (key, "corner", id), value, project, key != "material") };
+            if let Some(p) = picked {
+                push_pick(&mut picks, "corner.set", id, key, banding, p);
             }
             ui.end_row();
         }
     });
+    cmds.extend(picks);
     ui.label(crate::i18n::t("Shelves (height from the bottom, mm):"));
     for (i, &h) in c.shelves.iter().enumerate() {
         ui.horizontal(|ui| {
@@ -253,6 +256,7 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
 pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Countertop, cmds: &mut Cmds) {
     let id = ct.id;
     let mut set = |key: &str, v: Value| cmds.push(("countertop.set", json!({ "id": id, key: v })));
+    let mut picks: Cmds = Vec::new();
     props(ui, ("ctg", id), |ui| {
         caption(ui, "Name");
         if let Some(n) = text_field(ui, ("ct_name", id), &ct.name) {
@@ -271,18 +275,18 @@ pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Coun
             set("position", json!(pos));
         }
         ui.end_row();
-        let (mats, eds) = (materials(project), edges(project));
         caption(ui, "Material");
-        if let Some(Some(v)) = choose(ui, ("ct_mat", id), Some(&ct.material), &mats, false) {
-            set("material", json!(v));
+        if let Some(p) = choose_material(ui, ("ct_mat", id), Some(&ct.material), project, false) {
+            push_pick(&mut picks, "countertop.set", id, "material", false, p);
         }
         ui.end_row();
         caption(ui, "Edge banding");
-        if let Some(v) = choose(ui, ("ct_edge", id), ct.edge.as_deref(), &eds, true) {
-            set("edge", json!(v));
+        if let Some(p) = choose_edge(ui, ("ct_edge", id), ct.edge.as_deref(), project, true) {
+            push_pick(&mut picks, "countertop.set", id, "edge", true, p);
         }
         ui.end_row();
     });
+    cmds.extend(picks);
     ui.horizontal(|ui| {
         if ui.button(crate::i18n::t("Explode into a panel")).clicked() {
             cmds.push(("countertop.explode", json!({ "id": id })));
@@ -297,6 +301,7 @@ pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Coun
 pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel, size: (f64, f64, f64), cmds: &mut Cmds) {
     let id = fp.id;
     let mut set = |key: &str, v: Value| cmds.push(("panel.set", json!({ "id": id, key: v })));
+    let mut picks: Cmds = Vec::new();
     props(ui, ("pg", id), |ui| {
         caption(ui, "Item name");
         if let Some(n) = text_field(ui, ("panel_name", id), &fp.name) {
@@ -304,8 +309,8 @@ pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel
         }
         ui.end_row();
         caption(ui, "Material");
-        if let Some(Some(v)) = choose(ui, ("pm", id), Some(&fp.material), &materials(project), false) {
-            set("material", json!(v));
+        if let Some(p) = choose_material(ui, ("pm", id), Some(&fp.material), project, false) {
+            push_pick(&mut picks, "panel.set", id, "material", false, p);
         }
         ui.end_row();
         caption(ui, "Purpose");
@@ -339,6 +344,7 @@ pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel
         }
         ui.end_row();
     });
+    cmds.extend(picks);
     if ui.button(crate::i18n::t("Delete panel")).clicked() {
         cmds.push(("panel.remove", json!({ "id": id })));
     }
@@ -381,6 +387,7 @@ pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Optio
 pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet, cmds: &mut Cmds) {
     let id = c.id;
     let mut set = |key: &str, v: Value| cmds.push(("cabinet.set", json!({ "id": id, key: v })));
+    let mut picks: Cmds = Vec::new();
     props(ui, ("cab", id), |ui| {
         caption(ui, "Name");
         if let Some(name) = text_field(ui, ("cab_name", id), &c.name) {
@@ -454,25 +461,16 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             }
             ui.end_row();
         }
-        for (key, label, value, edges) in [
+        for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.clone()), false),
             ("door_material", "Door material", c.door_material.clone(), false),
             ("back", "Back panel", c.back.clone(), false),
             ("edge", "Edge banding", c.edge.clone(), true),
         ] {
             caption(ui, label);
-            let names: Vec<String> = if edges { project.edges.iter().map(|e| e.name.clone()).collect() } else { project.materials.iter().map(|m| m.name.clone()).collect() };
-            let mut chosen = value.clone();
-            egui::ComboBox::from_id_salt((key, id)).selected_text(chosen.clone().unwrap_or_else(|| "—".into())).show_ui(ui, |ui| {
-                if key != "material" {
-                    ui.selectable_value(&mut chosen, None, "—");
-                }
-                for n in names {
-                    ui.selectable_value(&mut chosen, Some(n.clone()), n);
-                }
-            });
-            if chosen != value {
-                set(key, json!(chosen));
+            let picked = if banding { choose_edge(ui, (key, id), value.as_deref(), project, key != "material") } else { choose_material(ui, (key, id), value.as_deref(), project, key != "material") };
+            if let Some(p) = picked {
+                push_pick(&mut picks, "cabinet.set", id, key, banding, p);
             }
             ui.end_row();
         }
@@ -505,6 +503,7 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             }
         }
     });
+    cmds.extend(picks);
 
     ui.label(crate::i18n::t("Partitions (left face from the left edge, mm):"));
     for (i, &x) in c.partitions.iter().enumerate() {
