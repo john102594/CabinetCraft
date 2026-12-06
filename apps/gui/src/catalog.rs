@@ -658,6 +658,14 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
         ui.add(egui::TextEdit::singleline(&mut m.article).desired_width(200.0));
         ui.end_row();
 
+        ui.label(crate::i18n::t("Tile along, mm"));
+        tile_editor(ui, &mut m.texture_size, 0);
+        ui.end_row();
+
+        ui.label(crate::i18n::t("Tile across, mm"));
+        tile_editor(ui, &mut m.texture_size, 1);
+        ui.end_row();
+
         ui.label(crate::i18n::t("Weight of 1 m², kg"));
         ui.add(egui::DragValue::new(&mut m.weight).range(0.0..=1e6).speed(0.1).suffix(crate::i18n::t(" kg/m²")));
         ui.end_row();
@@ -752,6 +760,16 @@ fn texture_editor(ui: &mut egui::Ui, texture: &mut Option<String>) {
             *texture = Some(p.display().to_string());
         }
     });
+}
+
+/// Texture tile size on a part, mm (along the grain × across); the default 1000 × 1000 is kept as `None`,
+/// so the library file stays clean.
+fn tile_editor(ui: &mut egui::Ui, size: &mut Option<[f64; 2]>, axis: usize) {
+    let mut tile = size.unwrap_or([1000.0, 1000.0]);
+    let resp = ui.add(egui::DragValue::new(&mut tile[axis]).range(10.0..=5000.0).speed(1.0).suffix(crate::i18n::t(" mm")));
+    if resp.changed() {
+        *size = if tile == [1000.0, 1000.0] { None } else { Some(tile) };
+    }
 }
 
 /// Optional millimetre value: a checkbox plus the number, or the general setting.
