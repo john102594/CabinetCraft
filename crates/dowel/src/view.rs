@@ -20,7 +20,7 @@ pub fn front_view(parts: &[Part], doors: bool) -> Vec<FrontRect> {
     let mut v: Vec<(f64, FrontRect)> = parts
         .iter()
         .enumerate()
-        .filter(|(_, p)| doors || !matches!(p.kind, Kind::Door | Kind::Drawer))
+        .filter(|(_, p)| doors || !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding))
         .map(|(i, p)| (p.origin[2], FrontRect { x: p.origin[0], y: p.origin[1], w: p.size[0], h: p.size[1], kind: p.kind, part: i }))
         .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -64,7 +64,7 @@ pub fn iso_view(parts: &[Part], doors: bool) -> Vec<Face> {
     ];
     let mut boxes: Vec<IsoBox> = Vec::new();
     for (i, p) in parts.iter().enumerate() {
-        if !doors && matches!(p.kind, Kind::Door | Kind::Drawer) {
+        if !doors && matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding) {
             continue;
         }
         let corner = |k: usize| rot(std::array::from_fn(|a| p.origin[a] + if k >> a & 1 == 1 { p.size[a] } else { 0.0 }));

@@ -21,9 +21,9 @@ enum Mount {
     Inset,
 }
 
-/// Opening boundaries at a point: left, right, bottom, top parts.
-fn opening<'a>(parts: &'a [Part], at: [f64; 2]) -> Result<[&'a Part; 4], String> {
-    let blocks = |p: &&Part| !matches!(p.kind, Kind::Door | Kind::Drawer);
+/// Opening boundaries at a point: left, right, bottom, top parts (shared with sliding doors).
+pub(super) fn opening<'a>(parts: &'a [Part], at: [f64; 2]) -> Result<[&'a Part; 4], String> {
+    let blocks = |p: &&Part| !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding);
     let side = |axis: usize, lo: bool| -> Option<&'a Part> {
         let other = 1 - axis;
         let c = parts.iter().filter(blocks).filter(|p| p.origin[other] <= at[other] && at[other] <= p.origin[other] + p.size[other]);
@@ -51,7 +51,7 @@ fn span(lo: &Part, hi: &Part, axis: usize, mount: Mount, gap: f64) -> (f64, f64)
 
 /// The opening is already closed: doors or drawers whose front on the front view overlaps the new `[x0, x1] × [y0, y1]`.
 fn occupied(parts: &[Part], x: (f64, f64), y: (f64, f64)) -> Result<(), String> {
-    let hit = parts.iter().filter(|p| matches!(p.kind, Kind::Door | Kind::Drawer)).find(|p| {
+    let hit = parts.iter().filter(|p| matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding)).find(|p| {
         p.origin[0] < x.1 - 1.0 && x.0 + 1.0 < p.origin[0] + p.size[0] && p.origin[1] < y.1 - 1.0 && y.0 + 1.0 < p.origin[1] + p.size[1]
     });
     match hit {

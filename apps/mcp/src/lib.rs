@@ -388,6 +388,7 @@ fn render_front(parts: &[design::Part], width: u32, doors: bool) -> Result<Vec<u
         let mut fill = Paint::default();
         match r.kind {
             Kind::Door | Kind::Drawer => fill.set_color_rgba8(170, 200, 230, 150),
+            Kind::Sliding => fill.set_color_rgba8(150, 190, 225, 150),
             Kind::Back => fill.set_color_rgba8(225, 225, 225, 255),
             Kind::Body => fill.set_color_rgba8(236, 220, 190, 255),
         }
@@ -424,6 +425,7 @@ fn render_iso(parts: &[design::Part], width: u32, doors: bool) -> Result<Vec<u8>
         let Some(path) = pb.finish() else { continue };
         let (r, g, b, a) = match f.kind {
             Kind::Door | Kind::Drawer => (170.0, 200.0, 230.0, 230),
+            Kind::Sliding => (150.0, 190.0, 225.0, 230),
             Kind::Back => (215.0, 215.0, 215.0, 255),
             Kind::Body => (236.0, 220.0, 190.0, 255),
         };

@@ -62,13 +62,14 @@ fn kind_title(k: Kind) -> &'static str {
         Kind::Back => "Back panels",
         Kind::Door => "Doors",
         Kind::Drawer => "Drawers",
+        Kind::Sliding => "Sliding doors",
     }
 }
 
 /// Template parts (cabinet, corner module, countertop) by role; a single group — without subgroups.
 fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
     let mine: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].owner == owner && parts[i].id == 0).collect();
-    let kinds: Vec<Kind> = [Kind::Body, Kind::Back, Kind::Door, Kind::Drawer].into_iter().filter(|k| mine.iter().any(|&i| parts[i].kind == *k)).collect();
+    let kinds: Vec<Kind> = [Kind::Body, Kind::Back, Kind::Door, Kind::Drawer, Kind::Sliding].into_iter().filter(|k| mine.iter().any(|&i| parts[i].kind == *k)).collect();
     if kinds.len() <= 1 {
         return mine.into_iter().map(Row::Part).collect();
     }

@@ -1283,3 +1283,129 @@ fn material_library_fields_survive_the_project_file() {
     assert!(!old.materials[0].grain && old.materials[0].color.is_none());
     assert_eq!((old.materials[0].transparency, old.materials[0].gloss), (0.0, 0.0));
 }
+
+
+/// A board and a banding for the sliding-door tests.
+fn sliding_session() -> Session {
+    let mut s = Session::new(Project::new("Sliding"));
+    s.execute("material.add", &json!({"name": "Sliding board 18", "thickness": 18})).unwrap();
+    s.execute("edge.add", &json!({"name": "Sliding PVC 2", "thickness": 2, "width": 19})).unwrap();
+    s
+}
+
+/// Two leaves: the width formula, the track and clearance heights, both tracks in Z and the hardware models.
+#[test]
+fn sliding_two_leaves_layout_and_hardware() {
+    let mut s = sliding_session();
+    let response = s
+        .execute("sliding_door.add", &json!({
+            "position": [0, 0, 0], "opening_w": 1800, "opening_h": 2000,
+            "material": "Sliding board 18", "edge": "Sliding PVC 2", "n": 2, "overlap": 50, "tracks": 2
+        }))
+        .unwrap();
+    assert_eq!(response["leaf"]["width"], 925.0);
+    assert_eq!(response["leaf"]["height"], 1920.0);
+    assert_eq!(response["track_len"], 1820.0);
+    assert_eq!(response["track_depth"], 46.0);
+    let parts = build(&s.project).unwrap();
+    let leaves: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Sliding).collect();
+    assert_eq!(leaves.len(), 2);
+    assert_eq!(leaves[0].size, [925.0, 1920.0, 18.0]);
+    assert_eq!(leaves[0].origin[0], 0.0);
+    // The second leaf overlaps the first by 50 mm and takes the back track: 18 + 10 mm behind it.
+    assert!((leaves[1].origin[0] - 875.0).abs() < 1e-6);
+    assert!((leaves[1].origin[2] - leaves[0].origin[2]).abs() > 27.0);
+    assert_eq!(leaves[0].panel.name, "Sliding door");
+    assert_eq!(leaves[0].panel.edges.len(), 4);
+    // Hardware reaches the furniture list (tracks, rollers, anti-jump, floor guides and stoppers).
+    let models = furniture(&s.project);
+    assert_eq!(models.len(), 12);
+    assert!(models.iter().all(|(f, _)| f.kind == "Sliding door hardware"));
+    assert!(models.iter().any(|(f, _)| f.name == "Sliding top track"));
+}
+
+/// Three leaves on three tracks: the width formula and a different track for every leaf.
+#[test]
+fn sliding_three_leaves_layout() {
+    let mut s = sliding_session();
+    let response = s
+        .execute("sliding_door.add", &json!({
+            "position": [0, 0, 0], "opening_w": 1800, "opening_h": 2000,
+            "material": "Sliding board 18", "n": 3, "overlap": 50, "tracks": 3
+        }))
+        .unwrap();
+    let width = response["leaf"]["width"].as_f64().unwrap();
+    assert!((width - 1900.0 / 3.0).abs() < 1e-6, "{width}");
+    let parts = build(&s.project).unwrap();
+    let leaves: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Sliding).collect();
+    assert_eq!(leaves.len(), 3);
+    let z: Vec<f64> = leaves.iter().map(|p| p.origin[2]).collect();
+    assert!((z[0] - z[1]).abs() > 27.0 && (z[1] - z[2]).abs() > 27.0, "{z:?}");
+    assert!((leaves[2].origin[0] + leaves[2].size[0] - 1800.0).abs() < 1e-6);
+}
+
+/// Below the minimum overlap the command is refused and nothing changes.
+#[test]
+fn sliding_overlap_below_the_minimum_is_rejected() {
+    let mut s = sliding_session();
+    let before = s.project.clone();
+    let error = s
+        .execute("sliding_door.add", &json!({
+            "position": [0, 0, 0], "opening_w": 1800, "opening_h": 2000,
+            "material": "Sliding board 18", "n": 2, "overlap": 19, "tracks": 2
+        }))
+        .unwrap_err();
+    assert!(error.contains("overlap"), "{error}");
+    assert_eq!(s.project, before);
+    assert!(s.project.sliding.is_empty());
+}
+
+/// A zero opening is refused with a message about the opening.
+#[test]
+fn sliding_invalid_opening_is_rejected() {
+    let mut s = sliding_session();
+    let error = s
+        .execute("sliding_door.add", &json!({
+            "position": [0, 0, 0], "opening_w": 0, "opening_h": 2000,
+            "material": "Sliding board 18", "n": 2
+        }))
+        .unwrap_err();
+    assert!(error.contains("greater than zero"), "{error}");
+    assert!(s.project.sliding.is_empty());
+}
+
+/// A sliding system placed by a front-view point takes the nearest opening (the GUI door tool).
+#[test]
+fn sliding_from_an_opening_point() {
+    let mut s = sliding_session();
+    s.execute("cabinet.add", &json!({
+        "width": 1200, "height": 2000, "depth": 600, "material": "Sliding board 18", "plinth": 0
+    }))
+    .unwrap();
+    s.execute("sliding_door.add", &json!({
+        "at": [600, 1000], "material": "Sliding board 18", "edge": "Sliding PVC 2", "n": 2, "tracks": 2, "overlap": 50
+    }))
+    .unwrap();
+    let system = &s.project.sliding[0];
+    assert_eq!(system.position[2], 600.0);
+    assert!(system.position[0] > 0.0 && system.opening_w > 1000.0 && system.opening_h > 1900.0);
+    assert_eq!(build(&s.project).unwrap().iter().filter(|p| p.kind == Kind::Sliding).count(), 2);
+}
+
+/// The system survives the .dcraft round trip and still builds the same leaves.
+#[test]
+fn sliding_project_round_trip() {
+    let mut s = sliding_session();
+    s.execute("sliding_door.add", &json!({
+        "position": [100, 0, 600], "opening_w": 2400, "opening_h": 2300,
+        "material": "Sliding board 18", "edge": "Sliding PVC 2", "n": 2, "overlap": 60, "tracks": 2,
+        "hardware_kit": "Sliding kit 120"
+    }))
+    .unwrap();
+    let file = s.project.save();
+    assert!(file.contains("\"sliding\""), "{file}");
+    let back = Project::load(&file).unwrap();
+    assert_eq!(back, s.project);
+    assert_eq!(back.sliding[0].hardware_kit, "Sliding kit 120");
+    assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
+}

@@ -268,11 +268,12 @@ fn renumber(o: &mut Object, next: &mut u32) {
 }
 
 fn remove_any(pr: &mut Project, id: u32) -> Result<(), String> {
-    let before = (pr.cabinets.len(), pr.corners.len(), pr.countertops.len());
+    let before = (pr.cabinets.len(), pr.corners.len(), pr.countertops.len(), pr.sliding.len());
     pr.cabinets.retain(|c| c.id != id);
     pr.corners.retain(|c| c.id != id);
     pr.countertops.retain(|c| c.id != id);
-    if before != (pr.cabinets.len(), pr.corners.len(), pr.countertops.len()) || remove(&mut pr.objects, id).is_some() {
+    pr.sliding.retain(|s| s.id != id);
+    if before != (pr.cabinets.len(), pr.corners.len(), pr.countertops.len(), pr.sliding.len()) || remove(&mut pr.objects, id).is_some() {
         Ok(())
     } else {
         Err(format!("no object {id}"))

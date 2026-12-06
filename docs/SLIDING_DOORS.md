@@ -3,8 +3,8 @@
 ## Scope of the first implementation
 
 - Straight wardrobe/opening, not corner units.
-- Two tracks, two leaves; three tracks later.
-- Top track, bottom guide, rollers, anti-jump and floor guide.
+- Two or three tracks, two to eight leaves.
+- Top track, bottom guide, rollers, anti-jump and floor guide as hardware models.
 - Manual hardware selection from a catalog; no automatic purchase optimization yet.
 
 ## Coordinates
@@ -70,13 +70,18 @@ Mass estimate: `leaf_w * leaf_h * leaf_t * density` with a configurable density 
 ## Commands
 
 ```
-sliding_door.add { cabinet, n, overlap, tracks, top_track_h, bottom_guide_h,
-                   top_clearance, bottom_clearance, side_clearance,
-                   leaf_material, leaf_t, edge, hardware_kit }
+sliding_door.add { at: [x, y] in the front view | position, opening_w, opening_h,
+                   material, n (2…8), overlap, tracks (2 | 3), top_track_h,
+                   bottom_guide_h, top_clearance, bottom_clearance,
+                   side_clearance, edge, hardware_kit }
 sliding_door.set { id, ...fields }
 sliding_door.remove { id }
-sliding_door.validate { id }
+sliding_door.validate { id | ...fields }
 ```
+
+`at` takes the nearest opening on the front view (the GUI "Corrediza" door type); `cabinet` may be
+given instead of `at`, `position`, `opening_w` and `opening_h`. The leaf thickness comes from
+`material`. The GUI door tool places a two-leaf, two-track system with a 50 mm overlap.
 
 The MCP tools mirror these commands; see `docs/MCP.md`.
 

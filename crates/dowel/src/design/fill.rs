@@ -13,7 +13,7 @@ pub struct Fill {
 }
 
 fn blocks(p: &Part) -> bool {
-    !matches!(p.kind, Kind::Door | Kind::Drawer)
+    !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding)
 }
 
 /// Nearest boundaries along axis `axis` (0 — X, 1 — Y) from `at` among parts whose projection on the other

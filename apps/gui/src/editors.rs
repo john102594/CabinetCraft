@@ -316,7 +316,7 @@ pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel
         caption(ui, "Purpose");
         let mut kind = fp.kind;
         egui::ComboBox::from_id_salt(("pk", id)).selected_text(kind_name(kind)).show_ui(ui, |ui| {
-            for k in [design::Kind::Body, design::Kind::Back, design::Kind::Door, design::Kind::Drawer] {
+            for k in [design::Kind::Body, design::Kind::Back, design::Kind::Door, design::Kind::Drawer, design::Kind::Sliding] {
                 ui.selectable_value(&mut kind, k, kind_name(k));
             }
         });
@@ -356,6 +356,7 @@ pub fn kind_name(k: design::Kind) -> &'static str {
         design::Kind::Back => "Back panel",
         design::Kind::Door => "Door",
         design::Kind::Drawer => "Drawer front",
+        design::Kind::Sliding => "Sliding door",
     }
 }
 

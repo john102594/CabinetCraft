@@ -170,7 +170,7 @@ pub fn assembly_svg(parts: &[Part], order: &str) -> String {
             let (x0, y1) = to(r.x, r.y);
             let (x1, y0) = to(r.x + r.w, r.y + r.h);
             let fill = match r.kind {
-                Kind::Door | Kind::Drawer => "none",
+                Kind::Door | Kind::Drawer | Kind::Sliding => "none",
                 _ => "#fff",
             };
             s += &format!(r##"<rect x="{x0:.2}" y="{y0:.2}" width="{:.2}" height="{:.2}" fill="{fill}" stroke="#000" stroke-width="0.3"/>"##, x1 - x0, y1 - y0);

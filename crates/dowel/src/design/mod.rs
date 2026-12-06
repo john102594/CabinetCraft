@@ -24,7 +24,9 @@ pub mod actions;
 pub mod fronts;
 pub mod analysis;
 pub mod motion;
+pub mod sliding;
 pub use commands::{COMMANDS, Session};
+pub use sliding::SlidingSystem;
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 
 /// Native project file `.dcraft`.
@@ -471,6 +473,9 @@ pub struct Project {
     /// Manufacturing methods used by this project: copies of the global library, so the file opens the same anywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<Method>,
+    /// Sliding-door systems in front of an opening.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sliding: Vec<SlidingSystem>,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -530,6 +535,7 @@ impl Project {
             fastener_defs: Vec::new(),
             guides: Vec::new(),
             methods: Vec::new(),
+            sliding: Vec::new(),
         }
     }
 
@@ -596,7 +602,8 @@ impl Project {
         let k = self.corners.iter().map(|c| c.id);
         let t = self.countertops.iter().map(|c| c.id);
         let f = self.fasteners.iter().map(|f| f.id);
-        c.chain(k).chain(t).chain(f).chain([max_id(&self.objects)]).max().unwrap_or(0) + 1
+        let s = self.sliding.iter().map(|s| s.id);
+        c.chain(k).chain(t).chain(f).chain(s).chain([max_id(&self.objects)]).max().unwrap_or(0) + 1
     }
 
     pub fn save(&self) -> String {
@@ -747,6 +754,8 @@ pub enum Kind {
     Door,
     /// Drawer front.
     Drawer,
+    /// Sliding-door leaf.
+    Sliding,
 }
 
 /// Product part: a board for reports (positioned by `panel.frame`) and its bounding box in project coordinates.
@@ -875,6 +884,9 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     for ct in &p.countertops {
         countertop(p, ct, &mut parts).map_err(|e| format!("countertop {} “{}”: {e}", ct.id, ct.name))?;
     }
+    for s in &p.sliding {
+        sliding::build(p, s, &mut parts).map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
+    }
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.
     for (i, part) in parts.iter_mut().enumerate() {
@@ -955,6 +967,7 @@ pub fn furniture(p: &Project) -> Vec<(Furniture, Frame)> {
     let mut out = Vec::new();
     walk(&p.objects, &Frame::IDENTITY, &mut out);
     out.extend(p.cabinets.iter().filter(|c| c.legs && c.plinth > 0.0).flat_map(legs));
+    out.extend(sliding::models(p));
     out
 }
 

@@ -326,6 +326,7 @@ fn color(kind: Kind) -> [f32; 3] {
         Kind::Body => [0.93, 0.86, 0.75],
         Kind::Back => [0.80, 0.80, 0.80],
         Kind::Door | Kind::Drawer => [0.68, 0.79, 0.90],
+        Kind::Sliding => [0.56, 0.73, 0.88],
     }
 }
 

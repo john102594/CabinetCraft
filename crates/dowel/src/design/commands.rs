@@ -85,6 +85,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("fastener.remove", "{id}"),
     ("door.add", "{at: [x, y] a point in the opening in the front view, material, mount?: overlay|half|inset (overlay by default), double?: true, gap?: 2, edge?, hinges?: left|right|none} → {block id}. A door with hinges: a ⌀35 cup in the door, the plate in the side; the number of hinges depends on height"),
     ("drawers.add", "{at, material, heights: [fronts, bottom up; 0 — auto, sharing the rest of the opening], mount?: overlay|half|inset, gap?: 2, depth?: runner length, bottom?: bottom material, edge?} → {block id}. Drawers into an opening: boxes, fronts, runners with drilling in the sides"),
+    ("sliding_door.add", "{at?: [x, y] a point in the opening in the front view | position?: [x,y,z] of the opening's bottom-left-front corner, opening_w, opening_h, material, n?: 2, overlap?: 50, tracks?: 2, top_track_h?: 40, bottom_guide_h?: 20, top_clearance?: 10, bottom_clearance?: 10, side_clearance?: 10, edge?, hardware_kit?} → {id, leaf, track_len, warnings}. Sliding leaves in front of an opening; `cabinet` may replace at/opening fields"),
+    ("sliding_door.set", "{id, ...fields} — change a sliding-door system"),
+    ("sliding_door.remove", "{id}"),
+    ("sliding_door.validate", "{id | ...fields} → {valid, issues, summary}: leaf sizes, track length, weight and kit limits"),
     ("furniture.add", "{path: a .fr3d file, position?: [x,y,z] min corner of the box, name?} → {id}. A hardware model: its holes go into the panels it touches; move it with object.move/rotate"),
     ("fastener.def", "{name, holes: [{panel: a|b, at, at_t?, at_tb?, dir, diameter, depth, depth_t?}], offset, step, min, max, grid?: 32 — spacing a multiple of it, centred, rows?: [below, above] — spare holes in A} — a custom fastener for the catalogue (joint coordinates: X into panel b, Y along b's normal, Z along the joint)"),
     ("panel.set", "{id, name?, material?, frame?: {origin, x, y, z}, ...fields} — a panel of the object tree"),
@@ -107,12 +111,12 @@ fn f(p: &Value, key: &str) -> Result<f64, String> {
 fn s<'a>(p: &'a Value, key: &str) -> Result<&'a str, String> {
     field(p, key)?.as_str().ok_or_else(|| format!("“{key}” must be a string"))
 }
-fn idx(p: &Value, key: &str) -> Result<usize, String> {
+pub(super) fn idx(p: &Value, key: &str) -> Result<usize, String> {
     field(p, key)?.as_u64().map(|v| v as usize).ok_or_else(|| format!("“{key}” must be a whole number ≥ 0"))
 }
 
 /// Overlays the fields of `patch` onto `base` (except `except`) and parses the result back.
-fn patch<T: Serialize + for<'de> Deserialize<'de>>(base: &T, patch: &Value, except: &str) -> Result<T, String> {
+pub(super) fn patch<T: Serialize + for<'de> Deserialize<'de>>(base: &T, patch: &Value, except: &str) -> Result<T, String> {
     let mut v = serde_json::to_value(base).map_err(|e| e.to_string())?;
     let (Some(obj), Some(changes)) = (v.as_object_mut(), patch.as_object()) else {
         return Err("the parameters must be an object".into());
@@ -574,6 +578,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "door.add" => return fronts::door(pr, p),
         "drawers.add" => return fronts::drawers(pr, p),
+        "sliding_door.add" | "sliding_door.set" | "sliding_door.remove" | "sliding_door.validate" => return sliding::command(pr, cmd, p),
         "furniture.add" => {
             let path = s(p, "path")?;
             let m = crate::library::read(std::path::Path::new(path))?;
@@ -814,7 +819,7 @@ fn replace(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
     let (from, to) = (s(p, "from")?.to_string(), s(p, "to")?.to_string());
     let ids: Option<Vec<u32>> = p.get("ids").map(|v| serde_json::from_value(v.clone()).map_err(|e| format!("ids: {e}"))).transpose()?;
     if let Some(bad) = ids.iter().flatten().find(|&&id| {
-        !(pr.cabinets.iter().any(|c| c.id == id) || pr.corners.iter().any(|c| c.id == id) || pr.countertops.iter().any(|c| c.id == id) || find_mut(&mut pr.objects, id).is_some())
+        !(pr.cabinets.iter().any(|c| c.id == id) || pr.corners.iter().any(|c| c.id == id) || pr.countertops.iter().any(|c| c.id == id) || pr.sliding.iter().any(|s| s.id == id) || find_mut(&mut pr.objects, id).is_some())
     }) {
         return Err(format!("no object {bad}"));
     }
@@ -843,6 +848,9 @@ fn replace(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         for c in pr.countertops.iter_mut().filter(|c| picked(c.id)) {
             swap(&mut c.material);
         }
+        for s in pr.sliding.iter_mut().filter(|s| picked(s.id)) {
+            swap(&mut s.material);
+        }
         walk_mut(&mut pr.objects, ids.is_none(), &picked, &mut |fp| swap(&mut fp.material));
     } else {
         let e = pr.edges.iter().find(|e| e.name == to).cloned().ok_or_else(|| format!("no edge banding “{to}”"))?;
@@ -857,6 +865,9 @@ fn replace(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         for c in pr.countertops.iter_mut().filter(|c| picked(c.id)) {
             c.edge.iter_mut().for_each(&mut swap);
+        }
+        for s in pr.sliding.iter_mut().filter(|s| picked(s.id)) {
+            s.edge.iter_mut().for_each(&mut swap);
         }
         // Free panels keep the banding itself (full name, thickness, width) on each edge.
         walk_mut(&mut pr.objects, ids.is_none(), &picked, &mut |fp| {

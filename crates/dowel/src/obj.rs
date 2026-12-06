@@ -139,6 +139,7 @@ fn key(name: &str) -> String {
 fn colour(kind: Kind) -> [f32; 3] {
     match kind {
         Kind::Door | Kind::Drawer => [0.67, 0.78, 0.90],
+        Kind::Sliding => [0.58, 0.74, 0.88],
         Kind::Back => [0.85, 0.85, 0.85],
         Kind::Body => [0.92, 0.86, 0.75],
     }

@@ -2407,7 +2407,7 @@ impl App {
         let selected = self.selected_all();
         // Parts hidden with the eye icon, by address in the list (the closure receives the part itself).
         let hidden: std::collections::HashSet<*const Part> = self.hidden_parts().into_iter().map(|i| &parts[i] as *const Part).collect();
-        let skip = |p: &Part| hidden.contains(&(p as *const Part)) || (!doors && matches!(p.kind, design::Kind::Door | design::Kind::Drawer));
+        let skip = |p: &Part| hidden.contains(&(p as *const Part)) || (!doors && matches!(p.kind, design::Kind::Door | design::Kind::Drawer | design::Kind::Sliding));
         let mut clicks = Vec::new();
         if self.quad {
             // As in Bazis: front | left, top | axonometric.
