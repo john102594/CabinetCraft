@@ -218,7 +218,7 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Insert"), |ui| {
-                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty());
+                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !dowel::design::catalog::load_materials().is_empty());
                 for (kind, label) in [("cabinet", "Floor cabinet"), ("wall", "Wall cabinet"), ("corner", "Corner unit"), ("countertop", "Countertop"), ("panel", "Free panel")] {
                     if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t(label))).clicked() {
                         if kind == "panel" { self.toggle_draw() } else { self.add_object(kind) }

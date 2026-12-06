@@ -908,3 +908,41 @@ Gloss	Блеск
 Grain	Волокна
 Advanced	Дополнительно
 The library lives on this machine; every project keeps the materials it uses.	Библиотека хранится на этом компьютере; в каждом проекте — копии используемых материалов.
+A new project copies every material and edge banding of the library; each copy is a command, so undo and the parts build see them	Новый проект копирует все материалы и кромки из библиотеки; каждая копия — это команда, поэтому отмена и расчёт деталей её учитывают
+Add or replace this edge banding in the library of this machine	Добавить или заменить эту кромку в библиотеке этого компьютера
+Add or replace this material in the library of this machine	Добавить или заменить этот материал в библиотеке этого компьютера
+Advanced…	Дополнительно…
+Another entry already has this name	Другая запись уже имеет такое имя
+Article	Артикул
+Browse…	Обзор…
+Click to sort	Нажмите для сортировки
+Coefficient	Коэффициент
+Deleted	Удалено
+Enter a name	Введите имя
+First add a material in the “Libraries” menu — modules need it.	Сначала добавьте материал в меню «Библиотеки» — без него модули не создать.
+Grain (Fibra)	Волокна (Fibra)
+Images	Изображения
+It is still kept per m², the sheet area does the conversion	Цена всё равно хранится за м², площадь листа выполняет пересчёт
+Library saved	Библиотека сохранена
+OK	ОК
+Save library	Сохранить библиотеку
+Saved	Сохранено
+Select an entry to copy it	Выберите запись, чтобы скопировать её
+Select an entry to edit it, or press New.	Выберите запись для редактирования или нажмите «Создать».
+Select an entry to remove it from the library	Выберите запись, чтобы удалить её из библиотеки
+Set it for this material; otherwise the general sheet setting is used	Задайте для этого материала; иначе используется общая настройка раскроя
+Sub-methods	Подспособы
+The board has a grain direction	Плита имеет направление волокон
+The library has another version of this edge banding; the project keeps its own copy	В библиотеке другая версия этой кромки; в проекте остаётся своя копия
+The library has another version of this material; the project keeps its own copy	В библиотеке другая версия этого материала; в проекте остаётся своя копия
+The library is empty; press New to add the first entry.	Библиотека пуста; нажмите «Создать», чтобы добавить первую запись.
+The library is global to this machine; every project keeps the copies it uses (material.use, material.push).	Библиотека общая для этого компьютера; каждый проект хранит копии, которые использует (material.use, material.push).
+The price is per sheet	Цена указана за лист
+There is nothing to save.	Сохранять нечего.
+Use a colour; otherwise it is guessed from the name	Задать цвет; иначе он подбирается по названию
+Width, mm	Ширина, мм
+new projects start with the library	новые проекты начинаются с библиотеки
+per metre	за метр
+planned for the next stage	запланировано на следующий этап
+the general setting	общая настройка
+Saved to the library: “{}”	Сохранено в библиотеку: «{}»

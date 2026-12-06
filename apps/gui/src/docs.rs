@@ -74,8 +74,19 @@ impl App {
     }
 
     /// The current document is empty and unsaved, so a file being opened can replace it.
+    /// Materials and edge bandings that only came from the library (a project seeded on creation)
+    /// don't count as work.
     pub(crate) fn current_is_blank(&self) -> bool {
-        !self.dirty && self.path.is_none() && self.session.as_ref().is_some_and(|s| s.project.materials.is_empty() && s.project.objects.is_empty() && s.project.cabinets.is_empty() && s.project.corners.is_empty() && s.project.countertops.is_empty())
+        !self.dirty
+            && self.path.is_none()
+            && self.session.as_ref().is_some_and(|s| {
+                let p = &s.project;
+                let only_library = {
+                    let (materials, edges) = (dowel::design::catalog::load_materials(), dowel::design::catalog::load_edges());
+                    p.materials.iter().all(|m| materials.contains(m)) && p.edges.iter().all(|e| edges.contains(e))
+                };
+                only_library && p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty()
+            })
     }
 
     /// Close tab `i` (without asking); closing the last one leaves an empty project.

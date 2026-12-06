@@ -818,8 +818,9 @@ impl App {
     /// The new project opens in a new tab; open ones are left untouched.
     fn new_project(&mut self) {
         self.add_doc(docs::Doc::empty());
-        // The library is optional: with no entries the new project stays blank.
-        if !self.settings.seed_library {
+        // The library is optional: with no entries the new project stays blank. Tests never touch the
+        // library of the person running them (the GUI tests run without one).
+        if !self.settings.seed_library || cfg!(test) {
             return;
         }
         // Each copy is a command, so undo and the parts build see them like any other change.
