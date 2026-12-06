@@ -1,10 +1,10 @@
-# How to use dowel-craft
+# How to use CabinetCraft
 
-dowel-craft designs cabinet furniture: wardrobes, kitchens, chests of drawers, shelving. From the model it computes the parts, the sheet cutting, the specification and the drawings. Bazis-Mebelshchik files (.b3d, .fr3d) can be opened and saved.
+CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, shelving. From the model it computes the parts, the sheet cutting, the specification and the drawings. Bazis-Mebelshchik files (.b3d, .fr3d) can be opened and saved.
 
 ## The window
 
-- **Top** — the icon bar (new, open, save, undo, export, analysis) and the menus “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
+- **Top** — the icon bar (new, open, save, undo, export, analysis) and the menus “Libraries”, “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
 - **Left** — the “Tools” palette (what you can create and how to change it), “Project” (materials and edge banding), “Hardware” (model library by folders).
 - **Centre** — “3D”, with the “4 windows” button: front, left, top and 3D at once (each with transparency and other modes; the corner button maximizes a window), “Parts” (table), “Cutting” (sheet maps).
 - **Right** — “Model structure” (what the item consists of) and “Properties” of the selection.
@@ -44,9 +44,19 @@ dowel-craft designs cabinet furniture: wardrobes, kitchens, chests of drawers, s
 
 - **Several projects.** Each project is a tab under the menu. “+” or “New” opens a new tab, so does opening a file. “*” after the name means unsaved changes; closing the tab or the whole window asks about each unsaved project: save, don't save, or cancel (the window stays open).
 - **Material texture.** “Project” → “Choose…” at a material (or in the new material form): an image library by folders with previews and search. Add your folders with “+ Add folder…”. “by article” finds the Baltlaminat image by the material article. See it in the 3D “Textured” mode.
-- **The grid** in 3D is infinite and its spacing grows when you zoom out. Toggle it with F7 or the grid icon at the bottom right; spacing and major lines — the gear or “Edit → Settings…”, which also has the program language (English by default) and the **interface scale** (75–200%: the whole window larger or smaller). New parts and cabinets get names in the chosen language.
+- **The grid** in 3D is infinite and its spacing grows when you zoom out. Toggle it with F7 or the grid icon at the bottom right; spacing and major lines — the gear or “Edit → Settings…”, which also has the program language (English by default; Spanish and Russian too) and the **interface scale** (75–200%: the whole window larger or smaller). New parts and cabinets get names in the chosen language.
 - **Drawer front height “auto”:** the “auto” checkbox in a cabinet's drawer list, or `0` / `auto` in the “Drawers into an opening” heights (e.g. `140 auto auto`). Auto fronts share the free height (of the opening, or of a cabinet front without doors) equally in whole mm; the rounding remainder goes to the top one.
 - **The 3D grid** lies on the floor and moves to a wall only when you look almost level with the floor (the Front and Left views); zooming out goes 10 → 20 → 50 → 100 mm.
+
+## Libraries
+
+- **The “Libraries” menu** (the first one) opens “Material - boards…” and “Material - edge bandings…” — the tables of the boards and edge bandings stored on this computer; “Manufacturing methods…” sits in the same menu.
+- **The library is global.** It is kept in the program's config folder (Linux `~/.config/dowel-craft`, Windows `%APPDATA%\dowel-craft`; `DOWEL_CONFIG_DIR` overrides it), not in a project. A missing library file simply means an empty library.
+- **A project keeps the copies it uses.** Choosing a material or edge banding from the library copies it into the project once; the `.dcraft` then opens the same on a computer that has no library.
+- **Editing the library never changes a project.** When a project copy differs from the library, its card shows “library copy differs”: “Update from library” replaces the copy, “Save to library” writes the project entry back into the library.
+- **In a library window:** the table lists the entries, the form below edits the selected one (Advanced shows the remaining fields), and New, Duplicate, Delete and Save manage the list; OK and Cancel close the window. Library changes are stored on this computer, not in a project, and Ctrl+Z does not undo them.
+- **Pickers** list the project's entries first, then the library's under a “Library” heading; pick one there and it is imported into the project at once.
+- **Older projects** have no library entries: open one and press “Save to library” on the boards and edge bandings you want to reuse in new projects.
 
 ## Model structure
 
@@ -81,7 +91,7 @@ A free panel **is drawn by two corners**: the “Free panel” icon → 3D looks
 
 ## Edits by an AI assistant (MCP)
 
-While the window is open, an AI assistant can connect to it (the `window_connect` tool of the dowel-craft MCP server) and edit the project in the active tab: changes appear at once, Ctrl+Z undoes them, “*” reminds you to save. No need to save and reopen the file. Works on Linux and macOS.
+While the window is open, an AI assistant can connect to it (the `window_connect` tool of the CabinetCraft MCP server) and edit the project in the active tab: changes appear at once, Ctrl+Z undoes them, “*” reminds you to save. No need to save and reopen the file. Works on Linux and macOS.
 
 ## If something does not work
 

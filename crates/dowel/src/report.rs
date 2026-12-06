@@ -84,7 +84,7 @@ pub fn totals(rows: &[MaterialRow]) -> (f64, f64) {
 /// [`money`] for the screen: a decimal point in English, a comma in Russian.
 pub fn money_shown(v: f64) -> String {
     let s = money(v);
-    if crate::i18n::russian() { s } else { s.replace(',', ".") }
+    if crate::i18n::decimal_comma() { s } else { s.replace(',', ".") }
 }
 
 /// Two decimals with a decimal comma, as Excel in Russian expects ("1234,50"); whole numbers without them.
@@ -324,7 +324,7 @@ body {{ margin: 0; background: #888 }}
 @media print {{ body {{ background: none }} .page {{ margin: 0 }} }}
 </style></head><body>
 "#,
-        if crate::i18n::russian() { "ru" } else { "en" },
+        crate::i18n::language_code(),
         xml(title)
     );
     for c in cards {

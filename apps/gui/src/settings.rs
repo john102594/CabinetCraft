@@ -6,12 +6,12 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     /// Folders with fastener models (.fr3d); empty means the examples folder, if present.
     pub library_dirs: Vec<String>,
-    /// Window language: "en" (default) or "ru".
+    /// Window language: "en" (default), "ru" or "es".
     pub language: String,
     /// Folders with texture images (.jpg, .png); empty means the example textures, if present.
     pub texture_dirs: Vec<String>,
@@ -21,8 +21,26 @@ pub struct Settings {
     pub keys: BTreeMap<String, String>,
     /// Size of the whole window's text and controls: 1 is normal, 1.25 is a quarter larger.
     pub scale: f32,
+    /// New projects start with every material and edge banding of the library (copied into the project).
+    pub seed_library: bool,
     /// PNG render dialog choices.
     pub render: RenderSettings,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            library_dirs: Vec::new(),
+            language: String::new(),
+            texture_dirs: Vec::new(),
+            grid: GridSettings::default(),
+            keys: BTreeMap::new(),
+            scale: 0.0,
+            // Unlike the derived default: new projects copy the library unless the person turns it off.
+            seed_library: true,
+            render: RenderSettings::default(),
+        }
+    }
 }
 
 /// View chosen in the render dialog.
@@ -64,6 +82,7 @@ impl Default for RenderSettings {
             custom_angle: false,
             yaw: 38.0,
             pitch: 22.0,
+
         }
     }
 }
@@ -149,6 +168,16 @@ impl Settings {
 mod tests {
     use super::*;
 
+    /// Settings files written before the option existed start with the library, like new installs.
+    #[test]
+    fn seeding_is_on_by_default() {
+        assert!(Settings::default().seed_library);
+        let s: Settings = serde_json::from_str("{\"language\": \"en\"}").unwrap();
+        assert!(s.seed_library);
+        let s: Settings = serde_json::from_str("{\"seed_library\": false}").unwrap();
+        assert!(!s.seed_library);
+    }
+
     #[test]
     fn old_settings_files_get_render_defaults() {
         let s: Settings = serde_json::from_str("{}").unwrap();
@@ -171,5 +200,6 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.render, s.render);
+
     }
 }

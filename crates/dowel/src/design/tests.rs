@@ -1129,3 +1129,157 @@ fn guide_lines() {
     s.execute("undo", &json!({})).unwrap();
     assert_eq!(s.project.guides.len(), 1);
 }
+
+/// The libraries are global; under `cfg(test)` they live in one scratch folder per process, so the tests that write
+/// to them take turns instead of replacing each other's entries.
+static LIBRARY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn library_lock() -> std::sync::MutexGuard<'static, ()> {
+    LIBRARY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Global board library: add, copy into the project, see whether the copy is current, push the project copy back,
+/// remove from the library without touching the project.
+#[test]
+fn material_library_commands() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Library"));
+    let name = "Library chipboard 19 (material test)";
+    assert_eq!(s.execute("material.status", &json!({})).unwrap(), json!({ "materials": [] }));
+    // Into the global library; every finish field travels with the entry.
+    let added = s
+        .execute("material.library_add", &json!({"name": name, "thickness": 19, "sheet": [2800, 2070], "coef": 1.1,
+            "price": 12.5, "description": "oak veneer, matt", "grain": true, "color": [200, 170, 120],
+            "transparency": 15, "gloss": 30}))
+        .unwrap();
+    assert!(added["materials"].as_array().unwrap().iter().any(|m| m["name"] == name));
+    assert!(s.project.materials.is_empty(), "the library is not the project");
+    // Copy into the project: the same content, and the project list comes back.
+    let used = s.execute("material.use", &json!({"name": name})).unwrap();
+    assert_eq!(used["material"]["thickness"], 19.0);
+    assert_eq!(used["materials"].as_array().unwrap().len(), 1);
+    assert_eq!(s.project.materials[0].thickness, 19.0);
+    assert_eq!(s.project.materials[0].description, "oak veneer, matt");
+    assert!(s.project.materials[0].grain && s.project.materials[0].color == Some([200, 170, 120]));
+    assert_eq!(s.execute("material.status", &json!({})).unwrap()["materials"], json!([{"name": name, "current": true}]));
+    // Changed in the project: outdated. Using the library entry again replaces the copy instead of adding a second one.
+    s.execute("material.set", &json!({"name": name, "price": 1})).unwrap();
+    assert_eq!(s.execute("material.status", &json!({})).unwrap()["materials"], json!([{"name": name, "current": false}]));
+    s.execute("material.use", &json!({"name": name})).unwrap();
+    assert_eq!(s.project.materials.len(), 1);
+    assert_eq!(s.project.materials[0].price, 12.5);
+    // Changed in the project and pushed: the library takes the project copy and both match again.
+    s.execute("material.set", &json!({"name": name, "thickness": 18})).unwrap();
+    let pushed = s.execute("material.push", &json!({"name": name})).unwrap();
+    assert_eq!(pushed["material"]["thickness"], 18.0);
+    assert!(pushed["materials"].as_array().unwrap().iter().any(|m| m["name"] == name && m["thickness"] == 18.0));
+    assert_eq!(s.execute("material.status", &json!({})).unwrap()["materials"], json!([{"name": name, "current": true}]));
+    // Removing from the library leaves the project copy alone; only then can't it be used again.
+    let left = s.execute("material.library_remove", &json!({"name": name})).unwrap();
+    assert!(!left["materials"].as_array().unwrap().iter().any(|m| m["name"] == name));
+    assert_eq!(s.project.materials.len(), 1);
+    assert_eq!(s.execute("material.status", &json!({})).unwrap()["materials"], json!([{"name": name, "current": false}]));
+    build(&s.project).unwrap();
+    assert!(s.execute("material.use", &json!({"name": name})).unwrap_err().contains("in the library"));
+}
+
+/// The same round for edge bandings: library, use, status, push, remove.
+#[test]
+fn edge_library_commands() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Edge library"));
+    let name = "Library PVC 2 (edge test)";
+    let added = s
+        .execute("edge.library_add", &json!({"name": name, "thickness": 2, "width": 23, "price": 0.9,
+            "description": "white matt", "texture": "pvc.png", "color": [240, 240, 235], "transparency": 5, "gloss": 10}))
+        .unwrap();
+    assert!(added["edges"].as_array().unwrap().iter().any(|e| e["name"] == name));
+    assert!(s.project.edges.is_empty());
+    let used = s.execute("edge.use", &json!({"name": name})).unwrap();
+    assert_eq!(used["edge"]["width"], 23.0);
+    assert_eq!(used["edges"].as_array().unwrap().len(), 1);
+    assert_eq!((s.project.edges[0].thickness, s.project.edges[0].texture.as_deref()), (2.0, Some("pvc.png")));
+    assert_eq!(s.execute("edge.status", &json!({})).unwrap()["edges"], json!([{"name": name, "current": true}]));
+    // The project copy differs: outdated; pushing it back makes the library match.
+    s.execute("edge.set", &json!({"name": name, "price": 2.0})).unwrap();
+    assert_eq!(s.execute("edge.status", &json!({})).unwrap()["edges"], json!([{"name": name, "current": false}]));
+    let pushed = s.execute("edge.push", &json!({"name": name})).unwrap();
+    assert_eq!(pushed["edge"]["price"], 2.0);
+    assert!(pushed["edges"].as_array().unwrap().iter().any(|e| e["name"] == name && e["price"] == 2.0));
+    assert_eq!(s.execute("edge.status", &json!({})).unwrap()["edges"], json!([{"name": name, "current": true}]));
+    // Out of the library: the project keeps its banding and still builds.
+    s.execute("edge.library_remove", &json!({"name": name})).unwrap();
+    assert_eq!(s.project.edges.len(), 1);
+    build(&s.project).unwrap();
+    assert!(s.execute("edge.use", &json!({"name": name})).unwrap_err().contains("in the library"));
+    assert!(s.execute("edge.push", &json!({"name": "no such band"})).unwrap_err().contains("no edge banding"));
+}
+
+/// Library commands change a file of the machine, never the project: no undo step is spent on them.
+#[test]
+fn library_commands_leave_no_undo_step() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Undo"));
+    s.execute("material.add", &json!({"name": "Undo board 16", "thickness": 16})).unwrap();
+    let before = s.project.clone();
+    s.execute("material.library_add", &json!({"name": "Undo board library 16", "thickness": 16})).unwrap();
+    s.execute("edge.library_add", &json!({"name": "Undo band library 2", "thickness": 2})).unwrap();
+    s.execute("material.library_remove", &json!({"name": "Undo board library 16"})).unwrap();
+    assert_eq!(s.project, before);
+    // Undo takes back material.add, not one of the library commands.
+    s.execute("undo", &json!({})).unwrap();
+    assert!(s.project.materials.is_empty());
+}
+
+/// A library entry is validated before it is written, and so is a project copy on its way to the library.
+#[test]
+fn library_validation_rejects_bad_entries() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Validation"));
+    // A board: a name, positive sizes, non-negative money and weight, per-cent finishes.
+    assert!(s.execute("material.library_add", &json!({"name": "", "thickness": 18})).unwrap_err().contains("needs a name"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad thickness board", "thickness": 0})).unwrap_err().contains("greater than zero"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad sheet board", "thickness": 18, "sheet": [0, 2070]})).unwrap_err().contains("greater than zero"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad factor board", "thickness": 18, "coef": 0})).unwrap_err().contains("greater than zero"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad price board", "thickness": 18, "price": -1})).unwrap_err().contains("cannot be negative"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad weight board", "thickness": 18, "weight": -1})).unwrap_err().contains("cannot be negative"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad transparency board", "thickness": 18, "transparency": 101})).unwrap_err().contains("0 to 100"));
+    assert!(s.execute("material.library_add", &json!({"name": "Bad gloss board", "thickness": 18, "gloss": -1})).unwrap_err().contains("0 to 100"));
+    // An edge banding has no sheet and no factor, the rest of the rules is the same.
+    assert!(s.execute("edge.library_add", &json!({"name": " ", "thickness": 2})).unwrap_err().contains("needs a name"));
+    assert!(s.execute("edge.library_add", &json!({"name": "Bad thickness band", "thickness": 0})).unwrap_err().contains("greater than zero"));
+    assert!(s.execute("edge.library_add", &json!({"name": "Bad price band", "thickness": 2, "price": -0.1})).unwrap_err().contains("cannot be negative"));
+    assert!(s.execute("edge.library_add", &json!({"name": "Bad transparency band", "thickness": 2, "transparency": 100.5})).unwrap_err().contains("0 to 100"));
+    assert!(s.execute("edge.library_add", &json!({"name": "Bad gloss band", "thickness": 2, "gloss": 200})).unwrap_err().contains("0 to 100"));
+    // Nothing reached the library or the project.
+    assert!(catalog::load_materials().iter().all(|m| !m.name.starts_with("Bad ")));
+    assert!(catalog::load_edges().iter().all(|e| !e.name.starts_with("Bad ")));
+    assert!(s.project.materials.is_empty() && s.project.edges.is_empty());
+    // A project material that breaks the library's rules is refused on push.
+    s.execute("material.add", &json!({"name": "Bad push board", "thickness": 16, "gloss": 150})).unwrap();
+    assert!(s.execute("material.push", &json!({"name": "Bad push board"})).unwrap_err().contains("0 to 100"));
+}
+
+/// The new library fields travel in the `.dcraft` file; a project written before them loads as an opaque matte board.
+#[test]
+fn material_library_fields_survive_the_project_file() {
+    let mut s = Session::new(Project::new("Finishes"));
+    s.execute("material.add", &json!({"name": "Roundtrip oak 19", "article": "O19", "thickness": 19, "sheet": [2800, 2070],
+        "coef": 1.15, "price": 21.0, "weight": 8.0, "description": "oak veneer, matt", "grain": true,
+        "color": [200, 170, 120], "transparency": 15, "gloss": 30})).unwrap();
+    s.execute("edge.add", &json!({"name": "Roundtrip band 2", "thickness": 2, "width": 23, "price": 0.9,
+        "description": "oak", "texture": "oak.png", "color": [190, 150, 100], "transparency": 5, "gloss": 20})).unwrap();
+    let file = s.project.save();
+    assert!(file.contains("\"grain\": true") && file.contains("\"description\": \"oak veneer, matt\""), "{file}");
+    let back = Project::load(&file).unwrap();
+    assert_eq!(back, s.project);
+    assert_eq!(back.materials[0].color, Some([200, 170, 120]));
+    assert_eq!(back.materials[0].thickness, 19.0);
+    assert_eq!(back.edges[0].texture.as_deref(), Some("oak.png"));
+    assert_eq!((back.edges[0].transparency, back.edges[0].gloss), (5.0, 20.0));
+    // An old project has none of the fields: it loads as an uncoloured, opaque, matte board with no grain.
+    let old = Project::load(r#"{"format":"dowel-craft/2","name":"Old","materials":[{"name":"Grey 16","thickness":16}]}"#).unwrap();
+    assert_eq!(old.materials[0].description, "");
+    assert!(!old.materials[0].grain && old.materials[0].color.is_none());
+    assert_eq!((old.materials[0].transparency, old.materials[0].gloss), (0.0, 0.0));
+}

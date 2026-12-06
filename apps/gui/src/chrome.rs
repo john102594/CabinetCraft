@@ -13,6 +13,7 @@ use crate::{App, MenuAct, Pane};
 /// Help text (docs/help.md), embedded into the binary.
 const HELP: &str = include_str!("../../../docs/help.md");
 const HELP_EN: &str = include_str!("../../../docs/help.en.md");
+const HELP_ES: &str = include_str!("../../../docs/help.es.md");
 const RECENT_MAX: usize = 12;
 /// A sample offered by the start page: the first Bazis model in the local `example/` folder, if there is one.
 fn sample() -> Option<PathBuf> {
@@ -104,6 +105,23 @@ impl App {
         let editable = self.session.is_some();
         let selected = !self.targets().is_empty();
         egui::MenuBar::new().ui(ui, |ui| {
+            ui.menu_button(crate::i18n::t("Libraries"), |ui| {
+                for kind in [crate::catalog::Kind::Materials, crate::catalog::Kind::Edges] {
+                    if ui.button(crate::i18n::t(kind.title())).clicked() {
+                        self.catalog.open = Some(kind);
+                    }
+                }
+                ui.separator();
+                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
+                    self.method_list = dowel::design::methods::load();
+                    self.methods = true;
+                }
+                ui.menu_button(crate::i18n::t("Sub-methods"), |ui| {
+                    for label in ["Carcass", "Material styles", "Edge styles", "Division", "Hardware", "Rack", "Groove and oversize", "Door", "Drawer", "Composite parts"] {
+                        ui.add_enabled(false, egui::Button::new(crate::i18n::t(label))).on_disabled_hover_text(crate::i18n::t("planned for the next stage"));
+                    }
+                });
+            });
             ui.menu_button(crate::i18n::t("File"), |ui| {
                 if ui.button(crate::i18n::t("New project")).clicked() {
                     self.new_project();
@@ -201,7 +219,7 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Insert"), |ui| {
-                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty());
+                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !dowel::design::catalog::load_materials().is_empty());
                 for (kind, label) in [("cabinet", "Floor cabinet"), ("wall", "Wall cabinet"), ("corner", "Corner unit"), ("countertop", "Countertop"), ("panel", "Free panel")] {
                     if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t(label))).clicked() {
                         if kind == "panel" { self.toggle_draw() } else { self.add_object(kind) }
@@ -237,10 +255,6 @@ impl App {
             ui.menu_button(crate::i18n::t("Utilities"), |ui| {
                 if ui.button(crate::i18n::t("Model analysis")).clicked() {
                     self.analyze();
-                }
-                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
-                    self.method_list = dowel::design::methods::load();
-                    self.methods = true;
                 }
                 if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Run a Bazis script…"))).clicked() {
                     self.pick_script();
@@ -328,7 +342,7 @@ impl App {
         let left = egui::Rect::from_min_size(r.min, egui::vec2(300.0, r.height()));
         p.rect_filled(left, 0.0, t.chrome_dark);
         p.rect_filled(egui::Rect::from_min_max(egui::pos2(left.right(), r.top()), r.max), 0.0, t.chrome);
-        p.text(egui::pos2(left.left() + 34.0, left.top() + 70.0), egui::Align2::LEFT_CENTER, "dowel-craft", egui::FontId::proportional(28.0), t.text);
+        p.text(egui::pos2(left.left() + 34.0, left.top() + 70.0), egui::Align2::LEFT_CENTER, "CabinetCraft", egui::FontId::proportional(28.0), t.text);
         p.text(egui::pos2(left.left() + 34.0, left.top() + 98.0), egui::Align2::LEFT_CENTER, crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))), egui::FontId::proportional(12.0), t.text_faint);
         let sample = sample();
         let mut y = left.top() + 140.0;
@@ -486,7 +500,7 @@ impl App {
             ui.heading(crate::i18n::t("Language"));
             ui.horizontal(|ui| {
                 // Each language by its own name, whatever the current one.
-                for (code, label) in [("en", "English".to_string()), ("ru", dowel::i18n::ru("Russian"))] {
+                for (code, label) in [("en", "English".to_string()), ("ru", dowel::i18n::ru("Russian")), ("es", "Español".to_string())] {
                     if ui.radio(self.settings.language == code, label).clicked() {
                         language = Some(code);
                     }
@@ -579,11 +593,15 @@ impl App {
         if self.settings.grid != before {
             self.settings.save();
         }
-        egui::Window::new(crate::i18n::t("How to use dowel-craft")).open(&mut self.help).default_size([620.0, 640.0]).vscroll(true).show(ctx, |ui| {
-            markdown(ui, if !crate::i18n::russian() { HELP_EN } else { HELP });
+        egui::Window::new(crate::i18n::t("How to use CabinetCraft")).open(&mut self.help).default_size([620.0, 640.0]).vscroll(true).show(ctx, |ui| {
+            markdown(ui, match crate::i18n::language() {
+                crate::i18n::Lang::En => HELP_EN,
+                crate::i18n::Lang::Ru => HELP,
+                crate::i18n::Lang::Es => HELP_ES,
+            });
         });
         egui::Window::new(crate::i18n::t("About")).open(&mut self.about).resizable(false).collapsible(false).show(ctx, |ui| {
-            ui.heading("dowel-craft");
+            ui.heading("CabinetCraft");
             ui.label(crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))));
             ui.label(crate::i18n::t("Cabinet furniture design compatible with Bazis-Mebelshchik: .b3d, XML for BAZIS-Cutting, cutting maps, specification."));
             ui.weak(crate::i18n::t("Icons and window shell follow cadcraft (storytold), see NOTICE.md."));

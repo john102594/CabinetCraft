@@ -22,6 +22,41 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 
 The `command` tool is the escape hatch: it accepts the same command names as `dowel-craft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
 
+## Library commands
+
+Board materials and edge bandings have a machine-global library in the core (`design::catalog`). It lives next
+to the manufacturing methods: `materials.json` and `edges.json` in the config directory
+(`~/.config/dowel-craft`, `%APPDATA%\dowel-craft`, or `DOWEL_CONFIG_DIR`). Every project keeps copies of the
+entries it uses, so a project never needs the library to build, and an older `.dcraft` loads unchanged.
+
+The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
+bandings; the parameters are identical.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `material.library` / `edge.library` | — | the whole library, `{"materials": [...]}` / `{"edges": [...]}` |
+| `material.library_add` / `edge.library_add` | a full entry, the same fields as in the project | adds or replaces the entry by name; returns the updated library |
+| `material.library_set` / `edge.library_set` | `{name, ...fields}` | patches the entry by name and returns the updated library; adds it if missing |
+| `material.library_remove` / `edge.library_remove` | `{name}` | deletes it from the library; returns the updated library |
+| `material.use` / `edge.use` | `{name}` | copies the library entry into the project (add or replace by name); undoable project edit |
+| `material.push` / `edge.push` | `{name}` | copies the project entry into the library, replacing a same-name entry |
+| `material.status` / `edge.status` | — | one row per project entry: `{"name": "...", "current": true}` |
+
+`library_add` and `library_set` are upserts; entries match by name. `current: false` in `*.status` means the
+project copy differs from the library entry or the library has no entry with that name. See
+`docs/LIBRARIES.md` for the file format, the GUI flow and the migration of existing projects.
+
+### Library rules
+
+- **Library writes are global and not undoable.** `*.library_add`, `*.library_set`, `*.library_remove` and
+  `*.push` write the config files immediately and create no project undo step; `undo` in a project does not
+  revert them. Only `*.use` is a project edit and goes on the undo stack.
+- **Destructive removes need the caller's confirmation.** `*.library_remove` is permanent (no trash, no undo).
+  The MCP client, not the server, must ask the user before calling it. Projects keep their copies, but the
+  library entry is gone for every future project.
+- **Same name, one entry.** `*.push` and `*.library_add` overwrite a library entry with the same name; check
+  `*.library` first when a project may carry an older price or texture.
+
 ## Planned high-level tools
 
 The goal is to make the LLM-facing surface intentional instead of exposing only a generic command bus.
@@ -49,7 +84,7 @@ Keep the generic `command` tool for advanced use, but document the high-level to
 - **Coordinates:** X right, Y up, Z toward the front (same as the core).
 - **Structured output:** return `structuredContent` whenever possible; keep the text summary for humans.
 - **Validation:** reject impossible geometry before mutating. Return `isError: true` with a machine-readable code and a human explanation.
-- **Undo:** every mutation must be undoable through the core's undo stack.
+- **Undo:** every project mutation must be undoable through the core's undo stack. Library writes (`*.library_*`, `*.push`) are global and deliberately outside it; see "Library rules".
 - **Confirmation:** destructive calls (`*_remove`, `project_new` over an open project) require an explicit flag.
 - **No arbitrary code:** do not let the LLM execute shell commands or free-form Rust. `run_script` stays an advanced, explicitly scoped tool.
 - **State:** one open project per server process; `window_connect` is an optional live mode.

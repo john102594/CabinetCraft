@@ -15,6 +15,7 @@ use crate::panel::{BlockInfo, Edge, Hole, Panel, Texture};
 
 pub use crate::view::{Face, FrontRect, bounds, front_view, iso_view};
 
+pub mod catalog;
 mod commands;
 pub mod fill;
 pub mod methods;
@@ -71,6 +72,21 @@ pub struct Material {
     /// Weight of 1 m², kg (a sheet's weight divided by its area); 0 — not set.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub weight: f64,
+    /// Free-text description for the library ("oak veneer, matt"); not used by the builder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The board has a grain direction (Polyboard's "Fibra").
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub grain: bool,
+    /// Surface colour in the library and the 3D view, RGB; none — guessed from the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// 0–100 %: 0 is opaque.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transparency: f64,
+    /// 0–100 %: 0 is matt.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gloss: f64,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -89,6 +105,21 @@ pub struct EdgeMaterial {
     /// Price per metre for the estimate; 0 — not set.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub price: f64,
+    /// Free-text description for the library; not used by the builder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Band texture image for 3D (file path).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<String>,
+    /// Surface colour in the library and the 3D view, RGB; none — guessed from the name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<[u8; 3]>,
+    /// 0–100 %: 0 is opaque.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub transparency: f64,
+    /// 0–100 %: 0 is matt.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub gloss: f64,
 }
 
 fn default_sheet() -> (f64, f64) {
@@ -624,7 +655,25 @@ pub fn import(name: &str, panels: &[Panel], blocks: &[BlockInfo], panel_block: &
             None => {
                 let taken = p.materials.iter().any(|m| m.name == mat_name);
                 let key = if taken { format!("{mat_name} ({})", src.thickness) } else { mat_name.to_string() };
-                p.materials.push(Material { name: key.clone(), article: article.into(), thickness: src.thickness, sheet: default_sheet(), price: 0.0, price_per_sheet: false, weight: 0.0, coef: default_coef(), trim: None, kerf: None, texture: None, texture_size: None });
+                p.materials.push(Material {
+                    name: key.clone(),
+                    article: article.into(),
+                    thickness: src.thickness,
+                    sheet: default_sheet(),
+                    price: 0.0,
+                    price_per_sheet: false,
+                    weight: 0.0,
+                    coef: default_coef(),
+                    trim: None,
+                    kerf: None,
+                    texture: None,
+                    texture_size: None,
+                    description: String::new(),
+                    grain: false,
+                    color: None,
+                    transparency: 0.0,
+                    gloss: 0.0,
+                });
                 seen.push(((src.material.as_str(), src.thickness), key.clone()));
                 key
             }

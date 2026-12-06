@@ -92,6 +92,7 @@ Resolve conflicts, run the checks above and keep the CabinetCraft-specific modul
 
 - `docs/ROADMAP.md` — phases and milestones.
 - `docs/ARCHITECTURE.md` — workspace map, data flow and planned modules.
+- `docs/LIBRARIES.md` — board and edge-band libraries (the "Libraries" menu).
 - `docs/SLIDING_DOORS.md` — sliding-door geometry, rules and commands.
 - `docs/RENDERING.md` — render backends, Blender sidecar and materials.
 - `docs/MCP.md` — current and planned MCP tools.
