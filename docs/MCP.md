@@ -25,7 +25,9 @@ The `command` tool is the escape hatch: it accepts the same command names as `ca
 Part joints use the stable part keys returned by `parts`: `joint.set {part, over}` makes one part run
 outside the other at their joint and resizes both, `joint.clear {part, other}` returns to the method rule,
 and `joint.list {part}` reports the carcass joints of a part with the current winner and whether the choice
-is explicit.
+is explicit. Signed oversizes use the same keys: `oversize.set {part, reference, delta}` moves the edge of the
+part that faces the reference by `delta` mm in the part's plane (positive grows, negative shrinks) and
+`oversize.clear {part, reference}` restores it; the reference part is unchanged.
 
 ## Library commands
 

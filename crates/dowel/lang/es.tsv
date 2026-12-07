@@ -1233,3 +1233,5 @@ with doors	con puertas
 {part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation	{part, over} — hace que la pieza quede por fuera de la otra en su unión (su medida de corte crece y la otra se reduce); invierte la relación opuesta
 {part, other} — drop an explicit priority between two parts and use the method rule again	{part, other} — elimina una prioridad explícita entre dos piezas y vuelve a la regla del método
 {part} — the carcass joints of a part: a, b, winner, explicit	{part} — las uniones de la carcasa de una pieza: a, b, winner, explicit
+{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit	{part, reference, delta} — mueve el borde de la pieza que da hacia la referencia delta mm (positivo agranda, negativo achica); 0 elimina la edición
+{part, reference} — drop the oversize and restore the part	{part, reference} — elimina la sobremedida y restaura la pieza

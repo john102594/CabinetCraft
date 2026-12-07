@@ -109,10 +109,10 @@ pub fn cutout(fp: &FreePanel, center: [f64; 2], radius: Option<f64>, size: Optio
 
 /// New size of a rectangular panel: vertices on the right and top sides are moved,
 /// edge order and edge banding are preserved.
-pub fn resize(fp: &FreePanel, size: [f64; 2]) -> Result<Vec<Seg>, String> {
-    let (lo, hi) = contour::bounds(&fp.segs).ok_or("empty contour")?;
-    let rect = fp.segs.len() == 4
-        && fp.segs.iter().all(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() < EPS || (a[1] - b[1]).abs() < EPS))
+pub fn resize(segs: &[Seg], size: [f64; 2]) -> Result<Vec<Seg>, String> {
+    let (lo, hi) = contour::bounds(segs).ok_or("empty contour")?;
+    let rect = segs.len() == 4
+        && segs.iter().all(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() < EPS || (a[1] - b[1]).abs() < EPS))
         && lo == [0.0, 0.0];
     if !rect {
         return Err("only a rectangular panel can be resized; edit a shaped one by its contour".into());
@@ -121,7 +121,7 @@ pub fn resize(fp: &FreePanel, size: [f64; 2]) -> Result<Vec<Seg>, String> {
         return Err(format!("size {size:?} must be greater than zero"));
     }
     let m = |p: [f64; 2]| [if (p[0] - hi[0]).abs() < EPS { size[0] } else { p[0] }, if (p[1] - hi[1]).abs() < EPS { size[1] } else { p[1] }];
-    Ok(fp.segs.iter().map(|s| match *s {
+    Ok(segs.iter().map(|s| match *s {
         Seg::Line { a, b } => Seg::Line { a: m(a), b: m(b) },
         other => other,
     }).collect())
@@ -138,7 +138,7 @@ pub fn fit_box(fp: &mut FreePanel, thickness: f64, lo: [f64; 3], hi: [f64; 3]) -
     if (hi[az] - lo[az] - thickness).abs() > 1e-6 {
         return Err(format!("across the thickness the box {} ≠ the thickness {thickness}", hi[az] - lo[az]));
     }
-    let segs = resize(fp, size)?;
+    let segs = resize(&fp.segs, size)?;
     // Bounding box: along each axis — from min to max of the projections of contour [0,size] and thickness [0,t].
     let mut origin = [0.0; 3];
     for (k, (ext, sign)) in [(ax, (size[0], f.x[ax])), (ay, (size[1], f.y[ay])), (az, (thickness, f.z[az]))] {
@@ -186,7 +186,7 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
             fit_box(&mut next, t, a.lo.ok_or("lo: [x,y,z] is required")?, a.hi.ok_or("hi: [x,y,z] is required")?)?;
         }
         "panel.resize" => {
-            let segs = resize(&next, a.size.ok_or("size: [a, b] is required")?)?;
+            let segs = resize(&next.segs, a.size.ok_or("size: [a, b] is required")?)?;
             set_contour(&mut next, segs)?;
         }
         _ => return Err(format!("unknown command “{cmd}”")),

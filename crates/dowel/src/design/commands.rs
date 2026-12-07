@@ -58,6 +58,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("joint.set", "{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation"),
     ("joint.clear", "{part, other} — drop an explicit priority between two parts and use the method rule again"),
     ("joint.list", "{part} — the carcass joints of a part: a, b, winner, explicit"),
+    ("oversize.set", "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit"),
+    ("oversize.clear", "{part, reference} — drop the oversize and restore the part"),
     ("countertop.add", "{material, length, depth, position?: [x,y,z] of the left bottom back corner, edge?, name?} → {id}"),
     ("countertop.set", "{id, ...fields}"),
     ("countertop.remove", "{id}"),
@@ -696,7 +698,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
             match pr.part_edits.iter_mut().find(|e| e.key == part) {
                 Some(e) => e.priority_over.push(over),
-                None => pr.part_edits.push(PartEdit { key: part, priority_over: vec![over] }),
+                None => pr.part_edits.push(PartEdit { key: part, priority_over: vec![over], ..Default::default() }),
             }
             pr.part_edits.retain(|e| !e.is_empty());
             check_priority_cycles(&pr.part_edits)?;
@@ -746,6 +748,51 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 })
                 .collect();
             return Ok(Value::Array(rows));
+        }
+        "oversize.set" => {
+            let part = s(p, "part")?.to_string();
+            let reference = s(p, "reference")?.to_string();
+            let delta = field(p, "delta")?.as_f64().ok_or("“delta” must be a number of mm")?;
+            if !delta.is_finite() {
+                return Err(format!("delta {delta} is not a finite number"));
+            }
+            if part == reference {
+                return Err(format!("a part cannot take its oversize from itself ({part})"));
+            }
+            let keys: std::collections::BTreeSet<String> = build(pr)?.into_iter().map(|p| p.key).collect();
+            for k in [&part, &reference] {
+                if !keys.contains(k) {
+                    return Err(format!("no part “{k}”"));
+                }
+            }
+            if delta == 0.0 {
+                if let Some(e) = pr.part_edits.iter_mut().find(|e| e.key == part) {
+                    e.oversize.retain(|o| o.reference != reference);
+                }
+            } else {
+                let e = match pr.part_edits.iter_mut().find(|e| e.key == part) {
+                    Some(e) => e,
+                    None => {
+                        pr.part_edits.push(PartEdit { key: part.clone(), ..Default::default() });
+                        pr.part_edits.last_mut().expect("just pushed")
+                    }
+                };
+                match e.oversize.iter_mut().find(|o| o.reference == reference) {
+                    Some(o) => o.delta = delta,
+                    None => e.oversize.push(Oversize { reference, delta }),
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "oversize.clear" => {
+            let part = s(p, "part")?.to_string();
+            let reference = s(p, "reference")?.to_string();
+            for e in &mut pr.part_edits {
+                if e.key == part {
+                    e.oversize.retain(|o| o.reference != reference);
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
         }
         "countertop.add" | "countertop.set" | "countertop.remove" => {
             let id = pr.next_id();

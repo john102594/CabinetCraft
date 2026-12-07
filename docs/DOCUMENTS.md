@@ -49,7 +49,10 @@ Per-part edits live in `Project.part_edits`, a list keyed by that same key. Prio
 (`priority_over`) are the first kind: `joint.set` stores who runs outside at a joint and removes the
 opposite relation, `joint.clear` drops it, and build rejects cycles with `priority cycle: …`. Entries for
 parts that no longer exist, and references to them, are pruned after every successful build, so deleting a
-part also deletes its edits.
+part also deletes its edits. Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference,
+delta}` moves the edge of the part that faces the reference by `delta` mm in the part's own plane — positive
+grows, negative shrinks, `0` removes the edit — and `oversize.clear` drops it. The reference part never changes,
+and an oversize never changes the thickness.
 
 ## Project document (`.cabprj`)
 

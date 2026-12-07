@@ -534,13 +534,25 @@ pub struct PartEdit {
     /// Parts this one runs over at their joint, overriding the manufacturing method.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub priority_over: Vec<String>,
+    /// Signed size changes relative to other parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oversize: Vec<Oversize>,
 }
 
 impl PartEdit {
     /// Nothing left to apply: the entry can be dropped.
     pub fn is_empty(&self) -> bool {
-        self.priority_over.is_empty()
+        self.priority_over.is_empty() && self.oversize.is_empty()
     }
+}
+
+/// A signed size change of one part relative to another, in mm: the edge that faces the reference moves,
+/// the opposite edge stays. Positive grows, negative shrinks.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Oversize {
+    /// The part whose edge the delta is measured against.
+    pub reference: String,
+    pub delta: f64,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -720,12 +732,13 @@ impl Project {
         }
     }
 
-    /// Drops edits whose part no longer exists, and priority references to missing parts.
+    /// Drops edits whose part no longer exists, and references to missing parts.
     pub fn prune_part_edits(&mut self, parts: &[Part]) {
         let keys: std::collections::BTreeSet<&str> = parts.iter().map(|p| p.key.as_str()).collect();
         self.part_edits.retain(|e| keys.contains(e.key.as_str()));
         for e in &mut self.part_edits {
             e.priority_over.retain(|k| keys.contains(k.as_str()));
+            e.oversize.retain(|o| keys.contains(o.reference.as_str()));
         }
         self.part_edits.retain(|e| !e.is_empty());
     }
@@ -1109,6 +1122,69 @@ fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
     Ok(())
 }
 
+/// Applies the signed oversizes: the edge of the part that faces the reference moves by `delta` mm, the
+/// opposite edge stays. An oversize changes the part in its own plane, never across its thickness.
+fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits {
+        for o in &edit.oversize {
+            if o.delta == 0.0 {
+                continue;
+            }
+            let Some(i) = parts.iter().position(|p| p.key == edit.key) else { continue };
+            let Some(j) = parts.iter().position(|p| p.key == o.reference) else { continue };
+            if i == j {
+                return Err(format!("part “{}” is its own oversize reference", edit.key));
+            }
+            let (po, ps) = (parts[i].origin, parts[i].size);
+            let (ro, rs) = (parts[j].origin, parts[j].size);
+            let center = |o: [f64; 3], s: [f64; 3]| std::array::from_fn::<f64, 3, _>(|k| o[k] + s[k] / 2.0);
+            let (pc, rc) = (center(po, ps), center(ro, rs));
+            let frame = parts[i].panel.frame.ok_or_else(|| format!("part “{}” has no position", edit.key))?;
+            // The two axes of the panel plane; the third one is the thickness, which an oversize never changes.
+            let axes: Vec<usize> = (0..3)
+                .filter(|&k| (frame.x[k].abs() - 1.0).abs() < 1e-9 || (frame.y[k].abs() - 1.0).abs() < 1e-9)
+                .collect();
+            if axes.len() != 2 {
+                return Err(format!("part “{}” is not aligned with the project axes", edit.key));
+            }
+            let axis = axes
+                .into_iter()
+                .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
+                .expect("two axes");
+            if (rc[axis] - pc[axis]).abs() < 1e-9 {
+                return Err(format!("oversize: “{}” is not beside “{}”", o.reference, edit.key));
+            }
+            let mut origin = po;
+            let mut size = ps;
+            size[axis] += o.delta;
+            // The edge facing the reference moves; the opposite one stays.
+            if rc[axis] < pc[axis] {
+                origin[axis] -= o.delta;
+            }
+            if size[axis] <= 0.0 {
+                return Err(format!("oversize {} mm leaves “{}” with no size", o.delta, edit.key));
+            }
+            let local = if frame.x[axis].abs() > 0.5 { 0 } else { 1 };
+            let mut ls = parts[i].panel.size;
+            if local == 0 {
+                ls.0 = size[axis];
+            } else {
+                ls.1 = size[axis];
+            }
+            let segs = shape::resize(&parts[i].panel.segs, [ls.0, ls.1])
+                .map_err(|e| format!("oversize of “{}”: {e}", edit.key))?;
+            let mut panel = parts[i].panel.clone();
+            panel.segs = segs;
+            panel.size = ls;
+            let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, origin, size)?;
+            part.id = parts[i].id;
+            part.key = parts[i].key.clone();
+            parts[i] = part;
+        }
+    }
+    Ok(())
+}
+
 /// Builds the parts of all cabinets. Error if the parameters don't yield a valid product.
 pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     check_priority_cycles(&p.part_edits)?;
@@ -1128,6 +1204,7 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     for s in &p.sliding {
         sliding::build(p, s, &mut parts).map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
     }
+    apply_oversizes(&mut parts, &p.part_edits)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.
     for (i, part) in parts.iter_mut().enumerate() {

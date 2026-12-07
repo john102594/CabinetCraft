@@ -1678,8 +1678,8 @@ fn joint_priority_cycle_is_rejected() {
     let id = s.project.cabinets[0].id;
     let top = format!("{id}:top");
     let side = format!("{id}:left-side");
-    s.project.part_edits.push(PartEdit { key: top.clone(), priority_over: vec![side.clone()] });
-    s.project.part_edits.push(PartEdit { key: side.clone(), priority_over: vec![top.clone()] });
+    s.project.part_edits.push(PartEdit { key: top.clone(), priority_over: vec![side.clone()], ..Default::default() });
+    s.project.part_edits.push(PartEdit { key: side.clone(), priority_over: vec![top.clone()], ..Default::default() });
     let err = build(&s.project).unwrap_err();
     assert!(err.contains("priority cycle"), "structured error: {err}");
 }
@@ -1715,4 +1715,79 @@ fn joint_list_reports_the_carcass_joints() {
     let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
     assert_eq!(rows.as_array().unwrap()[0]["winner"], json!(top));
     assert_eq!(rows.as_array().unwrap()[0]["explicit"], json!(true));
+}
+
+/// A negative oversize shrinks a door on the side facing the referenced part, keeping the opposite edge.
+#[test]
+fn oversize_shrinks_a_door_against_its_left_side() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    let side = format!("{id}:left-side");
+    let part = |s: &Session, k: &str| build(&s.project).unwrap().into_iter().find(|p| p.key == k).expect("the part");
+    let before = part(&s, &door);
+    let side_before = part(&s, &side);
+    s.execute("oversize.set", &json!({"part": door, "reference": side, "delta": -1})).unwrap();
+    let after = part(&s, &door);
+    let (b_lo, b_hi) = (before.origin[0], before.origin[0] + before.size[0]);
+    let (a_lo, a_hi) = (after.origin[0], after.origin[0] + after.size[0]);
+    assert!((a_lo - (b_lo + 1.0)).abs() < 1e-6, "the edge facing the side moves 1 mm inward: {b_lo} -> {a_lo}");
+    assert!((a_hi - b_hi).abs() < 1e-6, "the opposite edge stays at {b_hi}");
+    assert!((after.size[0] - (before.size[0] - 1.0)).abs() < 1e-6, "the door is 1 mm narrower");
+    let (cut_before, cut_after) = (before.panel.cut_size(), after.panel.cut_size());
+    assert_eq!(cut_before.0, cut_after.0, "the cut length (height) is unchanged");
+    assert!((cut_after.1 - (cut_before.1 - 1.0)).abs() < 1e-6, "the cut width follows the oversize: {cut_before:?} -> {cut_after:?}");
+    assert_eq!(part(&s, &side), side_before, "the reference is unchanged");
+}
+
+/// A positive oversize grows the door toward the referenced side; 0 and clear restore it exactly.
+#[test]
+fn oversize_grows_and_clears_back_to_the_original() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    let side = format!("{id}:left-side");
+    let boxes = |s: &Session| -> std::collections::BTreeMap<String, ([f64; 3], [f64; 3])> {
+        build(&s.project).unwrap().into_iter().map(|p| (p.key.clone(), (p.origin, p.size))).collect()
+    };
+    let before = boxes(&s);
+    let width = before[&door].1[0];
+    s.execute("oversize.set", &json!({"part": door, "reference": side, "delta": 1})).unwrap();
+    let grown = boxes(&s);
+    assert!((grown[&door].1[0] - (width + 1.0)).abs() < 1e-6, "the door is 1 mm wider");
+    assert!((grown[&door].0[0] - (before[&door].0[0] - 1.0)).abs() < 1e-6, "it grows towards the side");
+    s.execute("oversize.set", &json!({"part": door, "reference": side, "delta": 0})).unwrap();
+    assert_eq!(boxes(&s), before, "a zero delta removes the edit");
+    s.execute("oversize.set", &json!({"part": door, "reference": side, "delta": -1})).unwrap();
+    s.execute("oversize.clear", &json!({"part": door, "reference": side})).unwrap();
+    assert_eq!(boxes(&s), before, "clearing restores the door");
+}
+
+/// The oversize survives save and load; an unknown reference is refused.
+#[test]
+fn oversize_round_trips_and_validates() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    let side = format!("{id}:left-side");
+    s.execute("oversize.set", &json!({"part": door, "reference": side, "delta": -1})).unwrap();
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(back, s.project);
+    assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
+    let err = s.execute("oversize.set", &json!({"part": door, "reference": "nope", "delta": -1})).unwrap_err();
+    assert!(err.contains("nope"), "the unknown reference is named: {err}");
+}
+
+/// A shelf shrinks against the partition it touches; the opposite end stays at the side.
+#[test]
+fn oversize_shrinks_a_shelf_against_the_partition() {
+    let mut s = wardrobe();
+    let parts = build(&s.project).unwrap();
+    let shelf = parts.iter().find(|p| p.key.contains(":shelf:") && p.origin[0] < 20.0).expect("the shelf in the left section");
+    let partition = parts.iter().find(|p| p.key.contains(":partition:")).expect("the partition");
+    let (shelf_key, partition_key, width) = (shelf.key.clone(), partition.key.clone(), shelf.size[0]);
+    s.execute("oversize.set", &json!({"part": shelf_key, "reference": partition_key, "delta": -1})).unwrap();
+    let after = build(&s.project).unwrap().into_iter().find(|p| p.key == shelf_key).unwrap();
+    assert!((after.size[0] - (width - 1.0)).abs() < 1e-6, "the shelf shrinks at the partition");
+    assert!((after.origin[0] - 16.0).abs() < 1e-6, "the end at the side stays put");
 }
