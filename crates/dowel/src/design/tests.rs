@@ -1804,3 +1804,226 @@ fn mount_fields_round_trip_through_cabinet_set() {
     assert_eq!(c.rail.map(|r| r.length_for(c.width)), Some(700.0));
     assert_eq!(c.cleat.map(|r| r.length_for(c.width)), Some(500.0));
 }
+/// A board for the front style tests.
+fn front_style_session() -> Session {
+    let mut s = Session::new(Project::new("Fronts"));
+    s.execute("material.add", &json!({"name": "Front board 18", "thickness": 18})).unwrap();
+    s
+}
+
+/// A file written before door styles has no style or handle fields: such a cabinet loads flat and handleless.
+#[test]
+fn old_cabinets_load_flat_with_no_handle() {
+    let old = Project::load(
+        r#"{"format":"dowel-craft/2","name":"Old fronts","materials":[{"name":"Old front board 18","thickness":18}],"cabinets":[{"id":1,"width":600,"height":720,"depth":560,"material":"Old front board 18","doors":2}]}"#,
+    )
+    .unwrap();
+    let c = &old.cabinets[0];
+    assert_eq!((c.style, c.handle), (DoorStyle::Flat, HandleKind::None));
+    assert_eq!((c.handle_length, c.handle_position), (fronts::DEFAULT_HANDLE_LENGTH, HandlePosition::Top));
+    assert_eq!((c.door_style(), c.handle_kind()), (DoorStyle::Flat, HandleKind::None));
+    let file = old.save();
+    assert!(!file.contains("\"style\"") && !file.contains("\"handle\""), "{file}");
+}
+
+/// The style, handle, length and position go through cabinet.add, cabinet.set and the part file unchanged.
+#[test]
+fn door_style_and_handle_round_trip() {
+    let mut s = front_style_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 720, "depth": 560, "material": "Front board 18", "doors": 2,
+                "style": "frame", "handle": "bar", "handle_length": 192, "handle_position": "middle"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c = &s.project.cabinets[0];
+    assert_eq!((c.style, c.handle, c.handle_length, c.handle_position), (DoorStyle::Frame, HandleKind::Bar, 192.0, HandlePosition::Middle));
+    assert_eq!(c.door_style(), DoorStyle::Frame);
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(back, s.project);
+    s.execute("cabinet.set", &json!({"id": id, "style": "glass", "handle": "knob"})).unwrap();
+    let c = &s.project.cabinets[0];
+    assert_eq!((c.style, c.handle), (DoorStyle::Glass, HandleKind::Knob));
+    // The gola profile is reachable from the style or the handle kind; either way it replaces the handles.
+    s.execute("cabinet.set", &json!({"id": id, "style": "gola"})).unwrap();
+    assert!(s.project.cabinets[0].gola);
+    assert_eq!((s.project.cabinets[0].door_style(), s.project.cabinets[0].handle_kind()), (DoorStyle::Gola, HandleKind::Gola));
+    s.execute("cabinet.set", &json!({"id": id, "gola": false})).unwrap();
+    assert_eq!((s.project.cabinets[0].style, s.project.cabinets[0].gola), (DoorStyle::Flat, false));
+    assert_eq!(s.project.cabinets[0].handle, HandleKind::Knob, "the handle is kept when the profile goes");
+    s.execute("cabinet.set", &json!({"id": id, "handle": "gola"})).unwrap();
+    assert!(s.project.cabinets[0].gola);
+    assert!(Project::load(&s.project.save()).is_ok());
+}
+
+/// Flat, frame and glass fronts: one leaf, four frame parts or a frame with a glass panel, leaf by leaf.
+#[test]
+fn frame_and_glass_fronts_build_stiles_and_rails() {
+    let mut s = front_style_session();
+    let add = |s: &mut Session, style: &str, x: f64| -> u32 {
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2, "style": style, "position": [x, 0.0, 0.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32
+    };
+    let flat = add(&mut s, "flat", 0.0);
+    let frame = add(&mut s, "frame", 1000.0);
+    let glass = add(&mut s, "glass", 2000.0);
+    let parts = build(&s.project).unwrap();
+    let count = |owner: u32, name: &str| parts.iter().filter(|p| p.owner == owner && p.panel.name == name).count();
+    // Flat keeps one panel per leaf.
+    assert_eq!(parts.iter().filter(|p| p.owner == flat && p.kind == Kind::Door).count(), 2);
+    assert_eq!((count(flat, "Door stile"), count(flat, "Door rail"), count(flat, "Glass panel")), (0, 0, 0));
+    // Frame: two stiles and two rails per leaf.
+    assert_eq!((count(frame, "Door stile"), count(frame, "Door rail")), (4, 4));
+    // Glass: the same frame and a glass panel per leaf.
+    assert_eq!((count(glass, "Door stile"), count(glass, "Door rail"), count(glass, "Glass panel")), (4, 4, 2));
+    // A frame leaf is as big as the flat one: the stiles run its height, the rails sit between them.
+    let leaf = parts.iter().find(|p| p.owner == flat && p.kind == Kind::Door).unwrap();
+    let stile = parts.iter().find(|p| p.owner == frame && p.panel.name == "Door stile").unwrap();
+    assert_eq!((stile.origin[1], stile.size[1]), (leaf.origin[1], leaf.size[1]));
+    assert_eq!(stile.size[0], fronts::FRAME_WIDTH);
+    assert_eq!(analysis::analyze(&s.project).unwrap(), Vec::new());
+}
+
+/// Bar handles stand on the doors at the opening edge and drill two ⌀5 holes into each leaf.
+#[test]
+fn bar_handles_stand_on_the_doors_and_drill_them() {
+    let mut s = front_style_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2,
+            "handle": "bar", "handle_length": 192, "handle_position": "top"}),
+    )
+    .unwrap();
+    let id = s.project.cabinets[0].id;
+    let bars: Vec<_> = furniture(&s.project).into_iter().filter(|(f, _)| f.name == "Bar handle 192 mm").collect();
+    assert_eq!(bars.len(), 2, "one bar on each leaf");
+    assert!(bars.iter().all(|(f, _)| f.id == id));
+    let parts = build(&s.project).unwrap();
+    let doors: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Door).collect();
+    assert_eq!(doors.len(), 2);
+    let mut xs: Vec<f64> = bars.iter().map(|(_, fr)| fr.origin[0]).collect();
+    xs.sort_by(f64::total_cmp);
+    // Left leaf: by its right edge; right leaf: by its left edge.
+    assert!((xs[0] - (doors[0].origin[0] + doors[0].size[0] - 30.0)).abs() < 1e-6);
+    assert!((xs[1] - (doors[1].origin[0] + 30.0)).abs() < 1e-6);
+    for door in &doors {
+        assert_eq!(door.panel.holes.iter().filter(|h| h.diameter == 5.0 && h.depth == 12.0).count(), 2, "{:?}", door.panel.holes);
+    }
+    assert!(furniture_lost_holes(&s.project).is_empty());
+    // The bar is one hardware item per leaf in the estimate.
+    assert!(hardware(&s.project).unwrap().iter().any(|(name, n)| name == "Bar handle 192 mm" && *n == 2));
+    assert_eq!(analysis::analyze(&s.project).unwrap(), Vec::new());
+}
+
+
+/// Drawer fronts take their own handle: one knob each, drilled into the front.
+#[test]
+fn drawer_fronts_take_their_handles() {
+    let mut s = front_style_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 820, "depth": 560, "material": "Front board 18", "plinth": 100,
+            "drawers": [200, 200], "doors": 2, "handle": "knob"}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let fronts: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Drawer).collect();
+    assert_eq!(fronts.len(), 2);
+    let holes: Vec<usize> = fronts.iter().map(|p| p.panel.holes.len()).collect();
+    assert_eq!(holes, vec![1, 1], "{holes:?}");
+    assert_eq!(furniture(&s.project).into_iter().filter(|(f, _)| f.name == "Knob").count(), 4, "a knob on each door and each drawer front");
+    assert!(furniture_lost_holes(&s.project).is_empty());
+    assert_eq!(analysis::analyze(&s.project).unwrap(), Vec::new());
+}/// A frame leaf keeps the handle on its stile, so the knob drilling still lands on a part.
+#[test]
+fn handles_drill_the_frame_stiles() {
+    let mut s = front_style_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 1200, "depth": 400, "material": "Front board 18", "doors": 1, "style": "glass", "handle": "knob"}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let stiles: Vec<&Part> = parts.iter().filter(|p| p.panel.name == "Door stile").collect();
+    assert_eq!(stiles.len(), 2);
+    let drilled: Vec<usize> = stiles.iter().map(|p| p.panel.holes.len()).collect();
+    assert_eq!(drilled.iter().sum::<usize>(), 1, "{drilled:?}");
+    assert!(furniture_lost_holes(&s.project).is_empty(), "{:?}", furniture_lost_holes(&s.project));
+    assert!(furniture(&s.project).iter().any(|(f, _)| f.name == "Knob"));
+}
+
+/// The wall and ceiling mounts get their 3D views; standing and island cabinets get none.
+#[test]
+fn mount_views_follow_the_cabinet_mount() {
+    let mut s = mount_session();
+    let add = |s: &mut Session, extra: Value| -> u32 {
+        let mut args = json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18", "mount_height": 200});
+        if let (Some(a), Some(e)) = (args.as_object_mut(), extra.as_object()) {
+            for (key, value) in e {
+                a.insert(key.clone(), value.clone());
+            }
+        }
+        s.execute("cabinet.add", &args).unwrap()["id"].as_u64().unwrap() as u32
+    };
+    let cleat = add(&mut s, json!({"mount": "french_cleat", "cleat": {"length": 600, "height": 80}, "position": [0.0, 0.0, 0.0]}));
+    let rail = add(&mut s, json!({"mount": "hanging_rail", "rail": {"length": 600, "height": 25}, "position": [1000.0, 0.0, 0.0]}));
+    let rods = add(&mut s, json!({"mount": "suspended", "mount_clearance": 150.0, "position": [2000.0, 0.0, 0.0]}));
+    let standing = add(&mut s, json!({"mount": "standing", "position": [3000.0, 0.0, 0.0]}));
+    let island = add(&mut s, json!({"mount": "island", "position": [4000.0, 0.0, 0.0]}));
+    let all = furniture(&s.project);
+    let views = |id: u32| -> Vec<(Furniture, Frame)> { all.iter().filter(|(f, _)| f.id == id && f.kind == mount::VIEW_KIND).cloned().collect() };
+    let cleats = views(cleat);
+    assert_eq!(cleats.len(), 1);
+    assert_eq!(cleats[0].0.name, "French cleat");
+    // On the wall behind the cabinet, at the mount height and centred on the width.
+    assert!((cleats[0].1.origin[1] - (200.0 - 40.0)).abs() < 1e-6);
+    assert!(cleats[0].1.origin[2] < 0.0);
+    let rails = views(rail);
+    assert_eq!(rails.len(), 1);
+    assert_eq!(rails[0].0.name, "Hanging rail");
+    assert!(rails[0].1.origin[2] < 0.0);
+    // Four rods with a plate each on the ceiling assumed above the clearance.
+    let rod_views = views(rods);
+    assert_eq!(rod_views.iter().filter(|(f, _)| f.name == "Suspension rod").count(), 4);
+    assert_eq!(rod_views.iter().filter(|(f, _)| f.name == "Ceiling plate").count(), 4);
+    assert!(rod_views.iter().all(|(_, fr)| fr.origin[1] >= 720.0));
+    assert!(views(standing).is_empty() && views(island).is_empty());
+    // The views are not counted a second time: the estimate keeps the mount hardware once.
+    let hw = hardware(&s.project).unwrap();
+    assert_eq!(hw.iter().find(|(name, _)| name == "French cleat 1200").map(|r| r.1), Some(1), "{hw:?}");
+    assert_eq!(hw.iter().find(|(name, _)| name == "Suspension rod").map(|r| r.1), Some(4), "{hw:?}");
+    assert!(furniture_lost_holes(&s.project).is_empty());
+}
+
+/// A cabinet on legs keeps its leg models and its mount draws no second set of adjustable legs.
+#[test]
+fn mount_views_do_not_repeat_the_adjustable_legs() {
+    let mut s = mount_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18", "plinth": 100, "legs": true, "position": [0.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18", "plinth": 100, "legs": true,
+            "mount": "adjustable_legs", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    assert_eq!(s.project.cabinets[1].mount_kind(), MountKind::AdjustableLegs);
+    let all = furniture(&s.project);
+    assert_eq!(all.iter().filter(|(f, _)| f.name == "Adjustable leg 100 mm").count(), 8);
+    assert!(all.iter().all(|(f, _)| f.kind != mount::VIEW_KIND), "{all:?}");
+    for c in &s.project.cabinets {
+        assert_eq!(all.iter().filter(|(f, _)| f.id == c.id).count(), 4, "one set of four legs for cabinet {}", c.id);
+    }
+    assert_eq!(hardware(&s.project).unwrap().iter().find(|(name, _)| name == "Adjustable leg 100 mm").map(|r| r.1), Some(8));
+}

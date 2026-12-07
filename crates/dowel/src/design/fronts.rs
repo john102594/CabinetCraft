@@ -2,8 +2,11 @@
 //! is found by a front-view point ([`super::fill`]). A door with hinges and drawers with runners are blocks; hinges and
 //! drawer runners are hardware, their holes are drilled into doors, uprights and drawer boxes.
 //! Hinge dimensions follow the overlay soft-close hinge from the Bazis models (`FurnList`).
+//!
+//! The fronts of a parametric cabinet live here too: the door styles (flat, gola, frame, glass), the handle kinds
+//! and the one layout of drawer fronts and door leaves that the part builder and the 3D handles share.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::{Block, FreePanel, Furniture, Kind, Object, Part, Project, build, place, rect};
@@ -267,4 +270,394 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let id = next;
     pr.objects.push(Object::Block(Block { id, name: crate::i18n::t("Drawers"), frame: Frame::IDENTITY, children }));
     Ok(json!({ "id": id }))
+}
+
+/// Bar handle length of a new cabinet, mm.
+pub const DEFAULT_HANDLE_LENGTH: f64 = 160.0;
+/// Width of the stiles and rails of a frame door, mm.
+pub const FRAME_WIDTH: f64 = 60.0;
+/// How far the handle sits from the opening edge of a door, mm.
+const HANDLE_EDGE: f64 = 30.0;
+/// Handle drilling into a front: diameter and depth, mm.
+const HANDLE_HOLE: (f64, f64) = (5.0, 12.0);
+
+/// Door style of a cabinet: the plain leaf, the handleless gola profile, a frame or a glass panel in a frame.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum DoorStyle {
+    /// One flat leaf per door: the plain front.
+    #[default]
+    Flat,
+    /// Handleless: the gola profile cuts the doors at the top.
+    Gola,
+    /// A frame with a glass panel in it.
+    Glass,
+    /// A frame: stiles and rails.
+    Frame,
+}
+
+impl DoorStyle {
+    /// Every style, in the order the interface lists them.
+    pub const ALL: [DoorStyle; 4] = [DoorStyle::Flat, DoorStyle::Gola, DoorStyle::Glass, DoorStyle::Frame];
+
+    /// The name used in the file and in commands.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            DoorStyle::Flat => "flat",
+            DoorStyle::Gola => "gola",
+            DoorStyle::Glass => "glass",
+            DoorStyle::Frame => "frame",
+        }
+    }
+
+    /// Old files have no style field: a plain leaf.
+    pub fn is_flat(&self) -> bool {
+        *self == DoorStyle::Flat
+    }
+}
+
+/// Handle on the fronts of a cabinet.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum HandleKind {
+    /// No handle.
+    #[default]
+    None,
+    /// A bar handle.
+    Bar,
+    /// A knob.
+    Knob,
+    /// Handleless: the gola profile is the handle.
+    Gola,
+}
+
+impl HandleKind {
+    /// Every kind, in the order the interface lists them.
+    pub const ALL: [HandleKind; 4] = [HandleKind::None, HandleKind::Bar, HandleKind::Knob, HandleKind::Gola];
+
+    /// The name used in the file and in commands.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HandleKind::None => "none",
+            HandleKind::Bar => "bar",
+            HandleKind::Knob => "knob",
+            HandleKind::Gola => "gola",
+        }
+    }
+
+    /// Old files have no handle field: no handle.
+    pub fn is_none(&self) -> bool {
+        *self == HandleKind::None
+    }
+}
+
+/// Where a handle sits on a front.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum HandlePosition {
+    /// Near the top edge.
+    #[default]
+    Top,
+    /// In the middle.
+    Middle,
+    /// Near the bottom edge.
+    Bottom,
+}
+
+impl HandlePosition {
+    /// Every position, in the order the interface lists them.
+    pub const ALL: [HandlePosition; 3] = [HandlePosition::Top, HandlePosition::Middle, HandlePosition::Bottom];
+
+    /// The name used in the file and in commands.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HandlePosition::Top => "top",
+            HandlePosition::Middle => "middle",
+            HandlePosition::Bottom => "bottom",
+        }
+    }
+
+    /// Old files have no position field: the top.
+    pub fn is_top(&self) -> bool {
+        *self == HandlePosition::Top
+    }
+}
+
+impl super::Cabinet {
+    /// The door style in effect: the gola flag of an old cabinet means the handleless style.
+    pub fn door_style(&self) -> DoorStyle {
+        match self.style {
+            DoorStyle::Flat if self.gola => DoorStyle::Gola,
+            style => style,
+        }
+    }
+
+    /// The handle in effect: a gola profile replaces the handles.
+    pub fn handle_kind(&self) -> HandleKind {
+        if self.gola { HandleKind::Gola } else { self.handle }
+    }
+
+    /// Applies the front fields of a command: a gola style or handle kind turns the profile on, and asking for the
+    /// profile off resets the style to flat and a gola handle to none (other handles stay).
+    pub fn apply_fronts(&mut self, p: &Value) {
+        match p.get("handle").and_then(Value::as_str) {
+            Some("gola") => self.gola = true,
+            // A bar or a knob replaces the handleless profile; `none` keeps whatever the profile says.
+            Some("bar" | "knob") => self.gola = false,
+            _ => {}
+        }
+        if p.get("style").and_then(Value::as_str) == Some("gola") {
+            self.gola = true;
+        }
+        if self.gola {
+            return;
+        }
+        if self.style == DoorStyle::Gola {
+            self.style = DoorStyle::Flat;
+        }
+        if self.handle == HandleKind::Gola {
+            self.handle = HandleKind::None;
+        }
+    }
+}
+
+/// Section spans of a cabinet between its side panels: left face and width, left to right.
+pub(super) fn sections(c: &super::Cabinet, t: f64) -> Result<Vec<(f64, f64)>, String> {
+    let mut xs = c.partitions.clone();
+    xs.sort_by(f64::total_cmp);
+    let mut out = Vec::new();
+    let mut left = t;
+    for &x in &xs {
+        if x < left || x + t > c.width - t {
+            return Err(format!("a partition at {x} mm does not fit (free from {left} to {} mm)", c.width - 2.0 * t));
+        }
+        out.push((left, x - left));
+        left = x + t;
+    }
+    out.push((left, c.width - t - left));
+    if let Some(&(_, sw)) = out.iter().find(|s| s.1 <= 0.0) {
+        return Err(format!("the partitions leave a section {sw} mm wide"));
+    }
+    Ok(out)
+}
+
+/// A front rectangle in cabinet coordinates (origin at the bottom-left-back corner of the cabinet): its min corner
+/// on the front plane and its size; the thickness comes from the material.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Front {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub z: f64,
+}
+
+/// Fronts of a cabinet: the resolved drawer heights, their front rectangles, the door leaves and the gola in effect.
+pub(super) struct Fronts {
+    /// Drawer front heights, bottom to top; empty — no drawers.
+    pub drawers: Vec<f64>,
+    /// Drawer front rectangles, bottom to top.
+    pub drawer_fronts: Vec<Front>,
+    /// Door leaves, left to right.
+    pub leaves: Vec<Front>,
+    /// Height of the free front position above the drawers, from the cabinet bottom, mm.
+    pub front_top: f64,
+    /// The gola profile in effect, if the cabinet is handleless.
+    pub gola: Option<super::Gola>,
+}
+
+/// Lays out the fronts of a cabinet. The part builder and the 3D handles share it, so a handle always sits on its front.
+pub(super) fn layout(p: &Project, c: &super::Cabinet, sections: &[(f64, f64)]) -> Result<Fronts, String> {
+    let m = p.material(&c.material)?;
+    let t = m.thickness;
+    let (w, h, d, g) = (c.width, c.height, c.depth, c.door_gap);
+    let method = match &c.method {
+        Some(name) => Some(p.methods.iter().find(|m| &m.name == name).ok_or_else(|| format!("method “{name}” is not in the project: use method.use first"))?),
+        None => None,
+    };
+    let go = c.gola.then(|| method.and_then(|m| m.gola).unwrap_or_default());
+    let dg = go.map_or(g, |go| go.gap);
+    // Fronts with height 0 ("Auto") share what is left of the cabinet front; with doors there is no fixed space for them.
+    let drawers = if c.drawers.contains(&0.0) {
+        if c.doors > 0 {
+            return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
+        }
+        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
+        let space = match go { Some(go) => h - t - c.plinth - dg - (go.strip - go.lip), None => h - c.plinth - 2.0 * dg };
+        super::front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
+    } else {
+        c.drawers.clone()
+    };
+    let dm = match &c.door_material {
+        Some(n) => p.material(n)?,
+        None => m,
+    };
+    let &(dsx, dsw) = sections
+        .get(c.drawer_section)
+        .ok_or_else(|| format!("drawers: no section {} (there are {})", c.drawer_section, sections.len()))?;
+    // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
+    let fx0 = if c.drawer_section == 0 { 0.0 } else { dsx - t / 2.0 };
+    let fx1 = if c.drawer_section + 1 == sections.len() { w } else { dsx + dsw + t / 2.0 };
+    // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
+    let fw = fx1 - fx0 - 2.0 * g;
+    let mut front_y = c.plinth + if drawers.is_empty() { g } else { dg };
+    let mut drawer_fronts = Vec::with_capacity(drawers.len());
+    for &hf in &drawers {
+        drawer_fronts.push(Front { x: fx0 + g, y: front_y, w: fw, h: hf, z: d });
+        front_y += hf + dg;
+    }
+    // The door rule comes from the method; without one the cabinet keeps its own overhang.
+    let rule = method.map_or(super::DoorRule { bottom: c.door_overhang, ..Default::default() }, |m| m.doors);
+    let (ex, ey) = match rule.mount {
+        super::Mount::Overlay => (0.0, 0.0),
+        super::Mount::Half => (t / 2.0, 0.0),
+        super::Mount::Inset => (t, t),
+    };
+    let left = ex + g - rule.side;
+    let right = w - ex - g + rule.side;
+    // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
+    let bottom = if rule.mount == super::Mount::Inset && c.drawers.is_empty() { c.plinth + t + g - rule.bottom } else { front_y - rule.bottom };
+    // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
+    let top = match go {
+        Some(go) => h - t - go.strip + go.lip,
+        None => h - ey - g + rule.top,
+    };
+    let mut leaves = Vec::new();
+    if c.doors > 0 {
+        let n = c.doors as f64;
+        let (dw, dh) = ((right - left - (n - 1.0) * g) / n, top - bottom);
+        if !(dw > 0.0 && dh > 0.0) {
+            return Err(format!("{} doors with a {g} mm gap do not fit", c.doors));
+        }
+        let z = if rule.mount == super::Mount::Inset { d - dm.thickness } else { d };
+        for i in 0..c.doors {
+            leaves.push(Front { x: left + i as f64 * (dw + g), y: bottom, w: dw, h: dh, z });
+        }
+    }
+    Ok(Fronts { drawers, drawer_fronts, leaves, front_top: front_y, gola: go })
+}
+
+/// A part of a door leaf in its style.
+pub(super) struct LeafPart {
+    pub name: &'static str,
+    pub origin: [f64; 3],
+    pub size: [f64; 3],
+    pub texture: Texture,
+    /// Banded contour segments.
+    pub edges: &'static [usize],
+}
+
+/// Parts of a door leaf: the flat leaf, or the stiles and rails of a frame with the glass panel in it.
+pub(super) fn leaf_parts(style: DoorStyle, leaf: &Front, thickness: f64) -> Result<Vec<LeafPart>, String> {
+    let (x, y, w, h) = (leaf.x, leaf.y, leaf.w, leaf.h);
+    let z = leaf.z;
+    let flat = LeafPart { name: "Door", origin: [x, y, z], size: [w, h, thickness], texture: Texture::Vertical, edges: &[super::BOTTOM, super::LEFT, super::TOP, super::RIGHT] };
+    match style {
+        DoorStyle::Flat | DoorStyle::Gola => Ok(vec![flat]),
+        DoorStyle::Frame | DoorStyle::Glass => {
+            let f = FRAME_WIDTH;
+            if !(w > 2.0 * f + 100.0 && h > 2.0 * f + 100.0) {
+                return Err(format!("a {w:.0}×{h:.0} mm door is too small for a {f:.0} mm frame: at least {:.0}×{:.0} mm is needed", 2.0 * f + 100.0, 2.0 * f + 100.0));
+            }
+            let mut parts = vec![
+                LeafPart { name: "Door stile", origin: [x, y, z], size: [f, h, thickness], texture: Texture::Vertical, edges: &[super::BOTTOM, super::LEFT, super::TOP] },
+                LeafPart { name: "Door stile", origin: [x + w - f, y, z], size: [f, h, thickness], texture: Texture::Vertical, edges: &[super::BOTTOM, super::TOP, super::RIGHT] },
+                LeafPart { name: "Door rail", origin: [x + f, y, z], size: [w - 2.0 * f, f, thickness], texture: Texture::Horizontal, edges: &[super::BOTTOM] },
+                LeafPart { name: "Door rail", origin: [x + f, y + h - f, z], size: [w - 2.0 * f, f, thickness], texture: Texture::Horizontal, edges: &[super::TOP] },
+            ];
+            if style == DoorStyle::Glass {
+                // No separate glass material: the panel is the door material, named for what it is. Give that material
+                // a transparency in the library to see through it.
+                parts.push(LeafPart { name: "Glass panel", origin: [x + f, y + f, z], size: [w - 2.0 * f, h - 2.0 * f, thickness], texture: Texture::Default, edges: &[] });
+            }
+            Ok(parts)
+        }
+    }
+}
+
+/// Why the handles cannot be fitted to the fronts; none — they fit.
+pub(super) fn handle_error(c: &super::Cabinet, fronts: &Fronts) -> Option<String> {
+    match c.handle_kind() {
+        HandleKind::None | HandleKind::Gola => None,
+        HandleKind::Bar => {
+            let l = c.handle_length;
+            if !(60.0..=2000.0).contains(&l) {
+                return Some(format!("a bar handle is 60…2000 mm long, not {l:.0}"));
+            }
+            // A bar on a door stands up the front, a bar on a drawer front lies across it.
+            let short = fronts.leaves.iter().find(|f| f.h < l + 2.0 * HANDLE_EDGE).or_else(|| fronts.drawer_fronts.iter().find(|f| f.w < l + 2.0 * HANDLE_EDGE));
+            short.map(|f| format!("a {l:.0} mm bar does not fit a {:.0}×{:.0} mm front — shorten the handle", f.w, f.h))
+        }
+        // A knob needs 32 mm of front.
+        HandleKind::Knob => fronts.leaves.iter().chain(&fronts.drawer_fronts).find(|f| f.h < 60.0 || f.w < 60.0).map(|f| format!("a {:.0}×{:.0} mm front is too small for a knob", f.w, f.h)),
+    }
+}
+
+/// Y of a handle on a front: the chosen band, kept clear of the front edges by `clearance`.
+fn handle_y(position: HandlePosition, f: &Front, clearance: f64) -> f64 {
+    let (lo, hi) = (f.y + clearance, f.y + f.h - clearance);
+    if lo > hi {
+        return f.y + f.h / 2.0;
+    }
+    match position {
+        HandlePosition::Top => hi,
+        HandlePosition::Middle => f.y + f.h / 2.0,
+        HandlePosition::Bottom => lo,
+    }
+}
+
+/// A bar or knob on a front: where it stands, the box it covers and its drilling.
+fn handle(kind: HandleKind, id: u32, at: [f64; 3], length: f64, vertical: bool) -> (Furniture, Frame) {
+    let hole = |pos: [f64; 3]| WorldHole { pos, dir: [0.0, 0.0, -1.0], diameter: HANDLE_HOLE.0, depth: HANDLE_HOLE.1 };
+    let (name, holes, lo, hi) = match kind {
+        HandleKind::Bar => {
+            let half = length / 2.0;
+            let along = (half - 20.0).max(0.0);
+            let holes = if vertical { vec![hole([0.0, -along, 0.0]), hole([0.0, along, 0.0])] } else { vec![hole([-along, 0.0, 0.0]), hole([along, 0.0, 0.0])] };
+            let (lo, hi) = if vertical { ([-8.0, -half, 0.0], [8.0, half, 30.0]) } else { ([-half, -8.0, 0.0], [half, 8.0, 30.0]) };
+            (crate::i18n::t(format!("Bar handle {length:.0} mm")), holes, lo, hi)
+        }
+        _ => (crate::i18n::t("Knob"), vec![hole([0.0, 0.0, 0.0])], [-16.0, -16.0, 0.0], [16.0, 16.0, 30.0]),
+    };
+    let frame = Frame { origin: at, ..Frame::IDENTITY };
+    (Furniture { id, name, kind: crate::i18n::t("Handle"), source: String::new(), frame: Frame::IDENTITY, holes, lo, hi }, frame)
+}
+
+/// 3D hardware of the handles: a bar or a knob on every door leaf and drawer front. The gola profile has no handles.
+pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)> {
+    let kind = c.handle_kind();
+    if !matches!(kind, HandleKind::Bar | HandleKind::Knob) {
+        return Vec::new();
+    }
+    let Ok(m) = p.material(&c.material) else { return Vec::new() };
+    let Ok(sections) = sections(c, m.thickness) else { return Vec::new() };
+    let Ok(fronts) = layout(p, c, &sections) else { return Vec::new() };
+    let thickness = match &c.door_material {
+        Some(n) => match p.material(n) {
+            Ok(dm) => dm.thickness,
+            Err(_) => return Vec::new(),
+        },
+        None => m.thickness,
+    };
+    let o = c.position;
+    let mut out = Vec::new();
+    let mut place = |front: &Front, x: f64, y: f64, length: f64, vertical: bool| {
+        out.push(handle(kind, c.id, [o[0] + x, o[1] + y, o[2] + front.z + thickness], length, vertical));
+    };
+    // Doors: the handle sits by the edge that opens, at the chosen height.
+    let centre = c.width / 2.0;
+    for f in &fronts.leaves {
+        let x = if f.x + f.w / 2.0 < centre { f.x + f.w - HANDLE_EDGE } else { f.x + HANDLE_EDGE };
+        let clearance = if kind == HandleKind::Bar { c.handle_length / 2.0 + 10.0 } else { 20.0 };
+        place(f, x, handle_y(c.handle_position, f, clearance), c.handle_length, true);
+    }
+    // Drawer fronts: a bar lies across the front, shortened to the front width.
+    for f in &fronts.drawer_fronts {
+        let length = c.handle_length.min(f.w - 2.0 * HANDLE_EDGE);
+        if kind == HandleKind::Bar && length < 60.0 {
+            continue;
+        }
+        place(f, f.x + f.w / 2.0, handle_y(c.handle_position, f, 20.0), length, false);
+    }
+    out
 }

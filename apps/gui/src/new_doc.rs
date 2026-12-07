@@ -124,6 +124,10 @@ pub struct State {
     materials_loaded: bool,
     new_material: bool,
     door_type: DoorType,
+    /// Door style of a cabinet with hinged doors.
+    door_style: design::DoorStyle,
+    /// Handle of a cabinet with hinged doors.
+    handle: design::HandleKind,
     door_leaves: u32,
     corner_doors: bool,
     doors: u32,
@@ -157,6 +161,8 @@ impl Default for State {
             materials_loaded: false,
             new_material: false,
             door_type: DoorType::None,
+            door_style: design::DoorStyle::Flat,
+            handle: design::HandleKind::None,
             door_leaves: 2,
             corner_doors: true,
             doors: 0,
@@ -336,6 +342,8 @@ impl State {
                     "material": self.material.trim(),
                     "name": self.name.trim(),
                     "doors": if self.part_kind == PartKind::WithDoors && self.door_type == DoorType::Hinged { self.doors } else { 0 },
+                    "style": if self.part_kind == PartKind::WithDoors && self.door_type == DoorType::Hinged { self.door_style.as_str() } else { "flat" },
+                    "handle": if self.part_kind == PartKind::WithDoors && self.door_type == DoorType::Hinged { self.handle.as_str() } else { "none" },
                     "door_type": if self.part_kind == PartKind::WithDoors {
                         match self.door_type { DoorType::None => "none", DoorType::Hinged => "hinged", DoorType::Sliding => "sliding" }
                     } else {
@@ -585,6 +593,20 @@ impl State {
                                 if self.door_type == DoorType::Hinged {
                                     ui.label(crate::i18n::t("Doors"));
                                     stepper(ui, &mut self.doors, 0, 4);
+                                    ui.end_row();
+                                    ui.label(crate::i18n::t("Door style"));
+                                    egui::ComboBox::from_id_salt("new_doc_door_style").selected_text(crate::i18n::t(crate::editors::door_style_label(self.door_style))).show_ui(ui, |ui| {
+                                        for style in design::DoorStyle::ALL {
+                                            ui.selectable_value(&mut self.door_style, style, crate::i18n::t(crate::editors::door_style_label(style)));
+                                        }
+                                    });
+                                    ui.end_row();
+                                    ui.label(crate::i18n::t("Handle"));
+                                    egui::ComboBox::from_id_salt("new_doc_handle").selected_text(crate::i18n::t(crate::editors::handle_label(self.handle))).show_ui(ui, |ui| {
+                                        for kind in design::HandleKind::ALL {
+                                            ui.selectable_value(&mut self.handle, kind, crate::i18n::t(crate::editors::handle_label(kind)));
+                                        }
+                                    });
                                     ui.end_row();
                                 } else if self.door_type == DoorType::Sliding {
                                     ui.label(crate::i18n::t("Leaves"));

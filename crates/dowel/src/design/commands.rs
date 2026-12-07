@@ -48,7 +48,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("method.use", "{name} — copy a global method into the project (the cabinet then references it)"),
     ("method.apply", "{name} — refresh the project's copy from the global library"),
     ("method.status", "the project's methods and whether each matches the global library"),
-    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
+    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
     ("cabinet.set", "{id, ...cabinet fields} — change the parameters"),
     ("cabinet.remove", "{id}"),
     ("mount.list", "the mount types with the wall and ceiling they need, the hardware each adds and the default fields"),
@@ -622,6 +622,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if door_type != "hinged" {
                 c.doors = 0;
             }
+            c.apply_fronts(p);
             if c.name.is_empty() {
                 c.name = crate::i18n::t(format!("Cabinet {id}"));
             }
@@ -636,6 +637,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         "cabinet.set" => {
             let c = cabinet_mut(pr, p, "id")?;
             *c = patch(&*c, p, "id")?;
+            c.apply_fronts(p);
             let name = c.method.clone();
             ensure_method(pr, name.as_deref())?;
         }

@@ -382,6 +382,35 @@ pub fn mount_label(kind: design::MountKind) -> &'static str {
     }
 }
 
+/// Door style as the interface names it; the strings are translation keys.
+pub fn door_style_label(style: design::DoorStyle) -> &'static str {
+    match style {
+        design::DoorStyle::Flat => "Flat",
+        design::DoorStyle::Gola => "Gola",
+        design::DoorStyle::Glass => "Glass",
+        design::DoorStyle::Frame => "Frame door",
+    }
+}
+
+/// Handle kind as the interface names it; the strings are translation keys.
+pub fn handle_label(kind: design::HandleKind) -> &'static str {
+    match kind {
+        design::HandleKind::None => "None",
+        design::HandleKind::Bar => "Bar handle",
+        design::HandleKind::Knob => "Knob",
+        design::HandleKind::Gola => "Gola profile",
+    }
+}
+
+/// Handle position as the interface names it; the strings are translation keys.
+pub fn handle_position_label(position: design::HandlePosition) -> &'static str {
+    match position {
+        design::HandlePosition::Top => "At the top",
+        design::HandlePosition::Middle => "In the middle",
+        design::HandlePosition::Bottom => "At the bottom",
+    }
+}
+
 /// Text field with a draft: typed text is kept while the field has focus
 /// and returned on leaving the field or Enter, if it differs from `value`.
 pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Option<String> {
@@ -475,6 +504,50 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
                 set("door_overhang", json!(over));
             }
             ui.end_row();
+        }
+        if c.doors > 0 {
+            caption(ui, "Door style").on_hover_text(crate::i18n::t("Flat — one panel, gola — handleless profile, frame — stiles and rails, glass — a frame with a glass panel"));
+            let mut style = c.door_style();
+            egui::ComboBox::from_id_salt(("cab_style", id)).width(VALUE_W).selected_text(crate::i18n::t(door_style_label(style))).show_ui(ui, |ui| {
+                for s in design::DoorStyle::ALL {
+                    ui.selectable_value(&mut style, s, crate::i18n::t(door_style_label(s)));
+                }
+            });
+            if style != c.door_style() {
+                set("style", json!(style));
+            }
+            ui.end_row();
+        }
+        if c.doors > 0 || !c.drawers.is_empty() {
+            caption(ui, "Handle").on_hover_text(crate::i18n::t("A bar or a knob on the doors and drawer fronts, or the handleless gola profile"));
+            let mut handle = c.handle_kind();
+            egui::ComboBox::from_id_salt(("cab_handle", id)).width(VALUE_W).selected_text(crate::i18n::t(handle_label(handle))).show_ui(ui, |ui| {
+                for k in design::HandleKind::ALL {
+                    ui.selectable_value(&mut handle, k, crate::i18n::t(handle_label(k)));
+                }
+            });
+            if handle != c.handle_kind() {
+                set("handle", json!(handle));
+            }
+            ui.end_row();
+            if matches!(c.handle_kind(), design::HandleKind::Bar | design::HandleKind::Knob) {
+                caption(ui, "Handle length").on_hover_text(crate::i18n::t("Bar length, mm; a knob has no length"));
+                if let Some(v) = mm(ui, c.handle_length, 60.0..=2000.0) {
+                    set("handle_length", json!(v));
+                }
+                ui.end_row();
+                caption(ui, "Handle position").on_hover_text(crate::i18n::t("Where the handle sits on the front: top, middle or bottom"));
+                let mut position = c.handle_position;
+                egui::ComboBox::from_id_salt(("cab_handle_pos", id)).width(VALUE_W).selected_text(crate::i18n::t(handle_position_label(position))).show_ui(ui, |ui| {
+                    for p in design::HandlePosition::ALL {
+                        ui.selectable_value(&mut position, p, crate::i18n::t(handle_position_label(p)));
+                    }
+                });
+                if position != c.handle_position {
+                    set("handle_position", json!(position));
+                }
+                ui.end_row();
+            }
         }
         for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.clone()), false),

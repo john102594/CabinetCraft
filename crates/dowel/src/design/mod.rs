@@ -28,6 +28,7 @@ pub mod mount;
 pub mod sliding;
 pub mod templates;
 pub use commands::{COMMANDS, Session};
+pub use fronts::{DoorStyle, HandleKind, HandlePosition};
 pub use sliding::SlidingSystem;
 pub use mount::{Anchor, Cleat, MountKind};
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
@@ -151,6 +152,14 @@ fn default_gap() -> f64 {
     2.0
 }
 
+fn default_handle_length() -> f64 {
+    fronts::DEFAULT_HANDLE_LENGTH
+}
+
+fn is_default_handle_length(v: &f64) -> bool {
+    *v == fronts::DEFAULT_HANDLE_LENGTH
+}
+
 /// Shelf: which section (between partitions, left to right from 0) and at what height
 /// its bottom face is above the top face of the bottom, mm.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -242,6 +251,18 @@ pub struct Cabinet {
     /// Doors hang this much below the cabinet, mm (a shadow line over what is below).
     #[serde(default)]
     pub door_overhang: f64,
+    /// Door style: flat (default), the handleless gola profile, a frame or a glass panel in a frame.
+    #[serde(default, skip_serializing_if = "DoorStyle::is_flat")]
+    pub style: DoorStyle,
+    /// Handle on the doors and drawer fronts; none by default.
+    #[serde(default, skip_serializing_if = "HandleKind::is_none")]
+    pub handle: HandleKind,
+    /// Bar handle length, mm.
+    #[serde(default = "default_handle_length", skip_serializing_if = "is_default_handle_length")]
+    pub handle_length: f64,
+    /// Where the handle sits on a front.
+    #[serde(default, skip_serializing_if = "HandlePosition::is_top")]
+    pub handle_position: HandlePosition,
     /// Manufacturing method used by this cabinet (a name from the project's `methods`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
@@ -1073,6 +1094,9 @@ pub fn furniture(p: &Project) -> Vec<(Furniture, Frame)> {
     let mut out = Vec::new();
     walk(&p.objects, &Frame::IDENTITY, &mut out);
     out.extend(p.cabinets.iter().filter(|c| c.legs && c.plinth > 0.0).flat_map(legs));
+    // The mount against the wall or ceiling and the handles on the fronts.
+    out.extend(p.cabinets.iter().flat_map(mount::views));
+    out.extend(p.cabinets.iter().flat_map(|c| fronts::handles(p, c)));
     out.extend(sliding::models(p));
     out
 }
@@ -1159,7 +1183,10 @@ pub fn hardware(p: &Project) -> Result<Vec<(String, usize)>, String> {
         per.into_iter().map(move |(name, k)| (name, k * at.len()))
     });
     let mounts = p.cabinets.iter().flat_map(mount::hardware);
-    let items = fasteners.chain(furniture(p).into_iter().map(|(f, _)| (f.name, 1))).chain(mounts);
+    // The mounting views are the same hardware as `mount::hardware` counts: they stay out of the estimate.
+    let items = fasteners
+        .chain(furniture(p).into_iter().filter(|(f, _)| f.kind != mount::VIEW_KIND).map(|(f, _)| (f.name, 1)))
+        .chain(mounts);
     for (name, n) in items {
         match out.iter_mut().find(|(k, _)| *k == name) {
             Some(r) => r.1 += n,
@@ -1309,21 +1336,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     }
 
     // Partitions and the sections between them.
+    let sections = fronts::sections(c, t)?;
     let mut xs = c.partitions.clone();
     xs.sort_by(f64::total_cmp);
-    let mut sections = Vec::new();
-    let mut left = t;
     for &x in &xs {
-        if x < left || x + t > w - t {
-            return Err(format!("a partition at {x} mm does not fit (free from {left} to {} mm)", w - 2.0 * t));
-        }
-        sections.push((left, x - left));
         add(Kind::Body, vertical("Partition", inner_h), [x, c.plinth + t, back_z], [t, inner_h, inner_d])?;
-        left = x + t;
-    }
-    sections.push((left, w - t - left));
-    if let Some(&(_, sw)) = sections.iter().find(|s| s.1 <= 0.0) {
-        return Err(format!("the partitions leave a section {sw} mm wide"));
     }
 
     let &(dsx, dsw) = sections
@@ -1331,17 +1348,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         .ok_or_else(|| format!("drawers: no section {} (there are {})", c.drawer_section, sections.len()))?;
     // Drawer runner length is a multiple of 50 mm; the drawer zone top is above the top front, measured from the top of the bottom.
     let drawer_depth = c.drawer_depth.unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
-    // Fronts with height 0 ("Auto") share what is left of the cabinet front; with doors there is no fixed space for them.
-    let drawers = if c.drawers.contains(&0.0) {
-        if c.doors > 0 {
-            return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
-        }
-        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
-        let space = match go { Some(go) => h - t - c.plinth - dg - (go.strip - go.lip), None => h - c.plinth - 2.0 * dg };
-        front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
-    } else {
-        c.drawers.clone()
-    };
+    // Drawer fronts, door leaves and the gola profile, shared with the 3D handles.
+    let fronts = fronts::layout(p, c, &sections)?;
+    let drawers = fronts.drawers.clone();
     let drawer_zone = if drawers.is_empty() {
         0.0
     } else {
@@ -1380,13 +1389,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         None => m,
     };
     // Drawers: fronts bottom to top with gap dg, box for ball-bearing drawer runners (13 mm per side).
-    let mut front_y = c.plinth + if drawers.is_empty() { g } else { dg };
-    // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
-    let fx0 = if c.drawer_section == 0 { 0.0 } else { dsx - t / 2.0 };
-    let fx1 = if c.drawer_section + 1 == sections.len() { w } else { dsx + dsw + t / 2.0 };
-    // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
-    let fw = fx1 - fx0 - 2.0 * g;
     for (i, &hf) in drawers.iter().enumerate() {
+        let front = fronts.drawer_fronts[i];
+        let front_y = front.y;
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
         // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
@@ -1401,11 +1406,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0) + if gola_below { go.map_or(0.0, |go| go.strip - go.gap - go.lip) } else { 0.0 };
         // Every front has a profile above it: in the gap, or the one under the top panel.
         let bh = hf - dr.top - lift - go.map_or(0.0, |go| go.lip);
-        if !(hf > 0.0 && fw > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
+        if !(hf > 0.0 && front.w > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
-        let facade = rect("Drawer front", dm, fw, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Drawer, facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
+        let facade = rect("Drawer front", dm, front.w, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
+        add(Kind::Drawer, facade, [front.x, front.y, d], [front.w, hf, dm.thickness])?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
@@ -1422,53 +1427,35 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
             add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
         }
-        front_y += hf + dg;
     }
     // The same profile above the top drawer, under the top panel.
     if let Some(go) = go.filter(|_| !drawers.is_empty()) {
-        let lip = (front_y - dg) - go.lip;
+        let lip = (fronts.front_top - dg) - go.lip;
         add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
         add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
     }
 
-    if c.doors > 0 {
-        let n = c.doors as f64;
-        // The door rule comes from the method; without one the cabinet keeps its own overhang.
-        let rule = method.map_or(DoorRule { bottom: c.door_overhang, ..Default::default() }, |m| m.doors);
-        let (ex, ey) = match rule.mount {
-            Mount::Overlay => (0.0, 0.0),
-            Mount::Half => (t / 2.0, 0.0),
-            Mount::Inset => (t, t),
-        };
-        let left = ex + g - rule.side;
-        let right = w - ex - g + rule.side;
-        // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
-        let bottom = if rule.mount == Mount::Inset && c.drawers.is_empty() { c.plinth + t + g - rule.bottom } else { front_y - rule.bottom };
-        // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
-        let top = match go {
-            Some(go) => h - t - go.strip + go.lip,
-            None => h - ey - g + rule.top,
-        };
-        let (dw, dh) = ((right - left - (n - 1.0) * g) / n, top - bottom);
-        if !(dw > 0.0 && dh > 0.0) {
-            return Err(format!("{} doors with a {g} mm gap do not fit", c.doors));
-        }
-        let z = if rule.mount == Mount::Inset { d - dm.thickness } else { d };
-        for i in 0..c.doors {
-            let x = left + i as f64 * (dw + g);
-            let door = rect("Door", dm, dw, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-            add(Kind::Door, door, [x, bottom, z], [dw, dh, dm.thickness])?;
+    if let Some(error) = fronts::handle_error(c, &fronts) {
+        return Err(error);
+    }
+    if !fronts.leaves.is_empty() {
+        // Each leaf in the cabinet's door style: one flat panel, or the stiles and rails of a frame.
+        for leaf in &fronts.leaves {
+            for part in fronts::leaf_parts(c.door_style(), leaf, dm.thickness)? {
+                let panel = rect(part.name, dm, part.size[0], part.size[1], part.texture, part.edges, edge);
+                add(Kind::Door, panel, part.origin, part.size)?;
+            }
         }
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
         // sides and under the top panel.
-        if let Some(go) = go {
+        if let Some(go) = fronts.gola {
             let ceiling = h - t;
             let floor = ceiling - go.strip;
             add(Kind::Body, rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge), [t, floor - t, d - go.strip], [inner_w, t, go.strip])?;
             add(Kind::Body, rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge), [t, floor, d - go.setback - t], [inner_w, go.strip, t])?;
         }
-    } else if front_y > h + 1e-6 {
-        return Err(format!("drawers are higher than the cabinet: fronts up to {front_y} mm with a height of {h} mm"));
+    } else if fronts.front_top > h + 1e-6 {
+        return Err(format!("drawers are higher than the cabinet: fronts up to {} mm with a height of {h} mm", fronts.front_top));
     }
     Ok(())
 }

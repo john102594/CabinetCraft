@@ -8,7 +8,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::Cabinet;
+use super::{Cabinet, Furniture};
+use crate::geom::Frame;
 
 /// Dowels that line a built-in cabinet up with its neighbours.
 pub const DOWEL: &str = "Dowel 8x30";
@@ -245,6 +246,71 @@ pub fn hardware(c: &Cabinet) -> Vec<(String, usize)> {
             add(&mut out, SCREW, 4);
             add(&mut out, DOWEL, 4);
         }
+    }
+    out
+}
+
+/// Category of the mounting views in `design::furniture`: the estimate counts the mount by [`hardware`], not by them.
+pub const VIEW_KIND: &str = "Mounting";
+
+/// Height of the wall fixing above the cabinet's bottom: the field, or three quarters of the height.
+pub fn fixing_height(c: &Cabinet) -> f64 {
+    if c.mount_height > 0.0 {
+        c.mount_height.min(c.height)
+    } else {
+        c.height * 0.75
+    }
+}
+
+/// A mounting view: its box in the cabinet's frame.
+fn view(id: u32, name: String, origin: [f64; 3], size: [f64; 3]) -> (Furniture, Frame) {
+    let f = Furniture { id, name, kind: VIEW_KIND.into(), source: String::new(), frame: Frame::IDENTITY, holes: Vec::new(), lo: [0.0; 3], hi: size };
+    (f, Frame { origin, ..Frame::IDENTITY })
+}
+
+/// 3D furniture views of the mounting: the French cleat, the hanging rail, the suspension rods and their ceiling plates.
+/// They sit from the cabinet's mount fields: the fixing height, the clearance to the wall or ceiling and the bar size.
+///
+/// Adjustable legs are the leg models under a cabinet on legs (`legs: true`) and are not drawn a second time here.
+pub fn views(c: &Cabinet) -> Vec<(Furniture, Frame)> {
+    let mut out = Vec::new();
+    let o = c.position;
+    let clearance = c.mount_clearance.max(0.0);
+    match c.mount_kind() {
+        MountKind::FrenchCleat => {
+            let bar = c.cleat.unwrap_or_else(Cleat::french);
+            let (len, hgt) = (bar.length_for(c.width), bar.height);
+            if !(len.is_finite() && len > 0.0 && hgt.is_finite() && hgt > 0.0) {
+                return out;
+            }
+            // On the wall behind the cabinet: the profile stands off it by its own height.
+            let z = -(clearance + bar.offset.max(0.0) + hgt);
+            out.push(view(c.id, crate::i18n::t("French cleat"), [o[0] + (c.width - len) / 2.0, o[1] + fixing_height(c) - hgt / 2.0, o[2] + z], [len, hgt, hgt]));
+        }
+        MountKind::HangingRail => {
+            let rail = c.rail.unwrap_or_else(Cleat::rail);
+            let (len, dia) = (rail.length_for(c.width), rail.height);
+            if !(len.is_finite() && len > 0.0 && dia.is_finite() && dia > 0.0) {
+                return out;
+            }
+            let z = -(clearance + rail.offset.max(0.0) + dia);
+            out.push(view(c.id, crate::i18n::t("Hanging rail"), [o[0] + (c.width - len) / 2.0, o[1] + fixing_height(c) - dia / 2.0, o[2] + z], [len, dia, dia]));
+        }
+        MountKind::Suspended => {
+            // The ceiling is not part of the part file: the clearance is the visible gap above the cabinet.
+            let len = clearance.max(100.0);
+            let (w, d) = (c.width, c.depth);
+            let (ix, iz) = ((w / 4.0).min(50.0), (d / 4.0).min(50.0));
+            let xs: Vec<f64> = if w > 1200.0 { vec![ix, w / 2.0, w - ix] } else { vec![ix, w - ix] };
+            for &x in &xs {
+                for z in [iz, d - iz] {
+                    out.push(view(c.id, crate::i18n::t("Suspension rod"), [o[0] + x - 10.0, o[1] + c.height, o[2] + z - 10.0], [20.0, len, 20.0]));
+                    out.push(view(c.id, crate::i18n::t("Ceiling plate"), [o[0] + x - 40.0, o[1] + c.height + len, o[2] + z - 40.0], [80.0, 4.0, 80.0]));
+                }
+            }
+        }
+        // Screws, dowels and the legs are not drawn as a second model.
+        MountKind::Standing | MountKind::Anchored | MountKind::AdjustableLegs | MountKind::BuiltIn | MountKind::Island => {}
     }
     out
 }
