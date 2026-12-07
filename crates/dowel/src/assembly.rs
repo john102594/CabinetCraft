@@ -168,6 +168,15 @@ impl Instance {
     }
 }
 
+/// Skirting board along a wall segment: height and thickness in mm.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Baseboard {
+    pub height: f64,
+    pub thickness: f64,
+    #[serde(default)]
+    pub material: String,
+}
+
 /// A wall segment chain in plan: points are (X, Z) in mm, extruded up along Y.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Wall {
@@ -186,6 +195,9 @@ pub struct Wall {
     /// Whether the wall is shown in the viewport, drawings and renders.
     #[serde(default = "default_true")]
     pub visible: bool,
+    /// Optional skirting board along each segment, on the +Z face of the wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseboard: Option<Baseboard>,
 }
 
 /// A floor slab: a closed polygon in plan, extruded down.
@@ -207,6 +219,20 @@ pub struct Floor {
     pub visible: bool,
 }
 
+/// A ceiling slab over the room: a rectangle in plan, `thickness` downward from `height`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Ceiling {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    /// Underside height above the project origin, mm.
+    pub height: f64,
+    /// Slab thickness, downward from `height`.
+    pub thickness: f64,
+    #[serde(default)]
+    pub material: String,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -222,6 +248,30 @@ pub struct Group {
     pub members: Vec<u32>,
     #[serde(default = "default_true")]
     pub visible: bool,
+}
+
+/// Kind of a part generated over a run.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RunPartKind {
+    Countertop,
+    Plinth,
+}
+
+/// A countertop or plinth generated from a group: ordinary document data, rebuilt as a part.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct RunPart {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    pub kind: RunPartKind,
+    /// Explicit group this part was generated from.
+    pub group: u32,
+    #[serde(default)]
+    pub material: String,
+    /// Bounding box of the built panel in project coordinates, mm.
+    pub origin: [f64; 3],
+    pub size: [f64; 3],
 }
 
 /// Project document.
@@ -242,6 +292,12 @@ pub struct Assembly {
     /// Explicit groups of instances.
     #[serde(default)]
     pub groups: Vec<Group>,
+    /// Optional ceiling slab over the room.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<Ceiling>,
+    /// Countertops and plinths generated from groups.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub run_parts: Vec<RunPart>,
     /// Cut workspace: optimisation runs and the selected one.
     #[serde(default, skip_serializing_if = "crate::cut::History::is_empty")]
     pub cut: crate::cut::History,
@@ -261,6 +317,8 @@ impl Assembly {
             walls: Vec::new(),
             floors: Vec::new(),
             groups: Vec::new(),
+            ceiling: None,
+            run_parts: Vec::new(),
             cut: crate::cut::History::default(),
             prices: BTreeMap::new(),
         }
@@ -288,6 +346,8 @@ impl Assembly {
             .chain(self.walls.iter().map(|w| w.id))
             .chain(self.floors.iter().map(|f| f.id))
             .chain(self.groups.iter().map(|g| g.id))
+            .chain(self.ceiling.iter().map(|c| c.id))
+            .chain(self.run_parts.iter().map(|r| r.id))
             .max()
             .unwrap_or(0)
             + 1
@@ -339,7 +399,7 @@ impl Assembly {
         self.instances.iter_mut().find(|i| i.id == id).ok_or_else(|| format!("no instance {id}"))
     }
 
-    /// All parts in project coordinates: instances, walls and floors.
+    /// All parts in project coordinates: instances, walls, floors, the ceiling and run parts.
     pub fn parts(&self) -> Result<Vec<Part>, String> {
         let mut out = Vec::new();
         for i in &self.instances {
@@ -351,7 +411,34 @@ impl Assembly {
         for f in &self.floors {
             out.push(floor_part(f)?);
         }
+        if let Some(c) = &self.ceiling {
+            let plan = self.plan_bounds().ok_or_else(|| format!("ceiling {} “{}”: add a floor or a wall to span", c.id, c.name))?;
+            out.push(ceiling_part(c, plan)?);
+        }
+        for r in &self.run_parts {
+            out.push(run_part_part(r)?);
+        }
         Ok(out)
+    }
+
+    /// Plan extent of the room: the floors when there are any, otherwise the wall polylines.
+    fn plan_bounds(&self) -> Option<([f64; 2], [f64; 2])> {
+        let points: Vec<[f64; 2]> = if self.floors.is_empty() {
+            self.walls.iter().flat_map(|w| w.points.iter().copied()).collect()
+        } else {
+            self.floors.iter().flat_map(|f| f.points.iter().copied()).collect()
+        };
+        let (mut lo, mut hi) = ([f64::MAX, f64::MAX], [f64::MIN, f64::MIN]);
+        let mut any = false;
+        for p in points {
+            if !p[0].is_finite() || !p[1].is_finite() {
+                continue;
+            }
+            any = true;
+            lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+        }
+        any.then_some((lo, hi))
     }
 
     /// Bounding box of everything in the project.
@@ -607,13 +694,22 @@ fn source_status(i: &Instance) -> SourceStatus {
     SourceStatus { instance: i.id, name: i.name.clone(), path: i.source.path.clone(), state }
 }
 
-/// A wall as one panel per segment: length × height, thickness across.
+/// A wall as one panel per segment: length × height, thickness across. The optional baseboard
+/// follows each segment on the +Z face, standing on the wall base.
 fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
     if w.points.len() < 2 {
         return Err(format!("wall {} “{}”: at least two points are needed", w.id, w.name));
     }
     if w.height <= 0.0 || w.thickness <= 0.0 {
         return Err(format!("wall {} “{}”: height and thickness must be positive", w.id, w.name));
+    }
+    if let Some(b) = &w.baseboard {
+        if b.height <= 0.0 || b.thickness <= 0.0 {
+            return Err(format!("wall {} “{}”: baseboard height and thickness must be positive", w.id, w.name));
+        }
+        if b.height > w.height + 1e-9 {
+            return Err(format!("wall {} “{}”: the baseboard is taller than the wall", w.id, w.name));
+        }
     }
     let mut out = Vec::new();
     for (k, pair) in w.points.windows(2).enumerate() {
@@ -640,6 +736,25 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
             grooves: Vec::new(),
         };
         out.push(Part::new(w.id, Kind::Body, panel)?);
+        if let Some(bb) = &w.baseboard {
+            // Frame Z is the wall normal: the board sits on the +Z face, clear of the wall volume.
+            let origin = [a[0] - uz * w.thickness, w.base, a[1] + ux * w.thickness];
+            let panel = Panel {
+                name: format!("{} baseboard", wall_name(w, k)),
+                pos: String::new(),
+                designation: String::new(),
+                material: bb.material.clone(),
+                thickness: bb.thickness,
+                segs: rect_segs(len, bb.height),
+                size: (len, bb.height),
+                texture: Texture::Default,
+                edges: Vec::new(),
+                frame: Some(Frame::new(origin, [ux, 0.0, uz], [0.0, 1.0, 0.0])),
+                holes: Vec::new(),
+                grooves: Vec::new(),
+            };
+            out.push(Part::new(w.id, Kind::Body, panel)?);
+        }
     }
     Ok(out)
 }
@@ -681,6 +796,75 @@ fn floor_part(f: &Floor) -> Result<Part, String> {
         grooves: Vec::new(),
     };
     Part::new(f.id, Kind::Body, panel)
+}
+
+/// Ceiling slab: the room rectangle at `height`, `thickness` downward.
+fn ceiling_part(c: &Ceiling, plan: ([f64; 2], [f64; 2])) -> Result<Part, String> {
+    if c.height <= 0.0 || c.thickness <= 0.0 {
+        return Err(format!("ceiling {} “{}”: height and thickness must be positive", c.id, c.name));
+    }
+    let (lo, hi) = plan;
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    if size[0] <= 1e-6 || size[1] <= 1e-6 {
+        return Err(format!("ceiling {} “{}”: the room has no area in plan", c.id, c.name));
+    }
+    let panel = Panel {
+        name: if c.name.is_empty() { format!("Ceiling {}", c.id) } else { c.name.clone() },
+        pos: String::new(),
+        designation: String::new(),
+        material: c.material.clone(),
+        thickness: c.thickness,
+        segs: rect_segs(size[0], size[1]),
+        size: (size[0], size[1]),
+        texture: Texture::Default,
+        edges: Vec::new(),
+        // X → X, Y → Z; the thickness (Z) then points down.
+        frame: Some(Frame::new([lo[0], c.height, lo[1]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+        holes: Vec::new(),
+        grooves: Vec::new(),
+    };
+    Part::new(c.id, Kind::Body, panel)
+}
+
+/// Generated countertop or plinth from its stored project bounding box.
+fn run_part_part(r: &RunPart) -> Result<Part, String> {
+    if r.size.iter().any(|v| *v <= 0.0) {
+        return Err(format!("run part {} “{}”: size must be positive", r.id, r.name));
+    }
+    let (w, h, d) = (r.size[0], r.size[1], r.size[2]);
+    let panel = match r.kind {
+        RunPartKind::Countertop => Panel {
+            name: r.name.clone(),
+            pos: String::new(),
+            designation: String::new(),
+            material: r.material.clone(),
+            thickness: h,
+            segs: rect_segs(w, d),
+            size: (w, d),
+            texture: Texture::Default,
+            edges: Vec::new(),
+            // Horizontal slab: its top is above the run, thickness downward.
+            frame: Some(Frame::new([r.origin[0], r.origin[1] + h, r.origin[2]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+            holes: Vec::new(),
+            grooves: Vec::new(),
+        },
+        RunPartKind::Plinth => Panel {
+            name: r.name.clone(),
+            pos: String::new(),
+            designation: String::new(),
+            material: r.material.clone(),
+            thickness: d,
+            segs: rect_segs(w, h),
+            size: (w, h),
+            texture: Texture::Default,
+            edges: Vec::new(),
+            // Vertical board: width × height, thickness towards the front (+Z).
+            frame: Some(Frame::new(r.origin, [1.0, 0.0, 0.0], [0.0, 1.0, 0.0])),
+            holes: Vec::new(),
+            grooves: Vec::new(),
+        },
+    };
+    Part::new(r.id, Kind::Body, panel)
 }
 
 fn rect_segs(w: f64, h: f64) -> Vec<crate::contour::Seg> {
@@ -1048,6 +1232,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
                 base: args.get("base").and_then(Value::as_f64).unwrap_or(0.0),
                 visible: true,
+                baseboard: baseboard_arg(args.get("baseboard"))?,
             });
             Ok(json!({"id": id}))
         }
@@ -1071,6 +1256,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             if let Some(v) = args.get("name").and_then(Value::as_str) {
                 w.name = v.into();
+            }
+            // A baseboard object replaces the old one; null clears it.
+            if args.get("baseboard").is_some() {
+                w.baseboard = baseboard_arg(args.get("baseboard"))?;
             }
             Ok(json!({"id": id}))
         }
@@ -1139,6 +1328,63 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             p.floor_mut(id)?.visible = visible;
             Ok(json!({"id": id, "visible": visible}))
         }
+        "ceiling.add" => {
+            if p.ceiling.is_some() {
+                return Err("the project already has a ceiling: use ceiling.set or ceiling.remove".into());
+            }
+            let height = f64_arg(args, "height")?;
+            let thickness = f64_arg(args, "thickness")?;
+            if height <= 0.0 || thickness <= 0.0 {
+                return Err("height and thickness must be positive".into());
+            }
+            let id = p.next_id();
+            p.ceiling = Some(Ceiling {
+                id,
+                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                height,
+                thickness,
+                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+            });
+            Ok(json!({"id": id}))
+        }
+        "ceiling.set" => {
+            let id = u32_arg(args, "id")?;
+            let mut c = p.ceiling.clone().ok_or("the project has no ceiling")?;
+            if c.id != id {
+                return Err(format!("no ceiling {id}"));
+            }
+            if let Some(v) = args.get("height").and_then(Value::as_f64) {
+                if v <= 0.0 {
+                    return Err("height must be positive".into());
+                }
+                c.height = v;
+            }
+            if let Some(v) = args.get("thickness").and_then(Value::as_f64) {
+                if v <= 0.0 {
+                    return Err("thickness must be positive".into());
+                }
+                c.thickness = v;
+            }
+            if let Some(v) = args.get("material").and_then(Value::as_str) {
+                c.material = v.into();
+            }
+            if let Some(v) = args.get("name").and_then(Value::as_str) {
+                c.name = v.into();
+            }
+            p.ceiling = Some(c);
+            Ok(json!({"id": id}))
+        }
+        "ceiling.remove" => {
+            let id = u32_arg(args, "id")?;
+            let Some(c) = p.ceiling.as_ref() else {
+                return Err(format!("no ceiling {id}"));
+            };
+            if c.id != id {
+                return Err(format!("no ceiling {id}"));
+            }
+            p.ceiling = None;
+            Ok(json!({"removed": id}))
+        }
         "group.add" => {
             let members = members_arg(args.get("members"))?;
             validate_members(p, &members)?;
@@ -1183,6 +1429,73 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"removed": id}))
         }
         "group.list" => Ok(json!({"groups": p.groups})),
+        "run.countertop" => {
+            let group_id = u32_arg(args, "group")?;
+            let material = args
+                .get("material")
+                .and_then(Value::as_str)
+                .filter(|m| !m.is_empty())
+                .ok_or("material is required")?
+                .to_string();
+            let thickness = args.get("thickness").and_then(Value::as_f64).unwrap_or(30.0);
+            let overhang = args.get("overhang").and_then(Value::as_f64).unwrap_or(0.0);
+            if thickness <= 0.0 {
+                return Err("thickness must be positive".into());
+            }
+            if overhang < 0.0 {
+                return Err("overhang must not be negative".into());
+            }
+            let group = p.group(group_id)?.clone();
+            let boxes = bounds_of(p, &group.members)?;
+            let (lo, hi) = union(boxes.iter().map(|(_, b)| *b)).ok_or("the group has no members to cover")?;
+            let size = [hi[0] - lo[0] + 2.0 * overhang, thickness, hi[2] - lo[2] + 2.0 * overhang];
+            if size.iter().any(|v| *v <= 0.0) {
+                return Err("the group bounds leave no countertop area".into());
+            }
+            let name = run_part_name(args, "Countertop", &group);
+            let origin = [lo[0] - overhang, hi[1], lo[2] - overhang];
+            let id = upsert_run_part(p, RunPartKind::Countertop, group_id, name, material, origin, size);
+            Ok(json!({"id": id, "origin": origin, "size": size}))
+        }
+        "run.plinth" => {
+            let group_id = u32_arg(args, "group")?;
+            let material = args
+                .get("material")
+                .and_then(Value::as_str)
+                .filter(|m| !m.is_empty())
+                .ok_or("material is required")?
+                .to_string();
+            let group = p.group(group_id)?.clone();
+            let boxes = bounds_of(p, &group.members)?;
+            let (lo, hi) = union(boxes.iter().map(|(_, b)| *b)).ok_or("the group has no members to stand on")?;
+            let height = match args.get("height") {
+                None | Some(Value::Null) => lo[1],
+                Some(v) => v.as_f64().ok_or("height must be a number")?,
+            };
+            if height <= 0.0 {
+                return Err("the run sits on the floor: pass a plinth height".into());
+            }
+            if height > lo[1] + 1e-9 {
+                return Err("the plinth height is taller than the space below the run".into());
+            }
+            let thickness = p
+                .materials()?
+                .into_iter()
+                .find(|m| m.name == material)
+                .map_or(18.0, |m| m.thickness);
+            if thickness <= 0.0 {
+                return Err("the plinth material has no thickness".into());
+            }
+            let depth = hi[2] - lo[2];
+            if thickness > depth {
+                return Err("the plinth material is thicker than the run is deep".into());
+            }
+            let origin = [lo[0], lo[1] - height, hi[2] - thickness];
+            let size = [hi[0] - lo[0], height, thickness];
+            let name = run_part_name(args, "Plinth", &group);
+            let id = upsert_run_part(p, RunPartKind::Plinth, group_id, name, material, origin, size);
+            Ok(json!({"id": id, "origin": origin, "size": size}))
+        }
         "project.validate" => {
             let collisions = p.collisions(1.0)?;
             let status = p.source_status();
@@ -1251,6 +1564,8 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             "walls": p.walls.len(),
             "floors": p.floors.len(),
             "groups": p.groups.len(),
+            "ceiling": p.ceiling.is_some(),
+            "run_parts": p.run_parts.len(),
             "bounds": p.bounds()?,
         })),
         _ => Err(format!("unknown project command “{command}”")),
@@ -1397,6 +1712,49 @@ fn points_arg(v: &Value, key: &str) -> Result<Vec<[f64; 2]>, String> {
         .collect()
 }
 
+/// `baseboard` argument: absent or null is none, otherwise a positive board.
+fn baseboard_arg(v: Option<&Value>) -> Result<Option<Baseboard>, String> {
+    let Some(v) = v else { return Ok(None) };
+    if v.is_null() {
+        return Ok(None);
+    }
+    if v.as_object().is_none() {
+        return Err("baseboard must be {height, thickness, material?}".into());
+    }
+    let height = v.get("height").and_then(Value::as_f64).ok_or("baseboard.height is required")?;
+    let thickness = v.get("thickness").and_then(Value::as_f64).ok_or("baseboard.thickness is required")?;
+    if height <= 0.0 || thickness <= 0.0 {
+        return Err("baseboard height and thickness must be positive".into());
+    }
+    Ok(Some(Baseboard {
+        height,
+        thickness,
+        material: v.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+    }))
+}
+
+/// Default generated name: the requested one, or the group's name (or id).
+fn run_part_name(args: &Value, kind: &str, group: &Group) -> String {
+    args.get("name")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| if group.name.is_empty() { format!("{kind} {}", group.id) } else { format!("{kind} {}", group.name) })
+}
+
+/// Replaces a generated part with the same kind, group and name; a new one gets a fresh id.
+fn upsert_run_part(p: &mut Assembly, kind: RunPartKind, group: u32, name: String, material: String, origin: [f64; 3], size: [f64; 3]) -> u32 {
+    if let Some(r) = p.run_parts.iter_mut().find(|r| r.kind == kind && r.group == group && r.name == name) {
+        r.material = material;
+        r.origin = origin;
+        r.size = size;
+        return r.id;
+    }
+    let id = p.next_id();
+    p.run_parts.push(RunPart { id, name, kind, group, material, origin, size });
+    id
+}
+
 /// Commands of a project document, for `--help` and MCP.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("project.get", "the whole project document as JSON"),
@@ -1415,18 +1773,23 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("instance.duplicate", "{id, position?: [x,y,z], rotation?} — copy an instance with its snapshot, source and overrides"),
     ("instance.array", "{id, rows?: 1…20, cols?: 1…20, dx, dz} — grid of copies along X and Z; returns the new ids"),
     ("instance.move_group", "{group, delta: [x,y,z]} — move every member of an explicit group"),
-    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?}"),
-    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?}"),
+    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?, baseboard?: {height, thickness, material?}}"),
+    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?, baseboard?: {height, thickness, material?}} — baseboard: null clears it"),
     ("wall.remove", "{id}"),
     ("wall.visible", "{id, visible} — show or hide a wall"),
     ("floor.add", "{points: [[x,z],…], thickness, material?, name?, top?}"),
     ("floor.set", "{id, points?, thickness?, material?, name?, top?}"),
     ("floor.remove", "{id}"),
     ("floor.visible", "{id, visible} — show or hide a floor"),
+    ("ceiling.add", "{name?, height, thickness, material?} — ceiling slab over the room"),
+    ("ceiling.set", "{id, name?, height?, thickness?, material?}"),
+    ("ceiling.remove", "{id}"),
     ("group.add", "{name?, members?: [instance ids], visible?: true} — explicit group of instances"),
     ("group.set", "{id, name?, members?, visible?} — members: null clears the list"),
     ("group.remove", "{id}"),
     ("group.list", "— groups with their members"),
+    ("run.countertop", "{group, material, thickness?: 30, overhang?: 0, name?} — countertop over the group bounds; a repeated call replaces it"),
+    ("run.plinth", "{group, material, height?, name?} — continuous plinth below the group bounds; a repeated call replaces it"),
     ("project.validate", "— overlaps and changed sources"),
     ("project.info", "— counts, groups and bounds"),
     ("cut.plan", "— consolidated cut list"),
@@ -1521,6 +1884,185 @@ mod tests {
         assert_eq!(parts.len(), 3);
         let b = a.bounds().unwrap().unwrap();
         assert!(b.1[0] >= 3000.0 && b.1[2] >= 2000.0);
+    }
+
+    #[test]
+    fn baseboards_and_ceilings_build_parts_and_survive_save_load() {
+        let mut a = Assembly::new("Room", "");
+        let wall = execute(
+            &mut a,
+            "wall.add",
+            &json!({
+                "points": [[0, 0], [1000, 0]],
+                "height": 2400.0,
+                "thickness": 100.0,
+                "material": "Plaster",
+                "baseboard": {"height": 100.0, "thickness": 18.0, "material": "Plinth"}
+            }),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        execute(&mut a, "floor.add", &json!({"points": [[0, 0], [3000, 0], [3000, 2000], [0, 2000]], "thickness": 80.0, "material": "Screed"})).unwrap();
+        let ceiling = execute(&mut a, "ceiling.add", &json!({"height": 2500.0, "thickness": 20.0, "material": "Plaster"})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+
+        let parts = a.parts().unwrap();
+        // Wall, baseboard, floor and ceiling.
+        assert_eq!(parts.len(), 4);
+        let board = parts.iter().find(|p| p.panel.material == "Plinth").unwrap();
+        assert_eq!(board.panel.name, "Wall 1 baseboard");
+        assert_eq!(board.origin, [0.0, 0.0, 100.0]);
+        assert_eq!(board.size, [1000.0, 100.0, 18.0]);
+        let slab = parts.iter().find(|p| p.owner == ceiling).unwrap();
+        assert_eq!(slab.origin, [0.0, 2480.0, 0.0]);
+        assert_eq!(slab.size, [3000.0, 20.0, 2000.0]);
+
+        // The cut list and the estimate treat them like any other panel.
+        let groups = a.cut_groups().unwrap();
+        assert!(groups.iter().any(|g| g.material == "Plinth" && g.qty == 1));
+        assert!(groups.iter().any(|g| g.material == "Plaster" && g.qty >= 1));
+        let b = a.budget().unwrap();
+        assert!(b.rows.iter().any(|r| r.name == "Plinth" && r.qty > 0.0));
+
+        let loaded = Assembly::load(&a.save()).unwrap();
+        assert_eq!(loaded, a);
+        assert_eq!(loaded.parts().unwrap().len(), 4);
+        assert_eq!(loaded.ceiling.as_ref().unwrap().id, ceiling);
+
+        // One ceiling object: add twice is refused; set and remove use its id.
+        assert!(execute(&mut a, "ceiling.add", &json!({"height": 2500.0, "thickness": 20.0})).is_err());
+        execute(&mut a, "ceiling.set", &json!({"id": ceiling, "height": 2600.0, "name": "Lid"})).unwrap();
+        assert_eq!(a.ceiling.as_ref().unwrap().height, 2600.0);
+        assert_eq!(a.ceiling.as_ref().unwrap().name, "Lid");
+        assert!(execute(&mut a, "ceiling.remove", &json!({"id": ceiling + 1})).is_err());
+        execute(&mut a, "ceiling.remove", &json!({"id": ceiling})).unwrap();
+        assert!(a.ceiling.is_none());
+        assert_eq!(a.parts().unwrap().len(), 3);
+
+        // A null baseboard clears the wall's skirting.
+        execute(&mut a, "wall.set", &json!({"id": wall, "baseboard": null})).unwrap();
+        assert!(a.walls[0].baseboard.is_none());
+        assert_eq!(a.parts().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn an_old_project_loads_without_baseboard_ceiling_or_run_parts() {
+        let mut a = Assembly::new("Old", "");
+        execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap();
+        execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap();
+
+        let mut v: Value = serde_json::from_str(&a.save()).unwrap();
+        let obj = v.as_object_mut().unwrap();
+        for key in ["ceiling", "run_parts"] {
+            obj.remove(key);
+        }
+        for wall in v["walls"].as_array_mut().unwrap() {
+            wall.as_object_mut().unwrap().remove("baseboard");
+        }
+        let old = Assembly::load(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(old.ceiling.is_none());
+        assert!(old.run_parts.is_empty());
+        assert!(old.walls[0].baseboard.is_none());
+        assert_eq!(old.parts().unwrap().len(), 2, "wall and floor only");
+    }
+
+    #[test]
+    fn run_countertop_and_plinth_follow_the_group_bounds() {
+        let dir = scratch("run");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 150.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [600.0, 150.0, 200.0], 0.0).unwrap();
+        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let boxes = bounds_of(&a, &[left, right]).unwrap();
+        let (lo, hi) = union(boxes.iter().map(|(_, b)| *b)).unwrap();
+
+        let top = execute(&mut a, "run.countertop", &json!({"group": g, "material": "Top", "thickness": 40.0, "overhang": 20.0, "name": "Top"})).unwrap();
+        let top_id = top["id"].as_u64().unwrap() as u32;
+        let plinth = execute(&mut a, "run.plinth", &json!({"group": g, "material": "Board", "height": 150.0, "name": "Plinth"})).unwrap();
+        let plinth_id = plinth["id"].as_u64().unwrap() as u32;
+        assert_eq!(a.run_parts.len(), 2);
+
+        let parts = a.parts().unwrap();
+        let top_part = parts.iter().find(|p| p.owner == top_id).unwrap();
+        assert_eq!(top_part.origin, [lo[0] - 20.0, hi[1], lo[2] - 20.0]);
+        assert_eq!(top_part.size, [hi[0] - lo[0] + 40.0, 40.0, hi[2] - lo[2] + 40.0]);
+        let plinth_part = parts.iter().find(|p| p.owner == plinth_id).unwrap();
+        assert_eq!(plinth_part.origin, [lo[0], lo[1] - 150.0, hi[2] - 18.0]);
+        assert_eq!(plinth_part.size, [hi[0] - lo[0], 150.0, 18.0]);
+
+        let groups = a.cut_groups().unwrap();
+        assert!(groups.iter().any(|g| g.name == "Top" && g.material == "Top" && g.thickness == 40.0));
+        assert!(groups.iter().any(|g| g.name == "Plinth" && g.material == "Board"));
+        let b = a.budget().unwrap();
+        assert!(b.rows.iter().any(|r| r.name == "Top" && r.qty > 0.0));
+
+        // The generated objects and their geometry survive save/load.
+        let loaded = Assembly::load(&a.save()).unwrap();
+        assert_eq!(loaded.run_parts, a.run_parts);
+        assert_eq!(loaded.parts().unwrap().len(), parts.len());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn regenerating_a_run_part_replaces_it() {
+        let dir = scratch("run-replace");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let id = a.add(&file, None, [0.0, 150.0, 0.0], 0.0).unwrap();
+        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
+        let args = json!({"group": g, "material": "Top", "name": "Top"});
+        let first = execute(&mut a, "run.countertop", &args).unwrap()["id"].as_u64().unwrap() as u32;
+        let built = a.parts().unwrap().len();
+        let again = execute(&mut a, "run.countertop", &args).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(first, again, "the replacement keeps the object id");
+        assert_eq!(a.run_parts.len(), 1);
+        assert_eq!(a.parts().unwrap().len(), built, "no duplicate part appears");
+
+        // Refresh after the run moves: same object, new bounds.
+        let before = a.run_parts[0].origin;
+        execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [100.0, 0.0, 0.0]})).unwrap();
+        execute(&mut a, "run.countertop", &args).unwrap();
+        assert_eq!(a.run_parts[0].id, first);
+        assert_eq!(a.run_parts[0].origin[0], before[0] + 100.0);
+
+        // Defaults: 30 mm thick and no overhang; another name makes another object.
+        let default = execute(&mut a, "run.countertop", &json!({"group": g, "material": "Top"})).unwrap();
+        assert_eq!(default["size"][1], json!(30.0));
+        assert_eq!(a.run_parts.len(), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn run_and_ceiling_commands_refuse_bad_input() {
+        let dir = scratch("run-invalid");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
+        let empty = execute(&mut a, "group.add", &json!({"name": "Empty"})).unwrap()["id"].as_u64().unwrap() as u32;
+
+        for (cmd, args) in [
+            ("run.countertop", json!({"group": 99, "material": "Top"})),
+            ("run.countertop", json!({"group": g, "material": ""})),
+            ("run.countertop", json!({"group": g, "material": "Top", "thickness": 0.0})),
+            ("run.countertop", json!({"group": g, "material": "Top", "overhang": -1.0})),
+            ("run.countertop", json!({"group": empty, "material": "Top"})),
+            ("run.plinth", json!({"group": g, "material": "Board"})),
+            ("run.plinth", json!({"group": g, "material": "Board", "height": 10.0})),
+        ] {
+            assert!(execute(&mut a, cmd, &args).is_err(), "{cmd} {args} must be refused");
+        }
+        assert!(a.run_parts.is_empty());
+
+        assert!(execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0, "baseboard": {"height": 0.0, "thickness": 18.0}})).is_err());
+        assert!(execute(&mut a, "ceiling.add", &json!({"height": 0.0, "thickness": 20.0})).is_err());
+        assert!(execute(&mut a, "ceiling.set", &json!({"id": 1, "height": 2500.0})).is_err(), "there is no ceiling yet");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
