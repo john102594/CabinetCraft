@@ -144,9 +144,9 @@ fn drawing_front_view_uses_the_real_panel_contour() {
     drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front"})).unwrap();
 
     let svg = d.svg(sheet).unwrap();
-    let path = svg.split("<path ").nth(1).expect("the front view is a path, not a box");
-    let data = path.split("d=\"").nth(1).expect("the path has data").split('"').next().unwrap();
-    assert!(data.matches('L').count() > 4, "a rounded corner is a real polyline: {data}");
+    let line = svg.lines().find(|l| l.contains("<polyline ") && l.contains("points=\"")).expect("the front view is a polyline, not a box");
+    let data = line.split("points=\"").nth(1).expect("the polyline has points").split('"').next().unwrap();
+    assert!(data.split_whitespace().count() > 4, "a rounded corner is a real polyline: {data}");
     assert!(svg.matches("<rect").count() >= 3, "the sheet frame and title block remain");
 }
 
@@ -268,7 +268,7 @@ fn drawing_views_can_target_one_project_instance() {
 
     let svg = d.svg(sheet).unwrap();
     assert!(svg.contains("CC-100"));
-    assert!(svg.matches("<path").count() >= built, "one contour path per part plus the frame");
+    assert!(svg.matches("<polyline").count() >= built, "one contour polyline per part plus the frame");
 }
 
 #[test]
@@ -495,7 +495,9 @@ fn drawing_sheet_exports_to_pdf_with_layers_and_a_title_block() {
     if let Ok(pdf) = cabinetcraft_core::pdf::from_svg_pages(&[svg]) {
         assert!(pdf.starts_with(b"%PDF-1.4"));
         assert!(pdf.ends_with(b"%%EOF\n"));
-        assert!(String::from_utf8_lossy(&pdf).contains("q 0.5000"), "the print scale reaches the page");
+        let page = String::from_utf8_lossy(&pdf);
+        assert!(page.contains("q 0.5000"), "the print scale reaches the page");
+        assert!(page.contains(" m ") && page.contains(" l "), "the contour polyline reaches the page as line paths, not an empty sheet");
     }
 }
 #[test]
@@ -528,6 +530,153 @@ fn drawing_radial_and_diametral_dimensions_print_radius_and_diameter() {
     // A text override still wins over the measured label.
     drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [50, 120], "to": [80, 120], "text": "R30 typ."})).unwrap();
     assert!(d.svg(sheet).unwrap().contains(">R30 typ.</text>"));
+}
+
+
+#[test]
+fn drawing_mount_view_sections_the_french_cleat() {
+    let scratch = Scratch::new("mount");
+    let mut s = Session::new(Project::new("Wall unit"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    let cabinet = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600.0, "height": 750.0, "depth": 350.0, "material": "Board",
+                "mount": "french_cleat", "mount_clearance": 12.0, "mount_height": 600.0,
+                "cleat": {"length": 600.0, "height": 80.0, "offset": 18.0}
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let part = scratch.file("wall.cabprt");
+    cabinetcraft_core::write(&part, s.project.save()).unwrap();
+
+    let mut d = Drawing::new("Wall unit", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Wall unit"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "mount", "instance": cabinet, "label": "Cleat"})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains("French cleat"), "the mount type is labelled: {svg}");
+    assert!(svg.contains(">600</text>"), "the mount height is dimensioned");
+    assert!(svg.contains(">80</text>"), "the cleat profile height is dimensioned");
+    assert!(svg.contains(">12</text>"), "the wall clearance is dimensioned");
+    assert!(svg.contains(">18</text>"), "the cleat thickness is dimensioned");
+    assert!(svg.contains("<rect"), "the wall section, cabinet back and cleat are rectangles");
+    assert!(svg.contains("<circle"), "the screws are drawn");
+    assert!(!svg.contains("<path"), "the PDF writer reads no paths: {svg}");
+
+    let back = Drawing::load(&d.save()).unwrap();
+    assert_eq!(back, d);
+    assert_eq!(back.sheets[0].views[0].kind, drawing_doc::ViewKind::Mount);
+    assert_eq!(back.sheets[0].views[0].instance, Some(cabinet));
+    assert!(back.sheets[0].views[0].cabinet.is_none());
+}
+
+#[test]
+fn drawing_mount_view_labels_a_generic_mount_with_its_fields() {
+    let scratch = Scratch::new("mount-generic");
+    let mut s = Session::new(Project::new("Anchored unit"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "width": 800.0, "height": 720.0, "depth": 560.0, "material": "Board",
+            "mount": "anchored", "mount_clearance": 8.0, "mount_height": 540.0,
+            "anchor": {"setback": 8.0, "count": 4, "diameter": 6.0}
+        }),
+    )
+    .unwrap();
+    let part = scratch.file("anchored.cabprt");
+    cabinetcraft_core::write(&part, s.project.save()).unwrap();
+
+    let mut d = Drawing::new("Anchored", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "mount"})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains("Anchored"), "the generic mount type is labelled: {svg}");
+    assert!(svg.contains("Mount clearance 8 mm"), "the stored clearance is printed");
+    assert!(svg.contains("Mount height 540 mm"), "the stored mount height is printed");
+    assert!(svg.contains("Anchor setback 8 mm"), "the anchor fields are printed");
+    assert!(svg.contains(">540</text>"), "the mount height is dimensioned");
+}
+
+#[test]
+fn drawing_front_view_dimensions_cabinet_shelves_and_partitions() {
+    let scratch = Scratch::new("cabinet-dims");
+    let mut s = Session::new(Project::new("Tall unit"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    let cabinet = s
+        .execute("cabinet.add", &json!({"width": 900.0, "height": 720.0, "depth": 560.0, "material": "Board", "plinth": 100.0}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    s.execute("partition.add", &json!({"cabinet": cabinet, "x": 400.0})).unwrap();
+    s.execute("shelf.add", &json!({"cabinet": cabinet, "height": 300.0})).unwrap();
+    s.execute("shelf.add", &json!({"cabinet": cabinet, "height": 500.0, "section": 1})).unwrap();
+    let part = scratch.file("tall.cabprt");
+    cabinetcraft_core::write(&part, s.project.save()).unwrap();
+
+    let mut d = Drawing::new("Tall", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "cabinet_dimensions": true})).unwrap();
+    // A manual dimension keeps working next to the automatic ones.
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [20, 100], "to": [120, 100], "text": "MANUAL"})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    // The shelf model height is above the bottom board: 100 mm plinth + 18 mm board + 300 mm.
+    assert!(svg.contains(">418</text>"), "the shelf height is dimensioned in mm from the cabinet bottom: {svg}");
+    assert!(svg.contains(">618</text>"), "the second shelf is dimensioned");
+    assert!(svg.contains(">400</text>"), "the partition position is dimensioned");
+    assert!(svg.contains(">MANUAL</text>"), "the manual dimension is still drawn");
+    assert!(svg.matches("<polyline").count() >= 1, "the front view keeps its contour");
+
+    let view = d.sheets[0].views[0].clone();
+    let parts = d.source_parts().unwrap();
+    let cabinets = d.cabinets().unwrap();
+    assert_eq!(cabinets.len(), 1);
+    assert_eq!(cabinets[0].shelves.len(), 2);
+    assert_eq!(cabinets[0].partitions.len(), 1);
+    let projection = drawing_doc::view_projection(&view, &parts).unwrap();
+    let dims = drawing_doc::cabinet_dimensions(&view, &cabinets, &projection);
+    assert_eq!(dims.len(), 3);
+    assert_eq!(dims.iter().map(|d| d.label()).collect::<Vec<_>>(), ["418", "618", "400"]);
+
+    // `view.set` toggles the automatic dimensions; a refused width leaves the view as it was.
+    let view_id = view.id;
+    drawing_doc::execute(&mut d, "view.set", &json!({"sheet": sheet, "id": view_id, "cabinet_dimensions": false})).unwrap();
+    assert!(!d.svg(sheet).unwrap().contains(">418</text>"), "the checkbox removes the automatic dimensions");
+    let err = drawing_doc::execute(&mut d, "view.set", &json!({"sheet": sheet, "id": view_id, "width": 0.0})).unwrap_err();
+    assert!(err.contains("positive"), "{err}");
+    assert_eq!(d.sheets[0].views[0].width, view.width, "a refused command leaves the view as it was");
+    drawing_doc::execute(&mut d, "view.set", &json!({"sheet": sheet, "id": view_id, "cabinet_dimensions": true})).unwrap();
+
+    // The flag and the cabinet survive a save/load round trip; old views default to off.
+    let back = Drawing::load(&d.save()).unwrap();
+    assert_eq!(back, d);
+    assert!(back.sheets[0].views[0].cabinet_dimensions);
+    assert!(back.sheets[0].views[0].cabinet.is_none());
+}
+
+#[test]
+fn drawing_old_views_load_without_a_cabinet_or_cabinet_dimensions() {
+    let old = json!({
+        "format": drawing_doc::FORMAT,
+        "name": "Old drawing",
+        "source": "base.cabprt",
+        "sheets": [{"id": 1, "views": [{"id": 2, "kind": "front", "position": [26.0, 24.0], "width": 100.0}]}]
+    })
+    .to_string();
+    let drawing = Drawing::load(&old).unwrap();
+    let view = &drawing.sheets[0].views[0];
+    assert_eq!(view.kind, drawing_doc::ViewKind::Front);
+    assert!(view.cabinet.is_none(), "old views select the first cabinet");
+    assert!(!view.cabinet_dimensions, "old views print no cabinet dimensions");
+    assert_eq!(Drawing::load(&drawing.save()).unwrap(), drawing);
 }
 
 #[test]
@@ -578,7 +727,7 @@ fn drawing_angular_chain_and_baseline_dimensions_render_and_round_trip() {
 
     let svg = d.svg(sheet).unwrap();
     assert!(svg.contains(">90°</text>"), "the angle at via is printed: {svg}");
-    assert!(svg.contains("<path"), "the angular dimension draws an arc");
+    assert!(svg.contains("<polyline"), "the angular dimension draws an arc as a polyline");
     assert_eq!(svg.matches(">100</text>").count(), 3, "two chain links and the first baseline: {svg}");
     assert!(svg.contains(">200</text>"), "the baseline reaches its far point");
     assert!(svg.contains("stroke-width=\"0.15\""), "sides and extension feet are drawn");

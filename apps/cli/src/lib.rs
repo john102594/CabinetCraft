@@ -23,7 +23,7 @@ const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting
   cabinetcraft --version                                version
   --lang ru (or CABINETCRAFT_LANG=ru)                   Russian messages and documents
 
-A model is a Bazis .b3d file or your own .cabprt part (legacy .dcraft parts are read):
+A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:
   cabinetcraft spec    <model> [-o out.csv]             parts list
   cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
                                                         sheet cutting: maps and “Panels for production” (HTML to print)
@@ -65,8 +65,8 @@ Drawings and renders:
                                                         a new drawing: sheets, views, dimensions, notes
   cabinetcraft drawing <file.cabdraw> <command> ['{json}']
                                                         run a drawing command; saved when it changed
-  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html> [--sheet <id>]
-                                                        SVG of one sheet (the first by default) or HTML of all
+  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]
+                                                        SVG of one sheet (the first by default), HTML of all or a PDF of the sheet
   cabinetcraft drawing --help                           the list of drawing commands
   cabinetcraft renderdoc new <file.cabredr> --source <part.cabprt|project.cabprj> [--name <name>]
                                                         a new render: camera, lights, materials, output size
@@ -518,14 +518,14 @@ fn drawing_new(rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// SVG of one sheet or HTML of all of them.
+/// SVG or PDF of one sheet, or HTML of all of them.
 fn drawing_export(rest: &[String]) -> Result<(), String> {
     let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("drawing export: a file name is required"))?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let doc = drawing_doc::Drawing::load(&text)?;
     let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("svg"));
     let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
-        doc.html()?
+        doc.html()?.into_bytes()
     } else {
         let sheet = match opt(rest, "--sheet") {
             Some(v) => v.parse::<u32>().map_err(|_| t(format!("--sheet: not a number “{v}”")))?,
@@ -535,7 +535,12 @@ fn drawing_export(rest: &[String]) -> Result<(), String> {
                 .map(|s| s.id)
                 .ok_or_else(|| t(format!("{file}: the drawing has no sheets; add one with cabinetcraft drawing {file} sheet.add")))?,
         };
-        doc.svg(sheet)?
+        let svg = doc.svg(sheet)?;
+        if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) {
+            cabinetcraft_core::pdf::from_svg_pages(&[svg])?
+        } else {
+            svg.into_bytes()
+        }
     };
     cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("→ {}", out.display());

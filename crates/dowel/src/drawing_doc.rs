@@ -1,7 +1,9 @@
-//! Drawing document `.cabdraw`: sheets with orthographic views of a part or project, dimensions,
-//! notes, an editable title block and an optional bill of materials. The SVG is generated from the
-//! built geometry; the document keeps the choices, not a bitmap. Views, dimensions and notes sit on
-//! optional layers, the title block follows a template, and the print scale sets the sheet size.
+//! Drawing document `.cabdraw`: sheets with orthographic, isometric and mount-section views of a
+//! part or project, dimensions, notes, an editable title block and an optional bill of materials.
+//! The SVG is generated from the built geometry; the document keeps the choices, not a bitmap.
+//! Views, dimensions and notes sit on optional layers, the title block follows a template, and the
+//! print scale sets the sheet size. A front view can dimension the cabinet shelves and partitions,
+//! and a mount view sections the cabinet fixing.
 
 use std::path::Path;
 
@@ -9,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::assembly::Assembly;
-use crate::design::{self, Part, Project};
+use crate::design::{self, Anchor, Cleat, MountKind, Part, Project};
 use crate::panel::material_name;
 use crate::view::{FrontContour, front_contours};
 
@@ -22,6 +24,8 @@ pub enum ViewKind {
     Top,
     Side,
     Isometric,
+    /// Side section of the cabinet mount: wall, cabinet back and the fixing.
+    Mount,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -38,6 +42,13 @@ pub struct View {
     /// Empty — every instance/part; otherwise only that instance id (projects) or owner id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instance: Option<u32>,
+    /// Mount views: the cabinet of the source. In a part file a cabinet id; in a project the
+    /// cabinet inside the selected instance. Absent — the first cabinet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cabinet: Option<u32>,
+    /// Front views: dimension the shelf heights and the partition positions of the source cabinets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cabinet_dimensions: bool,
     /// Layer of the view; empty — the default layer.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub layer: String,
@@ -434,14 +445,38 @@ impl Drawing {
 
     /// Source parts for the views.
     pub fn source_parts(&self) -> Result<Vec<Part>, String> {
+        Ok(self.source_data()?.0)
+    }
+
+    /// Cabinets of the source, placed for a front view. A part file keeps its project cabinets;
+    /// a project yields one entry per cabinet of every unrotated instance, owned by the instance.
+    pub fn cabinets(&self) -> Result<Vec<CabinetInfo>, String> {
+        Ok(self.source_data()?.1)
+    }
+
+    /// Parts and cabinets of the source, read once.
+    fn source_data(&self) -> Result<(Vec<Part>, Vec<CabinetInfo>), String> {
         let path = Path::new(&self.source);
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
         if ext == design::PROJECT_EXT {
-            Assembly::load(&text)?.parts()
+            let a = Assembly::load(&text)?;
+            let parts = a.parts()?;
+            let mut cabinets = Vec::new();
+            for i in &a.instances {
+                // A front view cannot tell a rotated cabinet from its side, so its dimensions do not apply.
+                if i.rotation.rem_euclid(360.0).abs() > 1e-6 {
+                    continue;
+                }
+                let p = i.resolved()?;
+                cabinets.extend(cabinets_of(&p, Some(i.id), [i.position[0], i.position[1]])?);
+            }
+            Ok((parts, cabinets))
         } else {
             let p = Project::load(&text)?;
-            design::build(&p)
+            let parts = design::build(&p)?;
+            let cabinets = cabinets_of(&p, None, [0.0; 2])?;
+            Ok((parts, cabinets))
         }
     }
 
@@ -453,8 +488,9 @@ impl Drawing {
     /// SVG of one sheet, A4 landscape unless the sheet says otherwise.
     pub fn svg(&self, sheet_id: u32) -> Result<String, String> {
         let sheet = self.sheet(sheet_id)?;
-        let parts = self.source_parts()?;
-        Ok(sheet_svg(sheet, &self.name, &self.client, &parts))
+        let number = self.sheets.iter().position(|s| s.id == sheet.id).unwrap_or(0) + 1;
+        let (parts, cabinets) = self.source_data()?;
+        Ok(sheet_svg(sheet, number, &self.name, &self.client, &parts, &cabinets))
     }
 
     /// Printable HTML with one SVG per sheet.
@@ -466,6 +502,72 @@ impl Drawing {
         }
         Ok(format!("<!doctype html><meta charset=\"utf-8\"><title>{}</title><style>body{{background:#888;margin:0}}svg{{display:block;margin:12px auto;background:#fff;box-shadow:0 2px 8px #0006}}</style>{pages}", xml(&self.name)))
     }
+}
+
+/// A cabinet of the source placed for the front view: its box, the positions a drawing dimensions
+/// and the mount fields the mount view shows. In a part file `owner` is the cabinet id; in a
+/// project it is the instance id, so the parts of one cabinet share their owner.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CabinetInfo {
+    /// Cabinet id in its project.
+    pub id: u32,
+    /// Owner of the built parts: the cabinet id in a part file, the instance id in a project.
+    pub owner: u32,
+    /// Part-file name, or the instance name of a project.
+    pub project: String,
+    pub name: String,
+    /// Bottom-left corner and width × height in the front view plane, mm.
+    pub origin: [f64; 2],
+    pub size: [f64; 2],
+    /// Board thickness of the cabinet material, mm.
+    pub thickness: f64,
+    /// Mount in effect, with `legs` applied.
+    pub mount: MountKind,
+    pub clearance: f64,
+    pub mount_height: f64,
+    pub anchor: Option<Anchor>,
+    pub rail: Option<Cleat>,
+    pub cleat: Option<Cleat>,
+    /// Shelf bottoms, Y in the front view plane, mm.
+    pub shelves: Vec<f64>,
+    /// Partition left faces, X in the front view plane, mm.
+    pub partitions: Vec<f64>,
+}
+
+impl CabinetInfo {
+    /// Height of the wall fixing above the cabinet's bottom, mm: the stored height, or three quarters.
+    pub fn fixing_height(&self) -> f64 {
+        if self.mount_height > 0.0 { self.mount_height.min(self.size[1]) } else { self.size[1] * 0.75 }
+    }
+}
+
+/// The cabinets of a project, placed at `offset` (the instance position); `owner` — the instance id,
+/// none for a part file where each cabinet owns its own parts.
+fn cabinets_of(p: &Project, owner: Option<u32>, offset: [f64; 2]) -> Result<Vec<CabinetInfo>, String> {
+    let mut out = Vec::with_capacity(p.cabinets.len());
+    for c in &p.cabinets {
+        let thickness = p.material(&c.material).map_err(|e| format!("cabinet {} “{}”: {e}", c.id, c.name))?.thickness;
+        let left = offset[0] + c.position[0];
+        let bottom = offset[1] + c.position[1];
+        out.push(CabinetInfo {
+            id: c.id,
+            owner: owner.unwrap_or(c.id),
+            project: p.name.clone(),
+            name: c.name.clone(),
+            origin: [left, bottom],
+            size: [c.width, c.height],
+            thickness,
+            mount: c.mount_kind(),
+            clearance: c.mount_clearance,
+            mount_height: c.mount_height,
+            anchor: c.anchor,
+            rail: c.rail,
+            cleat: c.cleat,
+            shelves: c.shelves.iter().map(|s| bottom + c.plinth + thickness + s.height).collect(),
+            partitions: c.partitions.iter().map(|x| left + x).collect(),
+        });
+    }
+    Ok(out)
 }
 
 fn xml(s: &str) -> String {
@@ -491,7 +593,309 @@ fn project(kind: ViewKind, p: &Part) -> (f64, f64, f64, f64) {
             let (px, py) = (x * c - z * c, y + (x + z) * 0.5);
             (px, py, (w + d) * c, h + (w + d) * 0.5)
         }
+        // A mount view is a schematic, not a projection; it never calls this.
+        ViewKind::Mount => (0.0, 0.0, 0.0, 0.0),
     }
+}
+
+/// Sheet mapping of a view: world millimetres (X right, Y up) to sheet millimetres (Y down).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewProjection {
+    /// Sheet millimetres per world millimetre.
+    pub factor: f64,
+    /// Sheet coordinates of the world origin.
+    pub ox: f64,
+    pub oy: f64,
+}
+
+impl ViewProjection {
+    /// One point of the view plane on the sheet.
+    pub fn point(&self, p: [f64; 2]) -> [f64; 2] {
+        [self.ox + p[0] * self.factor, self.oy - p[1] * self.factor]
+    }
+}
+
+/// The fit of a view: a box of the view plane fills the view area, as `view_svg` draws it.
+fn fit(view: &View, minx: f64, miny: f64, maxx: f64, maxy: f64) -> ViewProjection {
+    let (bw, bh) = ((maxx - minx).max(1.0), (maxy - miny).max(1.0));
+    let k = (view.width / bw).min(60.0 / bh).min(10.0);
+    let ox = view.position[0] + (view.width - bw * k) / 2.0 - minx * k;
+    let oy = view.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
+    ViewProjection { factor: k, ox, oy }
+}
+
+/// The projection a view uses for the projected boxes of its parts; none when it has no parts.
+pub fn view_projection(view: &View, parts: &[Part]) -> Option<ViewProjection> {
+    if view.kind == ViewKind::Mount {
+        return None;
+    }
+    let boxes: Vec<(f64, f64, f64, f64)> = parts.iter().filter(|p| view.instance.is_none_or(|id| p.owner == id)).map(|p| project(view.kind, p)).collect();
+    if boxes.is_empty() {
+        return None;
+    }
+    let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
+    let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
+    let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
+    let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
+    Some(fit(view, minx, miny, maxx, maxy))
+}
+
+/// Whether a view selects the cabinet: its instance (or owner) and the cabinet inside it.
+fn cabinet_selected(view: &View, c: &CabinetInfo) -> bool {
+    view.instance.is_none_or(|id| c.owner == id) && view.cabinet.is_none_or(|id| c.id == id)
+}
+
+/// The cabinet a view shows: the one named by `cabinet`, otherwise the first of the selected
+/// instance (or the first of the source).
+pub fn cabinet_for<'a>(cabinets: &'a [CabinetInfo], view: &View) -> Option<&'a CabinetInfo> {
+    cabinets.iter().find(|c| cabinet_selected(view, c))
+}
+
+/// Shelf heights and partition positions of a front view, in sheet millimetres and millimetres of
+/// the cabinet: each shelf from the cabinet bottom, each partition from its left edge. Empty unless
+/// the view asks for cabinet dimensions.
+pub fn cabinet_dimensions(view: &View, cabinets: &[CabinetInfo], projection: &ViewProjection) -> Vec<Dimension> {
+    if !view.cabinet_dimensions || view.kind != ViewKind::Front {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for c in cabinets.iter().filter(|c| cabinet_selected(view, c)) {
+        let left = projection.point([c.origin[0], c.origin[1]]);
+        let right = projection.point([c.origin[0] + c.size[0], c.origin[1]]);
+        let bottom = left[1];
+        for &y in &c.shelves {
+            let value = y - c.origin[1];
+            if value <= 0.0 {
+                continue;
+            }
+            let top = projection.point([c.origin[0] + c.size[0], y]);
+            out.push(Dimension {
+                id: 0,
+                kind: DimensionKind::Vertical,
+                from: [right[0], bottom],
+                to: top,
+                via: None,
+                points: Vec::new(),
+                offset: 8.0,
+                text: n(value),
+                layer: String::new(),
+            });
+        }
+        for &x in &c.partitions {
+            let value = x - c.origin[0];
+            if value <= 0.0 {
+                continue;
+            }
+            let at = projection.point([x, c.origin[1]]);
+            out.push(Dimension {
+                id: 0,
+                kind: DimensionKind::Horizontal,
+                from: [left[0], bottom],
+                to: [at[0], bottom],
+                via: None,
+                points: Vec::new(),
+                // Inside the cabinet, clear of the view label under the front view.
+                offset: -8.0,
+                text: n(value),
+                layer: String::new(),
+            });
+        }
+    }
+    out
+}
+
+/// Side section of a mount, in sheet millimetres: the wall, the cabinet back, the fixing and the
+/// dimensions that describe it. The mount height and the bar are drawn schematically: the profile
+/// height stays visible when the cabinet is compressed to the view area, and the dimension text
+/// keeps the real millimetres.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MountSchematic {
+    pub kind: MountKind,
+    pub cabinet: String,
+    /// Stroked lines: start, end, width in millimetres.
+    pub lines: Vec<([f64; 2], [f64; 2], f64)>,
+    /// Outlined rectangles: two opposite corners.
+    pub rects: Vec<([f64; 2], [f64; 2])>,
+    /// Screws: centre and radius.
+    pub screws: Vec<([f64; 2], f64)>,
+    /// Dimensions with their millimetre text.
+    pub dimensions: Vec<Dimension>,
+    /// Free labels: position, font size, text.
+    pub labels: Vec<([f64; 2], f64, String)>,
+}
+
+/// English name of a mount type; the i18n table translates it.
+pub fn mount_name(kind: MountKind) -> &'static str {
+    match kind {
+        MountKind::Standing => "Standing",
+        MountKind::Anchored => "Anchored",
+        MountKind::FrenchCleat => "French cleat",
+        MountKind::HangingRail => "Hanging rail",
+        MountKind::Suspended => "Suspended",
+        MountKind::AdjustableLegs => "Adjustable legs",
+        MountKind::BuiltIn => "Built-in",
+        MountKind::Island => "Island",
+    }
+}
+
+/// Profile height and standoff of the bar the mount view draws, from the stored fields or defaults.
+fn mount_bar(c: &CabinetInfo) -> (f64, f64) {
+    match c.mount {
+        MountKind::FrenchCleat => {
+            let cleat = c.cleat.unwrap_or_else(Cleat::french);
+            let thickness = if cleat.offset > 0.0 { cleat.offset } else { 18.0 };
+            (cleat.height, thickness)
+        }
+        MountKind::HangingRail => {
+            let rail = c.rail.unwrap_or_else(Cleat::rail);
+            (rail.height, rail.height.max(18.0))
+        }
+        _ => (40.0, 18.0),
+    }
+}
+
+/// The side-section schematic of the cabinet mount.
+pub fn mount_schematic(view: &View, cabinet: &CabinetInfo) -> MountSchematic {
+    let mut out = MountSchematic {
+        kind: cabinet.mount,
+        cabinet: cabinet.name.clone(),
+        lines: Vec::new(),
+        rects: Vec::new(),
+        screws: Vec::new(),
+        dimensions: Vec::new(),
+        labels: Vec::new(),
+    };
+    let top = view.position[1] + 9.0;
+    let height = 34.0;
+    let bottom = top + height;
+    let wall_x = view.position[0] + 18.0;
+    let ky = height / cabinet.size[1].max(1.0);
+    let kx = 0.35;
+    let clearance = if cabinet.clearance.is_finite() { cabinet.clearance.max(0.0) } else { 0.0 };
+    let back_x = wall_x + clearance * kx;
+    let back_w = 2.5;
+    // Wall, cabinet back and the cabinet bottom the mount height is measured from.
+    out.lines.push(([wall_x, top - 4.0], [wall_x, bottom + 4.0], 0.5));
+    out.rects.push(([back_x, top], [back_x + back_w, bottom]));
+    out.lines.push(([wall_x - 8.0, bottom], [back_x + back_w + 8.0, bottom], 0.2));
+    let fixing = cabinet.fixing_height();
+    let (bar_height, bar_thickness) = mount_bar(cabinet);
+    let bar_h = (bar_height * ky).clamp(2.5, 10.0);
+    let bar_w = (bar_thickness * kx).clamp(1.5, 8.0);
+    let bar_top = bottom - fixing * ky - bar_h / 2.0;
+    out.rects.push(([wall_x, bar_top], [wall_x + bar_w, bar_top + bar_h]));
+    // Screws hold the bar to the wall.
+    for k in 1..=2 {
+        out.screws.push(([wall_x + bar_w / 2.0, bar_top + bar_h * k as f64 / 3.0], 0.7));
+    }
+    out.labels.push((
+        [view.position[0], view.position[1] + 3.0],
+        3.2,
+        format!("{} · {}", crate::i18n::t(mount_name(cabinet.mount)), cabinet.name),
+    ));
+    let mut dim = |kind: DimensionKind, from: [f64; 2], to: [f64; 2], offset: f64, value: f64| {
+        if (to[0] - from[0]).hypot(to[1] - from[1]) < 1.0 {
+            return;
+        }
+        out.dimensions.push(Dimension {
+            id: 0,
+            kind,
+            from,
+            to,
+            via: None,
+            points: Vec::new(),
+            offset,
+            text: n(value),
+            layer: String::new(),
+        });
+    };
+    if clearance > 0.01 {
+        dim(DimensionKind::Horizontal, [wall_x, bottom], [back_x, bottom], 4.0, clearance);
+    }
+    if cabinet.mount == MountKind::FrenchCleat {
+        dim(DimensionKind::Vertical, [wall_x + bar_w, bar_top + bar_h], [wall_x + bar_w, bar_top], 14.0, bar_height);
+        dim(DimensionKind::Horizontal, [wall_x, bar_top - 4.0], [wall_x + bar_w, bar_top - 4.0], -2.5, bar_thickness);
+    }
+    dim(DimensionKind::Vertical, [wall_x, bottom], [wall_x, bar_top + bar_h / 2.0], -13.0, fixing);
+    // The stored fields of the other mounts; the French cleat prints its profile and length.
+    let mut line = bottom + 5.0;
+    let mut push = |text: String| {
+        out.labels.push(([view.position[0], line], 2.8, text));
+        line += 3.2;
+    };
+    if cabinet.mount == MountKind::FrenchCleat {
+        let cleat = cabinet.cleat.unwrap_or_else(Cleat::french);
+        if clearance <= 0.01 {
+            // A zero-length dimension line says nothing: print the stored value.
+            push(format!("{} 0 mm", crate::i18n::t("Mount clearance")));
+        }
+        push(format!("{} {} mm", crate::i18n::t("Cleat length"), n(cleat.length_for(cabinet.size[0]))));
+    } else {
+        push(format!("{} {} mm", crate::i18n::t("Mount clearance"), n(clearance)));
+        push(format!("{} {} mm", crate::i18n::t("Mount height"), n(fixing)));
+        if let Some(a) = cabinet.anchor {
+            push(format!(
+                "{} {} mm · {} {} · {} {} mm",
+                crate::i18n::t("Anchor setback"),
+                n(a.setback),
+                crate::i18n::t("Anchor count"),
+                a.count,
+                crate::i18n::t("Anchor diameter"),
+                n(a.diameter)
+            ));
+        }
+        if let Some(r) = cabinet.rail {
+            push(format!(
+                "{} {} mm · {} {} mm · {} {} mm",
+                crate::i18n::t("Rail length"),
+                n(r.length),
+                crate::i18n::t("Rail height"),
+                n(r.height),
+                crate::i18n::t("Rail offset"),
+                n(r.offset)
+            ));
+        }
+        if let Some(c) = cabinet.cleat {
+            push(format!(
+                "{} {} mm · {} {} mm · {} {} mm",
+                crate::i18n::t("Cleat length"),
+                n(c.length),
+                crate::i18n::t("Cleat height"),
+                n(c.height),
+                crate::i18n::t("Cleat offset"),
+                n(c.offset)
+            ));
+        }
+    }
+    out
+}
+
+/// SVG of a mount schematic.
+fn schematic_svg(s: &MountSchematic) -> String {
+    let mut out = String::new();
+    for (a, b, width) in &s.lines {
+        out.push_str(&svg_line(*a, *b, *width));
+    }
+    for (a, b) in &s.rects {
+        out.push_str(&svg_rect(*a, *b));
+    }
+    for (c, r) in &s.screws {
+        out.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="{r:.2}" fill="#000"/>"##, c[0], c[1]));
+    }
+    for d in &s.dimensions {
+        out.push_str(&dimension_svg(d));
+    }
+    for (at, size, text) in &s.labels {
+        out.push_str(&svg_text(at[0], at[1], *size, text));
+    }
+    out
+}
+
+/// One stroked rectangle of the drawing, given two opposite corners.
+fn svg_rect(a: [f64; 2], b: [f64; 2]) -> String {
+    let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+    let (w, h) = ((b[0] - a[0]).abs(), (b[1] - a[1]).abs());
+    format!(r##"<rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="none" stroke="#000" stroke-width="0.25"/>"##)
 }
 
 /// Source parts grouped by name, material and size (rounded to 0.1 mm).
@@ -517,14 +921,14 @@ fn bom_rows(parts: &[Part]) -> Vec<BomRow> {
     rows
 }
 
-fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) -> String {
+fn sheet_svg(sheet: &Sheet, number: usize, project_name: &str, client: &str, parts: &[Part], cabinets: &[CabinetInfo]) -> String {
     let (sw, sh) = sheet.size;
     // The print scale multiplies the physical size of the sheet; the drawing keeps its millimetres.
     let (pw, ph) = (sw * sheet.print_scale, sh * sheet.print_scale);
-    let mut s = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{pw}mm" height="{ph}mm" viewBox="0 0 {sw} {sh}">"#);
-    s.push_str(r##"<rect width="100%" height="100%" fill='#fff'/>"##);
-    s.push_str(&format!(r#"<rect x="20" y="5" width="{}" height="{}" fill="none" stroke='#000' stroke-width="0.5"/>"#, sw - 45.0, sh - 15.0));
-    s.push_str(&title_block_svg(sheet, project_name, client));
+    let mut s = format!(r##"<svg xmlns="http://www.w3.org/2000/svg" width="{pw}mm" height="{ph}mm" viewBox="0 0 {sw} {sh}">"##);
+    s.push_str(r##"<rect width="100%" height="100%" fill="#fff"/>"##);
+    s.push_str(&format!(r##"<rect x="20" y="5" width="{}" height="{}" fill="none" stroke="#000" stroke-width="0.5"/>"##, sw - 45.0, sh - 15.0));
+    s.push_str(&title_block_svg(sheet, number, project_name, client));
 
     // Front views use the real panel contours; the other views keep the projected boxes.
     let fronts = if sheet.views.iter().any(|v| v.kind == ViewKind::Front) { front_contours(parts, true) } else { Vec::new() };
@@ -535,7 +939,7 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
         }
         let mut group = String::new();
         for v in sheet.views.iter().filter(|v| &v.layer == layer) {
-            group.push_str(&view_svg(v, parts, &fronts));
+            group.push_str(&view_svg(v, parts, &fronts, cabinets));
         }
         for d in sheet.dimensions.iter().filter(|d| &d.layer == layer) {
             group.push_str(&dimension_svg(d));
@@ -546,8 +950,8 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
         if group.is_empty() {
             continue;
         }
-        let data = if layer.is_empty() { String::new() } else { format!(r#" data-layer="{}""#, xml(layer)) };
-        s.push_str(&format!(r#"<g id="layer-{index}"{data}>"#));
+        let data = if layer.is_empty() { String::new() } else { format!(r##" data-layer="{}""##, xml(layer)) };
+        s.push_str(&format!(r##"<g id="layer-{index}"{data}>"##));
         s.push_str(&group);
         s.push_str("</g>");
     }
@@ -564,12 +968,12 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
             let shown = rows.len().min(20);
             let height = (shown + 1 + extra) as f64 * row_h;
             let top = y0 - 3.0 - height;
-            s.push_str(&format!(r#"<rect x="{bx}" y="{top:.2}" width="{bw}" height="{height:.2}" fill="none" stroke='#000' stroke-width="0.3"/>"#));
+            s.push_str(&format!(r##"<rect x="{bx}" y="{top:.2}" width="{bw}" height="{height:.2}" fill="none" stroke="#000" stroke-width="0.3"/>"##));
             for cx in [bx + 52.0, bx + 104.0, bx + 160.0] {
-                s.push_str(&format!(r#"<line x1="{cx}" y1="{top:.2}" x2="{cx}" y2="{:.2}" stroke='#000' stroke-width="0.2"/>"#, top + height));
+                s.push_str(&format!(r##"<line x1="{cx}" y1="{top:.2}" x2="{cx}" y2="{:.2}" stroke="#000" stroke-width="0.2"/>"##, top + height));
             }
             s.push_str(&format!(
-                r#"<line x1="{bx}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke='#000' stroke-width="0.2"/>"#,
+                r##"<line x1="{bx}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#000" stroke-width="0.2"/>"##,
                 top + row_h,
                 bx + bw,
                 top + row_h
@@ -598,19 +1002,19 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
 }
 
 /// One view of the sheet: the real panel contours of a front view, or the projected boxes.
-fn view_svg(v: &View, parts: &[Part], fronts: &[FrontContour]) -> String {
+fn view_svg(v: &View, parts: &[Part], fronts: &[FrontContour], cabinets: &[CabinetInfo]) -> String {
     let mut s = String::new();
+    if v.kind == ViewKind::Mount {
+        let Some(cabinet) = cabinet_for(cabinets, v) else { return s };
+        s.push_str(&schematic_svg(&mount_schematic(v, cabinet)));
+        let label = if v.label.is_empty() { crate::i18n::t("Mount") } else { v.label.clone() };
+        s.push_str(&svg_text(v.position[0], v.position[1] + 66.0, 3.5, &label));
+        return s;
+    }
     let selected: Vec<&Part> = parts.iter().filter(|p| v.instance.is_none_or(|id| p.owner == id)).collect();
     if selected.is_empty() {
         return s;
     }
-    let fit = |minx: f64, miny: f64, maxx: f64, maxy: f64| {
-        let (bw, bh) = ((maxx - minx).max(1.0), (maxy - miny).max(1.0));
-        let k = (v.width / bw).min(60.0 / bh).min(10.0);
-        let ox = v.position[0] + (v.width - bw * k) / 2.0 - minx * k;
-        let oy = v.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
-        (k, ox, oy)
-    };
     let contours: Vec<&FrontContour> = if v.kind == ViewKind::Front {
         fronts.iter().filter(|c| v.instance.is_none_or(|id| parts[c.part].owner == id)).collect()
     } else {
@@ -620,23 +1024,16 @@ fn view_svg(v: &View, parts: &[Part], fronts: &[FrontContour]) -> String {
         let (alo, ahi) = acc.unwrap_or(([f64::MAX; 2], [f64::MIN; 2]));
         Some(([alo[0].min(lo[0]), alo[1].min(lo[1])], [ahi[0].max(hi[0]), ahi[1].max(hi[1])]))
     });
-    let factor;
+    let projection;
     if let Some((lo, hi)) = contour_bounds {
-        let (k, ox, oy) = fit(lo[0], lo[1], hi[0], hi[1]);
-        factor = k;
+        projection = fit(v, lo[0], lo[1], hi[0], hi[1]);
         for c in &contours {
-            let mut d = String::new();
             for lp in c.loops.iter().filter(|lp| lp.len() >= 2) {
-                for (i, p) in lp.iter().enumerate() {
-                    let x = ox + p[0] * k;
-                    let y = oy - p[1] * k;
-                    d.push_str(if i == 0 { "M" } else { "L" });
-                    d.push_str(&format!("{x:.2} {y:.2} "));
-                }
-                d.push_str("Z ");
-            }
-            if !d.is_empty() {
-                s.push_str(&format!(r#"<path d="{}" fill="none" stroke='#000' stroke-width="0.25"/>"#, d.trim_end()));
+                let mut points: Vec<[f64; 2]> = lp.iter().map(|p| projection.point(*p)).collect();
+                // A contour is closed; a polyline has no Z command, so repeat its first point.
+                points.push(points[0]);
+                let points: Vec<String> = points.iter().map(|p| format!("{:.2},{:.2}", p[0], p[1])).collect();
+                s.push_str(&format!(r##"<polyline points="{}" fill="none" stroke="#000" stroke-width="0.25"/>"##, points.join(" ")));
             }
         }
     } else {
@@ -645,15 +1042,18 @@ fn view_svg(v: &View, parts: &[Part], fronts: &[FrontContour]) -> String {
         let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
         let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
         let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
-        let (k, ox, oy) = fit(minx, miny, maxx, maxy);
-        factor = k;
+        projection = fit(v, minx, miny, maxx, maxy);
+        let k = projection.factor;
         for (x, y, w, h) in boxes {
-            let (px, py) = (ox + x * k, oy - (y + h) * k);
-            s.push_str(&format!(r#"<rect x="{px:.2}" y="{py:.2}" width="{:.2}" height="{:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#, w * k, h * k));
+            let (px, py) = (projection.ox + x * k, projection.oy - (y + h) * k);
+            s.push_str(&format!(r##"<rect x="{px:.2}" y="{py:.2}" width="{:.2}" height="{:.2}" fill="none" stroke="#000" stroke-width="0.25"/>"##, w * k, h * k));
         }
     }
+    for d in cabinet_dimensions(v, cabinets, &projection) {
+        s.push_str(&dimension_svg(&d));
+    }
     let label = if v.label.is_empty() { format!("{:?}", v.kind) } else { v.label.clone() };
-    s.push_str(&svg_text(v.position[0], v.position[1] + 66.0, 3.5, &format!("{label}  1:{:.1}", 1.0 / factor)));
+    s.push_str(&svg_text(v.position[0], v.position[1] + 66.0, 3.5, &format!("{label}  1:{:.1}", 1.0 / projection.factor)));
     s
 }
 
@@ -674,7 +1074,7 @@ fn dimension_svg(d: &Dimension) -> String {
             arrow_head(&mut s, d.to, [ux, uy]);
             if radial {
                 // The centre of a radius.
-                s.push_str(&format!(r#"<circle cx="{:.2}" cy="{:.2}" r="0.6" fill='#000'/>"#, d.from[0], d.from[1]));
+                s.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="0.6" fill="#000"/>"##, d.from[0], d.from[1]));
             } else {
                 arrow_head(&mut s, tail, [-ux, -uy]);
             }
@@ -688,11 +1088,15 @@ fn dimension_svg(d: &Dimension) -> String {
             // The rays out to the arc, then the arc between them.
             s.push_str(&svg_line(arc.vertex, arc.start, 0.15));
             s.push_str(&svg_line(arc.vertex, arc.end, 0.15));
-            let sweep = u8::from(arc.sweep > 0.0);
-            s.push_str(&format!(
-                r#"<path d="M{:.2} {:.2} A{:.2} {:.2} 0 0 {sweep} {:.2} {:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#,
-                arc.start[0], arc.start[1], arc.radius, arc.radius, arc.end[0], arc.end[1]
-            ));
+            // The PDF writer reads polylines, not paths: sample the arc.
+            let steps = 24;
+            let points: Vec<String> = (0..=steps)
+                .map(|i| {
+                    let a = arc.start_angle + arc.sweep * i as f64 / steps as f64;
+                    format!("{:.2},{:.2}", arc.vertex[0] + a.cos() * arc.radius, arc.vertex[1] + a.sin() * arc.radius)
+                })
+                .collect();
+            s.push_str(&format!(r##"<polyline points="{}" fill="none" stroke="#000" stroke-width="0.25"/>"##, points.join(" ")));
             // Arrowheads sit at the arc ends and point along it, back into the sweep.
             let tangent = |angle: f64| if arc.sweep > 0.0 { [-angle.sin(), angle.cos()] } else { [angle.sin(), -angle.cos()] };
             let (start, end) = (tangent(arc.start_angle), tangent(arc.start_angle + arc.sweep));
@@ -722,14 +1126,14 @@ fn title_block_origin(sheet: &Sheet) -> (f64, f64) {
 
 /// The title block in its 185 × 55 mm area: three rows for `standard`, two for `compact`, and
 /// nothing for `none`.
-fn title_block_svg(sheet: &Sheet, project_name: &str, client: &str) -> String {
+fn title_block_svg(sheet: &Sheet, number: usize, project_name: &str, client: &str) -> String {
     let (x0, y0) = title_block_origin(sheet);
     let text = svg_text;
     let mut s = String::new();
     match sheet.title_block {
         TitleBlock::Off => return s,
         TitleBlock::Standard => {
-            s.push_str(&format!(r#"<rect x="{x0}" y="{y0}" width="185" height="55" fill="none" stroke='#000' stroke-width="0.5"/>"#));
+            s.push_str(&format!(r##"<rect x="{x0}" y="{y0}" width="185" height="55" fill="none" stroke="#000" stroke-width="0.5"/>"##));
             for (x1, y1, x2, y2) in [(x0, y0 + 15.0, x0 + 185.0, y0 + 15.0), (x0, y0 + 35.0, x0 + 185.0, y0 + 35.0), (x0 + 120.0, y0 + 15.0, x0 + 120.0, y0 + 55.0)] {
                 s.push_str(&svg_line([x1, y1], [x2, y2], 0.3));
             }
@@ -737,16 +1141,16 @@ fn title_block_svg(sheet: &Sheet, project_name: &str, client: &str) -> String {
             s.push_str(&text(x0 + 3.0, y0 + 26.0, 4.0, &sheet.title));
             s.push_str(&text(x0 + 3.0, y0 + 46.0, 3.2, &format!("{project_name} · {client}")));
             s.push_str(&text(x0 + 122.0, y0 + 10.0, 3.0, &format!("Scale {}", sheet.scale)));
-            s.push_str(&text(x0 + 122.0, y0 + 30.0, 3.0, &format!("Sheet {}", sheet.id)));
+            s.push_str(&text(x0 + 122.0, y0 + 30.0, 3.0, &format!("Sheet {number}")));
         }
         TitleBlock::Compact => {
-            s.push_str(&format!(r#"<rect x="{x0}" y="{y0}" width="185" height="55" fill="none" stroke='#000' stroke-width="0.5"/>"#));
+            s.push_str(&format!(r##"<rect x="{x0}" y="{y0}" width="185" height="55" fill="none" stroke="#000" stroke-width="0.5"/>"##));
             s.push_str(&svg_line([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0], 0.3));
             s.push_str(&svg_line([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0], 0.3));
             s.push_str(&text(x0 + 3.0, y0 + 11.0, 4.5, if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation }));
             s.push_str(&text(x0 + 122.0, y0 + 11.0, 3.0, &format!("Scale {}", sheet.scale)));
             s.push_str(&text(x0 + 3.0, y0 + 30.0, 3.6, &sheet.title));
-            s.push_str(&text(x0 + 122.0, y0 + 33.0, 3.0, &format!("Sheet {}", sheet.id)));
+            s.push_str(&text(x0 + 122.0, y0 + 33.0, 3.0, &format!("Sheet {number}")));
             s.push_str(&text(x0 + 3.0, y0 + 48.0, 3.0, &format!("{project_name} · {client}")));
         }
     }
@@ -909,13 +1313,7 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
         }
         "view.add" => {
             let sheet = u32_arg(args, "sheet")?;
-            let kind = match args.get("kind").and_then(Value::as_str) {
-                Some("front") => ViewKind::Front,
-                Some("top") => ViewKind::Top,
-                Some("side") => ViewKind::Side,
-                Some("isometric" | "iso") => ViewKind::Isometric,
-                _ => return Err("kind must be front, top, side or isometric".into()),
-            };
+            let kind = view_kind(args.get("kind"))?;
             let id = d.next_id();
             let layer = layer_arg(args, d.sheet(sheet)?, "layer")?;
             let position = point2(args.get("position")).unwrap_or([26.0, 24.0]);
@@ -927,8 +1325,71 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
                 position,
                 width: args.get("width").and_then(Value::as_f64).unwrap_or(100.0),
                 instance: args.get("instance").and_then(Value::as_u64).map(|v| v as u32),
+                cabinet: args.get("cabinet").and_then(Value::as_u64).map(|v| v as u32),
+                cabinet_dimensions: args.get("cabinet_dimensions").and_then(Value::as_bool).unwrap_or(false),
                 layer,
             });
+            Ok(json!({"id": id}))
+        }
+        "view.set" => {
+            let sheet = u32_arg(args, "sheet")?;
+            let id = u32_arg(args, "id")?;
+            // Validate everything before touching the view, so a refused command leaves no trace.
+            let kind = match args.get("kind") {
+                Some(v) => Some(view_kind(Some(v))?),
+                None => None,
+            };
+            let width = match args.get("width") {
+                Some(v) => {
+                    let width = v.as_f64().ok_or("width must be a number")?;
+                    if !(width.is_finite() && width > 0.0) {
+                        return Err("width must be positive".into());
+                    }
+                    Some(width)
+                }
+                None => None,
+            };
+            let id_arg = |key: &str| -> Result<Option<Option<u32>>, String> {
+                match args.get(key) {
+                    Some(v) if v.is_null() => Ok(Some(None)),
+                    Some(v) => Ok(Some(Some(v.as_u64().ok_or(format!("{key} must be an id"))? as u32))),
+                    None => Ok(None),
+                }
+            };
+            let instance = id_arg("instance")?;
+            let cabinet = id_arg("cabinet")?;
+            let cabinet_dimensions = match args.get("cabinet_dimensions") {
+                Some(v) => Some(v.as_bool().ok_or("cabinet_dimensions must be true or false")?),
+                None => None,
+            };
+            let position = match args.get("position") {
+                Some(v) => Some(point2(Some(v)).ok_or("position must be [x, y]")?),
+                None => None,
+            };
+            let label = args.get("label").and_then(Value::as_str).map(str::to_string);
+            let s = d.sheet_mut(sheet)?;
+            let v = s.views.iter_mut().find(|v| v.id == id).ok_or_else(|| format!("no view {id}"))?;
+            if let Some(kind) = kind {
+                v.kind = kind;
+            }
+            if let Some(label) = label {
+                v.label = label;
+            }
+            if let Some(position) = position {
+                v.position = position;
+            }
+            if let Some(width) = width {
+                v.width = width;
+            }
+            if let Some(instance) = instance {
+                v.instance = instance;
+            }
+            if let Some(cabinet) = cabinet {
+                v.cabinet = cabinet;
+            }
+            if let Some(cabinet_dimensions) = cabinet_dimensions {
+                v.cabinet_dimensions = cabinet_dimensions;
+            }
             Ok(json!({"id": id}))
         }
         "view.remove" => {
@@ -1078,6 +1539,17 @@ fn point2(v: Option<&Value>) -> Option<[f64; 2]> {
     Some([a[0].as_f64()?, a[1].as_f64()?])
 }
 
+fn view_kind(v: Option<&Value>) -> Result<ViewKind, String> {
+    match v.and_then(Value::as_str) {
+        Some("front") => Ok(ViewKind::Front),
+        Some("top") => Ok(ViewKind::Top),
+        Some("side") => Ok(ViewKind::Side),
+        Some("isometric" | "iso") => Ok(ViewKind::Isometric),
+        Some("mount") => Ok(ViewKind::Mount),
+        _ => Err("kind must be front, top, side, isometric or mount".into()),
+    }
+}
+
 fn dimension_kind(v: Option<&Value>) -> Result<DimensionKind, String> {
     let Some(v) = v else { return Ok(DimensionKind::default()) };
     match v.as_str() {
@@ -1102,12 +1574,12 @@ fn point_list(v: Option<&Value>) -> Result<Vec<[f64; 2]>, String> {
 
 /// One stroked line of the drawing, in sheet millimetres.
 fn svg_line(a: [f64; 2], b: [f64; 2], width: f64) -> String {
-    format!(r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke='#000' stroke-width="{width}"/>"#, a[0], a[1], b[0], b[1])
+    format!(r##"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="#000" stroke-width="{width}"/>"##, a[0], a[1], b[0], b[1])
 }
 
 /// One text of the drawing, in sheet millimetres. SVG places text by its baseline.
 fn svg_text(x: f64, y: f64, size: f64, value: &str) -> String {
-    format!(r#"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"#, xml(value))
+    format!(r##"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"##, xml(value))
 }
 
 /// An offset dimension line between two points: the measured line, its extension feet and the
@@ -1118,7 +1590,7 @@ fn linear_dim_svg(from: [f64; 2], to: [f64; 2], offset: f64, label: &str, arrows
     let (nx, ny) = (-dy / len, dx / len);
     let (ax, ay) = (from[0] + nx * offset, from[1] + ny * offset);
     let (bx, by) = (to[0] + nx * offset, to[1] + ny * offset);
-    let mut s = format!(r#"<line x1="{ax:.2}" y1="{ay:.2}" x2="{bx:.2}" y2="{by:.2}" stroke='#000' stroke-width="0.25"/>"#);
+    let mut s = format!(r##"<line x1="{ax:.2}" y1="{ay:.2}" x2="{bx:.2}" y2="{by:.2}" stroke="#000" stroke-width="0.25"/>"##);
     for (point, foot) in [(from, [ax, ay]), (to, [bx, by])] {
         s.push_str(&svg_line(point, foot, 0.15));
     }
@@ -1156,7 +1628,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("layer.add", "{sheet, name, visible?: true} → {layers}; an element on an empty layer uses the always-visible default layer"),
     ("layer.set", "{sheet, name, visible} → {layers}"),
     ("layer.remove", "{sheet, name} → {removed, layers}; the elements of the layer return to the default layer"),
-    ("view.add", "{sheet, kind: front|top|side|isometric, position?: [x,y], width?, label?, instance?, layer?} → {id}"),
+    (
+        "view.add",
+        "{sheet, kind: front|top|side|isometric|mount, position?: [x,y], width?, label?, instance?, cabinet?, cabinet_dimensions?: true, layer?} → {id}; a mount view sections the cabinet mount, and cabinet_dimensions adds the shelf heights and partition positions to a front view",
+    ),
+    ("view.set", "{sheet, id, kind?, label?, position?, width?, instance?, cabinet?, cabinet_dimensions?} → {id}"),
     ("view.remove", "{sheet, id}"),
     ("dimension.add", "{sheet, from: [x,y], to: [x,y], kind?: aligned|horizontal|vertical|radial|diametral|angular|chain|baseline, via?: [x,y], points?: [[x,y]], offset?, text?, layer?} → {id}; radial and diametral take the centre and a point on the circle, angular takes the vertex in via and chain/baseline the intermediate points in points"),
     ("dimension.remove", "{sheet, id}"),
@@ -1193,7 +1669,7 @@ mod tests {
         execute(&mut d, "note.add", &json!({"sheet": sheet, "text": "18 mm board"})).unwrap();
         let svg = d.svg(sheet).unwrap();
         assert!(svg.contains("<svg") && svg.contains("CC-001") && svg.contains("600"));
-        assert!(svg.matches("<path").count() >= 1, "the front view uses the panel contour");
+        assert!(svg.matches("<polyline").count() >= 1, "the front view uses the panel contour");
         assert!(svg.matches("<rect").count() >= 3);
         let html = d.html().unwrap();
         assert!(html.contains("<svg"));

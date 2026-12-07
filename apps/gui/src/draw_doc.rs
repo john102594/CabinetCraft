@@ -9,8 +9,10 @@ use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design::Part;
 use cabinetcraft_core::drawing_doc::{
-    self, AngleArc, Dimension, DimensionKind, Drawing, Sheet, TitleBlock, View, ViewKind, angle_arc, angle_degrees, layer_visible,
+    self, AngleArc, BomRow, CabinetInfo, Dimension, DimensionKind, Drawing, MountSchematic, Sheet, TitleBlock, View, ViewKind, angle_arc,
+    angle_degrees, cabinet_dimensions, cabinet_for, layer_visible, mount_schematic, view_projection,
 };
+use cabinetcraft_core::panel::material_name;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// Validation and file errors.
@@ -119,6 +121,9 @@ pub struct State {
     sheet: Option<u32>,
     error: Option<String>,
     parts: Vec<Part>,
+    cabinets: Vec<CabinetInfo>,
+    /// Source bill of materials, grouped as the sheet prints it.
+    bom: Vec<BomRow>,
     parts_error: Option<String>,
     view_pos: [f64; 2],
     view_width: f64,
@@ -150,6 +155,8 @@ impl State {
             sheet: None,
             error: None,
             parts: Vec::new(),
+            cabinets: Vec::new(),
+            bom: Vec::new(),
             parts_error: None,
             view_pos: [26.0, 24.0],
             view_width: 100.0,
@@ -241,6 +248,8 @@ impl State {
                 self.parts_error = Some(e);
             }
         }
+        self.cabinets = self.doc.cabinets().unwrap_or_default();
+        self.bom = self.doc.bom().unwrap_or_default();
     }
 
     fn exec(&mut self, command: &str, args: serde_json::Value) -> Option<serde_json::Value> {
@@ -328,7 +337,8 @@ impl State {
                 .doc
                 .sheets
                 .iter()
-                .map(|s| (s.id, if s.name.is_empty() { format!("Sheet {}", s.id) } else { s.name.clone() }))
+                .enumerate()
+                .map(|(i, s)| (s.id, if s.name.is_empty() { format!("Sheet {}", i + 1) } else { s.name.clone() }))
                 .collect();
             let width = (ui.available_width() - 220.0).max(140.0);
             egui::ScrollArea::horizontal().id_salt("drawing_sheets").max_width(width).show(ui, |ui| {
@@ -511,7 +521,7 @@ impl State {
             ui.add(egui::DragValue::new(&mut self.view_width).speed(1.0).range(20.0..=260.0));
         });
         ui.horizontal_wrapped(|ui| {
-            for kind in [ViewKind::Front, ViewKind::Top, ViewKind::Side, ViewKind::Isometric] {
+            for kind in [ViewKind::Front, ViewKind::Top, ViewKind::Side, ViewKind::Isometric, ViewKind::Mount] {
                 if ui.button(crate::i18n::t(kind_name(kind))).clicked() {
                     let args = serde_json::json!({
                         "sheet": sheet.id,
@@ -526,19 +536,77 @@ impl State {
                 }
             }
         });
-        let rows: Vec<(u32, String, [f64; 2], f64)> = sheet
-            .views
-            .iter()
-            .map(|v| (v.id, view_title(v), v.position, v.width))
-            .collect();
-        egui::ScrollArea::vertical().id_salt("drawing_views").max_height(132.0).show(ui, |ui| {
-            for (id, title, position, width) in rows {
+        egui::ScrollArea::vertical().id_salt("drawing_views").max_height(268.0).show(ui, |ui| {
+            for view in &sheet.views {
+                let id = view.id;
+                ui.separator();
                 ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(format!("{title} · {:.0}, {:.0} · {width:.0} mm", position[0], position[1])).truncate());
+                    ui.add(egui::Label::new(view_title(view)).truncate());
                     if ui.small_button(crate::i18n::t("Remove")).clicked() {
                         self.exec("view.remove", serde_json::json!({"sheet": sheet.id, "id": id}));
                     }
                 });
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Kind"));
+                    let mut kind = view.kind;
+                    egui::ComboBox::from_id_salt(("view_kind", id))
+                        .selected_text(crate::i18n::t(kind_name(kind)))
+                        .show_ui(ui, |ui| {
+                            for option in [ViewKind::Front, ViewKind::Top, ViewKind::Side, ViewKind::Isometric, ViewKind::Mount] {
+                                ui.selectable_value(&mut kind, option, crate::i18n::t(kind_name(option)));
+                            }
+                        });
+                    if kind != view.kind {
+                        self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "kind": kind_arg(kind)}));
+                    }
+                    ui.label(crate::i18n::t("Width"));
+                    let mut width = view.width;
+                    if ui.add(egui::DragValue::new(&mut width).speed(1.0).range(20.0..=260.0)).changed() {
+                        self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "width": width}));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Label"));
+                    if let Some(v) = crate::editors::text_field(ui, ("view_label", id), &view.label) {
+                        self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "label": v}));
+                    }
+                });
+                let mut cabinet_dimensions = view.cabinet_dimensions;
+                if ui
+                    .checkbox(&mut cabinet_dimensions, crate::i18n::t("Cabinet dimensions"))
+                    .on_hover_text(crate::i18n::t("Dimension the shelf heights and partition positions of a front view"))
+                    .changed()
+                {
+                    self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "cabinet_dimensions": cabinet_dimensions}));
+                }
+                if view.kind == ViewKind::Mount {
+                    let mut options: Vec<(u32, u32, String)> = self
+                        .cabinets
+                        .iter()
+                        .filter(|c| view.instance.is_none_or(|owner| c.owner == owner))
+                        .map(|c| (c.owner, c.id, cabinet_label(c)))
+                        .collect();
+                    // A view that used to show another owner still offers every cabinet.
+                    if options.is_empty() {
+                        options = self.cabinets.iter().map(|c| (c.owner, c.id, cabinet_label(c))).collect();
+                    }
+                    let selected = cabinet_for(&self.cabinets, view).map(cabinet_label).unwrap_or_else(|| crate::i18n::t("First cabinet"));
+                    let current = cabinet_for(&self.cabinets, view).map(|c| (c.owner, c.id));
+                    let mut chosen = None;
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("Cabinet"));
+                        egui::ComboBox::from_id_salt(("view_cabinet", id)).selected_text(selected).show_ui(ui, |ui| {
+                            for (owner, cabinet, label) in &options {
+                                if ui.selectable_label(current == Some((*owner, *cabinet)), label).clicked() {
+                                    chosen = Some((*owner, *cabinet));
+                                }
+                            }
+                        });
+                    });
+                    if let Some((owner, cabinet)) = chosen {
+                        self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "instance": owner, "cabinet": cabinet}));
+                    }
+                }
             }
         });
     }
@@ -750,6 +818,7 @@ impl State {
 
     fn preview(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         let (sw, sh) = sheet.size;
+        let number = self.doc.sheets.iter().position(|s| s.id == sheet.id).unwrap_or(0) + 1;
         ui.horizontal(|ui| {
             if ui
                 .button(crate::i18n::t("Fit"))
@@ -839,13 +908,13 @@ impl State {
                 text([x0 + 3.0, y0 + 26.0], 4.0, &sheet.title, INK);
                 text([x0 + 3.0, y0 + 46.0], 3.2, &format!("{} · {}", self.doc.name, self.doc.client), INK);
                 text([x0 + 122.0, y0 + 10.0], 3.0, &format!("Scale {}", sheet.scale), INK);
-                text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+                text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {number}"), INK);
             }
             TitleBlock::Compact => {
                 text([x0 + 3.0, y0 + 11.0], 4.5, designation, INK);
                 text([x0 + 122.0, y0 + 11.0], 3.0, &format!("Scale {}", sheet.scale), INK);
                 text([x0 + 3.0, y0 + 30.0], 3.6, &sheet.title, INK);
-                text([x0 + 122.0, y0 + 33.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+                text([x0 + 122.0, y0 + 33.0], 3.0, &format!("Sheet {number}"), INK);
                 text([x0 + 3.0, y0 + 48.0], 3.0, &format!("{} · {}", self.doc.name, self.doc.client), INK);
             }
             TitleBlock::Off => {}
@@ -858,33 +927,47 @@ impl State {
             let area = Rect::from_min_size(to(view.position), Vec2::new(view.width as f32 * scale, 60.0 * scale));
             p.rect_stroke(area, 0.0, Stroke::new(0.7, VIEW_LINE), egui::StrokeKind::Inside);
 
-            let boxes = self.view_boxes(view);
             let mut factor = 0.0;
-            if !boxes.is_empty() {
-                let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
-                let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
-                let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
-                let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
-                let bw = (maxx - minx).max(1.0);
-                let bh = (maxy - miny).max(1.0);
-                let k = (view.width / bw).min(60.0 / bh).min(10.0);
-                factor = k;
-                let ox = view.position[0] + (view.width - bw * k) / 2.0 - minx * k;
-                let oy = view.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
-                for (x, y, w, h) in boxes {
-                    let low = [ox + x * k, oy - (y + h) * k];
-                    let r = Rect::from_min_size(
-                        to(low),
-                        Vec2::new((w * k) as f32 * scale, (h * k) as f32 * scale),
-                    );
-                    p.rect_stroke(r, 0.0, Stroke::new(0.8, PART_LINE), egui::StrokeKind::Inside);
-                    if self.dimension_mode {
-                        let high = [low[0] + w * k, low[1] + h * k];
-                        edges.push(Edge { a: low, b: [high[0], low[1]] });
-                        edges.push(Edge { a: [high[0], low[1]], b: high });
-                        edges.push(Edge { a: high, b: [low[0], high[1]] });
-                        edges.push(Edge { a: [low[0], high[1]], b: low });
+            if view.kind == ViewKind::Mount {
+                // The same section the exported SVG draws.
+                if let Some(cabinet) = cabinet_for(&self.cabinets, view) {
+                    paint_mount(&p, &to, &mount_schematic(view, cabinet), scale);
+                }
+            } else {
+                let boxes = self.view_boxes(view);
+                if !boxes.is_empty() {
+                    let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
+                    let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
+                    let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
+                    let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
+                    let bw = (maxx - minx).max(1.0);
+                    let bh = (maxy - miny).max(1.0);
+                    let k = (view.width / bw).min(60.0 / bh).min(10.0);
+                    factor = k;
+                    let ox = view.position[0] + (view.width - bw * k) / 2.0 - minx * k;
+                    let oy = view.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
+                    for (x, y, w, h) in boxes {
+                        let low = [ox + x * k, oy - (y + h) * k];
+                        let r = Rect::from_min_size(
+                            to(low),
+                            Vec2::new((w * k) as f32 * scale, (h * k) as f32 * scale),
+                        );
+                        p.rect_stroke(r, 0.0, Stroke::new(0.8, PART_LINE), egui::StrokeKind::Inside);
+                        if self.dimension_mode {
+                            let high = [low[0] + w * k, low[1] + h * k];
+                            edges.push(Edge { a: low, b: [high[0], low[1]] });
+                            edges.push(Edge { a: [high[0], low[1]], b: high });
+                            edges.push(Edge { a: high, b: [low[0], high[1]] });
+                            edges.push(Edge { a: [low[0], high[1]], b: low });
+                        }
                     }
+                }
+            }
+            // Cabinet dimensions of a front view, from the same projection the boxes use.
+            if let Some(projection) = view_projection(view, &self.parts) {
+                let font = (3.0 * scale).max(7.0);
+                for d in cabinet_dimensions(view, &self.cabinets, &projection) {
+                    draw_dim_line(&p, &to, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false);
                 }
             }
             let mut label = view_title(view);
@@ -929,6 +1012,41 @@ impl State {
                 continue;
             }
             text([24.0, sh - 30.0 - 4.0 * i as f64], 3.2, &note.text, INK);
+        }
+
+        // Bill of materials just above the title block: the table of `drawing_doc::sheet_svg`.
+        if sheet.bom && !self.bom.is_empty() {
+            let rows = &self.bom;
+            let (_, y0) = (sw - 190.0, sh - 60.0);
+            let (bx, bw) = (sw - 190.0, 185.0);
+            let row_h = 4.0;
+            let extra = usize::from(rows.len() > 20);
+            let shown = rows.len().min(20);
+            let height = (shown + 1 + extra) as f64 * row_h;
+            let top = y0 - 3.0 - height;
+            let table = Rect::from_min_max(to([bx, top]), to([bx + bw, top + height]));
+            p.rect_stroke(table, 0.0, Stroke::new(0.6, INK), egui::StrokeKind::Inside);
+            for cx in [bx + 52.0, bx + 104.0, bx + 160.0] {
+                p.line_segment([to([cx, top]), to([cx, top + height])], Stroke::new(0.4, INK));
+            }
+            p.line_segment([to([bx, top + row_h]), to([bx + bw, top + row_h])], Stroke::new(0.4, INK));
+            let head = top + row_h - 1.3;
+            text([bx + 2.0, head], 2.8, &crate::i18n::t("Name"), INK);
+            text([bx + 54.0, head], 2.8, &crate::i18n::t("Material"), INK);
+            text([bx + 106.0, head], 2.8, &crate::i18n::t("Size"), INK);
+            text([bx + 162.0, head], 2.8, &crate::i18n::t("Qty"), INK);
+            for (i, r) in rows.iter().take(shown).enumerate() {
+                let ry = top + (i + 2) as f64 * row_h - 1.3;
+                let size = format!("{} × {} × {}", mm_text(r.size[0]), mm_text(r.size[1]), mm_text(r.size[2]));
+                text([bx + 2.0, ry], 2.8, &r.name, INK);
+                text([bx + 54.0, ry], 2.8, material_name(&r.material), INK);
+                text([bx + 106.0, ry], 2.8, &size, INK);
+                text([bx + 162.0, ry], 2.8, &r.qty.to_string(), INK);
+            }
+            if extra == 1 {
+                let more = crate::i18n::t(format!("… {} more", rows.len() - shown));
+                text([bx + 2.0, top + (shown + 2) as f64 * row_h - 1.3], 2.5, &more, INK);
+            }
         }
 
         let pointer = resp.hover_pos();
@@ -1055,6 +1173,7 @@ fn kind_name(kind: ViewKind) -> &'static str {
         ViewKind::Top => "Top",
         ViewKind::Side => "Side",
         ViewKind::Isometric => "Isometric",
+        ViewKind::Mount => "Mount",
     }
 }
 
@@ -1064,6 +1183,16 @@ fn kind_arg(kind: ViewKind) -> &'static str {
         ViewKind::Top => "top",
         ViewKind::Side => "side",
         ViewKind::Isometric => "isometric",
+        ViewKind::Mount => "mount",
+    }
+}
+
+/// Cabinet name for the view editor, with the part or instance it belongs to.
+fn cabinet_label(c: &CabinetInfo) -> String {
+    match (c.project.is_empty(), c.name.is_empty()) {
+        _ if c.project.is_empty() || c.project == c.name => c.name.clone(),
+        (_, true) => c.project.clone(),
+        _ => format!("{} — {}", c.project, c.name),
     }
 }
 
@@ -1091,6 +1220,8 @@ fn project(kind: ViewKind, part: &Part) -> (f64, f64, f64, f64) {
             let (px, py) = (x * c - z * c, y + (x + z) * 0.5);
             (px, py, (w + d) * c, h + (w + d) * 0.5)
         }
+        // A mount view is a schematic; it has no projected boxes.
+        ViewKind::Mount => (0.0, 0.0, 0.0, 0.0),
     }
 }
 
@@ -1168,6 +1299,27 @@ fn draw_angular_dim(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, arc: &Ang
     let middle = arc.start_angle + arc.sweep / 2.0;
     let at = [arc.vertex[0] + middle.cos() * (arc.radius + 2.5), arc.vertex[1] + middle.sin() * (arc.radius + 2.5)];
     p.text(map(at), Align2::CENTER_BOTTOM, label, FontId::proportional(font), DIM);
+}
+
+/// Paints a mount schematic with the geometry the exported SVG draws.
+fn paint_mount(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, schematic: &MountSchematic, scale: f32) {
+    for (a, b, width) in &schematic.lines {
+        p.line_segment([map(*a), map(*b)], Stroke::new((*width as f32 * scale).clamp(0.6, 2.4), PART_LINE));
+    }
+    for (a, b) in &schematic.rects {
+        let r = Rect::from_min_max(map(*a), map(*b));
+        p.rect_stroke(r, 0.0, Stroke::new(0.9, PART_LINE), egui::StrokeKind::Inside);
+    }
+    for (center, radius) in &schematic.screws {
+        p.circle_filled(map(*center), (*radius as f32 * scale).max(2.0), INK);
+    }
+    let font = (3.0 * scale).max(7.0);
+    for d in &schematic.dimensions {
+        draw_dim_line(p, map, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false);
+    }
+    for (at, size, value) in &schematic.labels {
+        p.text(map(*at), Align2::LEFT_BOTTOM, value, FontId::proportional((*size as f32 * scale).max(6.5)), INK);
+    }
 }
 
 /// The label of an angular dimension while it is being placed.
