@@ -31,6 +31,16 @@ project.
 The saved JSON is tagged `"format": "dowel-craft/2"`. Older tags `basis-craft/2` and
 `basis-craft/1` are still read and normalised to the current tag on load.
 
+### Fronts
+
+`Cabinet.style` is `flat` (default), `gola`, `glass` or `frame`. A frame adds stiles and
+rails; glass adds a frame with a glass-labelled panel (the model has no separate glass material, so
+the panel shows through only when the door material carries transparency). `handle` is `none`
+(default), `bar`, `knob` or `gola`; `handle_length` is the bar length in mm and
+`handle_position` is `top` (default), `middle` or `bottom`. Handles add drilling and BOM rows;
+a bar handle must leave 60 mm clear on the front. Old files load as flat/none, and the legacy
+`gola: true` flag keeps its handleless behavior.
+
 ### Mounting
 
 A cabinet records how it is fixed in the room. The fields are optional and are omitted while they hold their
@@ -86,6 +96,8 @@ A project stores:
 - `name`, `client` and free-text `notes`;
 - `instances`: placed parts;
 - `walls` and `floors`: the room;
+- `ceiling`: an optional ceiling slab;
+- `run_parts`: countertops and plinths generated over groups;
 - `groups`: explicit groups of instances (runs);
 - `cut`: optimisation runs and the selected one;
 - `prices`: estimate overrides.
@@ -151,11 +163,24 @@ Room tools draw in plan: points are `[x, z]` pairs in millimetres.
 
 - **Wall.** A polyline chain, extruded up along Y from `base` to `base + height`. One panel is built
   per segment: length from the segment, height from the wall, thickness across. Zero-length segments
-  are skipped. A chain with more than two points numbers its segments after the wall name.
+  are skipped. A chain with more than two points numbers its segments after the wall name. An
+  optional `baseboard` adds a skirting panel on each segment.
 - **Floor.** A closed polygon, extruded down from `top` by `thickness`. One panel per floor.
 
 Walls and floors become ordinary parts, so they appear in the parts list, cut list, estimate and
 exports like any other panel.
+
+### Room extras
+
+A wall can carry a skirting board: `baseboard {height, thickness, material}` (optional, omitted
+when absent), built along each segment on the wall's +Z face. The assembly can carry one optional
+`ceiling {id, name, height, thickness, material}`: a slab over the plan extent of the floors (or the
+wall points when there is no floor), thickness downward from `height`.
+
+`run_parts` stores countertops and plinths generated over an explicit group:
+`{id, name, kind: "countertop"|"plinth", group, material, origin, size}`. The box is computed at
+generation time; call `run.countertop` / `run.plinth` again to refresh it after moving members.
+Repeating the call with the same kind and name replaces the stored object instead of duplicating it.
 
 ### Groups and visibility
 
@@ -194,7 +219,10 @@ commands yet.
 | `instance.set` / `instance.reset` / `instance.remove` | change overrides, clear them, remove |
 | `instance.sync` / `instance.sync_all` | update snapshots from their source files |
 | `instance.status` | source state per instance |
-| `wall.add` / `wall.set` / `wall.remove` | plan polylines |
+| `wall.add` / `wall.set` / `wall.remove` | plan polylines and their baseboards |
+| `ceiling.add` / `ceiling.set` / `ceiling.remove` | one ceiling slab over the room |
+| `run.countertop` | `{group, material, thickness?, overhang?, name?}` — countertop over a run |
+| `run.plinth` | `{group, material, height?, name?}` — continuous plinth under a run |
 | `floor.add` / `floor.set` / `floor.remove` | plan polygons |
 | `instance.visible` / `wall.visible` / `floor.visible` | show or hide one object |
 | `group.add` / `group.set` / `group.remove` / `group.list` | explicit instance groups and their members |
@@ -204,7 +232,7 @@ commands yet.
 | `instance.array` | `{id, rows?, cols?, dx, dz}` — grid of copies, 1…20 per axis |
 | `instance.move_group` | `{group, delta: [x,y,z]}` — move every member of a group |
 | `project.validate` | axis-aligned overlaps, changed sources and counts |
-| `project.info` | counts, groups and overall bounds |
+| `project.info` | counts, groups, ceiling/run parts and overall bounds |
 
 `project.validate` uses the bounding box of each instance's built parts and reports pairs that overlap
 on all three axes, with a tolerance in mm. It is a first check, not a clearance or door-travel test.
@@ -221,7 +249,7 @@ Drawing
   sheets[]
     name, size (mm), title, designation, material, order, scale
     views[]       kind, position, width, label, instance
-    dimensions[]  kind, from, to, offset, text
+    dimensions[]  kind, from, to, via?, points[], offset, text
     notes[]
 ```
 
@@ -234,9 +262,11 @@ Drawing
 | `views[].width` | width of the view area, mm; the parts are fitted into a 60 mm tall band |
 | `views[].instance` | empty — every part; otherwise only the parts of that project instance |
 | `views[].label` | caption under the view; empty — the view kind |
-| `dimensions[].kind` | `aligned` (default), `horizontal`, `vertical`, `radial` or `diametral` |
-| `dimensions[].from`, `to` | measured segment in sheet coordinates, mm; for radial and diametral `from` is the centre and `to` a point on the circle |
-| `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default); linear kinds only |
+| `dimensions[].kind` | `aligned` (default), `horizontal`, `vertical`, `radial`, `diametral`, `angular`, `chain` or `baseline` |
+| `dimensions[].from`, `to` | measured segment in sheet coordinates, mm; radial/diametral use `from` as centre and `to` on the circle; angular uses `from → via → to`; chain/baseline use `from`, `points[]` and `to` |
+| `dimensions[].via` | angular vertex, sheet mm |
+| `dimensions[].points` | intermediate chain/baseline points, sheet mm |
+| `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default); the angular arc radius (minimum 2 mm) |
 | `dimensions[].text` | override text; empty — the measured distance in mm |
 | `notes[]` | free-text lines in the lower-left area of the sheet |
 | `bom` | print the bill of materials table; false by default |
@@ -272,7 +302,7 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
 | `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?} → {id}` |
 | `view.remove` | `{sheet, id}` |
-| `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral, offset?, text?} → {id}` |
+| `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral\|angular\|chain\|baseline, via?: [x,y], points?: [[x,y]], offset?, text?} → {id}` |
 | `dimension.remove` | `{sheet, id}` |
 | `note.add` | `{sheet, text}` |
 | `drawing.svg` | `{sheet} → {svg}` |
@@ -353,6 +383,15 @@ file-derived columns, the `entries` table stores three index-only annotations: `
 `favorite` and `collection`. They are not written to `.cabprt` or `.cabprj`, and `reindex` keeps them
 for paths it already knows. `set_favorite`, `set_collection` and `set_thumbnail` update one row.
 The GUI library filters by favorites and collection and saves both from the selected entry.
+
+## Autosave and version history
+
+The desktop app snapshots the active document every two minutes while it has unsaved changes; the
+snapshot is written under the config directory in `versions/<document-key>/` and never touches the
+document or its file. The newest 20 snapshots per document are kept, and identical text is not
+stored twice. Restoring writes the version to a new file beside the live document and opens it;
+the live file is never replaced. `autosave` (default true) and `autosave_minutes` (default 2) live in
+the GUI settings.
 
 ## Coordinate convention
 

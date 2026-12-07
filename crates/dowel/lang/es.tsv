@@ -1049,7 +1049,6 @@ Note	Nota
 Add note	Agregar nota
 Click two points to add a dimension	Haga clic en dos puntos para agregar una cota
 Cancel point	Cancelar punto
-Dimension mode: click two points in the preview	Modo cota: haga clic en dos puntos de la vista previa
 Offset	Desplazamiento
 Text	Texto
 measured	medido
@@ -1306,3 +1305,52 @@ Zero — two screws per started 600 mm of width	Cero — dos tornillos por cada 
 Zero — the cabinet width	Cero — el ancho del mueble
 The preview is always parallel, so the saved perspective only affects the PNG.	La vista previa es siempre paralela, así que la perspectiva guardada solo afecta al PNG.
 The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	El mapa de entorno se guarda para el renderizador nativo; el helper PNG sigue usando su iluminación de estudio.
+Dimension mode: click points in the preview	Modo cota: clic en puntos de la vista previa
+Angular	Angular
+Chain	Cadena
+Baseline	Base
+Click a point on the first side	Clic en un punto del primer lado
+Click the vertex of the angle; Esc cancels	Clic en el vértice del ángulo; Esc cancela
+Click a point on the second side; Esc cancels	Clic en un punto del segundo lado; Esc cancela
+Click the first point, then the next ones	Clic en el primer punto y luego en los siguientes
+Click the next point; double-click or Enter finishes	Clic en el siguiente punto; doble clic o Enter termina
+{} points picked	{} puntos elegidos
+Versions…	Versiones…
+Autosaved versions of the open document: list, restore and autosave settings	Versiones guardadas automáticamente del documento abierto: lista, restauración y ajustes de autoguardado
+Version history	Historial de versiones
+Autosave	Autoguardado
+Minutes between versions	Minutos entre versiones
+Autosave keeps versions of the open document while it has unsaved changes; the document and its file stay untouched.	El autoguardado conserva versiones del documento abierto mientras tiene cambios sin guardar; el documento y su archivo no se tocan.
+Save the document first: unsaved documents have no versions.	Guardá el documento primero: los documentos sin guardar no tienen versiones.
+The document is not open	El documento no está abierto
+No versions yet.	Todavía no hay versiones.
+Snapshot now	Crear versión ahora
+Snapshot saved: {}	Versión guardada: {}
+No changes since the last version.	No hay cambios desde la última versión.
+Restore	Restaurar
+Write this version to a new file beside the document and open it; the live file is not replaced	Escribe esta versión en un archivo nuevo junto al documento y lo abre; el archivo vivo no se reemplaza
+Restored: {}	Restaurado: {}
+Restore failed: {}	Falló la restauración: {}
+Autosave failed: {}	Falló el autoguardado: {}
+The version was saved as “{}”; save the open document first to open it.	La versión se guardó como “{}”; guardá el documento abierto primero para abrirla.
+Door stile	Larguero de puerta
+Door rail	Travesaño de puerta
+Glass panel	Panel de vidrio
+Handle	Tirador
+Knob	Pomo
+Bar handle {} mm	Tirador de barra {} mm
+Door style	Estilo de puerta
+Flat	Lisa
+Gola	Gola
+Glass	Vidrio
+Frame door	Puerta de marco
+Bar handle	Tirador de barra
+Handle length	Largo del tirador
+Handle position	Posición del tirador
+At the top	Arriba
+In the middle	Al medio
+At the bottom	Abajo
+Flat — one panel, gola — handleless profile, frame — stiles and rails, glass — a frame with a glass panel	Lisa: un panel; gola: perfil sin tirador; marco: parantes y travesaños; vidrio: marco con panel de vidrio
+A bar or a knob on the doors and drawer fronts, or the handleless gola profile	Un tirador de barra o un pomo en puertas y frentes de cajón, o el perfil gola sin tirador
+Bar length, mm; a knob has no length	Largo de la barra, mm; el pomo no tiene largo
+Where the handle sits on the front: top, middle or bottom	Dónde se coloca el tirador en el frente: arriba, al medio o abajo

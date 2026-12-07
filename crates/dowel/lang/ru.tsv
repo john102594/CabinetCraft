@@ -1031,7 +1031,6 @@ Note	Примечание
 Add note	Добавить примечание
 Click two points to add a dimension	Щёлкните две точки, чтобы поставить размер
 Cancel point	Отменить точку
-Dimension mode: click two points in the preview	Режим размеров: щёлкните две точки на предпросмотре
 Offset	Смещение
 Text	Текст
 measured	измерено
@@ -1236,3 +1235,53 @@ Zero — two screws per started 600 mm of width	Ноль — два саморе
 Zero — the cabinet width	Ноль — ширина шкафа
 The preview is always parallel, so the saved perspective only affects the PNG.	Предпросмотр всегда параллельный, поэтому сохранённая перспектива влияет только на PNG.
 The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	Карта окружения сохраняется для нативного рендерера; PNG-помощник использует студийное освещение.
+Dimension mode: click points in the preview	Режим размера: щёлкните точки на предпросмотре
+Angular	Угловой
+Chain	Цепной
+Baseline	Базовый
+Click a point on the first side	Щёлкните точку на первой стороне
+Click the vertex of the angle; Esc cancels	Щёлкните вершину угла; Esc отменяет
+Click a point on the second side; Esc cancels	Щёлкните точку на второй стороне; Esc отменяет
+Click the first point, then the next ones	Щёлкните первую точку, затем следующие
+Click the next point; double-click or Enter finishes	Щёлкните следующую точку; двойной щелчок или Enter завершает
+{} points picked	Выбрано точек: {}
+Versions…	Версии…
+Autosaved versions of the open document: list, restore and autosave settings	Автосохранённые версии открытого документа: список, восстановление и настройки автосохранения
+Version history	История версий
+Autosave	Автосохранение
+Minutes between versions	Минут между версиями
+Autosave keeps versions of the open document while it has unsaved changes; the document and its file stay untouched.	Автосохранение хранит версии открытого документа, пока есть несохранённые изменения; сам документ и файл не меняются.
+Save the document first: unsaved documents have no versions.	Сначала сохраните документ: у несохранённых документов нет версий.
+The document is not open	Документ не открыт
+No versions yet.	Версий пока нет.
+Snapshot now	Создать версию сейчас
+Snapshot saved: {}	Версия сохранена: {}
+No changes since the last version.	С последней версии изменений нет.
+Restore	Восстановить
+Write this version to a new file beside the document and open it; the live file is not replaced	Записывает эту версию в новый файл рядом с документом и открывает его; живой файл не заменяется
+Restored: {}	Восстановлено: {}
+Restore failed: {}	Ошибка восстановления: {}
+Autosave failed: {}	Ошибка автосохранения: {}
+The version was saved as “{}”; save the open document first to open it.	Версия сохранена как «{}»; сначала сохраните открытый документ, чтобы открыть её.
+Door stile	Стойка двери
+Door rail	Перекладина двери
+Glass panel	Стеклянная панель
+Handle	Ручка
+Knob	Кноб
+Bar handle {} mm	Ручка-скоба {} мм
+Door style	Стиль двери
+Flat	Плоская
+Gola	Гола
+Glass	Стекло
+Frame door	Рамная дверь
+Bar handle	Ручка-скоба
+Gola profile	Профиль-гола
+Handle length	Длина ручки
+Handle position	Положение ручки
+At the top	Сверху
+In the middle	По центру
+At the bottom	Снизу
+Flat — one panel, gola — handleless profile, frame — stiles and rails, glass — a frame with a glass panel	Плоская — одна панель; гола — профиль без ручки; рамная — стойки и перекладины; стекло — рамка со стеклянной панелью
+A bar or a knob on the doors and drawer fronts, or the handleless gola profile	Ручка-скоба или кноб на дверцах и фасадах ящиков, либо профиль-гола без ручки
+Bar length, mm; a knob has no length	Длина скобы, мм; у кноба длины нет
+Where the handle sits on the front: top, middle or bottom	Где ручка стоит на фасаде: сверху, по центру или снизу

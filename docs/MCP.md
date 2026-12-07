@@ -88,7 +88,7 @@ The goal is to make the LLM-facing surface intentional instead of exposing only 
 
 | Tool | Input | Output |
 |---|---|---|
-| `cabinet_create` | width, height, depth, material, plinth, back, doors, drawers, shelves, position, mount, mount_clearance, mount_height, anchor, rail, cleat | cabinet id + summary |
+| `cabinet_create` | width, height, depth, material, plinth, back, doors, drawers, shelves, position, mount, mount_clearance, mount_height, anchor, rail, cleat, style, handle, handle_length, handle_position | cabinet id + summary |
 | `cabinet_update` | id + changed fields | summary |
 | `sliding_door_add` | opening, leaf thickness, tracks, overlap, clearance, hardware | leaves, tracks, rollers, warnings |
 | `sliding_door_validate` | system id | issues with codes and fixes |
@@ -115,8 +115,8 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_new` | Create an empty project document (name, client). |
 | `assembly_open` | Open a `.cabprj`. |
 | `assembly_save` | Save the open project document. |
-| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.array`, `wall.add`, `group.add`, `cut.run`, …), mirroring the core command list. |
-| `assembly_parts` | Parts of every instance, wall and floor in project coordinates, hidden ones included. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.array`, `wall.add`, `ceiling.add`, `run.countertop`, `group.add`, `cut.run`, …), mirroring the core command list. |
+| `assembly_parts` | Parts of every instance, wall, floor, ceiling, baseboard and run part in project coordinates, hidden ones included. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
 | `cut_run` | Nest the consolidated list and save a run. |
@@ -133,6 +133,10 @@ The `assembly_create`, `assembly_place` and `cut_list` rows in the table above a
 Arrangement travels through `assembly_command`: `instance.align` aligns bounding boxes on an edge or
 centre, `instance.distribute` evens the gaps between three or more instances, `instance.duplicate`
 and `instance.array` copy snapshots and overrides, and `instance.move_group` moves a run.
+
+Room extras also travel through `assembly_command`: `wall.add`/`wall.set` take an optional
+`baseboard`, `ceiling.add`/`ceiling.set`/`ceiling.remove` manage the ceiling slab, and
+`run.countertop`/`run.plinth` generate a countertop or continuous plinth over a group.
 
 Groups and visibility travel through `assembly_command`: `group.add`, `group.set`, `group.remove` and
 `group.list` manage explicit instance groups, and `instance.visible`, `wall.visible` and
