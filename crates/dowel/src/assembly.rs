@@ -874,6 +874,166 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             p.instance_mut(id)?.visible = visible;
             Ok(json!({"id": id, "visible": visible}))
         }
+        "instance.align" => {
+            let ids = ids_arg(args)?;
+            if ids.len() < 2 {
+                return Err("align needs at least two instance ids".into());
+            }
+            let edge = args.get("edge").and_then(Value::as_str).ok_or("edge is required")?;
+            let (axis, side) = align_side(edge)?;
+            // Every box is read before anything moves: a refused id leaves the project untouched.
+            let boxes = bounds_of(p, &ids)?;
+            let target = match side {
+                // The outermost edge of the whole selection, so the extremes never move.
+                0 => boxes.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min),
+                2 => boxes.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max),
+                _ => {
+                    let lo = boxes.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min);
+                    let hi = boxes.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max);
+                    (lo + hi) / 2.0
+                }
+            };
+            let mut moved = 0;
+            for (id, (lo, hi)) in &boxes {
+                let at = match side {
+                    0 => lo[axis],
+                    2 => hi[axis],
+                    _ => (lo[axis] + hi[axis]) / 2.0,
+                };
+                let d = target - at;
+                if d.abs() > 1e-9 {
+                    p.instance_mut(*id)?.position[axis] += d;
+                    moved += 1;
+                }
+            }
+            Ok(json!({"ids": ids, "edge": edge, "moved": moved}))
+        }
+        "instance.distribute" => {
+            let ids = ids_arg(args)?;
+            if ids.len() < 3 {
+                return Err("distribute needs at least three instance ids".into());
+            }
+            let axis = match args.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("z") => 2,
+                _ => return Err("axis must be x or z".into()),
+            };
+            let gap = match args.get("gap") {
+                None | Some(Value::Null) => None,
+                Some(v) => Some(v.as_f64().ok_or("gap must be a number")?),
+            };
+            if gap.is_some_and(|g| g < 0.0) {
+                return Err("gap must not be negative".into());
+            }
+            let boxes = bounds_of(p, &ids)?;
+            // The run reads left to right (back to front), so a moved instance never closes on itself.
+            let mut order = boxes.clone();
+            order.sort_by(|a, b| a.1.0[axis].total_cmp(&b.1.0[axis]));
+            let step = match gap {
+                Some(g) => g,
+                None => {
+                    let start = order.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min);
+                    let end = order.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max);
+                    let used: f64 = order.iter().map(|(_, b)| b.1[axis] - b.0[axis]).sum();
+                    let free = end - start - used;
+                    if free < -1e-6 {
+                        return Err("the instances overlap between the outermost two: pass a gap or move them apart".into());
+                    }
+                    free / (order.len() - 1) as f64
+                }
+            };
+            let mut cursor = order[0].1.0[axis];
+            let mut moved = 0;
+            for (k, (id, (lo, hi))) in order.iter().enumerate() {
+                // The outermost two stay put; the copies between them take the even steps.
+                let at = if k == 0 { lo[axis] } else { cursor };
+                let d = at - lo[axis];
+                if d.abs() > 1e-9 {
+                    p.instance_mut(*id)?.position[axis] += d;
+                    moved += 1;
+                }
+                cursor = at + (hi[axis] - lo[axis]) + step;
+            }
+            Ok(json!({"ids": ids, "axis": args.get("axis"), "gap": step, "moved": moved}))
+        }
+        "instance.duplicate" => {
+            let id = u32_arg(args, "id")?;
+            let src = p.instance(id)?.clone();
+            let position = match args.get("position") {
+                None | Some(Value::Null) => src.position,
+                Some(_) => vec3_arg(args, "position")?,
+            };
+            let rotation = args.get("rotation").and_then(Value::as_f64).unwrap_or(src.rotation);
+            let new_id = p.next_id();
+            p.instances.push(Instance {
+                id: new_id,
+                name: src.name,
+                source: src.source,
+                snapshot: src.snapshot,
+                position,
+                rotation,
+                visible: src.visible,
+                overrides: src.overrides,
+            });
+            Ok(json!({"id": new_id}))
+        }
+        "instance.array" => {
+            let id = u32_arg(args, "id")?;
+            let rows = count_arg(args, "rows")?;
+            let cols = count_arg(args, "cols")?;
+            if rows * cols <= 1 {
+                return Err("an array needs rows × cols greater than one".into());
+            }
+            let dx = args.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
+            let dz = args.get("dz").and_then(Value::as_f64).unwrap_or(0.0);
+            // A zero step would pile the copies on top of each other: refuse the whole array.
+            if cols > 1 && dx == 0.0 {
+                return Err("cols greater than one needs a non-zero dx".into());
+            }
+            if rows > 1 && dz == 0.0 {
+                return Err("rows greater than one needs a non-zero dz".into());
+            }
+            let src = p.instance(id)?.clone();
+            let mut ids = Vec::with_capacity((rows * cols - 1) as usize);
+            for row in 0..rows {
+                for col in 0..cols {
+                    if row == 0 && col == 0 {
+                        continue;
+                    }
+                    let new_id = p.next_id();
+                    let position = [src.position[0] + dx * col as f64, src.position[1], src.position[2] + dz * row as f64];
+                    p.instances.push(Instance {
+                        id: new_id,
+                        name: format!("{} {}-{}", src.name, row + 1, col + 1),
+                        source: src.source.clone(),
+                        snapshot: src.snapshot.clone(),
+                        position,
+                        rotation: src.rotation,
+                        visible: src.visible,
+                        overrides: src.overrides.clone(),
+                    });
+                    ids.push(new_id);
+                }
+            }
+            Ok(json!({"ids": ids, "count": ids.len()}))
+        }
+        "instance.move_group" => {
+            let group = u32_arg(args, "group")?;
+            let delta = vec3_arg(args, "delta")?;
+            let members = p.group(group)?.members.clone();
+            if members.is_empty() {
+                return Err(format!("group {group} has no members"));
+            }
+            // Every member is resolved before the first one moves.
+            for id in &members {
+                p.instance(*id)?;
+            }
+            for id in &members {
+                let i = p.instance_mut(*id)?;
+                i.position = add(i.position, delta);
+            }
+            Ok(json!({"group": group, "moved": members.len()}))
+        }
         "wall.add" => {
             let points = points_arg(args, "points")?;
             let height = f64_arg(args, "height")?;
@@ -1125,6 +1285,60 @@ fn members_arg(v: Option<&Value>) -> Result<Vec<u32>, String> {
         .collect()
 }
 
+/// Instance ids of a command argument: a non-empty list, no duplicates.
+fn ids_arg(v: &Value) -> Result<Vec<u32>, String> {
+    let a = v.get("ids").and_then(Value::as_array).ok_or("ids is required")?;
+    let mut out: Vec<u32> = Vec::with_capacity(a.len());
+    for n in a {
+        let id = n.as_u64().ok_or("ids: every id is a number")? as u32;
+        if out.contains(&id) {
+            return Err(format!("instance {id} is listed twice"));
+        }
+        out.push(id);
+    }
+    if out.is_empty() {
+        return Err("ids is empty".into());
+    }
+    Ok(out)
+}
+
+/// A whole number from 1 to 20; a missing argument is 1.
+fn count_arg(v: &Value, key: &str) -> Result<u32, String> {
+    let Some(x) = v.get(key) else { return Ok(1) };
+    let n = x.as_u64().ok_or_else(|| format!("{key} must be a whole number"))?;
+    if !(1..=20).contains(&n) {
+        return Err(format!("{key} must be between 1 and 20"));
+    }
+    Ok(n as u32)
+}
+
+/// Bounds of the listed instances, in list order. Every id and every box is checked first.
+fn bounds_of(p: &Assembly, ids: &[u32]) -> Result<Vec<(u32, Bounds)>, String> {
+    ids.iter()
+        .map(|id| {
+            let i = p.instance(*id)?;
+            let b = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+            Ok((*id, b))
+        })
+        .collect()
+}
+
+/// Axis and side of an `instance.align` edge: 0 is the low face, 1 the centre and 2 the high face.
+fn align_side(edge: &str) -> Result<(usize, u8), String> {
+    Ok(match edge {
+        "left" => (0, 0),
+        "center_x" => (0, 1),
+        "right" => (0, 2),
+        "bottom" => (1, 0),
+        "center_y" => (1, 1),
+        "top" => (1, 2),
+        "back" => (2, 0),
+        "center_z" => (2, 1),
+        "front" => (2, 2),
+        _ => return Err("edge must be left, right, center_x, back, front, center_z, bottom, top or center_y".into()),
+    })
+}
+
 fn validate_members(p: &Assembly, members: &[u32]) -> Result<(), String> {
     for (k, id) in members.iter().enumerate() {
         if !p.instances.iter().any(|i| i.id == *id) {
@@ -1135,6 +1349,16 @@ fn validate_members(p: &Assembly, members: &[u32]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// A 3-vector argument: three numbers, refused rather than defaulted when it is malformed.
+fn vec3_arg(v: &Value, key: &str) -> Result<[f64; 3], String> {
+    let a = v.get(key).and_then(Value::as_array).filter(|a| a.len() == 3).ok_or_else(|| format!("{key} must be [x, y, z]"))?;
+    let mut out = [0.0; 3];
+    for (k, x) in a.iter().enumerate() {
+        out[k] = x.as_f64().ok_or_else(|| format!("{key}: every value is a number"))?;
+    }
+    Ok(out)
 }
 
 fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
@@ -1186,6 +1410,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("instance.sync_all", "{only_changed?: true}"),
     ("instance.status", "— embedded snapshot vs source file"),
     ("instance.visible", "{id, visible} — show or hide a placed part"),
+    ("instance.align", "{ids: [instances], edge: left|right|center_x|back|front|center_z|bottom|top|center_y} — align the bounding boxes on that edge or centre"),
+    ("instance.distribute", "{ids: [at least three], axis: x|z, gap?: mm} — even gaps between the outermost two, or a fixed gap from the first"),
+    ("instance.duplicate", "{id, position?: [x,y,z], rotation?} — copy an instance with its snapshot, source and overrides"),
+    ("instance.array", "{id, rows?: 1…20, cols?: 1…20, dx, dz} — grid of copies along X and Z; returns the new ids"),
+    ("instance.move_group", "{group, delta: [x,y,z]} — move every member of an explicit group"),
     ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?}"),
     ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?}"),
     ("wall.remove", "{id}"),
@@ -1495,6 +1724,217 @@ mod tests {
         assert!(!b.floors[0].visible);
         execute(&mut a, "instance.visible", &json!({"id": i, "visible": true})).unwrap();
         assert!(a.instance(i).unwrap().visible);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn instance_bounds(a: &Assembly, id: u32) -> ([f64; 3], [f64; 3]) {
+        a.instance(id).unwrap().bounds().unwrap().unwrap()
+    }
+
+    #[test]
+    fn aligning_two_instances_shares_the_edge() {
+        let dir = scratch("align");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [900.0, 0.0, 300.0], 0.0).unwrap();
+        // A different width makes the edges and the centres tell apart.
+        execute(&mut a, "instance.set", &json!({"id": right, "width": 400.0})).unwrap();
+        let r = execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "left"})).unwrap();
+        assert_eq!(r["moved"], json!(1));
+        let (llo, _) = instance_bounds(&a, left);
+        let (rlo, _) = instance_bounds(&a, right);
+        assert!((llo[0] - rlo[0]).abs() < 0.01);
+        // The outermost instance stays where it is.
+        assert_eq!(a.instance(left).unwrap().position, [0.0, 0.0, 0.0]);
+
+        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "center_x"})).unwrap();
+        let (llo, lhi) = instance_bounds(&a, left);
+        let (rlo, rhi) = instance_bounds(&a, right);
+        assert!(((llo[0] + lhi[0]) / 2.0 - (rlo[0] + rhi[0]) / 2.0).abs() < 0.01);
+
+        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "front"})).unwrap();
+        let (_, lhi) = instance_bounds(&a, left);
+        let (_, rhi) = instance_bounds(&a, right);
+        assert!((lhi[2] - rhi[2]).abs() < 0.01);
+
+        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "back"})).unwrap();
+        let (llo, _) = instance_bounds(&a, left);
+        let (rlo, _) = instance_bounds(&a, right);
+        assert!((llo[2] - rlo[2]).abs() < 0.01);
+
+        // Y: lift one instance, then share the tops.
+        execute(&mut a, "instance.set", &json!({"id": right, "position": [900.0, 100.0, 300.0]})).unwrap();
+        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "top"})).unwrap();
+        let (_, lhi) = instance_bounds(&a, left);
+        let (_, rhi) = instance_bounds(&a, right);
+        assert!((lhi[1] - rhi[1]).abs() < 0.01);
+        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "bottom"})).unwrap();
+        let (llo, _) = instance_bounds(&a, left);
+        let (rlo, _) = instance_bounds(&a, right);
+        assert!((llo[1] - rlo[1]).abs() < 0.01);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn distributing_three_instances_evens_the_gaps() {
+        let dir = scratch("distribute");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let first = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let middle = a.add(&file, None, [1000.0, 0.0, 400.0], 0.0).unwrap();
+        let last = a.add(&file, None, [3000.0, 0.0, 1200.0], 0.0).unwrap();
+
+        let r = execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "x"})).unwrap();
+        assert_eq!(r["moved"], json!(1));
+        let (f, fh) = instance_bounds(&a, first);
+        let (m, mh) = instance_bounds(&a, middle);
+        let (l, _) = instance_bounds(&a, last);
+        assert!((f[0] - 0.0).abs() < 0.01 && (l[0] - 3000.0).abs() < 0.01);
+        let (g1, g2) = (m[0] - fh[0], l[0] - mh[0]);
+        assert!((g1 - g2).abs() < 0.01 && g1 > 0.0);
+
+        // A fixed gap: every box starts exactly `gap` after the previous one.
+        execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "x", "gap": 50.0})).unwrap();
+        let (f, fh) = instance_bounds(&a, first);
+        let (m, mh) = instance_bounds(&a, middle);
+        let (l, _) = instance_bounds(&a, last);
+        assert!((f[0] - 0.0).abs() < 0.01);
+        assert!((m[0] - fh[0] - 50.0).abs() < 0.01);
+        assert!((l[0] - mh[0] - 50.0).abs() < 0.01);
+
+        // Z runs back to front.
+        execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "z"})).unwrap();
+        let (_, fh) = instance_bounds(&a, first);
+        let (m, mh) = instance_bounds(&a, middle);
+        let (l, _) = instance_bounds(&a, last);
+        assert!((m[2] - fh[2] - (l[2] - mh[2])).abs() < 0.01);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn duplicate_keeps_the_overrides_of_the_source() {
+        let dir = scratch("duplicate");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let id = a.add(&file, None, [10.0, 0.0, 20.0], 90.0).unwrap();
+        execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0, "door_material": "Board"})).unwrap();
+        let new = execute(&mut a, "instance.duplicate", &json!({"id": id, "position": [700.0, 0.0, 20.0], "rotation": 45.0})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        assert_eq!(a.instances.len(), 2);
+        assert_ne!(new, id);
+        let (src, copy) = (a.instance(id).unwrap(), a.instance(new).unwrap());
+        assert_eq!(copy.overrides, src.overrides);
+        assert_eq!(copy.source, src.source);
+        assert_eq!(copy.snapshot.uid, src.snapshot.uid);
+        assert_eq!(copy.position, [700.0, 0.0, 20.0]);
+        assert_eq!(copy.rotation, 45.0);
+        assert_eq!(copy.resolved().unwrap().cabinets[0].width, 500.0);
+        // The source keeps its own transform.
+        assert_eq!(src.position, [10.0, 0.0, 20.0]);
+        assert_eq!(src.rotation, 90.0);
+        // Without a position the copy sits where the source is.
+        let same = execute(&mut a, "instance.duplicate", &json!({"id": id})).unwrap()["id"].as_u64().unwrap() as u32;
+        assert_eq!(a.instance(same).unwrap().position, [10.0, 0.0, 20.0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn array_creates_the_expected_ids() {
+        let dir = scratch("array");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let id = a.add(&file, None, [100.0, 0.0, 50.0], 0.0).unwrap();
+        execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0})).unwrap();
+        let r = execute(&mut a, "instance.array", &json!({"id": id, "rows": 2, "cols": 3, "dx": 600.0, "dz": 500.0})).unwrap();
+        let ids: Vec<u32> = r["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+        assert_eq!(ids, vec![id + 1, id + 2, id + 3, id + 4, id + 5]);
+        assert_eq!(r["count"], json!(5));
+        assert_eq!(a.instances.len(), 6);
+        let expected = [
+            [700.0, 0.0, 50.0],
+            [1300.0, 0.0, 50.0],
+            [100.0, 0.0, 550.0],
+            [700.0, 0.0, 550.0],
+            [1300.0, 0.0, 550.0],
+        ];
+        for (new, position) in ids.iter().zip(expected) {
+            let i = a.instance(*new).unwrap();
+            assert_eq!(i.position, position);
+            // The grid copies the overrides too.
+            assert_eq!(i.overrides.width, Some(500.0));
+            assert_eq!(i.resolved().unwrap().cabinets[0].width, 500.0);
+        }
+        // The base instance does not move.
+        assert_eq!(a.instance(id).unwrap().position, [100.0, 0.0, 50.0]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn move_group_moves_only_its_members() {
+        let dir = scratch("move-group");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let first = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let second = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
+        let other = a.add(&file, None, [1200.0, 0.0, 0.0], 0.0).unwrap();
+        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [first, other]})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let r = execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [100.0, 25.0, -50.0]})).unwrap();
+        assert_eq!(r["moved"], json!(2));
+        assert_eq!(a.instance(first).unwrap().position, [100.0, 25.0, -50.0]);
+        assert_eq!(a.instance(other).unwrap().position, [1300.0, 25.0, -50.0]);
+        assert_eq!(a.instance(second).unwrap().position, [600.0, 0.0, 0.0]);
+        assert_eq!(a.groups[0].members, vec![first, other]);
+        assert_eq!(g, a.groups[0].id);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn arrangement_commands_refuse_bad_input() {
+        let dir = scratch("arrange-invalid");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let one = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let two = a.add(&file, None, [700.0, 0.0, 0.0], 0.0).unwrap();
+        let three = a.add(&file, None, [1400.0, 0.0, 0.0], 0.0).unwrap();
+        let before = a.instances.clone();
+        for (cmd, args) in [
+            ("instance.align", json!({"ids": [one, 99], "edge": "left"})),
+            ("instance.align", json!({"ids": [one, two], "edge": "middle"})),
+            ("instance.align", json!({"ids": [one], "edge": "left"})),
+            ("instance.align", json!({"ids": [one, one], "edge": "left"})),
+            ("instance.distribute", json!({"ids": [one, two], "axis": "x"})),
+            ("instance.distribute", json!({"ids": [one, two, three], "axis": "y"})),
+            ("instance.distribute", json!({"ids": [one, two, three], "axis": "x", "gap": -10.0})),
+            ("instance.duplicate", json!({"id": 99})),
+            ("instance.duplicate", json!({"id": one, "position": [1.0, 2.0]})),
+            ("instance.move_group", json!({"group": 1, "delta": "left"})),
+            ("instance.array", json!({"id": one, "rows": 0, "cols": 2, "dx": 600.0})),
+            ("instance.array", json!({"id": one, "rows": 21, "cols": 1, "dz": 600.0})),
+            ("instance.array", json!({"id": one, "rows": 1, "cols": 1, "dx": 600.0})),
+            ("instance.array", json!({"id": one, "rows": 1, "cols": 2, "dx": 0.0})),
+            ("instance.array", json!({"id": one, "rows": 2, "cols": 1, "dz": 0.0})),
+            ("instance.move_group", json!({"group": 99, "delta": [1.0, 0.0, 0.0]})),
+        ] {
+            assert!(execute(&mut a, cmd, &args).is_err(), "{cmd} {args} must be refused");
+            assert_eq!(a.instances, before, "{cmd} must not touch the instances");
+        }
+
+        // Boxes that overlap cannot keep their extent with even gaps.
+        for (k, i) in a.instances.iter_mut().enumerate() {
+            i.position[0] = k as f64 * 100.0;
+        }
+        assert!(execute(&mut a, "instance.distribute", &json!({"ids": [one, two, three], "axis": "x"})).is_err());
+
+        // A group with a member that is no longer placed is refused as a whole.
+        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [one, two]})).unwrap()["id"].as_u64().unwrap() as u32;
+        a.groups[0].members.push(99);
+        let before = a.instances.clone();
+        assert!(execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [0.0, 0.0, 10.0]})).is_err());
+        assert_eq!(a.instances, before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

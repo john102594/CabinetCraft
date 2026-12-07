@@ -47,6 +47,8 @@ pub struct State {
     pub dirty: bool,
     tab: Tab,
     selected: Option<u32>,
+    /// Further instances selected with Ctrl+click; `selected` stays the primary one.
+    selected_more: Vec<u32>,
     error: Option<String>,
     status: Vec<SourceStatus>,
     plan: Vec<PlanItem>,
@@ -78,6 +80,16 @@ pub struct State {
     revision: u64,
     viewport: crate::viewport::Viewport,
     join_to: Option<u32>,
+    array_rows: u32,
+    array_cols: u32,
+    array_dx: f64,
+    array_dz: f64,
+    distribute_gap: f64,
+    distribute_fixed: bool,
+    move_group: Option<u32>,
+    group_dx: f64,
+    group_dy: f64,
+    group_dz: f64,
     undo: Vec<Assembly>,
     redo: Vec<Assembly>,
 }
@@ -92,6 +104,7 @@ impl State {
             dirty: false,
             tab: Tab::Instances,
             selected: None,
+            selected_more: Vec::new(),
             error: None,
             status: Vec::new(),
             plan: Vec::new(),
@@ -123,6 +136,16 @@ impl State {
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
             join_to: None,
+            array_rows: 1,
+            array_cols: 2,
+            array_dx: 600.0,
+            array_dz: 0.0,
+            distribute_gap: 10.0,
+            distribute_fixed: false,
+            move_group: None,
+            group_dx: 100.0,
+            group_dy: 0.0,
+            group_dz: 0.0,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -143,17 +166,52 @@ impl State {
     }
 
     fn exec(&mut self, cmd: &str, args: serde_json::Value) {
+        let _ = self.exec_value(cmd, args);
+    }
+
+    /// Runs a project command and returns what it answered, for the commands that create ids.
+    fn exec_value(&mut self, cmd: &str, args: serde_json::Value) -> Option<serde_json::Value> {
         let before = self.doc.clone();
         match assembly::execute(&mut self.doc, cmd, &args) {
-            Ok(_) => {
+            Ok(value) => {
                 if self.doc != before {
                     self.push_undo(before);
                 }
                 self.dirty = true;
                 self.error = None;
                 self.refresh();
+                Some(value)
             }
-            Err(e) => self.error = Some(e),
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        }
+    }
+
+    /// The instances the arrangement tools act on: the primary selection first.
+    fn selection(&self) -> Vec<u32> {
+        let mut out: Vec<u32> = self.selected.into_iter().collect();
+        out.extend(self.selected_more.iter().copied());
+        out
+    }
+
+    /// A plain click: one instance, and it becomes the primary selection.
+    fn select(&mut self, id: Option<u32>) {
+        self.selected = id;
+        self.selected_more.clear();
+    }
+
+    /// Ctrl+click: add or drop one instance without losing the others.
+    fn toggle_selection(&mut self, id: u32) {
+        if self.selected == Some(id) {
+            self.selected = self.selected_more.pop();
+        } else if let Some(k) = self.selected_more.iter().position(|x| *x == id) {
+            self.selected_more.remove(k);
+        } else if self.selected.is_none() {
+            self.selected = Some(id);
+        } else {
+            self.selected_more.push(id);
         }
     }
 
@@ -207,6 +265,11 @@ impl State {
             let hi: [f64; 3] = std::array::from_fn(|k| mine.iter().map(|p| p.origin[k] + p.size[k]).fold(f64::MIN, f64::max));
             self.plan.push(PlanItem { id: i.id, lo: [lo[0], lo[2]], hi: [hi[0], hi[2]] });
         }
+        // A selection that no longer exists (removed, undone) must not keep the panel blank.
+        if self.selected.is_some_and(|id| !self.doc.instances.iter().any(|i| i.id == id)) {
+            self.selected = self.selected_more.pop();
+        }
+        self.selected_more.retain(|id| self.doc.instances.iter().any(|i| i.id == *id));
         if self.join_to.is_none_or(|id| !self.doc.instances.iter().any(|i| i.id == id)) {
             self.join_to = self.doc.instances.first().map(|i| i.id);
         }
@@ -221,7 +284,7 @@ impl State {
         };
         match self.doc.add(&path, None, [0.0, 0.0, 0.0], 0.0) {
             Ok(id) => {
-                self.selected = Some(id);
+                self.select(Some(id));
                 self.dirty = true;
                 self.error = None;
                 self.refresh();
@@ -307,12 +370,19 @@ impl State {
             );
         }
 
+        self.instance_tools(ui);
         ui.columns(2, |cols| {
             let ids: Vec<(u32, String)> = self.doc.instances.iter().map(|i| (i.id, i.name.clone())).collect();
             egui::ScrollArea::vertical().id_salt("instances").max_height(420.0).show(&mut cols[0], |ui| {
                 for (id, name) in ids {
-                    if ui.selectable_label(self.selected == Some(id), name).clicked() {
-                        self.selected = Some(id);
+                    let on = self.selected == Some(id) || self.selected_more.contains(&id);
+                    if ui.selectable_label(on, name).clicked() {
+                        // Ctrl+click adds to the selection; a plain click keeps the old behavior.
+                        if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                            self.toggle_selection(id);
+                        } else {
+                            self.select(Some(id));
+                        }
                     }
                 }
             });
@@ -329,18 +399,22 @@ impl State {
         });
         egui::Frame::new().show(ui, |ui| {
             ui.set_min_height(260.0);
+            let selection = self.selection();
             let selected_parts: Vec<usize> = self
-                .selected
-                .map(|id| self.parts.iter().enumerate().filter(|(_, p)| p.owner == id).map(|(i, _)| i).collect())
-                .unwrap_or_default();
+                .parts
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| selection.contains(&p.owner))
+                .map(|(i, _)| i)
+                .collect();
             self.viewport.floor_drag = true;
             let (click, _) = self.viewport.show(ui, frame, &self.parts, self.revision, &selected_parts, |_| false);
             match click {
                 crate::viewport::Click::Part(i) => {
-                    if let Some(part) = self.parts.get(i)
-                        && self.doc.instance(part.owner).is_ok()
+                    if let Some(owner) = self.parts.get(i).map(|p| p.owner)
+                        && self.doc.instance(owner).is_ok()
                     {
-                        self.selected = Some(part.owner);
+                        self.select(Some(owner));
                     }
                 }
                 // The viewport previews the drag and reports the whole offset once, on release:
@@ -357,6 +431,88 @@ impl State {
                     }
                 }
                 _ => {}
+            }
+        });
+    }
+
+    /// Align, distribute and group movement for the current selection.
+    fn instance_tools(&mut self, ui: &mut egui::Ui) {
+        let ids = self.selection();
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t(format!("Selection: {}", ids.len())));
+            ui.label(crate::i18n::t("Ctrl+click a part to add it to the selection"));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::t("Align"));
+            let ready = ids.len() >= 2;
+            for (edge, label) in [
+                ("left", "Left"),
+                ("center_x", "Center X"),
+                ("right", "Right"),
+                ("back", "Back"),
+                ("center_z", "Center Z"),
+                ("front", "Front"),
+                ("bottom", "Bottom"),
+                ("center_y", "Center Y"),
+                ("top", "Top"),
+            ] {
+                if ui.add_enabled(ready, egui::Button::new(crate::i18n::t(label))).clicked() {
+                    self.exec("instance.align", serde_json::json!({"ids": ids.clone(), "edge": edge}));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Distribute"));
+            let even = ids.len() >= 3;
+            for (axis, label) in [("x", "X"), ("z", "Z")] {
+                if ui.add_enabled(even, egui::Button::new(crate::i18n::t(label))).clicked() {
+                    let args = if self.distribute_fixed {
+                        serde_json::json!({"ids": ids.clone(), "axis": axis, "gap": self.distribute_gap})
+                    } else {
+                        serde_json::json!({"ids": ids.clone(), "axis": axis})
+                    };
+                    self.exec("instance.distribute", args);
+                }
+            }
+            ui.checkbox(&mut self.distribute_fixed, crate::i18n::t("Fixed gap"));
+            ui.add_enabled(
+                self.distribute_fixed,
+                egui::DragValue::new(&mut self.distribute_gap).range(0.0..=10000.0).speed(1.0).suffix(crate::i18n::t(" mm")),
+            );
+        });
+        self.group_tools(ui);
+    }
+
+    /// Move every member of an explicit group, listed by `group.list` (the document's groups).
+    fn group_tools(&mut self, ui: &mut egui::Ui) {
+        let groups: Vec<(u32, String)> = self
+            .doc
+            .groups
+            .iter()
+            .map(|g| (g.id, if g.name.is_empty() { format!("Group {}", g.id) } else { g.name.clone() }))
+            .collect();
+        if groups.is_empty() {
+            return;
+        }
+        if self.move_group.is_none_or(|id| !groups.iter().any(|(g, _)| *g == id)) {
+            self.move_group = groups.first().map(|(id, _)| *id);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::t("Group"));
+            let current = self.move_group.and_then(|id| groups.iter().find(|(g, _)| *g == id).map(|(_, n)| n.clone())).unwrap_or_default();
+            egui::ComboBox::from_id_salt("move_group").selected_text(current).show_ui(ui, |ui| {
+                for (id, name) in &groups {
+                    ui.selectable_value(&mut self.move_group, Some(*id), name);
+                }
+            });
+            ui.label(crate::i18n::t("Delta"));
+            ui.add(egui::DragValue::new(&mut self.group_dx).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("X"))));
+            ui.add(egui::DragValue::new(&mut self.group_dy).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("Y"))));
+            ui.add(egui::DragValue::new(&mut self.group_dz).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("Z"))));
+            if ui.button(crate::i18n::t("Move group")).clicked()
+                && let Some(group) = self.move_group
+            {
+                self.exec("instance.move_group", serde_json::json!({"group": group, "delta": [self.group_dx, self.group_dy, self.group_dz]}));
             }
         });
     }
@@ -451,6 +607,37 @@ impl State {
                 }
             }
         });
+        ui.separator();
+        ui.label(crate::i18n::t("Array"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(crate::i18n::t("Rows"));
+            ui.add(egui::DragValue::new(&mut self.array_rows).range(1..=20));
+            ui.label(crate::i18n::t("Columns"));
+            ui.add(egui::DragValue::new(&mut self.array_cols).range(1..=20));
+            ui.label(crate::i18n::t("dX"));
+            ui.add(egui::DragValue::new(&mut self.array_dx).range(-10000.0..=10000.0).speed(10.0).suffix(crate::i18n::t(" mm")));
+            ui.label(crate::i18n::t("dZ"));
+            ui.add(egui::DragValue::new(&mut self.array_dz).range(-10000.0..=10000.0).speed(10.0).suffix(crate::i18n::t(" mm")));
+        });
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::t("Create array")).clicked() {
+                self.exec(
+                    "instance.array",
+                    serde_json::json!({"id": id, "rows": self.array_rows, "cols": self.array_cols, "dx": self.array_dx, "dz": self.array_dz}),
+                );
+            }
+            if ui.button(crate::i18n::t("Duplicate")).clicked() {
+                // The copy lands right next to the source, along X.
+                let offset = instance.bounds().ok().flatten().map_or(0.0, |(lo, hi)| hi[0] - lo[0]);
+                let mut position = instance.position;
+                position[0] += offset;
+                if let Some(v) = self.exec_value("instance.duplicate", serde_json::json!({"id": id, "position": position}))
+                    && let Some(new) = v.get("id").and_then(serde_json::Value::as_u64)
+                {
+                    self.select(Some(new as u32));
+                }
+            }
+        });
         ui.horizontal(|ui| {
             if instance.overrides.is_empty() {
                 ui.label(crate::i18n::t("No overrides: the source snapshot is used as saved"));
@@ -458,7 +645,7 @@ impl State {
                 self.exec("instance.reset", serde_json::json!({"id": id}));
             }
             if ui.button(crate::i18n::t("Remove instance")).clicked() {
-                self.selected = None;
+                self.select(None);
                 self.exec("instance.remove", serde_json::json!({"id": id}));
             }
         });
@@ -538,7 +725,7 @@ impl State {
             let a = to(item.lo);
             let b = to(item.hi);
             let r = Rect::from_min_max(Pos2::new(a.x.min(b.x), a.y.min(b.y)), Pos2::new(a.x.max(b.x), a.y.max(b.y)));
-            let selected = self.selected == Some(item.id);
+            let selected = self.selected == Some(item.id) || self.selected_more.contains(&item.id);
             painter.rect_filled(r, 1.0, if selected { Color32::from_rgb(70, 110, 170) } else { Color32::from_rgb(80, 85, 90) });
             painter.rect_stroke(r, 1.0, Stroke::new(1.0, Color32::from_gray(200)), egui::StrokeKind::Inside);
             painter.text(r.center(), Align2::CENTER_CENTER, item.id.to_string(), FontId::proportional(11.0), Color32::WHITE);
@@ -559,8 +746,16 @@ impl State {
             if resp.clicked() {
                 if let Some(_tool) = self.room {
                     self.points.push(world);
-                } else if let Some(item) = self.plan.iter().rev().find(|i| world[0] >= i.lo[0].min(i.hi[0]) && world[0] <= i.lo[0].max(i.hi[0]) && world[1] >= i.lo[1].min(i.hi[1]) && world[1] <= i.lo[1].max(i.hi[1])) {
-                    self.selected = Some(item.id);
+                } else {
+                    let hit = self
+                        .plan
+                        .iter()
+                        .rev()
+                        .find(|i| world[0] >= i.lo[0].min(i.hi[0]) && world[0] <= i.lo[0].max(i.hi[0]) && world[1] >= i.lo[1].min(i.hi[1]) && world[1] <= i.lo[1].max(i.hi[1]))
+                        .map(|i| i.id);
+                    if let Some(id) = hit {
+                        self.select(Some(id));
+                    }
                 }
             }
             if resp.dragged() && self.room.is_none() {
