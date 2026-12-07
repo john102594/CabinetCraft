@@ -70,6 +70,10 @@ pub struct State {
     lib_categories: String,
     lib_tags: String,
     lib_description: String,
+    lib_favorites: bool,
+    lib_collection: String,
+    lib_favorite: bool,
+    lib_entry_collection: String,
     parts: Vec<Part>,
     revision: u64,
     viewport: crate::viewport::Viewport,
@@ -111,6 +115,10 @@ impl State {
             lib_categories: String::new(),
             lib_tags: String::new(),
             lib_description: String::new(),
+            lib_favorites: false,
+            lib_collection: String::new(),
+            lib_favorite: false,
+            lib_entry_collection: String::new(),
             parts: Vec::new(),
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
@@ -628,6 +636,9 @@ impl State {
             ui.text_edit_singleline(&mut self.lib_search);
             ui.label(crate::i18n::t("Category"));
             ui.text_edit_singleline(&mut self.lib_category);
+            ui.checkbox(&mut self.lib_favorites, crate::i18n::t("Favorites only"));
+            ui.label(crate::i18n::t("Collection"));
+            ui.text_edit_singleline(&mut self.lib_collection);
             if ui.button(crate::i18n::t("Reindex library")).clicked() {
                 self.library_reindex();
             }
@@ -637,6 +648,7 @@ impl State {
         });
         let text = self.lib_search.to_lowercase();
         let category = self.lib_category.trim().to_lowercase();
+        let collection = self.lib_collection.trim().to_lowercase();
         let list: Vec<Entry> = self
             .entries
             .iter()
@@ -644,6 +656,8 @@ impl State {
                 let hay = format!("{} {} {} {}", e.name, e.categories.join(" "), e.tags.join(" "), e.materials.join(" ")).to_lowercase();
                 text.split_whitespace().all(|w| hay.contains(w))
                     && (category.is_empty() || e.categories.iter().any(|c| c.to_lowercase() == category))
+                    && (!self.lib_favorites || e.favorite)
+                    && (collection.is_empty() || e.collection.to_lowercase().contains(&collection))
             })
             .take(1000)
             .cloned()
@@ -661,6 +675,8 @@ impl State {
                         self.lib_categories = e.categories.join(", ");
                         self.lib_tags = e.tags.join(", ");
                         self.lib_description = e.description.clone();
+                        self.lib_favorite = e.favorite;
+                        self.lib_entry_collection = e.collection.clone();
                     }
                 }
             });
@@ -684,6 +700,9 @@ impl State {
                     }
                 });
                 cols[1].separator();
+                cols[1].checkbox(&mut self.lib_favorite, crate::i18n::t("Favorite"));
+                cols[1].label(crate::i18n::t("Collection"));
+                cols[1].text_edit_singleline(&mut self.lib_entry_collection);
                 cols[1].label(crate::i18n::t("Categories (comma separated)"));
                 cols[1].text_edit_singleline(&mut self.lib_categories);
                 cols[1].label(crate::i18n::t("Tags (comma separated)"));
@@ -693,7 +712,13 @@ impl State {
                 if cols[1].button(crate::i18n::t("Save library metadata")).clicked() {
                     let cats: Vec<String> = self.lib_categories.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
                     let tags: Vec<String> = self.lib_tags.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
-                    match partlib::Index::open().and_then(|mut index| index.set_metadata(Path::new(&e.path), &cats, &tags, &self.lib_description)) {
+                    let saved = partlib::Index::open().and_then(|mut index| {
+                        let entry = index.set_metadata(Path::new(&e.path), &cats, &tags, &self.lib_description)?;
+                        index.set_favorite(Path::new(&e.path), self.lib_favorite)?;
+                        index.set_collection(Path::new(&e.path), self.lib_entry_collection.trim())?;
+                        Ok(entry)
+                    });
+                    match saved {
                         Ok(entry) => {
                             self.lib_categories = entry.categories.join(", ");
                             self.lib_tags = entry.tags.join(", ");
