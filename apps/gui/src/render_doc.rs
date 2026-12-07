@@ -10,6 +10,10 @@
 //! adapter does not send the path or the intensity yet: the picture keeps the helper's studio
 //! lighting until that adapter carries them. The field stays because the document is the source of
 //! truth for the native renderer.
+//!
+//! By default one render action writes a pair: the same picture with every front closed and again
+//! with every front open. The toggle is a window option, not a document field, so the .cabredr file
+//! keeps describing its own single picture.
 
 use std::path::{Path, PathBuf};
 
@@ -44,6 +48,8 @@ pub struct State {
     status: String,
     preview: Option<Preview>,
     preview3d: crate::render_preview::State,
+    /// Write a closed and an open picture from one render action; on by default.
+    pair_renders: bool,
     /// Draft for a new material override; the table itself is the document map.
     material_name: String,
     material_value: String,
@@ -63,6 +69,7 @@ impl State {
             status: String::new(),
             preview: None,
             preview3d: crate::render_preview::State::load(&source.display().to_string()),
+            pair_renders: true,
             material_name: String::new(),
             material_value: String::new(),
         })
@@ -167,6 +174,16 @@ impl State {
         }
     }
 
+    /// The two passes of a pair: the same options with every front closed, then fully open. The
+    /// document's own opening stays the source for its single render, so the pair ignores it.
+    fn pair_options(&self) -> (cabinetcraft_cli::render::RenderOptions, cabinetcraft_cli::render::RenderOptions) {
+        let mut closed = self.options();
+        closed.open_doors = 0.0;
+        closed.open_drawers = 0.0;
+        let open = cabinetcraft_cli::render::RenderOptions { open_doors: 1.0, open_drawers: 1.0, ..closed.clone() };
+        (closed, open)
+    }
+
     fn render(&mut self, ctx: &egui::Context) {
         if let Err(e) = self.doc.validate() {
             self.error = Some(e);
@@ -199,6 +216,10 @@ impl State {
         if output.extension().is_none() {
             output.set_extension("png");
         }
+        if self.pair_renders {
+            self.render_pair(ctx, &source, &output);
+            return;
+        }
         match cabinetcraft_cli::render::run_source(&source, &output, &self.options()) {
             Ok(()) => {
                 self.error = None;
@@ -206,6 +227,26 @@ impl State {
                 self.load_preview(ctx, &output);
             }
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The paired render: one picture with every door and drawer shut, one with them fully open.
+    /// Both passes go through the shared adapter, so the project-to-part conversion stays in one
+    /// place; the chosen file is only the base name.
+    fn render_pair(&mut self, ctx: &egui::Context, source: &Path, output: &Path) {
+        let (closed_path, open_path) = pair_paths(output);
+        let (closed, open) = self.pair_options();
+        if let Err(e) = cabinetcraft_cli::render::run_source(source, &closed_path, &closed) {
+            self.error = Some(format!("{}: {e}", closed_path.display()));
+            return;
+        }
+        match cabinetcraft_cli::render::run_source(source, &open_path, &open) {
+            Ok(()) => {
+                self.error = None;
+                self.status = crate::i18n::t(format!("Rendered closed and open: {} and {}", closed_path.display(), open_path.display()));
+                self.load_preview(ctx, &open_path);
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", open_path.display())),
         }
     }
 
@@ -426,6 +467,11 @@ impl State {
         if let Some(drawers) = opening_row(ui, "Drawers", self.doc.open_drawers) {
             self.exec("render.set", json!({"open_drawers": drawers}));
         }
+        ui.checkbox(&mut self.pair_renders, crate::i18n::t("Closed + open"))
+            .on_hover_text(crate::i18n::t("Writes two pictures: every door and drawer fully closed, then fully open"));
+        if self.pair_renders {
+            ui.weak(crate::i18n::t("The chosen name is the base: -closed.png and -open.png are written next to it."));
+        }
     }
 
     fn lights_ui(&mut self, ui: &mut egui::Ui) {
@@ -538,6 +584,27 @@ impl State {
     }
 }
 
+/// The two files a paired render writes: the chosen path without its extension, suffixed
+/// `-closed` and `-open`. A missing extension means PNG, and an explicit one is kept, so
+/// `kitchen.png` and `kitchen` both become `kitchen-closed.png` and `kitchen-open.png`.
+fn pair_paths(output: &Path) -> (PathBuf, PathBuf) {
+    (suffixed(output, "-closed"), suffixed(output, "-open"))
+}
+
+/// `output` with `suffix` before its extension; a path without an extension is treated as PNG.
+fn suffixed(output: &Path, suffix: &str) -> PathBuf {
+    let mut name = output.file_stem().unwrap_or_else(|| std::ffi::OsStr::new("render")).to_os_string();
+    name.push(suffix);
+    match output.extension() {
+        Some(extension) => {
+            name.push(".");
+            name.push(extension);
+        }
+        None => name.push(".png"),
+    }
+    output.with_file_name(name)
+}
+
 /// Resolves a source stored relative to the `.cabredr` file.
 fn resolve_source(project: &Path, source: &str) -> PathBuf {
     let source = Path::new(source.trim());
@@ -640,6 +707,7 @@ mod tests {
             status: String::new(),
             preview: None,
             preview3d: crate::render_preview::State::load(""),
+            pair_renders: true,
             material_name: String::new(),
             material_value: String::new(),
         }
@@ -667,5 +735,43 @@ mod tests {
         assert_eq!(value(&tuned, "--white-balance"), Some("3200"));
         assert!(tuned.iter().any(|argument| argument == "--safe-frame"));
         assert!(tuned.iter().any(|argument| argument == "--orthographic"));
+    }
+
+    #[test]
+    fn pair_paths_suffix_the_base_and_keep_the_extension() {
+        // The chosen name is the base: the extension moves behind the suffix.
+        let (closed, open) = pair_paths(Path::new("/tmp/opencode/kitchen-test/kitchen.png"));
+        assert_eq!(closed, Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png"));
+        assert_eq!(open, Path::new("/tmp/opencode/kitchen-test/kitchen-open.png"));
+
+        // A name without an extension still gets PNG pictures.
+        let (closed, open) = pair_paths(Path::new("/tmp/opencode/kitchen-test/kitchen"));
+        assert_eq!(closed, Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png"));
+        assert_eq!(open, Path::new("/tmp/opencode/kitchen-test/kitchen-open.png"));
+
+        // Dots inside the base stay part of it, and an explicit extension is kept as chosen.
+        let (closed, open) = pair_paths(Path::new("plan.v2.PNG"));
+        assert_eq!(closed, Path::new("plan.v2-closed.PNG"));
+        assert_eq!(open, Path::new("plan.v2-open.PNG"));
+    }
+
+    #[test]
+    fn pair_options_close_and_open_every_front() {
+        // A document with its own opening: the pair still renders shut and then fully open.
+        let mut doc = RenderDoc::new("Test", "part.cabprt");
+        doc.open_doors = 0.4;
+        doc.open_drawers = 0.75;
+        let (closed, open) = state(doc).pair_options();
+        assert_eq!((closed.open_doors, closed.open_drawers), (0.0, 0.0));
+        assert_eq!((open.open_doors, open.open_drawers), (1.0, 1.0));
+        // Only the opening differs: the same camera, size, tone and environment.
+        assert_eq!(cabinetcraft_cli::render::RenderOptions { open_doors: 1.0, open_drawers: 1.0, ..closed.clone() }, open);
+
+        // The helper arguments carry exactly those fractions: none for closed, 1 for open.
+        let closed_arguments = cabinetcraft_cli::render::arguments(&closed);
+        assert!(!closed_arguments.iter().any(|argument| argument == "--open-doors" || argument == "--open-drawers"));
+        let open_arguments = cabinetcraft_cli::render::arguments(&open);
+        assert_eq!(value(&open_arguments, "--open-doors"), Some("1"));
+        assert_eq!(value(&open_arguments, "--open-drawers"), Some("1"));
     }
 }
