@@ -24,9 +24,11 @@ pub mod actions;
 pub mod fronts;
 pub mod analysis;
 pub mod motion;
+pub mod mount;
 pub mod sliding;
 pub use commands::{COMMANDS, Session};
 pub use sliding::SlidingSystem;
+pub use mount::{Anchor, Cleat, MountKind};
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 
 /// Part document extension: one parametric product (cabinet, corner unit, countertop).
@@ -184,6 +186,25 @@ pub struct Cabinet {
     /// The plinth height is on adjustable legs: the side panels stand on them, no plinth board.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub legs: bool,
+    /// How the cabinet is fixed in the room: standing, wall anchors, a French cleat, a rail, ceiling rods,
+    /// adjustable legs, built-in or an island. Old files have no field: such a cabinet stands on the floor.
+    #[serde(default, skip_serializing_if = "MountKind::is_standing")]
+    pub mount: MountKind,
+    /// Gap between the cabinet and the wall or ceiling it is fixed to, mm.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub mount_clearance: f64,
+    /// Height of the fixing above the cabinet's bottom, mm; 0 — automatic.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub mount_height: f64,
+    /// Wall anchors of an anchored cabinet; none — two screws per started 600 mm of width.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<Anchor>,
+    /// Hanging rail of a hanging-rail cabinet; none — the standard 2000 mm rail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rail: Option<Cleat>,
+    /// French cleat of a french-cleat cabinet; none — the standard 80 mm profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cleat: Option<Cleat>,
     /// Back panel material; none — no back panel.
     #[serde(default)]
     pub back: Option<String>,
@@ -1136,7 +1157,8 @@ pub fn hardware(p: &Project) -> Result<Vec<(String, usize)>, String> {
         let per: Vec<(String, usize)> = if def.items.is_empty() { vec![(def.name, 1)] } else { def.items };
         per.into_iter().map(move |(name, k)| (name, k * at.len()))
     });
-    let items = fasteners.chain(furniture(p).into_iter().map(|(f, _)| (f.name, 1)));
+    let mounts = p.cabinets.iter().flat_map(mount::hardware);
+    let items = fasteners.chain(furniture(p).into_iter().map(|(f, _)| (f.name, 1))).chain(mounts);
     for (name, n) in items {
         match out.iter_mut().find(|(k, _)| *k == name) {
             Some(r) => r.1 += n,

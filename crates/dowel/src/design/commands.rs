@@ -48,9 +48,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("method.use", "{name} — copy a global method into the project (the cabinet then references it)"),
     ("method.apply", "{name} — refresh the project's copy from the global library"),
     ("method.status", "the project's methods and whether each matches the global library"),
-    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
+    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
     ("cabinet.set", "{id, ...cabinet fields} — change the parameters"),
     ("cabinet.remove", "{id}"),
+    ("mount.list", "the mount types with the wall and ceiling they need, the hardware each adds and the default fields"),
+    ("mount.validate", "{id | ...cabinet fields, wall?: true|false, ceiling?: true|false} → {valid, mount, issues}: a missing wall or ceiling, a clearance outside 0…200 mm, a missing rail or cleat, an anchor or mount point that does not fit"),
     ("shelf.add", "{cabinet, height, section?}"),
     ("shelf.remove", "{cabinet, index}"),
     ("partition.add", "{cabinet, x}"),
@@ -598,6 +600,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             pr.prices.remove(&crate::budget::key(kind, name));
             return Ok(json!({"prices": pr.prices}));
         }
+        "mount.list" | "mount.validate" => return mount::command(pr, cmd, p),
         "cabinet.add" => {
             let id = pr.next_id();
             let door_type = p.get("door_type").and_then(Value::as_str).unwrap_or("hinged").to_string();

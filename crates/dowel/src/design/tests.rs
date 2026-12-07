@@ -1481,3 +1481,192 @@ fn sliding_project_round_trip() {
     assert_eq!(back.sliding[0].hardware_kit, "Sliding kit 120");
     assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
 }
+
+/// A board for the mounting tests.
+fn mount_session() -> Session {
+    let mut s = Session::new(Project::new("Mounting"));
+    s.execute("material.add", &json!({"name": "Mount board 18", "thickness": 18})).unwrap();
+    s
+}
+
+/// Every mount type goes through cabinet.add and the part file unchanged.
+#[test]
+fn mount_types_round_trip() {
+    let mut s = mount_session();
+    for (i, kind) in MountKind::ALL.iter().enumerate() {
+        let mut args = json!({
+            "width": 600, "height": 720, "depth": 560, "material": "Mount board 18",
+            "position": [i as f64 * 700.0, 0.0, 0.0],
+            "mount": kind.as_str(),
+            "mount_height": 200,
+        });
+        // The hardware a type needs is given explicitly, as mount.validate asks for it.
+        match kind {
+            MountKind::FrenchCleat => args["cleat"] = json!({"length": 600, "height": 80}),
+            MountKind::HangingRail => args["rail"] = json!({"length": 600, "height": 25}),
+            MountKind::Anchored => args["anchor"] = json!({"count": 4, "setback": 5, "diameter": 5}),
+            _ => {}
+        }
+        let id = s.execute("cabinet.add", &args).unwrap()["id"].as_u64().unwrap() as u32;
+        let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+        assert_eq!(c.mount, *kind);
+        assert_eq!(c.mount_kind(), *kind);
+    }
+    let file = s.project.save();
+    let back = Project::load(&file).unwrap();
+    assert_eq!(back, s.project);
+    assert!(MountKind::ALL.iter().all(|kind| back.cabinets.iter().any(|c| c.mount == *kind)));
+}
+
+/// A file written before mounting has no field: such a cabinet stands on the floor and the file keeps its shape.
+#[test]
+fn old_cabinets_mount_as_standing() {
+    let old = Project::load(
+        r#"{"format":"dowel-craft/2","name":"Old","materials":[{"name":"Old board 18","thickness":18}],"cabinets":[{"id":1,"width":600,"height":720,"depth":560,"material":"Old board 18"}]}"#,
+    )
+    .unwrap();
+    let c = &old.cabinets[0];
+    assert_eq!(c.mount, MountKind::Standing);
+    assert_eq!((c.mount_clearance, c.mount_height), (0.0, 0.0));
+    assert!(c.anchor.is_none() && c.rail.is_none() && c.cleat.is_none());
+    let file = old.save();
+    assert!(!file.contains("mount"), "{file}");
+}
+
+/// legs: true means the adjustable-legs mount; an explicit mount is not overridden.
+#[test]
+fn legs_mean_adjustable_legs_and_explicit_mounts_win() {
+    let mut s = mount_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18", "plinth": 100, "legs": true}),
+    )
+    .unwrap();
+    assert_eq!(s.project.cabinets[0].mount, MountKind::Standing, "the field stays unset, as in old files");
+    assert_eq!(s.project.cabinets[0].mount_kind(), MountKind::AdjustableLegs);
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18", "plinth": 100, "legs": true,
+            "mount": "french_cleat", "cleat": {"length": 600}}),
+    )
+    .unwrap();
+    assert_eq!(s.project.cabinets[1].mount_kind(), MountKind::FrenchCleat);
+    // The leg models are counted once; the mount does not add a second set of adjustable legs.
+    let hw = hardware(&s.project).unwrap();
+    assert!(!hw.iter().any(|(name, _)| name == "Adjustable leg"), "{hw:?}");
+    assert_eq!(hw.iter().find(|(name, _)| name == "Adjustable leg 100 mm").map(|r| r.1), Some(8), "{hw:?}");
+    assert_eq!(hw.iter().find(|(name, _)| name == "French cleat 1200").map(|r| r.1), Some(1));
+}
+
+/// Mount hardware joins the estimate with whole counts, the same on every call.
+#[test]
+fn mount_hardware_enters_the_estimate() {
+    let mut s = mount_session();
+    let add = |s: &mut Session, extra: Value| {
+        let mut args = json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18"});
+        args["mount"] = extra["mount"].clone();
+        for key in ["anchor", "rail", "cleat", "mount_clearance", "width"] {
+            if let Some(v) = extra.get(key) {
+                args[key] = v.clone();
+            }
+        }
+        s.execute("cabinet.add", &args).unwrap();
+    };
+    add(&mut s, json!({"mount": "anchored", "anchor": {"count": 6}}));
+    add(&mut s, json!({"mount": "french_cleat", "cleat": {"length": 2500}, "width": 1300}));
+    add(&mut s, json!({"mount": "hanging_rail", "rail": {"length": 4100}, "width": 1300}));
+    add(&mut s, json!({"mount": "suspended", "width": 1600}));
+    add(&mut s, json!({"mount": "adjustable_legs", "width": 1200}));
+    add(&mut s, json!({"mount": "built_in"}));
+    add(&mut s, json!({"mount": "island", "width": 900}));
+    add(&mut s, json!({"mount": "standing", "width": 900}));
+    let hw = hardware(&s.project).unwrap();
+    assert_eq!(hw, hardware(&s.project).unwrap(), "the counts do not depend on the call");
+    let count = |name: &str| hw.iter().find(|(k, _)| k == name).map_or(0, |r| r.1);
+    // 6 anchors + 3 cleats and 3 rails with 4 screws each + 4 built-in screws.
+    assert_eq!(count("Screw 5x50"), 6 + 12 + 12 + 4, "{hw:?}");
+    assert_eq!(count("French cleat 1200"), 3, "{hw:?}");
+    assert_eq!(count("Hanging rail 2000"), 3, "{hw:?}");
+    assert_eq!(count("Suspension rod"), 6, "{hw:?}");
+    assert_eq!(count("Ceiling plate"), 6, "{hw:?}");
+    assert_eq!(count("Adjustable leg"), 6, "{hw:?}");
+    assert_eq!(count("Dowel 8x30"), 4, "{hw:?}");
+    assert!(hw.iter().any(|(name, n)| name == "Suspension rod" && *n == 6));
+}
+
+/// mount.list reports every type with its place and hardware plus the default fields.
+#[test]
+fn mount_list_reports_types_defaults_and_hardware() {
+    let mut s = mount_session();
+    let list = s.execute("mount.list", &json!({})).unwrap();
+    let types = list["types"].as_array().unwrap();
+    assert_eq!(types.len(), MountKind::ALL.len());
+    let kinds: Vec<&str> = types.iter().map(|t| t["kind"].as_str().unwrap()).collect();
+    assert_eq!(kinds, MountKind::ALL.iter().map(MountKind::as_str).collect::<Vec<_>>());
+    assert_eq!(list["defaults"]["mount"], "standing");
+    assert_eq!(list["defaults"]["mount_clearance"], 0.0);
+    assert_eq!(list["defaults"]["cleat"]["height"], 80.0);
+    assert_eq!(list["defaults"]["rail"]["height"], 25.0);
+    let hardware = |kind: &str| -> Vec<String> {
+        types
+            .iter()
+            .find(|t| t["kind"] == kind)
+            .unwrap()["hardware"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap().to_string())
+            .collect()
+    };
+    assert_eq!(hardware("standing"), Vec::<String>::new());
+    assert_eq!(hardware("french_cleat"), vec!["French cleat 1200".to_string(), "Screw 5x50".to_string()]);
+    assert_eq!(hardware("suspended"), vec!["Suspension rod".to_string(), "Ceiling plate".to_string()]);
+    assert!(types.iter().find(|t| t["kind"] == "suspended").unwrap()["needs_ceiling"].as_bool().unwrap());
+    assert!(types.iter().find(|t| t["kind"] == "anchored").unwrap()["needs_wall"].as_bool().unwrap());
+}
+
+/// mount.validate checks the place and the fields without changing the project.
+#[test]
+fn mount_validation_reports_place_and_fields() {
+    let mut s = mount_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 720, "depth": 560, "material": "Mount board 18",
+                "mount": "anchored", "anchor": {"count": 4}}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let codes = |v: &Value| -> Vec<String> {
+        v["issues"].as_array().unwrap().iter().map(|i| i["code"].as_str().unwrap().to_string()).collect()
+    };
+    let before = s.project.clone();
+    // In a normal room the mount is valid; the cabinet is read from the project.
+    let ok = s.execute("mount.validate", &json!({"id": id})).unwrap();
+    assert_eq!(ok["valid"], true, "{ok}");
+    assert_eq!(ok["mount"], "anchored");
+    // A wall mount without a wall and a ceiling mount without a ceiling are errors.
+    let no_wall = s.execute("mount.validate", &json!({"id": id, "wall": false})).unwrap();
+    assert_eq!(no_wall["valid"], false);
+    assert!(codes(&no_wall).contains(&"mount-wall".to_string()), "{no_wall}");
+    let no_ceiling = s.execute("mount.validate", &json!({"mount": "suspended", "ceiling": false})).unwrap();
+    assert!(codes(&no_ceiling).contains(&"mount-ceiling".to_string()), "{no_ceiling}");
+    // A negative clearance and one wider than a fixing bridges are errors.
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "anchored", "mount_clearance": -1})).unwrap()).contains(&"mount-clearance".to_string()));
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "anchored", "mount_clearance": 250})).unwrap()).contains(&"mount-clearance".to_string()));
+    // A cleat and a rail must be given, not assumed.
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "french_cleat"})).unwrap()).contains(&"mount-cleat".to_string()));
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "hanging_rail"})).unwrap()).contains(&"mount-rail".to_string()));
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "french_cleat", "cleat": {"height": 0}})).unwrap()).contains(&"mount-cleat".to_string()));
+    // A mount point above the cabinet and an anchor that cannot hold are errors too.
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "anchored", "mount_height": 800})).unwrap()).contains(&"mount-height".to_string()));
+    assert!(codes(&s.execute("mount.validate", &json!({"mount": "anchored", "anchor": {"diameter": 0}})).unwrap()).contains(&"mount-anchor".to_string()));
+    // A candidate with legs behaves as adjustable legs.
+    let candidate = s.execute("mount.validate", &json!({"legs": true})).unwrap();
+    assert_eq!((candidate["valid"].as_bool(), candidate["mount"].as_str()), (Some(true), Some("adjustable_legs")));
+    // Validation never mutates the project; cabinet.set accepts the fields and validate reads them back.
+    assert_eq!(s.project, before);
+    s.execute("cabinet.set", &json!({"id": id, "mount_clearance": -3})).unwrap();
+    assert!(codes(&s.execute("mount.validate", &json!({"id": id})).unwrap()).contains(&"mount-clearance".to_string()));
+}
