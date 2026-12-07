@@ -2,6 +2,11 @@
 //! TrueType font (Cyrillic). Font handling and PDF assembly are ported from QuadFurn (github.com/rbm13s/QuadFurn,
 //! `src/export.rs`) with the author's permission; the SVG → PDF translation is our own, for the SVG subset
 //! that `report` and `drawing` generate (rect, line, polyline, circle, text, g, hatching).
+//!
+//! Drawing sheets add layers and a title block, both inside that subset: a layer is a `g` flattened
+//! in document order, and a hidden layer never reaches the SVG at all. Limitation: the page is always
+//! A4 landscape, so a sheet print scale different from 1 scales the drawing about its top-left corner
+//! and leaves the rest of the paper blank instead of changing the paper size.
 
 use std::collections::BTreeMap;
 
@@ -208,6 +213,25 @@ impl PdfTrueTypeFont {
 const PAGE_W: f32 = 841.89;
 const PAGE_H: f32 = 595.28;
 const K: f32 = PAGE_W / 297.0;
+/// Width of the A4 landscape sheet in millimetres, as declared by the SVG root.
+const PAGE_W_MM: f32 = 297.0;
+
+/// Print scale of a sheet: its physical width over A4 landscape. Cutting maps and reports declare
+/// 297 mm and keep 1; a drawing sheet's `print_scale` shows up here. Invalid or missing widths
+/// print at 1.
+fn sheet_scale(svg: &str) -> f32 {
+    let Some(start) = svg.find("<svg") else { return 1.0 };
+    let Some(end) = svg[start..].find('>') else { return 1.0 };
+    let root = &svg[start + 4..start + end];
+    let width = root
+        .split_whitespace()
+        .find_map(|attr| attr.strip_prefix("width=\""))
+        .and_then(|w| w.trim_end_matches('"').trim_end_matches("mm").parse::<f32>().ok());
+    match width {
+        Some(w) if w > 0.0 => (w / PAGE_W_MM).clamp(0.1, 10.0),
+        _ => 1.0,
+    }
+}
 
 /// SVG element: name, attributes, text (for `<text>`); closing tag — `close`.
 struct Tag {
@@ -251,7 +275,14 @@ fn color(v: &str) -> Option<[f32; 3]> {
 
 /// SVG page → PDF command stream. Fonts: /F1 regular, /F2 bold.
 fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> String {
+    let scale = sheet_scale(svg);
+    let scaled = (scale - 1.0).abs() > 1e-4;
     let mut out = String::new();
+    if scaled {
+        // The page stays A4 landscape; the sheet is scaled about its top-left corner, as a browser
+        // lays it out, so a 50 % print scale leaves the rest of the paper blank.
+        out += &format!("q {scale:.4} 0 0 {scale:.4} 0 {:.2} cm\n", PAGE_H * (1.0 - scale));
+    }
     let px = |x: f32| x * K;
     let py = |y: f32| PAGE_H - y * K;
     // Inherited group attributes (<svg>, <g>): bold, etc.
@@ -375,6 +406,9 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
             _ => {}
         }
     }
+    if scaled {
+        out += "Q\n";
+    }
     out
 }
 
@@ -441,5 +475,21 @@ mod tests {
         assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
         let s = String::from_utf8_lossy(&pdf);
         assert!(s.contains("/Count 2") && s.contains("BT /F2 17.01 Tf") && s.contains(" re W n"), "bold text and hatching");
+    }
+
+    #[test]
+    fn drawing_layers_and_a_print_scale_reach_the_page() {
+        // A drawing sheet: one visible layer group with a title block and a 50 % print scale.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="148.5mm" height="105mm" viewBox="0 0 297 210"><g id="layer-1" data-layer="Walls"><rect x="20" y="5" width="252" height="195" fill="none" stroke="#000" stroke-width="0.5"/><text x="110" y="20" font-size="5">CC-001</text></g></svg>"##;
+        let Ok(pdf) = from_svg_pages(&[svg.to_string()]) else { return }; // no system font — nothing to check
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("q 0.5000 0 0 0.5000 0 297.64 cm"), "the sheet is scaled about its top-left corner");
+        assert!(text.contains("Q\n"), "the page state is restored");
+        assert!(text.contains("BT /F1 14.17 Tf"), "the text inside the group is written, so the group is flattened in document order");
+        assert!(text.contains("1.42 w"), "the rect of the group keeps its scaled stroke");
+        // Cutting maps and reports declare A4 and stay at 1:1.
+        assert_eq!(sheet_scale(svg), 0.5);
+        assert_eq!(sheet_scale("<svg width=\"297mm\" viewBox=\"0 0 297 210\"></svg>"), 1.0);
+        assert_eq!(sheet_scale("<svg viewBox=\"0 0 297 210\"></svg>"), 1.0, "an undeclared size prints at 1");
     }
 }

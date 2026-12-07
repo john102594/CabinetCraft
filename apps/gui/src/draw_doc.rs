@@ -1,14 +1,16 @@
 //! Drawing workspace window (`.cabdraw`): sheets with orthographic and isometric views of a part
-//! or a project, dimensions, notes and an editable title block.
+//! or a project, dimensions, notes, layers and an editable title block.
 //!
-//! The preview repeats the layout of `drawing_doc::Drawing::svg` — the sheet frame, the title block,
-//! the view projection and the dimension offsets — so what is on screen matches the print. It stays
-//! schematic: the exported SVG is authoritative.
+//! The preview repeats the layout of `drawing_doc::Drawing::svg` — the sheet frame, the title-block
+//! template, the view projection, the dimension offsets and the layer visibility — so what is on
+//! screen matches the print. It stays schematic: the exported SVG is authoritative.
 
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design::Part;
-use cabinetcraft_core::drawing_doc::{self, AngleArc, Dimension, DimensionKind, Drawing, Sheet, View, ViewKind, angle_arc, angle_degrees};
+use cabinetcraft_core::drawing_doc::{
+    self, AngleArc, Dimension, DimensionKind, Drawing, Sheet, TitleBlock, View, ViewKind, angle_arc, angle_degrees, layer_visible,
+};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// Validation and file errors.
@@ -30,6 +32,24 @@ const MAX_ZOOM: f32 = 12.0;
 const SNAP_PX: f32 = 8.0;
 /// Pointer distance, in screen points, within which an edge highlights.
 const EDGE_HOVER_PX: f32 = 6.0;
+
+/// Interface name of a title-block template.
+fn title_block_name(block: TitleBlock) -> &'static str {
+    match block {
+        TitleBlock::Standard => "Standard",
+        TitleBlock::Compact => "Compact",
+        TitleBlock::Off => "None",
+    }
+}
+
+/// The `title_block` value of `sheet.set`.
+fn title_block_arg(block: TitleBlock) -> &'static str {
+    match block {
+        TitleBlock::Standard => "standard",
+        TitleBlock::Compact => "compact",
+        TitleBlock::Off => "none",
+    }
+}
 
 /// Interface name of a dimension kind.
 fn dim_kind_name(kind: DimensionKind) -> &'static str {
@@ -114,6 +134,9 @@ pub struct State {
     dimension_offset: f64,
     dimension_text: String,
     note: String,
+    /// Layer of new views, dimensions and notes; empty — the default layer.
+    layer: String,
+    new_layer: String,
 }
 
 impl State {
@@ -138,6 +161,8 @@ impl State {
             dimension_offset: 6.0,
             dimension_text: String::new(),
             note: String::new(),
+            layer: String::new(),
+            new_layer: String::new(),
         };
         state.sheet = state.doc.sheets.first().map(|s| s.id);
         state.reload_parts();
@@ -392,6 +417,29 @@ impl State {
                 self.exec("sheet.set", serde_json::json!({"id": sheet.id, "scale": v}));
             }
             ui.end_row();
+            ui.label(crate::i18n::t("Title block"));
+            let mut block = sheet.title_block;
+            egui::ComboBox::from_id_salt(("sheet_title_block", sheet.id))
+                .selected_text(crate::i18n::t(title_block_name(block)))
+                .show_ui(ui, |ui| {
+                    for option in [TitleBlock::Standard, TitleBlock::Compact, TitleBlock::Off] {
+                        ui.selectable_value(&mut block, option, crate::i18n::t(title_block_name(option)));
+                    }
+                });
+            if block != sheet.title_block {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "title_block": title_block_arg(block)}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Print scale"));
+            let mut print_scale = sheet.print_scale;
+            if ui
+                .add(egui::DragValue::new(&mut print_scale).speed(0.05).range(0.1..=10.0).max_decimals(2).suffix("×"))
+                .on_hover_text(crate::i18n::t("Size of the printed sheet, 0.1 to 10 times its paper size"))
+                .changed()
+            {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "print_scale": print_scale}));
+            }
+            ui.end_row();
             ui.label(crate::i18n::t("Bill of materials"));
             let mut bom = sheet.bom;
             if ui.checkbox(&mut bom, "").changed() {
@@ -408,6 +456,51 @@ impl State {
         )));
     }
 
+    /// Layer list with visibility toggles and the layer new elements go to.
+    fn layers_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        ui.heading(crate::i18n::t("Layers"));
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("New elements"));
+            let current = if self.layer.is_empty() { crate::i18n::t("Default layer") } else { self.layer.clone() };
+            egui::ComboBox::from_id_salt(("drawing_layer", sheet.id))
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut self.layer, String::new(), crate::i18n::t("Default layer"));
+                    for layer in &sheet.layers {
+                        ui.selectable_value(&mut self.layer, layer.name.clone(), &layer.name);
+                    }
+                })
+                .response
+                .on_hover_text(crate::i18n::t("Layer of new views, dimensions and notes"));
+        });
+        for layer in &sheet.layers {
+            ui.horizontal(|ui| {
+                let mut visible = layer.visible;
+                if ui.checkbox(&mut visible, "").on_hover_text(crate::i18n::t("Visible")).changed() {
+                    self.exec("layer.set", serde_json::json!({"sheet": sheet.id, "name": layer.name.clone(), "visible": visible}));
+                }
+                if ui.selectable_label(self.layer == layer.name, &layer.name).clicked() {
+                    self.layer = layer.name.clone();
+                }
+                if ui.small_button(crate::i18n::t("Remove")).clicked()
+                    && self.exec("layer.remove", serde_json::json!({"sheet": sheet.id, "name": layer.name.clone()})).is_some()
+                    && self.layer == layer.name
+                {
+                    self.layer.clear();
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.new_layer).desired_width(120.0).hint_text(crate::i18n::t("Layer name")));
+            if ui.button(crate::i18n::t("Add layer")).clicked() && !self.new_layer.trim().is_empty() {
+                let name = self.new_layer.trim().to_string();
+                if self.exec("layer.add", serde_json::json!({"sheet": sheet.id, "name": name.clone()})).is_some() {
+                    self.layer = name;
+                    self.new_layer.clear();
+                }
+            }
+        });
+    }
     fn views_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         ui.heading(crate::i18n::t("Views"));
         ui.horizontal(|ui| {
@@ -425,6 +518,7 @@ impl State {
                         "kind": kind_arg(kind),
                         "position": self.view_pos,
                         "width": self.view_width,
+                        "layer": self.layer,
                     });
                     if self.exec("view.add", args).is_some() {
                         self.advance_view(sheet);
@@ -553,7 +647,7 @@ impl State {
             );
             if ui.button(crate::i18n::t("Add note")).clicked() && !self.note.trim().is_empty() {
                 let text = self.note.trim().to_string();
-                if self.exec("note.add", serde_json::json!({"sheet": sheet.id, "text": text})).is_some() {
+                if self.exec("note.add", serde_json::json!({"sheet": sheet.id, "text": text, "layer": self.layer})).is_some() {
                     self.note.clear();
                 }
             }
@@ -561,7 +655,7 @@ impl State {
         // The command table has `note.add` only; removal edits the sheet directly.
         for (k, note) in sheet.notes.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(note.as_str()).truncate()).on_hover_text(note.as_str());
+                ui.add(egui::Label::new(note.text.as_str()).truncate()).on_hover_text(note.text.as_str());
                 if ui.small_button(crate::i18n::t("Remove")).clicked()
                     && let Ok(s) = self.doc.sheet_mut(sheet.id)
                     && k < s.notes.len()
@@ -631,7 +725,8 @@ impl State {
             "from": from,
             "to": to,
             "offset": offset,
-            "text": text
+            "text": text,
+            "layer": self.layer
         });
         if let Some(via) = via {
             args["via"] = serde_json::json!(via);
@@ -717,33 +812,49 @@ impl State {
         };
 
         // Sheet frame and title block, the geometry of `drawing_doc::sheet_svg`.
-        let frame = Rect::from_min_max(to([20.0, 5.0]), to([292.0, 205.0]));
+        let frame = Rect::from_min_max(to([20.0, 5.0]), to([sw - 5.0, sh - 5.0]));
         p.rect_stroke(frame, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
-        let (x0, y0) = (107.0, 150.0);
-        let block = Rect::from_min_max(to([x0, y0]), to([x0 + 185.0, y0 + 55.0]));
-        p.rect_stroke(block, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
-        for (a, b) in [
-            ([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]),
-            ([x0, y0 + 35.0], [x0 + 185.0, y0 + 35.0]),
-            ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0]),
-        ] {
-            p.line_segment([to(a), to(b)], Stroke::new(0.5, INK));
+        // Every template keeps the 185 × 55 mm area in the bottom-right corner; only its content changes.
+        let (x0, y0) = (sw - 190.0, sh - 60.0);
+        let designation = if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation };
+        let dividers: &[([f64; 2], [f64; 2])] = match sheet.title_block {
+            TitleBlock::Off => &[],
+            TitleBlock::Compact => &[([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]), ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0])],
+            TitleBlock::Standard => &[
+                ([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]),
+                ([x0, y0 + 35.0], [x0 + 185.0, y0 + 35.0]),
+                ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0]),
+            ],
+        };
+        if sheet.title_block != TitleBlock::Off {
+            let block = Rect::from_min_max(to([x0, y0]), to([x0 + 185.0, y0 + 55.0]));
+            p.rect_stroke(block, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
+            for (a, b) in dividers {
+                p.line_segment([to(*a), to(*b)], Stroke::new(0.5, INK));
+            }
         }
-        text(
-            [x0 + 3.0, y0 + 10.0],
-            5.0,
-            if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation },
-            INK,
-        );
-        text([x0 + 3.0, y0 + 26.0], 4.0, &sheet.title, INK);
-        text([x0 + 3.0, y0 + 46.0], 3.2, &format!("{} · {}", self.doc.name, self.doc.client), INK);
-        text([x0 + 122.0, y0 + 10.0], 3.0, &format!("Scale {}", sheet.scale), INK);
-        text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+        match sheet.title_block {
+            TitleBlock::Standard => {
+                text([x0 + 3.0, y0 + 10.0], 5.0, designation, INK);
+                text([x0 + 3.0, y0 + 26.0], 4.0, &sheet.title, INK);
+                text([x0 + 3.0, y0 + 46.0], 3.2, &format!("{} · {}", self.doc.name, self.doc.client), INK);
+                text([x0 + 122.0, y0 + 10.0], 3.0, &format!("Scale {}", sheet.scale), INK);
+                text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+            }
+            TitleBlock::Compact => {
+                text([x0 + 3.0, y0 + 11.0], 4.5, designation, INK);
+                text([x0 + 122.0, y0 + 11.0], 3.0, &format!("Scale {}", sheet.scale), INK);
+                text([x0 + 3.0, y0 + 30.0], 3.6, &sheet.title, INK);
+                text([x0 + 122.0, y0 + 33.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+                text([x0 + 3.0, y0 + 48.0], 3.0, &format!("{} · {}", self.doc.name, self.doc.client), INK);
+            }
+            TitleBlock::Off => {}
+        }
 
         // View areas and the part bounding boxes, projected as in `drawing_doc::project`.
         // In dimension mode the same boxes give the edges to snap to and to highlight.
         let mut edges: Vec<Edge> = Vec::new();
-        for view in &sheet.views {
+        for view in sheet.views.iter().filter(|view| layer_visible(sheet, &view.layer)) {
             let area = Rect::from_min_size(to(view.position), Vec2::new(view.width as f32 * scale, 60.0 * scale));
             p.rect_stroke(area, 0.0, Stroke::new(0.7, VIEW_LINE), egui::StrokeKind::Inside);
 
@@ -791,7 +902,7 @@ impl State {
 
         // Dimensions: the measured line offset along its normal, a leader for a circle, an arc for
         // an angle and one dimension line per segment for a chain or a baseline.
-        for d in &sheet.dimensions {
+        for d in sheet.dimensions.iter().filter(|d| layer_visible(sheet, &d.layer)) {
             let font = (3.0 * scale).max(7.0);
             match d.kind {
                 DimensionKind::Angular => {
@@ -812,11 +923,12 @@ impl State {
             }
         }
 
-        // Notes start at the bottom left and go up, as in the SVG.
-        let mut y = 180.0;
-        for note in &sheet.notes {
-            text([24.0, y], 3.2, note, INK);
-            y -= 4.0;
+        // Notes start at the bottom left and go up, as in the SVG; a hidden layer keeps its slot.
+        for (i, note) in sheet.notes.iter().enumerate() {
+            if !layer_visible(sheet, &note.layer) {
+                continue;
+            }
+            text([24.0, sh - 30.0 - 4.0 * i as f64], 3.2, &note.text, INK);
         }
 
         let pointer = resp.hover_pos();
@@ -1212,11 +1324,17 @@ pub fn panel(ui: &mut egui::Ui, state: &mut State) {
         ui.label(crate::i18n::t("Add a sheet to start drawing."));
         return;
     };
+    // The layer selector follows the sheet: a name that is not on it would be refused by the core.
+    if !state.layer.is_empty() && !sheet.layers.iter().any(|l| l.name == state.layer) {
+        state.layer.clear();
+    }
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(340.0);
             egui::ScrollArea::vertical().id_salt("drawing_panel").show(ui, |ui| {
                 state.properties(ui, &sheet);
+                ui.separator();
+                state.layers_ui(ui, &sheet);
                 ui.separator();
                 state.views_ui(ui, &sheet);
                 ui.separator();
@@ -1255,7 +1373,17 @@ mod tests {
 
     #[test]
     fn radial_labels_print_r_and_diameter() {
-        let radial = Dimension { id: 1, kind: DimensionKind::Radial, from: [0.0, 0.0], to: [30.0, 40.0], via: None, points: Vec::new(), offset: 6.0, text: String::new() };
+        let radial = Dimension {
+            id: 1,
+            kind: DimensionKind::Radial,
+            from: [0.0, 0.0],
+            to: [30.0, 40.0],
+            via: None,
+            points: Vec::new(),
+            offset: 6.0,
+            text: String::new(),
+            layer: String::new(),
+        };
         assert_eq!(dimension_label(&radial), "R50");
         let diametral = Dimension { kind: DimensionKind::Diametral, ..radial.clone() };
         assert_eq!(dimension_label(&diametral), "Ø100");
@@ -1275,6 +1403,7 @@ mod tests {
             points: Vec::new(),
             offset: 6.0,
             text: String::new(),
+            layer: String::new(),
         };
         assert_eq!(dimension_label(&angular), "90°");
         assert!(angle_degrees(angular.from, angular.via.unwrap(), angular.to).is_some());
@@ -1288,6 +1417,7 @@ mod tests {
             points: vec![[100.0, 0.0]],
             offset: 6.0,
             text: String::new(),
+            layer: String::new(),
         };
         assert_eq!(chain.segments().len(), 2, "one dimension line per consecutive pair");
         assert_eq!(dimension_label(&chain), "100 · 100");

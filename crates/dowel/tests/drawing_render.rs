@@ -107,7 +107,7 @@ fn drawing_save_and_load_keeps_sheets_views_and_dimensions() {
     assert_eq!(back.sheets.len(), 1);
     assert_eq!(back.sheets[0].views.len(), 2);
     assert_eq!(back.sheets[0].dimensions.len(), 1);
-    assert_eq!(back.sheets[0].notes, vec!["18 mm board".to_string()]);
+    assert_eq!(back.sheets[0].notes, vec![drawing_doc::Note::new("18 mm board")]);
     assert_eq!(back.sheets[0].views[1].kind, drawing_doc::ViewKind::Isometric);
     assert!(back.svg(sheet).unwrap().contains("Front"), "the reloaded drawing still renders");
 }
@@ -297,6 +297,207 @@ fn old_drawings_load_dimensions_as_aligned() {
     assert_eq!(back, drawing, "the aligned default round-trips");
 }
 
+#[test]
+fn drawing_old_sheets_load_with_a_standard_title_block_scale_one_and_no_layers() {
+    let scratch = Scratch::new("old-defaults");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    // A file written before layers, title-block templates and the print scale existed.
+    let text = json!({
+        "format": drawing_doc::FORMAT,
+        "name": "Old drawing",
+        "client": "",
+        "source": part.to_str().unwrap(),
+        "sheets": [{"id": 1, "title": "Old sheet", "notes": ["18 mm board"]}]
+    })
+    .to_string();
+    let drawing = Drawing::load(&text).unwrap();
+    let sheet = &drawing.sheets[0];
+    assert_eq!(sheet.title_block, drawing_doc::TitleBlock::Standard);
+    assert_eq!(sheet.print_scale, 1.0);
+    assert!(sheet.layers.is_empty(), "no layers in an old sheet");
+    assert_eq!(sheet.notes, vec![drawing_doc::Note::new("18 mm board")]);
+    assert!(sheet.notes[0].layer.is_empty(), "an old note sits on the default layer");
+
+    // The default render is A4 at 1:1, with one default group and no named layer.
+    let svg = drawing.svg(1).unwrap();
+    assert!(svg.contains(r#"width="297mm" height="210mm""#), "the print scale defaults to 1");
+    assert!(svg.contains(r#"<g id="layer-0">"#));
+    assert!(!svg.contains("data-layer="));
+    assert!(svg.contains("Scale 1:10") && svg.contains("Sheet 1"));
+
+    // A note without a layer keeps the old file shape.
+    let saved: serde_json::Value = serde_json::from_str(&drawing.save()).unwrap();
+    assert!(saved["sheets"][0]["notes"][0].is_string(), "a note without a layer stays a bare string");
+    assert_eq!(Drawing::load(&drawing.save()).unwrap(), drawing);
+}
+
+#[test]
+fn drawing_layers_round_trip_and_hide_their_elements() {
+    let scratch = Scratch::new("layers");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Layers", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Layers"})).unwrap()["id"].as_u64().unwrap() as u32;
+    drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "Furniture"})).unwrap();
+    drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "Walls", "visible": false})).unwrap();
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front", "layer": "Furniture"})).unwrap();
+    drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100], "text": "600", "layer": "Walls"}),
+    )
+    .unwrap();
+    drawing_doc::execute(&mut d, "note.add", &json!({"sheet": sheet, "text": "18 mm board", "layer": "Furniture"})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains(r#"data-layer="Furniture""#), "a visible layer becomes a group");
+    assert!(svg.contains("Front"), "the view stays in the drawing");
+    assert!(!svg.contains(r#"data-layer="Walls""#), "a hidden layer has no group");
+    assert!(!svg.contains(">600</text>"), "the dimension of a hidden layer is not drawn");
+    assert!(svg.contains("18 mm board"), "the note of a visible layer is drawn");
+
+    // The layer of each element survives a save/load round trip.
+    let back = Drawing::load(&d.save()).unwrap();
+    assert_eq!(back, d);
+    assert_eq!(back.sheets[0].views[0].layer, "Furniture");
+    assert_eq!(back.sheets[0].dimensions[0].layer, "Walls");
+    assert_eq!(back.sheets[0].notes[0].layer, "Furniture");
+    assert_eq!(back.sheets[0].layers.len(), 2);
+
+    // Showing the layer again brings the dimension back.
+    drawing_doc::execute(&mut d, "layer.set", &json!({"sheet": sheet, "name": "Walls", "visible": true})).unwrap();
+    assert!(d.svg(sheet).unwrap().contains(">600</text>"));
+
+    // Removing a layer returns its elements to the default layer.
+    drawing_doc::execute(&mut d, "layer.remove", &json!({"sheet": sheet, "name": "Walls"})).unwrap();
+    assert!(d.sheets[0].dimensions[0].layer.is_empty());
+    assert!(d.svg(sheet).unwrap().contains(">600</text>"));
+
+    // Unknown and duplicate layers are refused before anything changes.
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [0, 0], "to": [10, 0], "layer": "Ghost"})).unwrap_err();
+    assert!(err.contains("unknown layer"), "{err}");
+    let err = drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "Furniture"})).unwrap_err();
+    assert!(err.contains("already exists"), "{err}");
+    let err = drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "  "})).unwrap_err();
+    assert!(err.contains("name is required"), "{err}");
+    assert_eq!(d.sheets[0].dimensions.len(), 1, "a refused dimension leaves no trace");
+}
+
+#[test]
+fn drawing_title_block_templates_render() {
+    let scratch = Scratch::new("title-block");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Base drawing", part.to_str().unwrap());
+    d.client = "Acme Kitchens".into();
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Base cabinet", "designation": "CC-001"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+
+    let standard = d.svg(sheet).unwrap();
+    assert_eq!(d.sheets[0].title_block, drawing_doc::TitleBlock::Standard, "the default template");
+    assert!(standard.contains("CC-001") && standard.contains("Scale 1:10") && standard.contains("Sheet 1"));
+    assert!(standard.contains("Base drawing · Acme Kitchens"));
+    assert_eq!(standard.matches("<line").count(), 3, "two dividers and the vertical");
+
+    drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "title_block": "compact"})).unwrap();
+    let compact = d.svg(sheet).unwrap();
+    assert_eq!(d.sheets[0].title_block, drawing_doc::TitleBlock::Compact);
+    for field in ["CC-001", "Base cabinet", "Base drawing · Acme Kitchens", "Scale 1:10", "Sheet 1"] {
+        assert!(compact.contains(field), "compact keeps {field}");
+    }
+    assert_ne!(compact, standard, "the compact layout differs");
+    assert_eq!(compact.matches("<line").count(), 2, "compact has two dividers");
+
+    drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "title_block": "none"})).unwrap();
+    let none = d.svg(sheet).unwrap();
+    assert_eq!(d.sheets[0].title_block, drawing_doc::TitleBlock::Off);
+    assert!(!none.contains("CC-001") && !none.contains("Scale 1:10") && !none.contains("Sheet 1"), "no title block: {none}");
+    assert!(!none.contains("<line"), "the block takes its dividers with it");
+
+    let err = drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "title_block": "fancy"})).unwrap_err();
+    assert!(err.contains("standard, compact or none"), "{err}");
+    assert_eq!(d.sheets[0].title_block, drawing_doc::TitleBlock::Off, "a refused template leaves the sheet as it was");
+
+    assert_eq!(Drawing::load(&d.save()).unwrap(), d, "the template survives a save/load round trip");
+}
+
+#[test]
+fn drawing_print_scale_is_validated_and_scales_the_sheet() {
+    let scratch = Scratch::new("print-scale");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Scale", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Scale"})).unwrap()["id"].as_u64().unwrap() as u32;
+    assert_eq!(d.sheets[0].print_scale, 1.0);
+    assert!(
+        d.svg(sheet).unwrap().starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm""#),
+        "the default is a full A4 sheet"
+    );
+
+    drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "print_scale": 0.5})).unwrap();
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="148.5mm" height="105mm""#), "{svg}");
+    assert!(svg.contains(r#"viewBox="0 0 297 210""#), "the drawing keeps its millimetres");
+
+    // Out of range values are refused and leave the sheet alone.
+    for bad in [0.05, 10.5, 0.0] {
+        let err = drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "print_scale": bad})).unwrap_err();
+        assert!(err.contains("between 0.1 and 10"), "{err}");
+        assert_eq!(d.sheets[0].print_scale, 0.5);
+    }
+    let err = drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "print_scale": "big"})).unwrap_err();
+    assert!(err.contains("must be a number"), "{err}");
+
+    // New sheets take it too, and the value is validated before the sheet is added.
+    let id = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Double", "print_scale": 2.0})).unwrap()["id"].as_u64().unwrap();
+    assert_eq!(d.sheet(id as u32).unwrap().print_scale, 2.0);
+    assert!(d.svg(id as u32).unwrap().starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg" width="594mm" height="420mm""#));
+    let err = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Bad", "print_scale": 12.0})).unwrap_err();
+    assert!(err.contains("between 0.1 and 10"), "{err}");
+    assert_eq!(d.sheets.len(), 2, "a refused sheet is not added");
+
+    // A hand-edited file with an impossible scale is refused on load.
+    let mut bad = d.clone();
+    bad.sheets[0].print_scale = 0.0;
+    assert!(Drawing::load(&bad.save()).is_err());
+
+    // `drawing.set` reaches the sheet too, like `bom`.
+    drawing_doc::execute(&mut d, "drawing.set", &json!({"sheet": sheet, "print_scale": 0.25, "title_block": "compact"})).unwrap();
+    assert_eq!(d.sheet(sheet).unwrap().print_scale, 0.25);
+    assert_eq!(d.sheet(sheet).unwrap().title_block, drawing_doc::TitleBlock::Compact);
+}
+
+#[test]
+fn drawing_sheet_exports_to_pdf_with_layers_and_a_title_block() {
+    let scratch = Scratch::new("pdf");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Base drawing", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Base cabinet", "designation": "CC-001"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "Furniture"})).unwrap();
+    drawing_doc::execute(&mut d, "layer.add", &json!({"sheet": sheet, "name": "Hidden", "visible": false})).unwrap();
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front", "layer": "Furniture"})).unwrap();
+    drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100], "text": "600", "layer": "Hidden"}),
+    )
+    .unwrap();
+    drawing_doc::execute(&mut d, "sheet.set", &json!({"id": sheet, "print_scale": 0.5})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains(r#"data-layer="Furniture""#) && !svg.contains(r#"data-layer="Hidden""#));
+    // The PDF path needs a system font; the SVG is authoritative either way.
+    if let Ok(pdf) = cabinetcraft_core::pdf::from_svg_pages(&[svg]) {
+        assert!(pdf.starts_with(b"%PDF-1.4"));
+        assert!(pdf.ends_with(b"%%EOF\n"));
+        assert!(String::from_utf8_lossy(&pdf).contains("q 0.5000"), "the print scale reaches the page");
+    }
+}
 #[test]
 fn drawing_radial_and_diametral_dimensions_print_radius_and_diameter() {
     let scratch = Scratch::new("radial");
