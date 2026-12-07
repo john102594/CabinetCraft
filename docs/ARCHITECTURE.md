@@ -36,13 +36,20 @@ apps/mcp             MCP server (stdio)
 apps/console         Windows console helper
 ```
 
+## Part library index
+
+`partlib` is a rebuildable SQLite index over the part and project files. Favorites, collections and
+thumbnail references are index-only annotations: they are not written to the documents and `reindex`
+keeps them by canonical path. Deleting the database loses nothing else; the files remain the source
+of truth.
+
 ## Data flow
 
 ```
 config dir (materials.json, edges.json)
     -> design::catalog -> material.use / edge.use -> project copies
 .cabprt / .dcraft          part document -> Project
-.cabprj                    project document -> Assembly (instances, walls, floors, cut, prices)
+.cabprj                    project document -> Assembly (instances, walls, floors, groups, cut, prices)
     -> design::build -> Vec<Part>          per instance, overrides applied, transformed
     -> cut::consolidated -> nest::nest     cut workspace
     -> budget::build                       budget workspace
@@ -66,14 +73,16 @@ project window and the MCP tools are implemented; the CLI is not.
 - Per-instance overrides (overall width/height/depth and body/door/back/edge materials) apply to the
   snapshot only; the part file is never edited.
 - Transforms: position `[x, y, z]` and rotation around Y.
+- Groups are explicit instance lists (runs); instances, walls and floors carry a saved `visible`
+  flag. Visibility is display state, not deletion.
 - Frozen by default: the snapshot changes only through `instance.sync`/`sync_all`; `instance.status`
   reports `current`, `changed`, `missing`, `invalid` or `snapshot`.
 - Room surfaces: walls are polyline chains in plan with one panel per segment; floors are closed
   polygons extruded down.
 - Consolidated parts, cut list and estimate run over every instance in project coordinates; collisions
   are axis-aligned box checks with a tolerance.
-- Commands: `project.metadata`, `instance.*`, `wall.*`, `floor.*`, `project.validate`,
-  `project.info`, plus `cut.*` and `budget.*`, which also exist on a part.
+- Commands: `project.metadata`, `instance.*`, `wall.*`, `floor.*`, `group.*`, `*.visible`,
+  `project.validate`, `project.info`, plus `cut.*` and `budget.*`, which also exist on a part.
 - See `docs/DOCUMENTS.md` for the document model and the adapter status.
 
 ## Drawing and render documents

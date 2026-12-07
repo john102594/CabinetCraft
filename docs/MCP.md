@@ -57,13 +57,31 @@ project copy differs from the library entry or the library has no entry with tha
 - **Same name, one entry.** `*.push` and `*.library_add` overwrite a library entry with the same name; check
   `*.library` first when a project may carry an older price or texture.
 
+## Mounting commands
+
+Every cabinet carries a mount (`standing`, `anchored`, `french_cleat`, `hanging_rail`, `suspended`,
+`adjustable_legs`, `built_in`, `island`) with `mount_clearance`, `mount_height`, `anchor`, `rail` and `cleat`.
+`cabinet.add` and `cabinet.set` take these fields; `legs: true` means `adjustable_legs` unless another mount is
+set. The read-only checks travel through the generic `command` tool:
+
+| Command | Parameters | Result |
+|---|---|---|
+| `mount.list` | — | `{types: [{kind, needs_wall, needs_ceiling, hardware}], defaults}` |
+| `mount.validate` | `{id}` or a candidate (`mount`, `mount_clearance`, `mount_height`, `anchor`, `rail`, `cleat`, `width`, `height`, `legs`); `wall?` and `ceiling?` are booleans | `{valid, mount, issues: [{code, message, warning}]}` |
+
+`mount.validate` reports `mount-wall`, `mount-ceiling`, `mount-clearance`, `mount-cleat`, `mount-rail`,
+`mount-anchor` and `mount-height`, and never mutates the project. `wall` and `ceiling` default to `true` because
+a part document has no room; pass `false` when the place has neither. The mounting hardware (`Dowel 8x30`,
+`Screw 5x50`, `French cleat 1200`, `Hanging rail 2000`, `Suspension rod`, `Ceiling plate`, `Adjustable leg`) is
+counted by `design::hardware`, so it reaches `smeta`, `budget.get` and the project BOM.
+
 ## Planned high-level tools
 
 The goal is to make the LLM-facing surface intentional instead of exposing only a generic command bus.
 
 | Tool | Input | Output |
 |---|---|---|
-| `cabinet_create` | width, height, depth, material, plinth, back, doors, drawers, shelves, position | cabinet id + summary |
+| `cabinet_create` | width, height, depth, material, plinth, back, doors, drawers, shelves, position, mount, mount_clearance, mount_height, anchor, rail, cleat | cabinet id + summary |
 | `cabinet_update` | id + changed fields | summary |
 | `sliding_door_add` | opening, leaf thickness, tracks, overlap, clearance, hardware | leaves, tracks, rollers, warnings |
 | `sliding_door_validate` | system id | issues with codes and fixes |
@@ -90,8 +108,8 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_new` | Create an empty project document (name, client). |
 | `assembly_open` | Open a `.cabprj`. |
 | `assembly_save` | Save the open project document. |
-| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `wall.add`, `cut.run`, …), mirroring the core command list. |
-| `assembly_parts` | Parts of every instance, wall and floor in project coordinates. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `wall.add`, `group.add`, `cut.run`, …), mirroring the core command list. |
+| `assembly_parts` | Parts of every instance, wall and floor in project coordinates, hidden ones included. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
 | `cut_run` | Nest the consolidated list and save a run. |
@@ -104,6 +122,11 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 
 The `assembly_create`, `assembly_place` and `cut_list` rows in the table above are covered by
 `assembly_new`, `assembly_command` and `cut_run`.
+
+Groups and visibility travel through `assembly_command`: `group.add`, `group.set`, `group.remove` and
+`group.list` manage explicit instance groups, and `instance.visible`, `wall.visible` and
+`floor.visible` hide or show one object. Hidden objects stay in the document and in `assembly_parts`;
+visibility is a display state, not a deletion.
 
 The model rules carry over to the tools: instance overrides never write the source part, `assembly_save` is
 the only write to the project document, and `cut_select` only changes the export target.
@@ -119,7 +142,7 @@ open. See `docs/DOCUMENTS.md` for the `.cabdraw` and `.cabredr` models.
 |---|---|
 | `drawing_new` | Create a `.cabdraw` from a `.cabprt` or `.cabprj` source. |
 | `drawing_open` | Read the drawing header and the sheet count. |
-| `drawing_command` | Run a drawing command (`sheet.add`, `view.add`, `dimension.add`, `note.add`, …). |
+| `drawing_command` | Run a drawing command (`sheet.add`, `view.add`, `dimension.add`, `note.add`, `drawing.bom`, …). |
 | `drawing_export` | SVG of one sheet or printable HTML of all sheets; writes `path_out` or returns the text. |
 | `renderdoc_new` | Create a `.cabredr` for a part or project source. |
 | `renderdoc_open` | Read the render settings. |

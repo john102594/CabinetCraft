@@ -31,6 +31,40 @@ project.
 The saved JSON is tagged `"format": "dowel-craft/2"`. Older tags `basis-craft/2` and
 `basis-craft/1` are still read and normalised to the current tag on load.
 
+### Mounting
+
+A cabinet records how it is fixed in the room. The fields are optional and are omitted while they hold their
+default, so a file written before mounting loads as a standing cabinet.
+
+| Field | Meaning | Default |
+|---|---|---|
+| `mount` | `standing`, `anchored`, `french_cleat`, `hanging_rail`, `suspended`, `adjustable_legs`, `built_in`, `island` | `standing` |
+| `mount_clearance` | gap to the wall or ceiling, mm | `0` |
+| `mount_height` | fixing height above the cabinet bottom, mm; `0` — automatic | `0` |
+| `anchor` | `{setback?, count?, diameter?}`: wall distance, piece count and screw diameter | `{0, 0 — two per started 600 mm, 5}` |
+| `rail` | `{length?, height?, offset?}`: hanging rail, mm | `{0 — cabinet width, 25, 0}` |
+| `cleat` | `{length?, height?, offset?}`: French cleat, mm | `{0 — cabinet width, 80, 0}` |
+
+`legs: true` keeps its meaning (the plinth is on adjustable legs). It is the `adjustable_legs` mount unless the
+cabinet has another one, so an explicit mount is never overridden; the leg models remain the only legs in 3D
+and in the estimate.
+
+| Command | Parameters | Result |
+|---|---|---|
+| `mount.list` | — | the types with `needs_wall`, `needs_ceiling` and their hardware, plus the default fields |
+| `mount.validate` | `{id}` or candidate fields; `wall?` and `ceiling?` are booleans | `{valid, mount, issues}` |
+
+`mount.validate` reports `mount-wall`, `mount-ceiling`, `mount-clearance` (negative, or above 200 mm for a wall
+or ceiling fixing), `mount-cleat`, `mount-rail`, `mount-anchor` and `mount-height`. `wall` and `ceiling` default
+to `true` because a part document has no room: pass `false` when the place has neither. The command never
+changes the project.
+
+Mounting hardware is part of `design::hardware` and therefore of the BOM and the budget: `Screw 5x50` (2 per
+started 600 mm of width for `anchored`, 4 per cleat or rail bar, 4 for `built_in`), `French cleat 1200` (one per
+started 1200 mm), `Hanging rail 2000` (one per started 2000 mm), `Suspension rod` and `Ceiling plate` (4, or 6
+above 1200 mm), `Dowel 8x30` (4 for `built_in`) and `Adjustable leg` (4, or 6 above 1000 mm, only when the leg
+models are not already counted). `standing` and `island` add none.
+
 ## Project document (`.cabprj`)
 
 A project stores:
@@ -38,10 +72,11 @@ A project stores:
 - `name`, `client` and free-text `notes`;
 - `instances`: placed parts;
 - `walls` and `floors`: the room;
+- `groups`: explicit groups of instances (runs);
 - `cut`: optimisation runs and the selected one;
 - `prices`: estimate overrides.
 
-Ids are unique across instances, walls and floors. The format tag is `cabinetcraft-project/1`; a file
+Ids are unique across instances, walls, floors and groups. The format tag is `cabinetcraft-project/1`; a file
 with another tag is refused.
 
 ### Instances: snapshot plus overrides
@@ -108,6 +143,31 @@ Room tools draw in plan: points are `[x, z]` pairs in millimetres.
 Walls and floors become ordinary parts, so they appear in the parts list, cut list, estimate and
 exports like any other panel.
 
+### Groups and visibility
+
+A group is an explicit list of placed instances: a run that moves, cuts and renders as one. It is not
+`instance.join` — joining aligns two instances, while a group names a set the run-level tools act on.
+
+```text
+Group
+  id          unique in the document, in the same id space as instances, walls and floors
+  name        free text; may be empty
+  members     instance ids, in group order
+  visible     whether the group is shown; default true
+```
+
+Members must be existing instance ids and cannot repeat. The list is validated before anything
+changes, so a refused update leaves the group as it was. Removing an instance drops its id from every
+group and keeps the group even when it becomes empty; `group.remove` deletes the group itself. Groups
+may overlap: an instance can belong to more than one.
+
+`Instance`, `Wall` and `Floor` each carry a `visible` flag. It defaults to true, is saved in the file
+and old projects without it load as visible. Visibility is a display state, not a deletion: a hidden
+object stays in the document, the parts list, the cut list and the estimate. `instance.visible`,
+`wall.visible` and `floor.visible` set it.
+
+`project.info` counts groups alongside instances, walls and floors.
+
 ### Project commands
 
 Reached through `assembly::execute`; the GUI and MCP call the same entry point. The CLI has no project
@@ -122,8 +182,10 @@ commands yet.
 | `instance.status` | source state per instance |
 | `wall.add` / `wall.set` / `wall.remove` | plan polylines |
 | `floor.add` / `floor.set` / `floor.remove` | plan polygons |
+| `instance.visible` / `wall.visible` / `floor.visible` | show or hide one object |
+| `group.add` / `group.set` / `group.remove` / `group.list` | explicit instance groups and their members |
 | `project.validate` | axis-aligned overlaps, changed sources and counts |
-| `project.info` | counts and overall bounds |
+| `project.info` | counts, groups and overall bounds |
 
 `project.validate` uses the bounding box of each instance's built parts and reports pairs that overlap
 on all three axes, with a tolerance in mm. It is a first check, not a clearance or door-travel test.
@@ -157,6 +219,15 @@ Drawing
 | `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default) |
 | `dimensions[].text` | override text; empty — the measured distance in mm |
 | `notes[]` | free-text lines in the lower-left area of the sheet |
+| `bom` | print the bill of materials table; false by default |
+
+### Bill of materials
+
+A sheet can print a bill of materials above the title block. `Sheet.bom` is false by default;
+`drawing.set {sheet, bom}` turns it on. Rows group the source parts by name, material, size and
+thickness (sizes rounded to 0.1 mm), sorted by material, name and size. The table shows name,
+material, size and quantity, up to 20 rows plus an overflow line. `drawing.bom` returns the same rows
+as `{rows: [{name, material, size: [w, h, t], qty}]}` without building the SVG.
 
 ### Title block
 
@@ -176,7 +247,7 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | Command | Purpose |
 |---|---|
 | `drawing.get` | the whole drawing as JSON |
-| `drawing.set` | `{name?, client?, source?}` — title and the `.cabprt`/`.cabprj` source |
+| `drawing.set` | `{name?, client?, source?, sheet?, bom?}` — title, source and the BOM flag |
 | `sheet.add` | `{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}` |
 | `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
 | `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?} → {id}` |
@@ -185,6 +256,7 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | `dimension.remove` | `{sheet, id}` |
 | `note.add` | `{sheet, text}` |
 | `drawing.svg` | `{sheet} → {svg}` |
+| `drawing.bom` | `{rows: [{name, material, size: [w, h, t], qty}]}` |
 | `drawing.html` | every sheet → `{html}` |
 
 Ids are unique across sheets, views and dimensions of one drawing (`Drawing::next_id`).
@@ -200,7 +272,9 @@ RenderDoc
   name, source
   width × height     pixels, 2400 × 1500 by default
   preset             studio by default; wall-floor, transparent, detail
-  camera             yaw, pitch, target, zoom
+  camera             yaw, pitch, target, zoom, projection
+  exposure, white_balance
+  environment, environment_intensity, safe_frame
   shadows, ceiling, background
   lights[]           kind, at, intensity, color, shadows
   materials          material name → texture path or colour
@@ -211,6 +285,12 @@ RenderDoc
 | `camera.yaw` / `pitch` | degrees around the vertical axis and above the horizon; 35° / 20° by default |
 | `camera.target` | point the camera looks at, project mm |
 | `camera.zoom` | relative zoom factor (1 fits the model); absent — fit |
+| `camera.projection` | `perspective` (default) or `orthographic` |
+| `exposure` | EV added to the lights, −5…5; 0 by default |
+| `white_balance` | colour temperature in kelvin, 2000…12000; 6500 by default |
+| `environment` | HDRI or image path, resolved like `source`; loaded on demand |
+| `environment_intensity` | 0…4; 1 by default |
+| `safe_frame` | draw the title-safe frame; false by default |
 | `lights[].kind` | `sun` (direction in `at`) or `point` (position in `at`) |
 | `lights[].intensity` | 0…10 |
 | `lights[].color` | RGB |
@@ -218,15 +298,16 @@ RenderDoc
 | `materials` | source material name → texture path or colour override |
 
 A new document starts with one sun light. Validation refuses a picture smaller than 320 × 200, a
-camera pitch outside −89.9…89.9° and a light intensity outside 0…10; `RenderDoc::load` validates the
-document it reads. `settings()` returns the compact JSON a backend consumes.
+camera pitch outside −89.9…89.9°, a light intensity outside 0…10, an exposure outside −5…5 EV, a
+white balance outside 2000…12000 K and an environment intensity outside 0…4; `RenderDoc::load`
+validates the document it reads. `settings()` returns the compact JSON a backend consumes.
 
 The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper.
 A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
 part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
 temporary file is removed afterwards. The helper currently consumes the size, camera, shadows and
-ceiling; the preset, background and the light/material overrides stay in the document for the native
-renderer.
+ceiling; the preset, background, light/material overrides, exposure, white balance, environment and
+safe frame stay in the document for the native renderer.
 
 ### Render commands
 
@@ -236,12 +317,21 @@ Reached through `render_doc::execute`; the CLI and MCP call the same entry point
 |---|---|
 | `render.get` | the whole render document as JSON |
 | `render.settings` | compact settings for a backend |
-| `render.set` | `{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1}` |
+| `render.set` | `{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1, projection?: perspective\|orthographic, exposure?: -5…5, white_balance?: 2000…12000, environment?: path\|null, environment_intensity?: 0…4, safe_frame?: bool}` |
 | `camera.set` | `{yaw?, pitch?, target?: [x,y,z], zoom?: relative factor (1 fits) \| null}` |
 | `light.add` | `{name?, kind: sun\|point, at?: [x,y,z], intensity?, color?: [r,g,b], shadows?} → {id}` |
 | `light.set` / `light.remove` | change a light / delete it by id |
 | `material.set` | `{name, value}` — texture path or colour override |
 | `material.remove` | `{name}` |
+
+## Part library index
+
+The part library is an index over files, not a document. `partlib::Index` keeps a SQLite database
+that `reindex` rebuilds from the part and project files; deleting it loses nothing. Besides the
+file-derived columns, the `entries` table stores three index-only annotations: `thumbnail`,
+`favorite` and `collection`. They are not written to `.cabprt` or `.cabprj`, and `reindex` keeps them
+for paths it already knows. `set_favorite`, `set_collection` and `set_thumbnail` update one row.
+The GUI library filters by favorites and collection and saves both from the selected entry.
 
 ## Coordinate convention
 

@@ -1160,3 +1160,33 @@ Show the whole sheet	Показать лист целиком
 Fit the model in the preview	Вписать модель в предпросмотр
 Read the source again from disk	Перечитать источник с диска
 No source: choose a CabinetCraft part or project	Нет источника: выберите деталь или проект CabinetCraft
+Projection	Проекция
+Perspective	Перспектива
+Orthographic	Ортографическая
+Orthographic keeps parallel edges; perspective matches the eye.	Ортографическая проекция сохраняет параллельные рёбра; перспективная соответствует глазу.
+Exposure and environment	Экспозиция и окружение
+Exposure	Экспозиция
+White balance	Баланс белого
+Safe frame	Безопасная рамка
+Environment	Окружение
+Environment intensity	Интенсивность окружения
+An HDRI or image, resolved relative to this document and loaded when the picture is rendered.	HDRI или изображение, путь относительно этого документа, загружается при рендере.
+Saved for the native renderer; the PNG helper keeps its studio lighting.	Сохраняется для нативного рендерера; PNG-помощник использует студийное освещение.
+Bill of materials	Спецификация материалов
+Favorites only	Только избранное
+Favorite	Избранное
+Collection	Коллекция
+Screw 5x50	Шуруп 5х50
+French cleat 1200	Французская планка 1200
+Hanging rail 2000	Подвесная шина 2000
+Suspension rod	Штанга подвеса
+Ceiling plate	Потолочная пластина
+Adjustable leg	Опора регулируемая
+Standing	Напольный
+Anchored	Анкерный
+French cleat	Французская планка
+Hanging rail	Подвесная шина
+Suspended	Подвесной
+Adjustable legs	Регулируемые опоры
+Built-in	Встроенный
+Island	Остров
