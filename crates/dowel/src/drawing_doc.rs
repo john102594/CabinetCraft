@@ -58,24 +58,147 @@ pub enum DimensionKind {
     Radial,
     /// The diameter of that circle.
     Diametral,
+    /// The angle at `via` between `from` and `to`, in degrees.
+    Angular,
+    /// Consecutive distances along the polyline `from`, `points`, `to`.
+    Chain,
+    /// Distances from `from` to every other point of that polyline.
+    Baseline,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Dimension {
     pub id: u32,
-    /// What the two points measure.
+    /// What the points measure.
     #[serde(default)]
     pub kind: DimensionKind,
     /// Sheet coordinates, mm. For radial and diametral dimensions `from` is the centre and `to`
-    /// a point on the circle.
+    /// a point on the circle; for a chain or a baseline it is the first and the last point.
     pub from: [f64; 2],
     pub to: [f64; 2],
-    /// Offset of the dimension line from the measured line, mm; the linear kinds only.
+    /// Angular dimensions: the vertex, between `from` and `to`. Absent on every other kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<[f64; 2]>,
+    /// Chain and baseline dimensions: the points between `from` and `to`, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<[f64; 2]>,
+    /// Offset of the dimension line from the measured line, mm; for angular dimensions the radius
+    /// of the arc.
     #[serde(default)]
     pub offset: f64,
-    /// Override text; empty — the measured value, `R…` or `Ø…` for a circle.
+    /// Override text; empty — the measured value, `R…`, `Ø…` or `…°`. Chain and baseline
+    /// dimensions print it on every segment.
     #[serde(default)]
     pub text: String,
+}
+
+impl Dimension {
+    /// Straight distance between `from` and `to`, mm.
+    pub fn distance(&self) -> f64 {
+        (self.to[0] - self.from[0]).hypot(self.to[1] - self.from[1])
+    }
+
+    /// Every point the dimension measures through: `from`, the extra points and `to`.
+    pub fn polyline(&self) -> Vec<[f64; 2]> {
+        let mut points = Vec::with_capacity(self.points.len() + 2);
+        points.push(self.from);
+        points.extend_from_slice(&self.points);
+        points.push(self.to);
+        points
+    }
+
+    /// The measured lines: one segment for the linear and circular kinds, consecutive segments for
+    /// a chain and the rays from the baseline for a baseline dimension. Angular dimensions have none.
+    pub fn segments(&self) -> Vec<([f64; 2], [f64; 2])> {
+        let points = self.polyline();
+        match self.kind {
+            DimensionKind::Chain => points.windows(2).map(|w| (w[0], w[1])).collect(),
+            DimensionKind::Baseline => points.iter().skip(1).map(|p| (points[0], *p)).collect(),
+            DimensionKind::Angular => Vec::new(),
+            _ => vec![(self.from, self.to)],
+        }
+    }
+
+    /// The angle at `via` between `from` and `to`, in degrees, 0…180.
+    pub fn angle_degrees(&self) -> Option<f64> {
+        let via = self.via?;
+        angle_degrees(self.from, via, self.to)
+    }
+
+    /// Text of one measured line: the override when set, otherwise the distance, mm.
+    pub fn segment_label(&self, a: [f64; 2], b: [f64; 2]) -> String {
+        if self.text.is_empty() { n((b[0] - a[0]).hypot(b[1] - a[1])) } else { self.text.clone() }
+    }
+
+    /// The printed value: the distance, `R…`/`Ø…`, the angle with a degree sign, or the override
+    /// text. Chain and baseline dimensions print one value per segment; this joins them.
+    pub fn label(&self) -> String {
+        if !self.text.is_empty() {
+            return self.text.clone();
+        }
+        match self.kind {
+            DimensionKind::Radial => format!("R{}", n(self.distance())),
+            DimensionKind::Diametral => format!("Ø{}", n(self.distance() * 2.0)),
+            DimensionKind::Angular => self.angle_degrees().map(|a| format!("{}°", n(a))).unwrap_or_default(),
+            DimensionKind::Chain | DimensionKind::Baseline => {
+                self.segments().iter().map(|(a, b)| self.segment_label(*a, *b)).collect::<Vec<_>>().join(" · ")
+            }
+            DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => n(self.distance()),
+        }
+    }
+}
+
+/// Angle at `via` between the rays to `from` and `to`, in degrees, 0…180.
+pub fn angle_degrees(from: [f64; 2], via: [f64; 2], to: [f64; 2]) -> Option<f64> {
+    let (ax, ay) = (from[0] - via[0], from[1] - via[1]);
+    let (bx, by) = (to[0] - via[0], to[1] - via[1]);
+    if ax.hypot(ay) < 1e-9 || bx.hypot(by) < 1e-9 {
+        return None;
+    }
+    Some((ax * by - ay * bx).atan2(ax * bx + ay * by).abs().to_degrees())
+}
+
+/// Arc of an angular dimension on the sheet: where it starts and ends, its radius and signed sweep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AngleArc {
+    pub vertex: [f64; 2],
+    pub start: [f64; 2],
+    pub end: [f64; 2],
+    pub radius: f64,
+    /// Angle of `start` around the vertex, radians, in sheet coordinates (y down).
+    pub start_angle: f64,
+    /// Signed sweep from `start` to `end`, radians, within (−π, π].
+    pub sweep: f64,
+}
+
+/// The arc an angular dimension draws: its radius is `offset`, kept inside the shorter ray.
+pub fn angle_arc(from: [f64; 2], via: [f64; 2], to: [f64; 2], offset: f64) -> Option<AngleArc> {
+    let (fx, fy) = (from[0] - via[0], from[1] - via[1]);
+    let (tx, ty) = (to[0] - via[0], to[1] - via[1]);
+    let (r0, r1) = (fx.hypot(fy), tx.hypot(ty));
+    if r0 < 1e-9 || r1 < 1e-9 {
+        return None;
+    }
+    let start_angle = fy.atan2(fx);
+    let mut sweep = ty.atan2(tx) - start_angle;
+    while sweep <= -std::f64::consts::PI {
+        sweep += std::f64::consts::TAU;
+    }
+    while sweep > std::f64::consts::PI {
+        sweep -= std::f64::consts::TAU;
+    }
+    // Never let the arc grow past the shorter side; a side shorter than the minimum wins.
+    let limit = r0.min(r1) * 0.9;
+    let radius = if limit >= 2.0 { offset.abs().clamp(2.0, limit) } else { limit };
+    let at = |a: f64| [via[0] + a.cos() * radius, via[1] + a.sin() * radius];
+    Some(AngleArc {
+        vertex: via,
+        start: at(start_angle),
+        end: at(start_angle + sweep),
+        radius,
+        start_angle,
+        sweep,
+    })
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -271,7 +394,7 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
     for (x1, y1, x2, y2) in [(x0, y0 + 15.0, x0 + 185.0, y0 + 15.0), (x0, y0 + 35.0, x0 + 185.0, y0 + 35.0), (x0 + 120.0, y0 + 15.0, x0 + 120.0, y0 + 55.0)] {
         s.push_str(&format!(r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke='#000' stroke-width="0.3"/>"#));
     }
-    let text = |x: f64, y: f64, size: f64, t: &str| format!(r#"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"#, xml(t));
+    let text = svg_text;
     s.push_str(&text(x0 + 3.0, y0 + 10.0, 5.0, if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation }));
     s.push_str(&text(x0 + 3.0, y0 + 26.0, 4.0, &sheet.title));
     s.push_str(&text(x0 + 3.0, y0 + 46.0, 3.2, &format!("{} · {}", project_name, client)));
@@ -338,44 +461,56 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
     }
 
     for d in &sheet.dimensions {
-        if matches!(d.kind, DimensionKind::Radial | DimensionKind::Diametral) {
-            let radial = d.kind == DimensionKind::Radial;
-            let (dx, dy) = (d.to[0] - d.from[0], d.to[1] - d.from[1]);
-            let radius = dx.hypot(dy).max(1e-9);
-            let (ux, uy) = (dx / radius, dy / radius);
-            // A diameter spans the circle: the leader starts opposite the rim point, through the centre.
-            let tail = if radial { d.from } else { [d.from[0] - ux * radius, d.from[1] - uy * radius] };
-            s.push_str(&svg_line(tail, d.to, 0.25));
-            arrow_head(&mut s, d.to, [ux, uy]);
-            if radial {
-                // The centre of a radius.
-                s.push_str(&format!(r#"<circle cx="{:.2}" cy="{:.2}" r="0.6" fill='#000'/>"#, d.from[0], d.from[1]));
-            } else {
-                arrow_head(&mut s, tail, [-ux, -uy]);
+        match d.kind {
+            DimensionKind::Radial | DimensionKind::Diametral => {
+                let radial = d.kind == DimensionKind::Radial;
+                let (dx, dy) = (d.to[0] - d.from[0], d.to[1] - d.from[1]);
+                let radius = dx.hypot(dy).max(1e-9);
+                let (ux, uy) = (dx / radius, dy / radius);
+                // A diameter spans the circle: the leader starts opposite the rim point, through the centre.
+                let tail = if radial { d.from } else { [d.from[0] - ux * radius, d.from[1] - uy * radius] };
+                s.push_str(&svg_line(tail, d.to, 0.25));
+                arrow_head(&mut s, d.to, [ux, uy]);
+                if radial {
+                    // The centre of a radius.
+                    s.push_str(&format!(r#"<circle cx="{:.2}" cy="{:.2}" r="0.6" fill='#000'/>"#, d.from[0], d.from[1]));
+                } else {
+                    arrow_head(&mut s, tail, [-ux, -uy]);
+                }
+                // Beside the middle of the leader, clear of the line.
+                let mid = [(tail[0] + d.to[0]) / 2.0, (tail[1] + d.to[1]) / 2.0];
+                s.push_str(&text(mid[0] - uy * 2.5 - 3.0, mid[1] + ux * 2.5 - 1.5, 3.0, &d.label()));
             }
-            let measured = if radial { radius } else { radius * 2.0 };
-            let value = if d.text.is_empty() {
-                format!("{}{}", if radial { "R" } else { "Ø" }, n(measured))
-            } else {
-                d.text.clone()
-            };
-            // Beside the middle of the leader, clear of the line.
-            let mid = [(tail[0] + d.to[0]) / 2.0, (tail[1] + d.to[1]) / 2.0];
-            s.push_str(&text(mid[0] - uy * 2.5 - 3.0, mid[1] + ux * 2.5 - 1.5, 3.0, &value));
-            continue;
+            DimensionKind::Angular => {
+                let Some(via) = d.via else { continue };
+                let Some(arc) = angle_arc(d.from, via, d.to, d.offset) else { continue };
+                // The rays out to the arc, then the arc between them.
+                s.push_str(&svg_line(arc.vertex, arc.start, 0.15));
+                s.push_str(&svg_line(arc.vertex, arc.end, 0.15));
+                let sweep = u8::from(arc.sweep > 0.0);
+                s.push_str(&format!(
+                    r#"<path d="M{:.2} {:.2} A{:.2} {:.2} 0 0 {sweep} {:.2} {:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#,
+                    arc.start[0], arc.start[1], arc.radius, arc.radius, arc.end[0], arc.end[1]
+                ));
+                // Arrowheads sit at the arc ends and point along it, back into the sweep.
+                let tangent = |angle: f64| if arc.sweep > 0.0 { [-angle.sin(), angle.cos()] } else { [angle.sin(), -angle.cos()] };
+                let (start, end) = (tangent(arc.start_angle), tangent(arc.start_angle + arc.sweep));
+                arrow_head(&mut s, arc.start, [-start[0], -start[1]]);
+                arrow_head(&mut s, arc.end, end);
+                // Outside the middle of the arc.
+                let middle = arc.start_angle + arc.sweep / 2.0;
+                let at = [arc.vertex[0] + middle.cos() * (arc.radius + 2.5), arc.vertex[1] + middle.sin() * (arc.radius + 2.5)];
+                s.push_str(&text(at[0] - 1.5, at[1] + 1.0, 3.0, &d.label()));
+            }
+            DimensionKind::Chain | DimensionKind::Baseline => {
+                for (a, b) in d.segments() {
+                    s.push_str(&linear_dim_svg(a, b, d.offset, &d.segment_label(a, b), true));
+                }
+            }
+            DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => {
+                s.push_str(&linear_dim_svg(d.from, d.to, d.offset, &d.label(), false));
+            }
         }
-        let (dx, dy) = (d.to[0] - d.from[0], d.to[1] - d.from[1]);
-        let len = dx.hypot(dy).max(1e-9);
-        let (nx, ny) = (-dy / len, dx / len);
-        let (ax, ay) = (d.from[0] + nx * d.offset, d.from[1] + ny * d.offset);
-        let (bx, by) = (d.to[0] + nx * d.offset, d.to[1] + ny * d.offset);
-        s.push_str(&format!(r#"<line x1="{ax:.2}" y1="{ay:.2}" x2="{bx:.2}" y2="{by:.2}" stroke='#000' stroke-width="0.25"/>"#));
-        for (px, py) in [(d.from[0], d.from[1]), (d.to[0], d.to[1])] {
-            s.push_str(&format!(r#"<line x1="{px:.2}" y1="{py:.2}" x2="{ax:.2}" y2="{ay:.2}" stroke='#000' stroke-width="0.15"/>"#));
-        }
-        let measured = (dx * dx + dy * dy).sqrt();
-        let label = if d.text.is_empty() { n(measured) } else { d.text.clone() };
-        s.push_str(&text((ax + bx) / 2.0 - 8.0, (ay + by) / 2.0 - 1.5, 3.0, &label));
     }
 
     if sheet.bom {
@@ -540,16 +675,46 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             let kind = dimension_kind(args.get("kind"))?;
             let from = point2(args.get("from")).ok_or("from must be [x, y]")?;
             let to = point2(args.get("to")).ok_or("to must be [x, y]")?;
-            if (to[0] - from[0]).hypot(to[1] - from[1]) < 1e-6 {
+            let via = match args.get("via") {
+                Some(v) => Some(point2(Some(v)).ok_or("via must be [x, y]")?),
+                None => None,
+            };
+            let points = point_list(args.get("points"))?;
+            // A chain or a baseline may close on itself, so only the other kinds compare `from` and `to`.
+            if !matches!(kind, DimensionKind::Chain | DimensionKind::Baseline) && (to[0] - from[0]).hypot(to[1] - from[1]) < 1e-6 {
                 return Err(if matches!(kind, DimensionKind::Radial | DimensionKind::Diametral) {
                     "radial and diametral: from is the centre and to a point on the circle; they must differ".into()
                 } else {
                     "from and to must differ".into()
                 });
             }
+            if kind == DimensionKind::Angular {
+                let vertex = via.ok_or("angular: via is required; the dimension measures the angle at that point")?;
+                if vertex == from || vertex == to || from == to {
+                    return Err("angular: from, via and to must be three distinct points".into());
+                }
+            }
+            if matches!(kind, DimensionKind::Chain | DimensionKind::Baseline) && points.len() + 2 < 3 {
+                return Err("chain and baseline: at least three points; pass the extra ones in points, in order".into());
+            }
+            // Only the kind that uses the extra geometry keeps it, so the file stays clean.
+            let (via, points) = match kind {
+                DimensionKind::Angular => (via, Vec::new()),
+                DimensionKind::Chain | DimensionKind::Baseline => (None, points),
+                _ => (None, Vec::new()),
+            };
             let id = d.next_id();
             let s = d.sheet_mut(sheet)?;
-            s.dimensions.push(Dimension { id, kind, from, to, offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0), text: args.get("text").and_then(Value::as_str).unwrap_or_default().into() });
+            s.dimensions.push(Dimension {
+                id,
+                kind,
+                from,
+                to,
+                via,
+                points,
+                offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0),
+                text: args.get("text").and_then(Value::as_str).unwrap_or_default().into(),
+            });
             Ok(json!({"id": id}))
         }
         "dimension.remove" => {
@@ -599,13 +764,50 @@ fn dimension_kind(v: Option<&Value>) -> Result<DimensionKind, String> {
         Some("vertical") => Ok(DimensionKind::Vertical),
         Some("radial") => Ok(DimensionKind::Radial),
         Some("diametral") => Ok(DimensionKind::Diametral),
-        _ => Err("kind must be aligned, horizontal, vertical, radial or diametral".into()),
+        Some("angular") => Ok(DimensionKind::Angular),
+        Some("chain") => Ok(DimensionKind::Chain),
+        Some("baseline") => Ok(DimensionKind::Baseline),
+        _ => Err("kind must be aligned, horizontal, vertical, radial, diametral, angular, chain or baseline".into()),
     }
+}
+
+/// The `points` argument of a chain or baseline dimension: an array of `[x, y]` pairs, in order.
+fn point_list(v: Option<&Value>) -> Result<Vec<[f64; 2]>, String> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    let list = v.as_array().ok_or("points must be an array of [x, y] pairs")?;
+    list.iter().map(|p| point2(Some(p)).ok_or_else(|| "each point must be [x, y]".to_string())).collect()
 }
 
 /// One stroked line of the drawing, in sheet millimetres.
 fn svg_line(a: [f64; 2], b: [f64; 2], width: f64) -> String {
     format!(r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke='#000' stroke-width="{width}"/>"#, a[0], a[1], b[0], b[1])
+}
+
+/// One text of the drawing, in sheet millimetres. SVG places text by its baseline.
+fn svg_text(x: f64, y: f64, size: f64, value: &str) -> String {
+    format!(r#"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"#, xml(value))
+}
+
+/// An offset dimension line between two points: the measured line, its extension feet and the
+/// label above the middle. Chain and baseline segments also get arrowheads at both ends.
+fn linear_dim_svg(from: [f64; 2], to: [f64; 2], offset: f64, label: &str, arrows: bool) -> String {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let len = dx.hypot(dy).max(1e-9);
+    let (nx, ny) = (-dy / len, dx / len);
+    let (ax, ay) = (from[0] + nx * offset, from[1] + ny * offset);
+    let (bx, by) = (to[0] + nx * offset, to[1] + ny * offset);
+    let mut s = format!(r#"<line x1="{ax:.2}" y1="{ay:.2}" x2="{bx:.2}" y2="{by:.2}" stroke='#000' stroke-width="0.25"/>"#);
+    for (point, foot) in [(from, [ax, ay]), (to, [bx, by])] {
+        s.push_str(&svg_line(point, foot, 0.15));
+    }
+    if arrows {
+        // Tips at the ends, bodies along the line, so the arrowheads of a chain do not collide at
+        // the shared points.
+        arrow_head(&mut s, [ax, ay], [-dx / len, -dy / len]);
+        arrow_head(&mut s, [bx, by], [dx / len, dy / len]);
+    }
+    s.push_str(&svg_text((ax + bx) / 2.0 - 8.0, (ay + by) / 2.0 - 1.5, 3.0, label));
+    s
 }
 
 /// Arrowhead of a radial or diametral dimension: two strokes opening back from `tip`, which
@@ -628,7 +830,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sheet.remove", "{id}"),
     ("view.add", "{sheet, kind: front|top|side|isometric, position?: [x,y], width?, label?, instance?} → {id}"),
     ("view.remove", "{sheet, id}"),
-    ("dimension.add", "{sheet, from: [x,y], to: [x,y], kind?: aligned|horizontal|vertical|radial|diametral, offset?, text?} → {id}; radial and diametral take the centre and a point on the circle"),
+    ("dimension.add", "{sheet, from: [x,y], to: [x,y], kind?: aligned|horizontal|vertical|radial|diametral|angular|chain|baseline, via?: [x,y], points?: [[x,y]], offset?, text?} → {id}; radial and diametral take the centre and a point on the circle, angular takes the vertex in via and chain/baseline the intermediate points in points"),
     ("dimension.remove", "{sheet, id}"),
     ("note.add", "{sheet, text}"),
     ("drawing.bom", "source parts grouped as [{name, material, size: [w,h,t], qty}]"),
@@ -692,9 +894,27 @@ mod tests {
         // A zero-length circle has no radius.
         let zero = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [5, 5], "to": [5, 5]}));
         assert!(zero.unwrap_err().contains("differ"));
-        let unknown = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [0, 0], "to": [1, 1]}));
+        let unknown = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "tangent", "from": [0, 0], "to": [1, 1]}));
         assert!(unknown.unwrap_err().contains("kind must be"));
-        assert_eq!(d.sheets[0].dimensions.len(), 5, "a refused dimension leaves no trace");
+        // New kinds: three points for the angle, at least three for a chain or a baseline.
+        let no_vertex = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [0, 0], "to": [10, 0]}));
+        assert!(no_vertex.unwrap_err().contains("via is required"));
+        let flat = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [0, 0], "via": [0, 0], "to": [10, 0]}));
+        assert!(flat.unwrap_err().contains("distinct"));
+        let short = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "chain", "from": [0, 0], "to": [10, 0]}));
+        assert!(short.unwrap_err().contains("three points"));
+        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [10, 10], "via": [10, 100], "to": [100, 100]})).unwrap();
+        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "chain", "from": [0, 0], "points": [[10, 0]], "to": [20, 0]})).unwrap();
+        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "baseline", "from": [0, 20], "points": [[10, 20]], "to": [20, 20]})).unwrap();
+        let angular = d.sheets[0].dimensions.iter().find(|x| x.kind == DimensionKind::Angular).unwrap();
+        assert!((angular.angle_degrees().unwrap() - 90.0).abs() < 1e-9, "the angle at via is 90 degrees");
+        assert_eq!(angular.label(), "90°");
+        let chain = d.sheets[0].dimensions.iter().find(|x| x.kind == DimensionKind::Chain).unwrap();
+        assert_eq!(chain.label(), "10 · 10");
+        assert_eq!(chain.segments().len(), 2, "a chain measures each consecutive pair");
+        let baseline = d.sheets[0].dimensions.iter().find(|x| x.kind == DimensionKind::Baseline).unwrap();
+        assert_eq!(baseline.segments(), vec![([0.0, 20.0], [10.0, 20.0]), ([0.0, 20.0], [20.0, 20.0])]);
+        assert_eq!(d.sheets[0].dimensions.len(), 8, "a refused dimension leaves no trace");
         assert_eq!(Drawing::load(&d.save()).unwrap(), d, "the kinds survive save/load");
     }
 }

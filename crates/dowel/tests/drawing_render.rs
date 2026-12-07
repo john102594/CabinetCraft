@@ -344,3 +344,92 @@ fn drawing_zero_length_dimensions_are_refused() {
         "the command reference documents the new kinds"
     );
 }
+
+#[test]
+fn drawing_angular_chain_and_baseline_dimensions_render_and_round_trip() {
+    let scratch = Scratch::new("angular-chain");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Dimension kinds", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Kinds"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    // A right angle at (100, 30): one side runs right, the other down the sheet.
+    drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "kind": "angular", "from": [160, 30], "via": [100, 30], "to": [100, 90]}),
+    )
+    .unwrap();
+    // Two 100 mm links, then a baseline that reaches 100 and 200 mm from its origin.
+    drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "kind": "chain", "from": [26, 140], "points": [[126, 140]], "to": [226, 140]}),
+    )
+    .unwrap();
+    drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "kind": "baseline", "from": [26, 160], "points": [[126, 160]], "to": [226, 160]}),
+    )
+    .unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains(">90°</text>"), "the angle at via is printed: {svg}");
+    assert!(svg.contains("<path"), "the angular dimension draws an arc");
+    assert_eq!(svg.matches(">100</text>").count(), 3, "two chain links and the first baseline: {svg}");
+    assert!(svg.contains(">200</text>"), "the baseline reaches its far point");
+    assert!(svg.contains("stroke-width=\"0.15\""), "sides and extension feet are drawn");
+
+    // The extra geometry is written only for the kinds that use it.
+    let saved = d.save();
+    let json: serde_json::Value = serde_json::from_str(&saved).unwrap();
+    let dimensions = json["sheets"][0]["dimensions"].as_array().unwrap();
+    assert!(dimensions[0]["via"].is_array() && dimensions[0].get("points").is_none());
+    assert!(dimensions[1]["points"].is_array() && dimensions[1].get("via").is_none());
+    assert!(dimensions[2]["points"].is_array());
+
+    let back = Drawing::load(&saved).unwrap();
+    assert_eq!(back, d, "the extra points survive save/load");
+    assert_eq!(back.sheets[0].dimensions[0].via, Some([100.0, 30.0]));
+    assert_eq!(back.sheets[0].dimensions[1].points, vec![[126.0, 140.0]]);
+    assert_eq!(back.sheets[0].dimensions[1].kind, drawing_doc::DimensionKind::Chain);
+    assert_eq!(back.sheets[0].dimensions[2].kind, drawing_doc::DimensionKind::Baseline);
+}
+
+#[test]
+fn drawing_angular_chain_and_baseline_dimensions_refuse_bad_points() {
+    let mut d = Drawing::new("Bad points", "base.cabprt");
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+
+    // An angle needs its vertex in `via` and three distinct points.
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [0, 0], "to": [10, 0]})).unwrap_err();
+    assert!(err.contains("via is required"), "{err}");
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [10, 10], "via": [10, 10], "to": [20, 10]})).unwrap_err();
+    assert!(err.contains("distinct"), "{err}");
+
+    // A chain or a baseline needs at least three points.
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "chain", "from": [0, 0], "to": [10, 0]})).unwrap_err();
+    assert!(err.contains("three points"), "{err}");
+    let err = drawing_doc::execute(
+        &mut d,
+        "dimension.add",
+        &json!({"sheet": sheet, "kind": "baseline", "from": [0, 30], "points": [[5, 30, 1]], "to": [10, 30]}),
+    )
+    .unwrap_err();
+    assert!(err.contains("[x, y]"), "{err}");
+    assert!(d.sheets[0].dimensions.is_empty(), "a refused dimension leaves no trace");
+
+    // Three points are enough for both, and a chain may close on itself.
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "chain", "from": [0, 60], "points": [[10, 60]], "to": [20, 60]})).unwrap();
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "baseline", "from": [0, 80], "points": [[10, 80]], "to": [20, 80]})).unwrap();
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "chain", "from": [0, 100], "points": [[10, 100]], "to": [0, 100]})).unwrap();
+    assert_eq!(d.sheets[0].dimensions.len(), 3);
+    assert_eq!(d.sheets[0].dimensions[2].segments().len(), 2, "a closed chain still measures its links");
+
+    assert!(
+        drawing_doc::COMMANDS.iter().any(|(_, help)| help.contains("angular") && help.contains("baseline")),
+        "the command reference documents the new kinds and their points"
+    );
+}

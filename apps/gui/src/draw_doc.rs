@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design::Part;
-use cabinetcraft_core::drawing_doc::{self, Dimension, DimensionKind, Drawing, Sheet, View, ViewKind};
+use cabinetcraft_core::drawing_doc::{self, AngleArc, Dimension, DimensionKind, Drawing, Sheet, View, ViewKind, angle_arc, angle_degrees};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// Validation and file errors.
@@ -39,6 +39,9 @@ fn dim_kind_name(kind: DimensionKind) -> &'static str {
         DimensionKind::Vertical => "Vertical",
         DimensionKind::Radial => "Radial",
         DimensionKind::Diametral => "Diametral",
+        DimensionKind::Angular => "Angular",
+        DimensionKind::Chain => "Chain",
+        DimensionKind::Baseline => "Baseline",
     }
 }
 
@@ -50,12 +53,20 @@ fn dim_kind_arg(kind: DimensionKind) -> &'static str {
         DimensionKind::Vertical => "vertical",
         DimensionKind::Radial => "radial",
         DimensionKind::Diametral => "diametral",
+        DimensionKind::Angular => "angular",
+        DimensionKind::Chain => "chain",
+        DimensionKind::Baseline => "baseline",
     }
 }
 
 /// Radial and diametral dimensions pick the centre first, then a point on the circle.
 fn circle_dimension(kind: DimensionKind) -> bool {
     matches!(kind, DimensionKind::Radial | DimensionKind::Diametral)
+}
+
+/// Chain and baseline dimensions collect any number of points and finish on double-click or Enter.
+fn polyline_dimension(kind: DimensionKind) -> bool {
+    matches!(kind, DimensionKind::Chain | DimensionKind::Baseline)
 }
 
 /// One projected edge of a part box on the sheet, in sheet millimetres.
@@ -97,7 +108,9 @@ pub struct State {
     pan: Vec2,
     dimension_mode: bool,
     dimension_kind: DimensionKind,
-    pending: Option<[f64; 2]>,
+    /// Points picked for the dimension being placed: two for most kinds, three for an angle, and
+    /// as many as the user wants for a chain or a baseline.
+    pending: Vec<[f64; 2]>,
     dimension_offset: f64,
     dimension_text: String,
     note: String,
@@ -121,7 +134,7 @@ impl State {
             pan: Vec2::ZERO,
             dimension_mode: false,
             dimension_kind: DimensionKind::Aligned,
-            pending: None,
+            pending: Vec::new(),
             dimension_offset: 6.0,
             dimension_text: String::new(),
             note: String::new(),
@@ -231,7 +244,7 @@ impl State {
             && let Some(id) = value.get("id").and_then(serde_json::Value::as_u64)
         {
             self.sheet = Some(id as u32);
-            self.pending = None;
+            self.pending.clear();
         }
     }
 
@@ -239,7 +252,7 @@ impl State {
         let Some(id) = self.selected() else { return };
         if self.exec("sheet.remove", serde_json::json!({"id": id})).is_some() {
             self.sheet = self.doc.sheets.first().map(|s| s.id);
-            self.pending = None;
+            self.pending.clear();
         }
     }
 
@@ -298,7 +311,7 @@ impl State {
                     for (id, name) in sheets {
                         if ui.selectable_label(self.sheet == Some(id), name).clicked() {
                             self.sheet = Some(id);
-                            self.pending = None;
+                            self.pending.clear();
                         }
                     }
                 });
@@ -436,23 +449,55 @@ impl State {
         });
     }
 
+    /// What the next click picks, in the source language of the translation table.
+    fn pending_hint(&self) -> &'static str {
+        match self.dimension_kind {
+            DimensionKind::Angular => match self.pending.len() {
+                0 => "Click a point on the first side",
+                1 => "Click the vertex of the angle; Esc cancels",
+                _ => "Click a point on the second side; Esc cancels",
+            },
+            DimensionKind::Chain | DimensionKind::Baseline => {
+                if self.pending.is_empty() {
+                    "Click the first point, then the next ones"
+                } else {
+                    "Click the next point; double-click or Enter finishes"
+                }
+            }
+            DimensionKind::Radial | DimensionKind::Diametral => {
+                if self.pending.is_empty() { "Click the centre of the circle" } else { "Click a point on the circle; Esc cancels" }
+            }
+            DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => {
+                if self.pending.is_empty() { "Click the first point" } else { "Click the second point; Esc cancels" }
+            }
+        }
+    }
+
     fn dimensions_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         ui.heading(crate::i18n::t("Dimensions"));
-        if ui.checkbox(&mut self.dimension_mode, crate::i18n::t("Dimension mode: click two points in the preview")).changed()
+        if ui.checkbox(&mut self.dimension_mode, crate::i18n::t("Dimension mode: click points in the preview")).changed()
             && !self.dimension_mode
         {
-            self.pending = None;
+            self.pending.clear();
         }
         ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::t("Kind"));
+            let before = self.dimension_kind;
             for kind in [
                 DimensionKind::Aligned,
                 DimensionKind::Horizontal,
                 DimensionKind::Vertical,
                 DimensionKind::Radial,
                 DimensionKind::Diametral,
+                DimensionKind::Angular,
+                DimensionKind::Chain,
+                DimensionKind::Baseline,
             ] {
                 ui.selectable_value(&mut self.dimension_kind, kind, crate::i18n::t(dim_kind_name(kind)));
+            }
+            // Points of another kind are not a valid start for this one.
+            if before != self.dimension_kind {
+                self.pending.clear();
             }
         });
         ui.horizontal(|ui| {
@@ -465,23 +510,21 @@ impl State {
                     .hint_text(crate::i18n::t("measured")),
             );
         });
-        if let Some(p) = self.pending {
+        if let Some(p) = self.pending.first().copied() {
             ui.horizontal(|ui| {
-                let first = if circle_dimension(self.dimension_kind) {
+                let label = if self.pending.len() > 1 {
+                    crate::i18n::t(format!("{} points picked", self.pending.len()))
+                } else if circle_dimension(self.dimension_kind) {
                     crate::i18n::t(format!("Centre: {:.0}, {:.0} mm", p[0], p[1]))
                 } else {
                     crate::i18n::t(format!("First point: {:.0}, {:.0} mm", p[0], p[1]))
                 };
-                ui.weak(first);
+                ui.weak(label);
                 if ui.small_button(crate::i18n::t("Cancel point")).clicked() {
-                    self.pending = None;
+                    self.pending.clear();
                 }
             });
-            ui.weak(crate::i18n::t(if circle_dimension(self.dimension_kind) {
-                "Click a point on the circle; Esc cancels"
-            } else {
-                "Click the second point; Esc cancels"
-            }));
+            ui.weak(crate::i18n::t(self.pending_hint()));
         }
         let rows: Vec<(u32, String)> = sheet
             .dimensions
@@ -536,6 +579,78 @@ impl State {
             .filter(|p| view.instance.is_none_or(|id| p.owner == id))
             .map(|p| project(view.kind, p))
             .collect()
+    }
+
+    /// One click of the dimension workflow: two points for most kinds, from → via → to for an
+    /// angle, and as many points as wanted for a chain or a baseline.
+    fn click_dimension_point(&mut self, sheet: &Sheet, point: [f64; 2]) {
+        match self.dimension_kind {
+            DimensionKind::Angular => {
+                if self.pending.len() < 2 {
+                    // Two identical picks cannot define a side of the angle.
+                    if self.pending.first() != Some(&point) {
+                        self.pending.push(point);
+                    }
+                    return;
+                }
+                let (from, via) = (self.pending[0], self.pending[1]);
+                if point == from || point == via {
+                    return;
+                }
+                self.pending.clear();
+                self.place_dimension(sheet, from, point, Some(via), Vec::new());
+            }
+            DimensionKind::Chain | DimensionKind::Baseline => {
+                // A repeated point would measure zero.
+                if self.pending.last() != Some(&point) {
+                    self.pending.push(point);
+                }
+            }
+            _ => {
+                if let Some(a) = self.pending.first().copied() {
+                    let end = projected(a, point, self.dimension_kind);
+                    // A click on the origin itself is not a dimension: the origin stays.
+                    if (end[0] - a[0]).hypot(end[1] - a[1]) >= 0.5 {
+                        self.pending.clear();
+                        self.place_dimension(sheet, a, end, None, Vec::new());
+                    }
+                } else {
+                    self.pending.push(point);
+                }
+            }
+        }
+    }
+
+    /// Adds the dimension of the points picked so far; the text override is consumed.
+    fn place_dimension(&mut self, sheet: &Sheet, from: [f64; 2], to: [f64; 2], via: Option<[f64; 2]>, points: Vec<[f64; 2]>) {
+        let offset = self.dimension_offset;
+        let text = std::mem::take(&mut self.dimension_text);
+        let mut args = serde_json::json!({
+            "sheet": sheet.id,
+            "kind": dim_kind_arg(self.dimension_kind),
+            "from": from,
+            "to": to,
+            "offset": offset,
+            "text": text
+        });
+        if let Some(via) = via {
+            args["via"] = serde_json::json!(via);
+        }
+        if !points.is_empty() {
+            args["points"] = serde_json::json!(points);
+        }
+        self.exec("dimension.add", args);
+    }
+
+    /// Closes a chain or a baseline; fewer than three points keep the workflow open.
+    fn finish_polyline(&mut self, sheet: &Sheet) -> bool {
+        if !self.dimension_mode || !polyline_dimension(self.dimension_kind) || self.pending.len() < 3 {
+            return false;
+        }
+        let picked = std::mem::take(&mut self.pending);
+        let (from, to) = (picked[0], picked[picked.len() - 1]);
+        self.place_dimension(sheet, from, to, None, picked[1..picked.len() - 1].to_vec());
+        true
     }
 
     fn preview(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
@@ -674,14 +789,26 @@ impl State {
             );
         }
 
-        // Dimensions: the measured line offset along its normal, or a leader for a circle.
+        // Dimensions: the measured line offset along its normal, a leader for a circle, an arc for
+        // an angle and one dimension line per segment for a chain or a baseline.
         for d in &sheet.dimensions {
-            let label = dimension_label(d);
-            if circle_dimension(d.kind) {
-                draw_radial_dim(&p, &to, d.from, d.to, d.kind, &label, (3.0 * scale).max(7.0));
-            } else {
-                let line = dim_line(d.from, d.to, d.offset);
-                draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(7.0), DIM);
+            let font = (3.0 * scale).max(7.0);
+            match d.kind {
+                DimensionKind::Angular => {
+                    if let Some(via) = d.via
+                        && let Some(arc) = angle_arc(d.from, via, d.to, d.offset)
+                    {
+                        draw_angular_dim(&p, &to, &arc, &d.label(), font);
+                    }
+                }
+                DimensionKind::Chain | DimensionKind::Baseline => {
+                    for (a, b) in d.segments() {
+                        let line = dim_line(a, b, d.offset);
+                        draw_dim_line(&p, &to, &line, &d.segment_label(a, b), font, DIM, true);
+                    }
+                }
+                _ if circle_dimension(d.kind) => draw_radial_dim(&p, &to, d.from, d.to, d.kind, &d.label(), font),
+                _ => draw_dim_line(&p, &to, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false),
             }
         }
 
@@ -710,31 +837,54 @@ impl State {
             if let Some(edge) = snap.map(|s| s.edge).or(hover_edge) {
                 p.line_segment([to(edge.a), to(edge.b)], Stroke::new(2.6, accent));
             }
-            // Before the second click: the projected measurement follows the pointer.
-            if let (Some(a), Some(b)) = (self.pending, picked) {
-                let end = projected(a, b, self.dimension_kind);
-                // The live preview always shows the value it would measure; a text override
-                // is applied when the dimension is placed.
-                let font = (3.0 * scale).max(9.0);
-                if circle_dimension(self.dimension_kind) {
-                    let measured = (end[0] - a[0]).hypot(end[1] - a[1]);
-                    let label = if self.dimension_kind == DimensionKind::Radial {
-                        format!("R{}", mm_text(measured))
-                    } else {
-                        format!("Ø{}", mm_text(measured * 2.0))
-                    };
-                    draw_radial_dim(&p, &to, a, end, self.dimension_kind, &label, font);
-                } else {
-                    let line = dim_line(a, end, self.dimension_offset);
-                    draw_dim_line(&p, &to, &line, &mm_text(line.measured), font, DIM);
+            // While placing: the measurement of the points picked so far follows the pointer.
+            let font = (3.0 * scale).max(9.0);
+            match self.dimension_kind {
+                DimensionKind::Angular => {
+                    if let (Some(&from), Some(&via)) = (self.pending.first(), self.pending.get(1)) {
+                        if let Some(end) = picked
+                            && let Some(arc) = angle_arc(from, via, end, self.dimension_offset)
+                        {
+                            draw_angular_dim(&p, &to, &arc, &angle_text(from, via, end), font);
+                        }
+                    } else if let (Some(&from), Some(end)) = (self.pending.first(), picked) {
+                        // Before the vertex: the first side follows the pointer.
+                        p.line_segment([to(from), to(end)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                    }
                 }
-                if matches!(self.dimension_kind, DimensionKind::Horizontal | DimensionKind::Vertical) {
-                    // The raw pointer direction shows what is being projected.
-                    p.line_segment([to(a), to(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                DimensionKind::Chain | DimensionKind::Baseline if !self.pending.is_empty() => {
+                    let mut points = self.pending.clone();
+                    if let Some(end) = picked {
+                        points.push(end);
+                    }
+                    draw_polyline_dim(&p, &to, &points, self.dimension_kind, self.dimension_offset, font);
+                }
+                _ => {
+                    if let (Some(a), Some(b)) = (self.pending.first().copied(), picked) {
+                        let end = projected(a, b, self.dimension_kind);
+                        // The live preview always shows the value it would measure; a text override
+                        // is applied when the dimension is placed.
+                        if circle_dimension(self.dimension_kind) {
+                            let measured = (end[0] - a[0]).hypot(end[1] - a[1]);
+                            let label = if self.dimension_kind == DimensionKind::Radial {
+                                format!("R{}", mm_text(measured))
+                            } else {
+                                format!("Ø{}", mm_text(measured * 2.0))
+                            };
+                            draw_radial_dim(&p, &to, a, end, self.dimension_kind, &label, font);
+                        } else {
+                            let line = dim_line(a, end, self.dimension_offset);
+                            draw_dim_line(&p, &to, &line, &mm_text(line.measured), font, DIM, false);
+                        }
+                        if matches!(self.dimension_kind, DimensionKind::Horizontal | DimensionKind::Vertical) {
+                            // The raw pointer direction shows what is being projected.
+                            p.line_segment([to(a), to(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                        }
+                    }
                 }
             }
-            if let Some(a) = self.pending {
-                p.circle_filled(to(a), 3.5, DIM);
+            for a in &self.pending {
+                p.circle_filled(to(*a), 3.5, DIM);
             }
             // Free pointer feedback when no key point is under the pointer.
             if snap.is_none() && let Some(b) = picked {
@@ -751,17 +901,10 @@ impl State {
                     egui::StrokeKind::Outside,
                 );
             }
-            let hint = if self.pending.is_some() {
-                "Click the second point; Esc cancels"
-            } else if circle_dimension(self.dimension_kind) {
-                "Click the centre of the circle"
-            } else {
-                "Click the first point"
-            };
             canvas.text(
                 resp.rect.left_top() + Vec2::new(8.0, 8.0),
                 Align2::LEFT_TOP,
-                crate::i18n::t(hint),
+                crate::i18n::t(self.pending_hint()),
                 FontId::proportional(11.0),
                 DIM,
             );
@@ -769,7 +912,7 @@ impl State {
         canvas.rect_stroke(paper, 1.0, Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Outside);
 
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            self.pending = None;
+            self.pending.clear();
         }
         if self.dimension_mode
             && resp.clicked_by(egui::PointerButton::Primary)
@@ -778,33 +921,17 @@ impl State {
             && !panning
             && let Some(q) = picked
         {
-            match self.pending {
-                None => self.pending = Some(q),
-                Some(a) => {
-                    let end = projected(a, q, self.dimension_kind);
-                    // A click on the origin itself is not a dimension: the origin stays.
-                    if (end[0] - a[0]).hypot(end[1] - a[1]) >= 0.5 {
-                        self.pending = None;
-                        let offset = self.dimension_offset;
-                        let text = std::mem::take(&mut self.dimension_text);
-                        self.exec(
-                            "dimension.add",
-                            serde_json::json!({
-                                "sheet": sheet.id,
-                                "kind": dim_kind_arg(self.dimension_kind),
-                                "from": a,
-                                "to": end,
-                                "offset": offset,
-                                "text": text
-                            }),
-                        );
-                    }
-                }
-            }
+            self.click_dimension_point(sheet, q);
         }
-        // A double click anywhere restores the full sheet; it also drops a pending origin.
-        if resp.double_clicked() {
-            self.pending = None;
+        // Enter closes a chain or a baseline once it has at least three points; typing a text
+        // override keeps the key.
+        if self.dimension_mode && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            self.finish_polyline(sheet);
+        }
+        // A double click finishes a chain or a baseline; anywhere else it restores the full sheet
+        // and drops the pending point.
+        if resp.double_clicked() && !self.finish_polyline(sheet) {
+            self.pending.clear();
             self.fit_view();
         }
     }
@@ -869,7 +996,8 @@ fn dim_line(from: [f64; 2], to: [f64; 2], offset: f64) -> DimLine {
     }
 }
 
-/// Paints one dimension: measured line, extension feet and the text above the middle.
+/// Paints one dimension: measured line, extension feet, optional arrowheads and the text above
+/// the middle.
 fn draw_dim_line(
     p: &egui::Painter,
     map: &dyn Fn([f64; 2]) -> Pos2,
@@ -877,10 +1005,17 @@ fn draw_dim_line(
     label: &str,
     font: f32,
     color: Color32,
+    arrows: bool,
 ) {
     p.line_segment([map(line.a), map(line.b)], Stroke::new(1.4, color));
     p.line_segment([map(line.from), map(line.a)], Stroke::new(0.7, color));
     p.line_segment([map(line.to), map(line.b)], Stroke::new(0.7, color));
+    if arrows {
+        let dir = |from: [f64; 2], to: [f64; 2]| Vec2::new((to[0] - from[0]) as f32, (to[1] - from[1]) as f32);
+        // Outward, so the arrowheads of a chain do not collide at the shared points.
+        arrow_head(p, map(line.a), dir(line.b, line.a));
+        arrow_head(p, map(line.b), dir(line.a, line.b));
+    }
     p.text(
         map([(line.a[0] + line.b[0]) / 2.0, (line.a[1] + line.b[1]) / 2.0]),
         Align2::CENTER_BOTTOM,
@@ -890,15 +1025,72 @@ fn draw_dim_line(
     );
 }
 
-/// The printed label of a dimension: the measured value, `R…`/`Ø…`, or the override text.
+/// The printed label of a dimension: the measured value, `R…`/`Ø…`, the angle or the override.
 fn dimension_label(d: &Dimension) -> String {
-    let measured = (d.to[0] - d.from[0]).hypot(d.to[1] - d.from[1]);
-    let value = match d.kind {
-        DimensionKind::Radial => format!("R{}", mm_text(measured)),
-        DimensionKind::Diametral => format!("Ø{}", mm_text(measured * 2.0)),
-        DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => mm_text(measured),
+    d.label()
+}
+
+/// Paints an angular dimension: the two sides, the arc between them, arrowheads and the label.
+fn draw_angular_dim(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, arc: &AngleArc, label: &str, font: f32) {
+    p.line_segment([map(arc.vertex), map(arc.start)], Stroke::new(0.7, DIM));
+    p.line_segment([map(arc.vertex), map(arc.end)], Stroke::new(0.7, DIM));
+    // egui has no arc primitive: sample it.
+    let steps = 24;
+    let mut previous = map(arc.start);
+    for step in 1..=steps {
+        let angle = arc.start_angle + arc.sweep * step as f64 / steps as f64;
+        let point = map([arc.vertex[0] + angle.cos() * arc.radius, arc.vertex[1] + angle.sin() * arc.radius]);
+        p.line_segment([previous, point], Stroke::new(1.4, DIM));
+        previous = point;
+    }
+    // The tangent along the sweep, in sheet coordinates (y down).
+    let tangent = |angle: f64| {
+        if arc.sweep > 0.0 {
+            Vec2::new(-angle.sin() as f32, angle.cos() as f32)
+        } else {
+            Vec2::new(angle.sin() as f32, -angle.cos() as f32)
+        }
     };
-    if d.text.is_empty() { value } else { d.text.clone() }
+    arrow_head(p, map(arc.start), -tangent(arc.start_angle));
+    arrow_head(p, map(arc.end), tangent(arc.start_angle + arc.sweep));
+    let middle = arc.start_angle + arc.sweep / 2.0;
+    let at = [arc.vertex[0] + middle.cos() * (arc.radius + 2.5), arc.vertex[1] + middle.sin() * (arc.radius + 2.5)];
+    p.text(map(at), Align2::CENTER_BOTTOM, label, FontId::proportional(font), DIM);
+}
+
+/// The label of an angular dimension while it is being placed.
+fn angle_text(from: [f64; 2], via: [f64; 2], to: [f64; 2]) -> String {
+    angle_degrees(from, via, to).map(|value| format!("{}°", mm_text(value))).unwrap_or_default()
+}
+
+/// Paints a chain or baseline while it is placed: one dimension line per measured segment, plus
+/// the measured geometry itself underneath.
+fn draw_polyline_dim(
+    p: &egui::Painter,
+    map: &dyn Fn([f64; 2]) -> Pos2,
+    points: &[[f64; 2]],
+    kind: DimensionKind,
+    offset: f64,
+    font: f32,
+) {
+    if points.len() < 2 {
+        return;
+    }
+    let segments: Vec<([f64; 2], [f64; 2])> = if kind == DimensionKind::Baseline {
+        points.iter().skip(1).map(|point| (points[0], *point)).collect()
+    } else {
+        points.windows(2).map(|pair| (pair[0], pair[1])).collect()
+    };
+    for &(a, b) in &segments {
+        if (b[0] - a[0]).hypot(b[1] - a[1]) < 0.5 {
+            continue;
+        }
+        let line = dim_line(a, b, offset);
+        draw_dim_line(p, map, &line, &mm_text(line.measured), font, DIM, true);
+    }
+    for (a, b) in segments {
+        p.line_segment([map(a), map(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+    }
 }
 
 /// Paints a radial or diametral dimension: a leader through the centre, arrowheads and the label.
@@ -954,7 +1146,7 @@ fn arrow_head(p: &egui::Painter, tip: Pos2, dir: Vec2) {
 /// dimensions keep it as picked: the first point is the centre.
 fn projected(a: [f64; 2], b: [f64; 2], kind: DimensionKind) -> [f64; 2] {
     match kind {
-        DimensionKind::Aligned | DimensionKind::Radial | DimensionKind::Diametral => b,
+        DimensionKind::Aligned | DimensionKind::Radial | DimensionKind::Diametral | DimensionKind::Angular | DimensionKind::Chain | DimensionKind::Baseline => b,
         DimensionKind::Horizontal => [b[0], a[1]],
         DimensionKind::Vertical => [a[0], b[1]],
     }
@@ -1050,6 +1242,9 @@ mod tests {
         assert_eq!(projected(a, b, DimensionKind::Vertical), [10.0, 70.0]);
         assert_eq!(projected(a, b, DimensionKind::Radial), b, "a radius keeps the picked rim point");
         assert_eq!(projected(a, b, DimensionKind::Diametral), b);
+        assert_eq!(projected(a, b, DimensionKind::Angular), b, "an angle keeps its third point");
+        assert_eq!(projected(a, b, DimensionKind::Chain), b, "a chain keeps every point");
+        assert_eq!(projected(a, b, DimensionKind::Baseline), b);
         let horizontal = dim_line(a, projected(a, b, DimensionKind::Horizontal), 6.0);
         assert_eq!(horizontal.measured, 40.0);
         assert_eq!((horizontal.a, horizontal.b), ([10.0, 26.0], [50.0, 26.0]));
@@ -1060,12 +1255,45 @@ mod tests {
 
     #[test]
     fn radial_labels_print_r_and_diameter() {
-        let radial = Dimension { id: 1, kind: DimensionKind::Radial, from: [0.0, 0.0], to: [30.0, 40.0], offset: 6.0, text: String::new() };
+        let radial = Dimension { id: 1, kind: DimensionKind::Radial, from: [0.0, 0.0], to: [30.0, 40.0], via: None, points: Vec::new(), offset: 6.0, text: String::new() };
         assert_eq!(dimension_label(&radial), "R50");
         let diametral = Dimension { kind: DimensionKind::Diametral, ..radial.clone() };
         assert_eq!(dimension_label(&diametral), "Ø100");
         let overridden = Dimension { text: "R50 typ.".into(), ..radial };
         assert_eq!(dimension_label(&overridden), "R50 typ.");
+    }
+
+    #[test]
+    fn angular_chain_and_baseline_labels() {
+        // The angle opens down-right in sheet coordinates: 90 degrees at the vertex.
+        let angular = Dimension {
+            id: 2,
+            kind: DimensionKind::Angular,
+            from: [60.0, 10.0],
+            to: [10.0, 60.0],
+            via: Some([10.0, 10.0]),
+            points: Vec::new(),
+            offset: 6.0,
+            text: String::new(),
+        };
+        assert_eq!(dimension_label(&angular), "90°");
+        assert!(angle_degrees(angular.from, angular.via.unwrap(), angular.to).is_some());
+
+        let chain = Dimension {
+            id: 3,
+            kind: DimensionKind::Chain,
+            from: [0.0, 0.0],
+            to: [200.0, 0.0],
+            via: None,
+            points: vec![[100.0, 0.0]],
+            offset: 6.0,
+            text: String::new(),
+        };
+        assert_eq!(chain.segments().len(), 2, "one dimension line per consecutive pair");
+        assert_eq!(dimension_label(&chain), "100 · 100");
+        let baseline = Dimension { kind: DimensionKind::Baseline, ..chain.clone() };
+        assert_eq!(baseline.segments(), vec![([0.0, 0.0], [100.0, 0.0]), ([0.0, 0.0], [200.0, 0.0])]);
+        assert_eq!(dimension_label(&baseline), "100 · 200");
     }
 
     #[test]
