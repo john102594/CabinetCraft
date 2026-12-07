@@ -85,16 +85,16 @@ T2 — S15 — Project groups and visibility core: `Group`, `Assembly.groups`, v
 T3 — S22/S24 — Render document fields: projection, exposure, white balance, environment, environment intensity, safe frame, `render.set` validation and GUI controls. Route: delegated. Status: implemented and verified. Commit: `dc9813d`.
 T4 — S28 — Library index migration: `thumbnail`, `favorite`, `collection`, `set_*` methods and migration tests. Route: delegated. Status: implemented and verified. Commit: `26ce2b4`.
 T5 — S17/S20 — Drawing BOM and real front contours: `front_contours`, SVG contours, BOM rows/table, `drawing.bom` and tests. Route: delegated. Status: implemented and verified. Commit: `132694c`.
-T6 — S1 — Mount GUI and 3D: wizard control, Properties section, cleat/rail/rod meshes. Route: pending.
-T7 — S2 — Furniture templates. Route: pending.
+T6 — S1 — Mount GUI and 3D: wizard control, Properties section, cleat/rail/rod meshes. Route: delegated. Status: partial: wizard and Properties are in `9c5c348`; 3D mount meshes remain.
+T7 — S2 — Furniture templates. Route: delegated. Status: implemented and verified. Commit: `9c5c348`.
 T8 — S3 — Door styles and handles. Route: pending.
 T9 — S4 — 3D resize gizmo and per-front editing. Route: pending.
 T10 — S5 — Fills, end panels, continuous plinth and automatic countertop. Route: pending.
 T11 — S6 — Swing, drawer, collision and weight validation. Route: pending.
 T12 — S7 — Section and exploded views. Route: pending.
 T13 — S8 — Project mates and snapping. Route: pending.
-T14 — S9 — Align and distribute. Route: pending.
-T15 — S10 — Instance arrays and run movement. Route: pending.
+T14 — S9 — Align and distribute. Route: delegated. Status: implemented and verified. Commit: `fbc8f70`.
+T15 — S10 — Instance arrays and run movement. Route: delegated. Status: implemented and verified. Commit: `fbc8f70`.
 T16 — S11 — Wall openings. Route: pending.
 T17 — S12 — Baseboards and ceiling. Route: pending.
 T18 — S13 — Automatic countertop and plinth over a run. Route: pending.
@@ -102,11 +102,11 @@ T19 — S14 — Collision separation. Route: pending.
 T20 — S15 — Assembly tree, visibility UI and exploded view. Route: pending.
 T21 — S16 — Project render and consolidated BOM. Route: pending.
 T22 — S18 — Drawing section, detail and auxiliary views. Route: pending.
-T23 — S19 — Drawing dimension kinds. Route: pending.
+T23 — S19 — Drawing dimension kinds. Route: delegated. Status: partial: aligned/horizontal/vertical/radial/diametral in `bc71368`; angular, chain and baseline remain.
 T24 — S21 — Drawing title block, layers, PDF and print scale. Route: pending.
-T25 — S22 — Render HDRI, sun, exposure and white balance. Route: pending.
+T25 — S22 — Render HDRI, sun, exposure and white balance. Route: delegated. Status: partial: exposure and white balance are applied in the PNG helper in `a36b2c6`; HDRI/environment loading remains.
 T26 — S23 — PBR maps and material library. Route: pending.
-T27 — S24 — Orthographic camera, safe frame and presets. Route: pending.
+T27 — S24 — Orthographic camera, safe frame and presets. Route: delegated. Status: partial: real orthographic rendering and the safe-frame overlay are in `a36b2c6`; the interactive preview stays parallel.
 T28 — S25 — Render scene objects. Route: pending.
 T29 — S26 — Render queue, batch, denoise and history. Route: pending.
 T30 — S27 — Library gallery and thumbnails. Route: pending.
@@ -122,3 +122,6 @@ L3 (2026-12-07): "Dale arranca con la implementsvion de todo podemos dividirlo e
 L4 (2026-12-07): Wave 1 integrated. `cargo test --workspace` green: 134 core, 55 GUI and the remaining adapter suites; `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: mount `95c13bb`, groups `11cc47a`, render `dc9813d`, library index `26ce2b4`, library UI `1c77aa5`, drawing `132694c`.
 L5 (2026-12-07): `cargo fmt --all` reformatted 63 unrelated files with about 19k inserted lines. Reverted every formatting-only file, restored the touched files to HEAD and had each writer re-apply only the semantic changes. Final diff is about 1.5k authored lines.
 L6 (2026-12-07): `gentle-ai review mode status` reports receipt-driven development off by global decision; no native review was started. Push and PR remain user decisions.
+L7 (2026-12-07): Wave 2 integrated. `cargo test --workspace` green: 144 core, 58 GUI, 27 render helper and the remaining suites; `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: furniture `9c5c348`, project arrangement `fbc8f70`, dimensions `bc71368`, render tone `a36b2c6`.
+L8 (2026-12-07): CLI `RenderOptions` now carries projection, exposure, white balance and safe frame; the CLI render-document path and the GUI render window share the same adapter, and the duplicated GUI helper launch was removed.
+L9 (2026-12-07): Wave 2 leaves these partials for later waves: 3D mount meshes, HDRI/environment loading, angular/chain/baseline dimensions, and a perspective interactive preview.

@@ -47,6 +47,7 @@ cargo build -p cabinetcraft-render
 cargo run -p cabinetcraft -- render project.dcraft -o project.png \
   [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
   [--front | --detail] [--target x,y,z] [--zoom 2] \
+  [--exposure -5..5] [--white-balance 2000..12000] [--safe-frame] [--orthographic] \
   [--no-shadows] [--no-ceiling]
 ```
 
@@ -109,6 +110,10 @@ The helper accepts:
 - `--front`: a near-orthographic front elevation (12° field of view, straight on);
 - `--detail`: a close-up around `--target x,y,z` (project millimetres) with
   `--zoom` (default 2). Without a target it focuses on the right-hand base front;
+- `--exposure -5..5`: EV applied to the final picture (0 keeps the neutral render);
+- `--white-balance 2000..12000`: colour temperature in kelvin (6500 keeps the neutral render);
+- `--safe-frame`: draw the 90 % title-safe frame over the final picture;
+- `--orthographic`: use a real orthographic camera instead of the perspective one;
 - `--no-shadows` and `--no-ceiling` to turn those off;
 - `--ss n` to change supersampling.
 

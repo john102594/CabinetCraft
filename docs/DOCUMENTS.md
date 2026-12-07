@@ -65,6 +65,20 @@ started 1200 mm), `Hanging rail 2000` (one per started 2000 mm), `Suspension rod
 above 1200 mm), `Dowel 8x30` (4 for `built_in`) and `Adjustable leg` (4, or 6 above 1000 mm, only when the leg
 models are not already counted). `standing` and `island` add none.
 
+### Furniture templates
+
+The new-part wizard offers eight presets: high cabinet, base with drawers, base with doors, sink
+unit, oven tower, island, pantry and sliding wardrobe. A preset fills the part kind, size, plinth,
+door and drawer fields and the mount; the user can edit everything afterwards. Presets never name a
+material. `template.list` returns them as JSON:
+
+```json
+{"templates": [{"id", "name", "part_kind", "width", "corner_width_z", "height", "depth", "plinth", "door_type", "door_leaves", "doors", "drawers", "mount", "command"}]}
+```
+
+`command` is `cabinet.add`, `corner.add` or `countertop.add`; the caller supplies `material`. The
+command is read-only and creates no undo entry.
+
 ## Project document (`.cabprj`)
 
 A project stores:
@@ -184,6 +198,11 @@ commands yet.
 | `floor.add` / `floor.set` / `floor.remove` | plan polygons |
 | `instance.visible` / `wall.visible` / `floor.visible` | show or hide one object |
 | `group.add` / `group.set` / `group.remove` / `group.list` | explicit instance groups and their members |
+| `instance.align` | `{ids, edge}` — align bounding boxes on `left`, `right`, `center_x`, `back`, `front`, `center_z`, `bottom`, `top` or `center_y` |
+| `instance.distribute` | `{ids (at least three), axis: x\|z, gap?}` — even gaps or a fixed gap along one floor axis |
+| `instance.duplicate` | `{id, position?, rotation?}` — copy an instance with its snapshot, source and overrides |
+| `instance.array` | `{id, rows?, cols?, dx, dz}` — grid of copies, 1…20 per axis |
+| `instance.move_group` | `{group, delta: [x,y,z]}` — move every member of a group |
 | `project.validate` | axis-aligned overlaps, changed sources and counts |
 | `project.info` | counts, groups and overall bounds |
 
@@ -202,7 +221,7 @@ Drawing
   sheets[]
     name, size (mm), title, designation, material, order, scale
     views[]       kind, position, width, label, instance
-    dimensions[]  from, to, offset, text
+    dimensions[]  kind, from, to, offset, text
     notes[]
 ```
 
@@ -215,8 +234,9 @@ Drawing
 | `views[].width` | width of the view area, mm; the parts are fitted into a 60 mm tall band |
 | `views[].instance` | empty — every part; otherwise only the parts of that project instance |
 | `views[].label` | caption under the view; empty — the view kind |
-| `dimensions[].from`, `to` | measured segment in sheet coordinates, mm |
-| `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default) |
+| `dimensions[].kind` | `aligned` (default), `horizontal`, `vertical`, `radial` or `diametral` |
+| `dimensions[].from`, `to` | measured segment in sheet coordinates, mm; for radial and diametral `from` is the centre and `to` a point on the circle |
+| `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default); linear kinds only |
 | `dimensions[].text` | override text; empty — the measured distance in mm |
 | `notes[]` | free-text lines in the lower-left area of the sheet |
 | `bom` | print the bill of materials table; false by default |
@@ -252,7 +272,7 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
 | `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?} → {id}` |
 | `view.remove` | `{sheet, id}` |
-| `dimension.add` | `{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}` |
+| `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral, offset?, text?} → {id}` |
 | `dimension.remove` | `{sheet, id}` |
 | `note.add` | `{sheet, text}` |
 | `drawing.svg` | `{sheet} → {svg}` |
@@ -305,9 +325,10 @@ validates the document it reads. `settings()` returns the compact JSON a backend
 The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper.
 A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
 part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
-temporary file is removed afterwards. The helper currently consumes the size, camera, shadows and
-ceiling; the preset, background, light/material overrides, exposure, white balance, environment and
-safe frame stay in the document for the native renderer.
+temporary file is removed afterwards. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
+balance and safe frame. The preset, background, light/material overrides and environment map stay in
+the document for the native renderer; the helper still uses its procedural studio lighting. The
+render tab preview is always parallel, so a perspective document only changes the PNG.
 
 ### Render commands
 

@@ -1190,3 +1190,49 @@ Suspended	Подвесной
 Adjustable legs	Регулируемые опоры
 Built-in	Встроенный
 Island	Остров
+Radial	Радиальный
+Diametral	Диаметральный
+Centre: {}, {} mm	Центр: {}, {} мм
+Click a point on the circle; Esc cancels	Щёлкните точку на окружности; Esc отменяет
+Click the centre of the circle	Щёлкните центр окружности
+Align	Выровнять
+Distribute	Распределить
+Center X	Центр X
+Center Y	Центр Y
+Center Z	Центр Z
+Fixed gap	Фиксированный зазор
+Selection: {}	Выбрано: {}
+Ctrl+click a part to add it to the selection	Ctrl+щелчок по детали добавляет её к выбору
+Delta	Смещение
+Move group	Переместить группу
+Array	Массив
+Rows	Ряды
+Columns	Столбцы
+dX	dX
+dZ	dZ
+Create array	Создать массив
+Template	Шаблон
+High cabinet	Высокий шкаф
+Base with drawers	Нижний с ящиками
+Base with doors	Нижний с дверцами
+Sink unit	Мойка
+Oven tower	Шкаф для духовки
+Pantry	Кладовая
+Sliding wardrobe	Шкаф-купе
+Mount clearance	Зазор крепления
+Mount height	Высота крепления
+Anchor setback	Отступ анкера
+Anchor count	Количество анкеров
+Anchor diameter	Диаметр анкера
+Rail length	Длина шины
+Rail height	Высота шины
+Rail offset	Смещение шины
+Cleat length	Длина планки
+Cleat height	Высота планки
+Cleat offset	Смещение планки
+Gap between the cabinet and the wall or ceiling it is fixed to	Зазор между шкафом и стеной или потолком, к которым он крепится
+Height of the fixing above the cabinet's bottom; 0 — automatic	Высота крепления над низом шкафа; 0 — автоматически
+Zero — two screws per started 600 mm of width	Ноль — два самореза на каждые начатые 600 мм ширины
+Zero — the cabinet width	Ноль — ширина шкафа
+The preview is always parallel, so the saved perspective only affects the PNG.	Предпросмотр всегда параллельный, поэтому сохранённая перспектива влияет только на PNG.
+The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	Карта окружения сохраняется для нативного рендерера; PNG-помощник использует студийное освещение.

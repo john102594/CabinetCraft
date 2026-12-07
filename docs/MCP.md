@@ -75,6 +75,13 @@ a part document has no room; pass `false` when the place has neither. The mounti
 `Screw 5x50`, `French cleat 1200`, `Hanging rail 2000`, `Suspension rod`, `Ceiling plate`, `Adjustable leg`) is
 counted by `design::hardware`, so it reaches `smeta`, `budget.get` and the project BOM.
 
+## Furniture templates
+
+`template.list` returns the eight wizard presets (high cabinet, base with drawers, base with doors,
+sink unit, oven tower, island, pantry, sliding wardrobe) as
+`{templates: [{id, name, part_kind, width, corner_width_z, height, depth, plinth, door_type, door_leaves, doors, drawers, mount, command}]}`.
+It is read-only and creates no undo entry; the caller supplies `material` when it builds the part.
+
 ## Planned high-level tools
 
 The goal is to make the LLM-facing surface intentional instead of exposing only a generic command bus.
@@ -108,7 +115,7 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_new` | Create an empty project document (name, client). |
 | `assembly_open` | Open a `.cabprj`. |
 | `assembly_save` | Save the open project document. |
-| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `wall.add`, `group.add`, `cut.run`, …), mirroring the core command list. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.array`, `wall.add`, `group.add`, `cut.run`, …), mirroring the core command list. |
 | `assembly_parts` | Parts of every instance, wall and floor in project coordinates, hidden ones included. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
@@ -122,6 +129,10 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 
 The `assembly_create`, `assembly_place` and `cut_list` rows in the table above are covered by
 `assembly_new`, `assembly_command` and `cut_run`.
+
+Arrangement travels through `assembly_command`: `instance.align` aligns bounding boxes on an edge or
+centre, `instance.distribute` evens the gaps between three or more instances, `instance.duplicate`
+and `instance.array` copy snapshots and overrides, and `instance.move_group` moves a run.
 
 Groups and visibility travel through `assembly_command`: `group.add`, `group.set`, `group.remove` and
 `group.list` manage explicit instance groups, and `instance.visible`, `wall.visible` and

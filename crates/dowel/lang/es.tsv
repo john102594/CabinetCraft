@@ -1260,3 +1260,49 @@ Suspended	Suspendido
 Adjustable legs	Patas regulables
 Built-in	Empotrado
 Island	Isla
+Radial	Radial
+Diametral	Diametral
+Centre: {}, {} mm	Centro: {}, {} mm
+Click a point on the circle; Esc cancels	Clic en un punto del círculo; Esc cancela
+Click the centre of the circle	Clic en el centro del círculo
+Align	Alinear
+Distribute	Distribuir
+Center X	Centro X
+Center Y	Centro Y
+Center Z	Centro Z
+Fixed gap	Separación fija
+Selection: {}	Selección: {}
+Ctrl+click a part to add it to the selection	Ctrl+clic en una pieza para agregarla a la selección
+Delta	Delta
+Move group	Mover grupo
+Array	Matriz
+Rows	Filas
+Columns	Columnas
+dX	dX
+dZ	dZ
+Create array	Crear matriz
+Template	Plantilla
+High cabinet	Mueble alto
+Base with drawers	Bajo con cajones
+Base with doors	Bajo con puertas
+Sink unit	Mueble fregadero
+Oven tower	Torre de horno
+Pantry	Despensa
+Sliding wardrobe	Placard corredizo
+Mount clearance	Separación de montaje
+Mount height	Altura de montaje
+Anchor setback	Retiro del anclaje
+Anchor count	Cantidad de anclajes
+Anchor diameter	Diámetro del anclaje
+Rail length	Largo del riel
+Rail height	Altura del riel
+Rail offset	Desplazamiento del riel
+Cleat length	Largo del listón
+Cleat height	Altura del listón
+Cleat offset	Desplazamiento del listón
+Gap between the cabinet and the wall or ceiling it is fixed to	Separación entre el mueble y la pared o el techo al que se fija
+Height of the fixing above the cabinet's bottom; 0 — automatic	Altura de la fijación sobre la base del mueble; 0 — automática
+Zero — two screws per started 600 mm of width	Cero — dos tornillos por cada 600 mm de ancho iniciados
+Zero — the cabinet width	Cero — el ancho del mueble
+The preview is always parallel, so the saved perspective only affects the PNG.	La vista previa es siempre paralela, así que la perspectiva guardada solo afecta al PNG.
+The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	El mapa de entorno se guarda para el renderizador nativo; el helper PNG sigue usando su iluminación de estudio.
