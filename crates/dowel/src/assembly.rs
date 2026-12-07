@@ -70,6 +70,9 @@ pub struct Instance {
     /// Rotation around Y (up), degrees, counter-clockwise seen from above.
     #[serde(default)]
     pub rotation: f64,
+    /// Whether the placed part is shown in the viewport, drawings and renders.
+    #[serde(default = "default_true")]
+    pub visible: bool,
     #[serde(default)]
     pub overrides: Overrides,
 }
@@ -180,6 +183,9 @@ pub struct Wall {
     /// Bottom of the wall, mm.
     #[serde(default)]
     pub base: f64,
+    /// Whether the wall is shown in the viewport, drawings and renders.
+    #[serde(default = "default_true")]
+    pub visible: bool,
 }
 
 /// A floor slab: a closed polygon in plan, extruded down.
@@ -196,6 +202,26 @@ pub struct Floor {
     /// Top of the floor, mm.
     #[serde(default)]
     pub top: f64,
+    /// Whether the floor is shown in the viewport, drawings and renders.
+    #[serde(default = "default_true")]
+    pub visible: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// An explicit group of placed instances: a run that moves, cuts and renders as one.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Group {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    /// Instance ids, in group order.
+    #[serde(default)]
+    pub members: Vec<u32>,
+    #[serde(default = "default_true")]
+    pub visible: bool,
 }
 
 /// Project document.
@@ -213,6 +239,9 @@ pub struct Assembly {
     pub walls: Vec<Wall>,
     #[serde(default)]
     pub floors: Vec<Floor>,
+    /// Explicit groups of instances.
+    #[serde(default)]
+    pub groups: Vec<Group>,
     /// Cut workspace: optimisation runs and the selected one.
     #[serde(default, skip_serializing_if = "crate::cut::History::is_empty")]
     pub cut: crate::cut::History,
@@ -231,6 +260,7 @@ impl Assembly {
             instances: Vec::new(),
             walls: Vec::new(),
             floors: Vec::new(),
+            groups: Vec::new(),
             cut: crate::cut::History::default(),
             prices: BTreeMap::new(),
         }
@@ -257,6 +287,7 @@ impl Assembly {
             .map(|i| i.id)
             .chain(self.walls.iter().map(|w| w.id))
             .chain(self.floors.iter().map(|f| f.id))
+            .chain(self.groups.iter().map(|g| g.id))
             .max()
             .unwrap_or(0)
             + 1
@@ -285,6 +316,7 @@ impl Assembly {
             snapshot: part,
             position,
             rotation,
+            visible: true,
             overrides: Overrides::default(),
         });
         Ok(id)
@@ -295,7 +327,7 @@ impl Assembly {
         part.ensure_uid();
         let id = self.next_id();
         let name = name.map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| part.name.clone());
-        self.instances.push(Instance { id, name, source, snapshot: part, position, rotation, overrides: Overrides::default() });
+        self.instances.push(Instance { id, name, source, snapshot: part, position, rotation, visible: true, overrides: Overrides::default() });
         id
     }
 
@@ -510,6 +542,14 @@ impl Assembly {
 
     pub fn floor_mut(&mut self, id: u32) -> Result<&mut Floor, String> {
         self.floors.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no floor {id}"))
+    }
+
+    pub fn group(&self, id: u32) -> Result<&Group, String> {
+        self.groups.iter().find(|g| g.id == id).ok_or_else(|| format!("no group {id}"))
+    }
+
+    pub fn group_mut(&mut self, id: u32) -> Result<&mut Group, String> {
+        self.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| format!("no group {id}"))
     }
 }
 
@@ -805,6 +845,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if p.instances.len() == n {
                 return Err(format!("no instance {id}"));
             }
+            // A removed instance leaves every group, or a run would point at nothing.
+            for g in &mut p.groups {
+                g.members.retain(|m| *m != id);
+            }
             Ok(json!({"removed": id}))
         }
         "instance.sync" => {
@@ -824,6 +868,12 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 .collect();
             Ok(json!({"instances": list}))
         }
+        "instance.visible" => {
+            let id = u32_arg(args, "id")?;
+            let visible = bool_arg(args, "visible")?;
+            p.instance_mut(id)?.visible = visible;
+            Ok(json!({"id": id, "visible": visible}))
+        }
         "wall.add" => {
             let points = points_arg(args, "points")?;
             let height = f64_arg(args, "height")?;
@@ -837,6 +887,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 thickness,
                 material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
                 base: args.get("base").and_then(Value::as_f64).unwrap_or(0.0),
+                visible: true,
             });
             Ok(json!({"id": id}))
         }
@@ -872,6 +923,12 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             Ok(json!({"removed": id}))
         }
+        "wall.visible" => {
+            let id = u32_arg(args, "id")?;
+            let visible = bool_arg(args, "visible")?;
+            p.wall_mut(id)?.visible = visible;
+            Ok(json!({"id": id, "visible": visible}))
+        }
         "floor.add" => {
             let points = points_arg(args, "points")?;
             let thickness = f64_arg(args, "thickness")?;
@@ -883,6 +940,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 thickness,
                 material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
                 top: args.get("top").and_then(Value::as_f64).unwrap_or(0.0),
+                visible: true,
             });
             Ok(json!({"id": id}))
         }
@@ -915,6 +973,56 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             Ok(json!({"removed": id}))
         }
+        "floor.visible" => {
+            let id = u32_arg(args, "id")?;
+            let visible = bool_arg(args, "visible")?;
+            p.floor_mut(id)?.visible = visible;
+            Ok(json!({"id": id, "visible": visible}))
+        }
+        "group.add" => {
+            let members = members_arg(args.get("members"))?;
+            validate_members(p, &members)?;
+            let id = p.next_id();
+            p.groups.push(Group {
+                id,
+                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                members,
+                visible: args.get("visible").and_then(Value::as_bool).unwrap_or(true),
+            });
+            Ok(json!({"id": id}))
+        }
+        "group.set" => {
+            let id = u32_arg(args, "id")?;
+            // Validated before the group is touched: a refused member list leaves it as it was.
+            let members = if args.get("members").is_some() {
+                let m = members_arg(args.get("members"))?;
+                validate_members(p, &m)?;
+                Some(m)
+            } else {
+                None
+            };
+            let g = p.group_mut(id)?;
+            if let Some(v) = args.get("name").and_then(Value::as_str) {
+                g.name = v.into();
+            }
+            if let Some(m) = members {
+                g.members = m;
+            }
+            if let Some(v) = args.get("visible").and_then(Value::as_bool) {
+                g.visible = v;
+            }
+            Ok(json!({"id": id}))
+        }
+        "group.remove" => {
+            let id = u32_arg(args, "id")?;
+            let n = p.groups.len();
+            p.groups.retain(|g| g.id != id);
+            if p.groups.len() == n {
+                return Err(format!("no group {id}"));
+            }
+            Ok(json!({"removed": id}))
+        }
+        "group.list" => Ok(json!({"groups": p.groups})),
         "project.validate" => {
             let collisions = p.collisions(1.0)?;
             let status = p.source_status();
@@ -982,6 +1090,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             "instances": p.instances.len(),
             "walls": p.walls.len(),
             "floors": p.floors.len(),
+            "groups": p.groups.len(),
             "bounds": p.bounds()?,
         })),
         _ => Err(format!("unknown project command “{command}”")),
@@ -997,6 +1106,35 @@ fn u32_arg(v: &Value, key: &str) -> Result<u32, String> {
 
 fn f64_arg(v: &Value, key: &str) -> Result<f64, String> {
     v.get(key).and_then(Value::as_f64).ok_or_else(|| format!("{key} is required"))
+}
+
+fn bool_arg(v: &Value, key: &str) -> Result<bool, String> {
+    v.get(key).and_then(Value::as_bool).ok_or_else(|| format!("{key} is required"))
+}
+
+fn members_arg(v: Option<&Value>) -> Result<Vec<u32>, String> {
+    let Some(v) = v else {
+        return Ok(Vec::new());
+    };
+    if v.is_null() {
+        return Ok(Vec::new());
+    }
+    let a = v.as_array().ok_or("members must be a list of instance ids")?;
+    a.iter()
+        .map(|n| n.as_u64().map(|n| n as u32).ok_or_else(|| "members: every id is a number".to_string()))
+        .collect()
+}
+
+fn validate_members(p: &Assembly, members: &[u32]) -> Result<(), String> {
+    for (k, id) in members.iter().enumerate() {
+        if !p.instances.iter().any(|i| i.id == *id) {
+            return Err(format!("no instance {id} for group member"));
+        }
+        if members[..k].contains(id) {
+            return Err(format!("instance {id} is listed twice"));
+        }
+    }
+    Ok(())
 }
 
 fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
@@ -1047,14 +1185,21 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("instance.sync", "{id} — update the snapshot from its source part, keeping overrides"),
     ("instance.sync_all", "{only_changed?: true}"),
     ("instance.status", "— embedded snapshot vs source file"),
+    ("instance.visible", "{id, visible} — show or hide a placed part"),
     ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?}"),
     ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?}"),
     ("wall.remove", "{id}"),
+    ("wall.visible", "{id, visible} — show or hide a wall"),
     ("floor.add", "{points: [[x,z],…], thickness, material?, name?, top?}"),
     ("floor.set", "{id, points?, thickness?, material?, name?, top?}"),
     ("floor.remove", "{id}"),
+    ("floor.visible", "{id, visible} — show or hide a floor"),
+    ("group.add", "{name?, members?: [instance ids], visible?: true} — explicit group of instances"),
+    ("group.set", "{id, name?, members?, visible?} — members: null clears the list"),
+    ("group.remove", "{id}"),
+    ("group.list", "— groups with their members"),
     ("project.validate", "— overlaps and changed sources"),
-    ("project.info", "— counts and bounds"),
+    ("project.info", "— counts, groups and bounds"),
     ("cut.plan", "— consolidated cut list"),
     ("cut.run", "{name?, sheet?: [length, width], kerf?, trim?} → run summary"),
     ("cut.history", "— runs and the selected one"),
@@ -1243,6 +1388,113 @@ mod tests {
         crate::write(&file, p.save()).unwrap();
         assert_eq!(a.source_status()[0].state, SourceState::Current);
         a.sync(id).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A project written before groups and visibility: no `groups` array, no `visible` flags.
+    #[test]
+    fn an_old_project_loads_with_empty_groups_and_visible_objects() {
+        let dir = scratch("old");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Old", "");
+        a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap();
+        execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap();
+        let mut v: Value = serde_json::from_str(&a.save()).unwrap();
+        v.as_object_mut().unwrap().remove("groups");
+        for key in ["instances", "walls", "floors"] {
+            for item in v[key].as_array_mut().unwrap() {
+                item.as_object_mut().unwrap().remove("visible");
+            }
+        }
+        let old = Assembly::load(&serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(old.groups.is_empty());
+        assert!(old.instances[0].visible);
+        assert!(old.walls[0].visible);
+        assert!(old.floors[0].visible);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn groups_survive_save_and_load() {
+        let dir = scratch("groups");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
+        let id = execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        execute(&mut a, "group.set", &json!({"id": id, "name": "Base run", "visible": false})).unwrap();
+        let b = Assembly::load(&a.save()).unwrap();
+        assert_eq!(b.groups, a.groups);
+        assert_eq!(b.groups.len(), 1);
+        assert_eq!(b.groups[0].name, "Base run");
+        assert_eq!(b.groups[0].members, vec![left, right]);
+        assert!(!b.groups[0].visible);
+        let info = execute(&mut a, "project.info", &json!({})).unwrap();
+        assert_eq!(info["groups"], json!(1));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn removing_an_instance_drops_it_from_every_group() {
+        let dir = scratch("group-remove");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
+        execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap();
+        execute(&mut a, "group.add", &json!({"name": "Alone", "members": [left]})).unwrap();
+        execute(&mut a, "instance.remove", &json!({"id": left})).unwrap();
+        assert_eq!(a.groups[0].members, vec![right]);
+        assert!(a.groups[1].members.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invalid_group_members_are_refused() {
+        let dir = scratch("group-invalid");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        // An unknown instance id is not a member, and the group is not created.
+        assert!(execute(&mut a, "group.add", &json!({"members": [id, 99]})).is_err());
+        assert!(a.groups.is_empty());
+        let g = execute(&mut a, "group.add", &json!({"members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
+        // A refused member list leaves the existing group untouched.
+        assert!(execute(&mut a, "group.set", &json!({"id": g, "members": [99]})).is_err());
+        assert!(execute(&mut a, "group.set", &json!({"id": g, "members": [id, id]})).is_err());
+        assert_eq!(a.groups[0].members, vec![id]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn visibility_commands_update_the_document() {
+        let dir = scratch("visible");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let i = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let w = execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let f = execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        for (command, id) in [("instance.visible", i), ("wall.visible", w), ("floor.visible", f)] {
+            let r = execute(&mut a, command, &json!({"id": id, "visible": false})).unwrap();
+            assert_eq!(r["visible"], json!(false));
+        }
+        assert!(!a.instance(i).unwrap().visible);
+        assert!(!a.walls[0].visible);
+        assert!(!a.floors[0].visible);
+        // The flag is saved, not only kept in memory.
+        let b = Assembly::load(&a.save()).unwrap();
+        assert!(!b.instance(i).unwrap().visible);
+        assert!(!b.walls[0].visible);
+        assert!(!b.floors[0].visible);
+        execute(&mut a, "instance.visible", &json!({"id": i, "visible": true})).unwrap();
+        assert!(a.instance(i).unwrap().visible);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
