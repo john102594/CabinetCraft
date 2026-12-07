@@ -1,5 +1,5 @@
-//! Shared flow for CLI and window: open a model (Bazis `.b3d` or our `.cabprt`; legacy `.dcraft` still reads),
-//! nest by material and build documents.
+//! Shared flow for CLI and window: open a model (Bazis `.b3d`, our `.cabprt`, legacy `.dcraft` or a
+//! `.cabprj` project), nest by material and build documents.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -31,9 +31,14 @@ impl Job {
     pub fn open(path: &Path) -> Result<Job, String> {
         let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if crate::design::is_project_file(path) {
+        if crate::design::is_part_file(path) {
             let text = String::from_utf8(data).map_err(|_| format!("{}: not UTF-8", path.display()))?;
             Ok(Job::from_project(Project::load(&text)?))
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(crate::design::PROJECT_EXT)) {
+            let text = String::from_utf8(data).map_err(|_| format!("{}: not UTF-8", path.display()))?;
+            let assembly = crate::assembly::Assembly::load(&text)?;
+            let name = if assembly.name.is_empty() { name } else { assembly.name.clone() };
+            Ok(Job::from_project(assembly.to_part_project(&name)?))
         } else {
             let file = crate::b3d::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
             let ex = panel::panels(&file);
@@ -201,6 +206,37 @@ pub fn document(job: &Job, cuts: &[MaterialCut]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn open_reads_an_assembly_project() {
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-job-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let part_path = dir.join("base.cabprt");
+        let mut s = design::Session::new(Project::new("Base"));
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18})).unwrap();
+        s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board"})).unwrap();
+        crate::write(&part_path, s.project.save()).unwrap();
+
+        let mut assembly = crate::assembly::Assembly::new("Kitchen", "Test");
+        assembly.add(&part_path, Some("Base"), [0.0; 3], 0.0).unwrap();
+        let project_path = dir.join("kitchen.cabprj");
+        crate::write(&project_path, assembly.save()).unwrap();
+
+        let job = Job::open(&project_path).unwrap();
+        assert_eq!(job.name, "Kitchen");
+        assert!(!job.panels.is_empty());
+        assert!(job.project.is_some());
+
+        // The commands behind spec, smeta, cut, raskroy, check, obj and drawings all read this job.
+        assert!(panel::spec(&job.panels).iter().any(|r| r.panel.name == crate::i18n::t("Left side")), "spec and raskroy see the built panels");
+        assert!(!job.estimate(1.2).is_empty(), "smeta has rows");
+        assert!(!parts(&job).unwrap().is_empty(), "check and obj build the parts");
+        let cuts = cut(&job, |m| job.params(m, Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }));
+        assert!(!cuts.is_empty() && cuts.iter().all(|c| !c.layout.sheets.is_empty()), "cut nests the project");
+        assert!(!cards(&job, &cuts).is_empty(), "drawings and cut PDFs have pages");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn material_cut_params_override_defaults() {
