@@ -88,23 +88,23 @@ T5 — S17/S20 — Drawing BOM and real front contours: `front_contours`, SVG co
 T6 — S1 — Mount GUI and 3D: wizard control, Properties section, cleat/rail/rod meshes. Route: delegated. Status: implemented and verified. Commits: `9c5c348`, `eedc45a`.
 T7 — S2 — Furniture templates. Route: delegated. Status: implemented and verified. Commit: `9c5c348`.
 T8 — S3 — Door styles and handles. Route: delegated. Status: implemented and verified. Commit: `eedc45a`.
-T9 — S4 — 3D resize gizmo and per-front editing. Route: pending.
+T9 — S4 — 3D resize gizmo and per-front editing. Route: delegated. Status: partial: per-front overrides, the properties editor and 3D front selection are in `598caec`; the 3D resize gizmo remains.
 T10 — S5 — Fills, end panels, continuous plinth and automatic countertop. Route: pending.
 T11 — S6 — Swing, drawer, collision and weight validation. Route: pending.
 T12 — S7 — Section and exploded views. Route: pending.
 T13 — S8 — Project mates and snapping. Route: pending.
 T14 — S9 — Align and distribute. Route: delegated. Status: implemented and verified. Commit: `fbc8f70`.
 T15 — S10 — Instance arrays and run movement. Route: delegated. Status: implemented and verified. Commit: `fbc8f70`.
-T16 — S11 — Wall openings. Route: pending.
+T16 — S11 — Wall openings. Route: delegated. Status: implemented phase 1: door/window holes split the wall into piers, lintel and sill panels; real contour holes remain. Commit: `bed9e03`.
 T17 — S12 — Baseboards and ceiling. Route: delegated. Status: implemented and verified. Commit: `a7686d7`.
 T18 — S13 — Automatic countertop and plinth over a run. Route: delegated. Status: implemented and verified. Commit: `a7686d7`.
-T19 — S14 — Collision separation. Route: pending.
+T19 — S14 — Collision separation. Route: delegated. Status: implemented phase 1: `instance.separate` on the minimum floor axis; GUI highlighting remains. Commit: `bed9e03`.
 T20 — S15 — Assembly tree, visibility UI and exploded view. Route: pending.
 T21 — S16 — Project render and consolidated BOM. Route: pending.
 T22 — S18 — Drawing section, detail and auxiliary views. Route: pending.
 T23 — S19 — Drawing dimension kinds. Route: delegated. Status: implemented: aligned/horizontal/vertical/radial/diametral in `bc71368`, angular/chain/baseline in `0a55337`.
-T24 — S21 — Drawing title block, layers, PDF and print scale. Route: pending.
-T25 — S22 — Render HDRI, sun, exposure and white balance. Route: delegated. Status: partial: exposure and white balance are applied in the PNG helper in `a36b2c6`; HDRI/environment loading remains.
+T24 — S21 — Drawing title block, layers, PDF and print scale. Route: delegated. Status: implemented phase 1: layers, standard/compact/no title blocks, print scale and PDF. Commit: `0e10245`.
+T25 — S22 — Render HDRI, sun, exposure and white balance. Route: delegated. Status: partial: exposure/white balance in `a36b2c6`; LDR equirectangular environment loading and IBL in `5593f5e`; true `.hdr`/`.exr` decoding remains.
 T26 — S23 — PBR maps and material library. Route: pending.
 T27 — S24 — Orthographic camera, safe frame and presets. Route: delegated. Status: partial: real orthographic rendering and the safe-frame overlay are in `a36b2c6`; the interactive preview stays parallel.
 T28 — S25 — Render scene objects. Route: pending.
@@ -127,3 +127,5 @@ L8 (2026-12-07): CLI `RenderOptions` now carries projection, exposure, white bal
 L9 (2026-12-07): Wave 2 leaves these partials for later waves: 3D mount meshes, HDRI/environment loading, angular/chain/baseline dimensions, and a perspective interactive preview.
 L10 (2026-12-07): Wave 3 integrated. `cargo test --workspace` green: 157 core, 70 GUI, 27 render helper and the remaining suites; `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: door styles/mount meshes `eedc45a`, room extras `a7686d7`, remaining dimensions `0a55337`, autosave `ac4c84a`.
 L11 (2026-12-07): Wave 3 keeps these partials for later waves: glass uses the door material, mount/handle furniture views are boxes until their `.fr3d` models are wired, HDRI/environment loading, perspective interactive preview, and the plugin API.
+L12 (2026-12-07): Wave 4 integrated. `cargo test --workspace` green: 172 core, 70 GUI, 30 render helper and the remaining suites; `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: environment IBL `5593f5e`, per-front overrides `598caec`, wall openings/separation `bed9e03`, drawing layers/title blocks `0e10245`.
+L13 (2026-12-07): Wave 4 partials: 3D front resize handles, real wall-opening contours/3D reveals, collision highlighting, and true HDR/EXR environment decoding. The 3D front selection is wired through `main.rs` by the parent.

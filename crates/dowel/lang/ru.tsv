@@ -1169,8 +1169,6 @@ White balance	Баланс белого
 Safe frame	Безопасная рамка
 Environment	Окружение
 Environment intensity	Интенсивность окружения
-An HDRI or image, resolved relative to this document and loaded when the picture is rendered.	HDRI или изображение, путь относительно этого документа, загружается при рендере.
-Saved for the native renderer; the PNG helper keeps its studio lighting.	Сохраняется для нативного рендерера; PNG-помощник использует студийное освещение.
 Bill of materials	Спецификация материалов
 Favorites only	Только избранное
 Favorite	Избранное
@@ -1234,7 +1232,6 @@ Height of the fixing above the cabinet's bottom; 0 — automatic	Высота к
 Zero — two screws per started 600 mm of width	Ноль — два самореза на каждые начатые 600 мм ширины
 Zero — the cabinet width	Ноль — ширина шкафа
 The preview is always parallel, so the saved perspective only affects the PNG.	Предпросмотр всегда параллельный, поэтому сохранённая перспектива влияет только на PNG.
-The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	Карта окружения сохраняется для нативного рендерера; PNG-помощник использует студийное освещение.
 Dimension mode: click points in the preview	Режим размера: щёлкните точки на предпросмотре
 Angular	Угловой
 Chain	Цепной
@@ -1285,3 +1282,25 @@ Flat — one panel, gola — handleless profile, frame — stiles and rails, gla
 A bar or a knob on the doors and drawer fronts, or the handleless gola profile	Ручка-скоба или кноб на дверцах и фасадах ящиков, либо профиль-гола без ручки
 Bar length, mm; a knob has no length	Длина скобы, мм; у кноба длины нет
 Where the handle sits on the front: top, middle or bottom	Где ручка стоит на фасаде: сверху, по центру или снизу
+An equirectangular PNG, JPEG or WebP, resolved relative to this document.	Эквиректангулярный PNG, JPEG или WebP, путь относительно этого документа.
+The PNG helper loads it as an environment map; the interactive preview keeps its studio lighting.	PNG-помощник загружает её как карту окружения; интерактивный предпросмотр использует студийное освещение.
+Fronts	Фасады
+Drawer fronts from the bottom up, then door leaves from left to right; the door and drawer counts stay the generator	Фасады ящиков снизу вверх, затем дверные полотна слева направо; количество дверей и ящиков остаётся генератором
+Selected front	Выбранный фасад
+A width of its own instead of the generated one	Собственная ширина вместо сгенерированной
+A height of its own instead of the generated one	Собственная высота вместо сгенерированной
+Offset X	Смещение X
+Offset Y	Смещение Y
+Reset front	Сбросить фасад
+Layers	Слои
+New elements	Новые элементы
+Default layer	Слой по умолчанию
+Layer of new views, dimensions and notes	Слой новых видов, размеров и примечаний
+Visible	Видимый
+Layer name	Имя слоя
+Add layer	Добавить слой
+Title block	Штамп
+Print scale	Масштаб печати
+Size of the printed sheet, 0.1 to 10 times its paper size	Размер печатного листа, от 0,1 до 10 размеров бумаги
+Standard	Стандартный
+Compact	Компактный

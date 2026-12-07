@@ -41,6 +41,11 @@ the panel shows through only when the door material carries transparency). `hand
 a bar handle must leave 60 mm clear on the front. Old files load as flat/none, and the legacy
 `gola: true` flag keeps its handleless behavior.
 
+`fronts` is an optional list of `{index, width?, height?, x?, y?}` overrides keyed by the generated
+order: drawer fronts bottom to top, then door leaves left to right. The door/drawer counts stay the
+generator; an override resizes or moves one front and must stay inside the cabinet without new
+overlaps. Selecting a front in 3D opens its row in the properties panel.
+
 ### Mounting
 
 A cabinet records how it is fixed in the room. The fields are optional and are omitted while they hold their
@@ -164,7 +169,9 @@ Room tools draw in plan: points are `[x, z]` pairs in millimetres.
 - **Wall.** A polyline chain, extruded up along Y from `base` to `base + height`. One panel is built
   per segment: length from the segment, height from the wall, thickness across. Zero-length segments
   are skipped. A chain with more than two points numbers its segments after the wall name. An
-  optional `baseboard` adds a skirting panel on each segment.
+  optional `baseboard` adds a skirting panel on each segment. `openings` is a list of
+  `{kind: door|window, at, width, height, sill}` holes; the wall is split into piers, lintel and sill
+  panels around each hole, and validation refuses overlapping holes or a hole crossing a segment.
 - **Floor.** A closed polygon, extruded down from `top` by `thickness`. One panel per floor.
 
 Walls and floors become ordinary parts, so they appear in the parts list, cut list, estimate and
@@ -219,7 +226,7 @@ commands yet.
 | `instance.set` / `instance.reset` / `instance.remove` | change overrides, clear them, remove |
 | `instance.sync` / `instance.sync_all` | update snapshots from their source files |
 | `instance.status` | source state per instance |
-| `wall.add` / `wall.set` / `wall.remove` | plan polylines and their baseboards |
+| `wall.add` / `wall.set` / `wall.remove` | plan polylines, baseboards and door/window openings |
 | `ceiling.add` / `ceiling.set` / `ceiling.remove` | one ceiling slab over the room |
 | `run.countertop` | `{group, material, thickness?, overhang?, name?}` — countertop over a run |
 | `run.plinth` | `{group, material, height?, name?}` — continuous plinth under a run |
@@ -231,6 +238,7 @@ commands yet.
 | `instance.duplicate` | `{id, position?, rotation?}` — copy an instance with its snapshot, source and overrides |
 | `instance.array` | `{id, rows?, cols?, dx, dz}` — grid of copies, 1…20 per axis |
 | `instance.move_group` | `{group, delta: [x,y,z]}` — move every member of a group |
+| `instance.separate` | `{id, from, axis?: x\|z, gap?}` — push an overlapping instance off another along the smaller floor overlap |
 | `project.validate` | axis-aligned overlaps, changed sources and counts |
 | `project.info` | counts, groups, ceiling/run parts and overall bounds |
 
@@ -247,16 +255,22 @@ Drawing
   name, client
   source        .cabprt or .cabprj
   sheets[]
-    name, size (mm), title, designation, material, order, scale
-    views[]       kind, position, width, label, instance
-    dimensions[]  kind, from, to, via?, points[], offset, text
-    notes[]
+    name, size (mm), title, designation, material, order, scale, print_scale
+    title_block   standard | compact | none
+    layers[]      name, visible
+    views[]       kind, position, width, label, instance, layer
+    dimensions[]  kind, from, to, via?, points[], offset, text, layer
+    notes[]       text, layer
 ```
 
 | Field | Meaning |
 |---|---|
 | `size` | sheet size in mm; A4 landscape 297 × 210 by default |
 | `scale` | printed as `Scale …` in the title block; `1:10` by default |
+| `print_scale` | size of the printed sheet, 0.1…10; 1 by default |
+| `title_block` | `standard` (default), `compact` or `none` |
+| `layers[]` | named layers with a `visible` flag; empty — the default layer |
+| `views[] / dimensions[] / notes[] .layer` | layer name; empty — the default layer |
 | `views[].kind` | `front`, `top`, `side` or `isometric` |
 | `views[].position` | top-left corner of the view area on the sheet, mm |
 | `views[].width` | width of the view area, mm; the parts are fitted into a 60 mm tall band |
@@ -268,7 +282,7 @@ Drawing
 | `dimensions[].points` | intermediate chain/baseline points, sheet mm |
 | `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default); the angular arc radius (minimum 2 mm) |
 | `dimensions[].text` | override text; empty — the measured distance in mm |
-| `notes[]` | free-text lines in the lower-left area of the sheet |
+| `notes[]` | `{text, layer?}` free-text lines in the lower-left area of the sheet; old bare strings load as default-layer notes |
 | `bom` | print the bill of materials table; false by default |
 
 ### Bill of materials
@@ -283,8 +297,16 @@ as `{rows: [{name, material, size: [w, h, t], qty}]}` without building the SVG.
 
 The SVG draws the title block at the bottom right of every sheet (185 × 55 mm): the designation (or
 the title when the designation is empty), the title, the drawing name and client, the scale and the
-sheet number. `material` and `order` stay in the document for adapters and are not printed by the
-current SVG.
+sheet number. `title_block` selects the `standard` layout, a `compact` one or `none`.
+`material` and `order` stay in the document for adapters and are not printed by the current SVG.
+
+### Layers and print scale
+
+Views, dimensions and notes can carry a layer name; invisible layers are skipped from the SVG and
+the preview. `layer.add`, `layer.set` and `layer.remove` manage them; removing a layer returns its
+elements to the default layer. `print_scale` multiplies the SVG physical size. The PDF keeps an A4
+landscape page and scales the drawing inside it about the top-left corner, so a non-unit print scale
+leaves paper blank instead of changing the page size.
 
 `Drawing::svg(sheet)` builds one sheet; `Drawing::html()` embeds every sheet in a printable page.
 `source_parts()` reads the source file: a project contributes the built parts of all its instances,
@@ -297,14 +319,15 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | Command | Purpose |
 |---|---|
 | `drawing.get` | the whole drawing as JSON |
-| `drawing.set` | `{name?, client?, source?, sheet?, bom?}` — title, source and the BOM flag |
-| `sheet.add` | `{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}` |
+| `drawing.set` | `{name?, client?, source?, sheet?, bom?, title_block?, print_scale?}` — title, source, BOM, title block and print scale |
+| `sheet.add` | `{name?, size?: [w,h], title?, designation?, material?, order?, scale?, title_block?, print_scale?} → {id}` |
 | `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
-| `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?} → {id}` |
+| `layer.add` / `layer.set` / `layer.remove` | named layers and their visibility |
+| `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?, layer?} → {id}` |
 | `view.remove` | `{sheet, id}` |
-| `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral\|angular\|chain\|baseline, via?: [x,y], points?: [[x,y]], offset?, text?} → {id}` |
+| `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral\|angular\|chain\|baseline, via?: [x,y], points?: [[x,y]], offset?, text?, layer?} → {id}` |
 | `dimension.remove` | `{sheet, id}` |
-| `note.add` | `{sheet, text}` |
+| `note.add` | `{sheet, text, layer?}` |
 | `drawing.svg` | `{sheet} → {svg}` |
 | `drawing.bom` | `{rows: [{name, material, size: [w, h, t], qty}]}` |
 | `drawing.html` | every sheet → `{html}` |
@@ -338,7 +361,7 @@ RenderDoc
 | `camera.projection` | `perspective` (default) or `orthographic` |
 | `exposure` | EV added to the lights, −5…5; 0 by default |
 | `white_balance` | colour temperature in kelvin, 2000…12000; 6500 by default |
-| `environment` | HDRI or image path, resolved like `source`; loaded on demand |
+| `environment` | equirectangular PNG/JPEG/WebP path, resolved like `source`; loaded by the helper |
 | `environment_intensity` | 0…4; 1 by default |
 | `safe_frame` | draw the title-safe frame; false by default |
 | `lights[].kind` | `sun` (direction in `at`) or `point` (position in `at`) |
@@ -356,8 +379,9 @@ The CLI and the render window produce a PNG through the external `cabinetcraft-r
 A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
 part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
 temporary file is removed afterwards. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
-balance and safe frame. The preset, background, light/material overrides and environment map stay in
-the document for the native renderer; the helper still uses its procedural studio lighting. The
+balance, safe frame and the equirectangular environment map. The preset, background and
+light/material overrides stay in the document for the native renderer; without an environment the
+helper keeps its procedural studio lighting. `.hdr` and `.exr` decoding is not enabled yet. The
 render tab preview is always parallel, so a perspective document only changes the PNG.
 
 ### Render commands

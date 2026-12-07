@@ -115,7 +115,7 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_new` | Create an empty project document (name, client). |
 | `assembly_open` | Open a `.cabprj`. |
 | `assembly_save` | Save the open project document. |
-| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.array`, `wall.add`, `ceiling.add`, `run.countertop`, `group.add`, `cut.run`, …), mirroring the core command list. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.separate`, `instance.array`, `wall.add`, `ceiling.add`, `run.countertop`, `group.add`, `cut.run`, …), mirroring the core command list. |
 | `assembly_parts` | Parts of every instance, wall, floor, ceiling, baseboard and run part in project coordinates, hidden ones included. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
@@ -135,8 +135,10 @@ centre, `instance.distribute` evens the gaps between three or more instances, `i
 and `instance.array` copy snapshots and overrides, and `instance.move_group` moves a run.
 
 Room extras also travel through `assembly_command`: `wall.add`/`wall.set` take an optional
-`baseboard`, `ceiling.add`/`ceiling.set`/`ceiling.remove` manage the ceiling slab, and
+`baseboard` and an `openings` list of `{kind?, at, width, height, sill?}` door/window holes,
+`ceiling.add`/`ceiling.set`/`ceiling.remove` manage the ceiling slab, and
 `run.countertop`/`run.plinth` generate a countertop or continuous plinth over a group.
+`instance.separate` pushes an overlapping instance off another along the smaller floor axis.
 
 Groups and visibility travel through `assembly_command`: `group.add`, `group.set`, `group.remove` and
 `group.list` manage explicit instance groups, and `instance.visible`, `wall.visible` and
@@ -157,12 +159,16 @@ open. See `docs/DOCUMENTS.md` for the `.cabdraw` and `.cabredr` models.
 |---|---|
 | `drawing_new` | Create a `.cabdraw` from a `.cabprt` or `.cabprj` source. |
 | `drawing_open` | Read the drawing header and the sheet count. |
-| `drawing_command` | Run a drawing command (`sheet.add`, `view.add`, `dimension.add`, `note.add`, `drawing.bom`, …). |
+| `drawing_command` | Run a drawing command (`sheet.add`, `view.add`, `dimension.add`, `note.add`, `layer.add`, `drawing.bom`, …). |
 | `drawing_export` | SVG of one sheet or printable HTML of all sheets; writes `path_out` or returns the text. |
 | `renderdoc_new` | Create a `.cabredr` for a part or project source. |
 | `renderdoc_open` | Read the render settings. |
-| `renderdoc_command` | Change the camera, lights, materials or output settings. |
+| `renderdoc_command` | Change the camera, lights, materials, environment or output settings. |
 | `renderdoc_settings` | Compact settings for a render backend. |
+
+Drawing sheets also carry `layers` (named, visible), `title_block` (`standard`, `compact` or
+`none`) and `print_scale` (0.1…10); see `docs/DOCUMENTS.md`. Render documents carry an optional
+equirectangular `environment` (PNG/JPEG/WebP) and `environment_intensity`.
 
 ## Principles
 

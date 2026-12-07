@@ -1239,8 +1239,6 @@ White balance	Balance de blancos
 Safe frame	Marco de seguridad
 Environment	Entorno
 Environment intensity	Intensidad del entorno
-An HDRI or image, resolved relative to this document and loaded when the picture is rendered.	Un HDRI o imagen, resuelto respecto a este documento y cargado al renderizar la imagen.
-Saved for the native renderer; the PNG helper keeps its studio lighting.	Se guarda para el renderizador nativo; el helper PNG mantiene su iluminación de estudio.
 Bill of materials	Lista de materiales
 Favorites only	Solo favoritos
 Favorite	Favorito
@@ -1304,7 +1302,6 @@ Height of the fixing above the cabinet's bottom; 0 — automatic	Altura de la fi
 Zero — two screws per started 600 mm of width	Cero — dos tornillos por cada 600 mm de ancho iniciados
 Zero — the cabinet width	Cero — el ancho del mueble
 The preview is always parallel, so the saved perspective only affects the PNG.	La vista previa es siempre paralela, así que la perspectiva guardada solo afecta al PNG.
-The environment map is kept for the native renderer; the PNG helper still renders its studio lighting.	El mapa de entorno se guarda para el renderizador nativo; el helper PNG sigue usando su iluminación de estudio.
 Dimension mode: click points in the preview	Modo cota: clic en puntos de la vista previa
 Angular	Angular
 Chain	Cadena
@@ -1354,3 +1351,25 @@ Flat — one panel, gola — handleless profile, frame — stiles and rails, gla
 A bar or a knob on the doors and drawer fronts, or the handleless gola profile	Un tirador de barra o un pomo en puertas y frentes de cajón, o el perfil gola sin tirador
 Bar length, mm; a knob has no length	Largo de la barra, mm; el pomo no tiene largo
 Where the handle sits on the front: top, middle or bottom	Dónde se coloca el tirador en el frente: arriba, al medio o abajo
+An equirectangular PNG, JPEG or WebP, resolved relative to this document.	Un PNG, JPEG o WebP equirectangular, resuelto respecto a este documento.
+The PNG helper loads it as an environment map; the interactive preview keeps its studio lighting.	El helper PNG lo carga como mapa de entorno; la vista previa interactiva mantiene su iluminación de estudio.
+Fronts	Frentes
+Drawer fronts from the bottom up, then door leaves from left to right; the door and drawer counts stay the generator	Los frentes de cajón van de abajo hacia arriba y luego las hojas de puerta de izquierda a derecha; los conteos de puertas y cajones siguen siendo el generador
+Selected front	Frente seleccionado
+A width of its own instead of the generated one	Un ancho propio en lugar del generado
+A height of its own instead of the generated one	Una altura propia en lugar de la generada
+Offset X	Desplazamiento X
+Offset Y	Desplazamiento Y
+Reset front	Restablecer frente
+Layers	Capas
+New elements	Elementos nuevos
+Default layer	Capa predeterminada
+Layer of new views, dimensions and notes	Capa de las nuevas vistas, cotas y notas
+Visible	Visible
+Layer name	Nombre de capa
+Add layer	Agregar capa
+Title block	Cajetín
+Print scale	Escala de impresión
+Size of the printed sheet, 0.1 to 10 times its paper size	Tamaño de la hoja impresa, de 0,1 a 10 veces su tamaño de papel
+Standard	Estándar
+Compact	Compacto

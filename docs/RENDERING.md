@@ -32,10 +32,11 @@ a second windowing/OpenGL stack.
 - **Quality:** PBR (`PhysicalMaterial`), Cook-Torrance GGX, ACES tone mapping,
   sRGB output, 3× supersampling by default (2400×1500). Whites are kept below
   clipping; only small specular highlights reach 255.
-- **Lights:** IBL from a procedural studio environment plus a warm key, a cool
-  fill, a rim, two large unattenuated point lights used as softboxes and a warm
-  upward bounce that lights the ceiling like a real room. The key light owns a
-  4096² shadow map.
+- **Lights:** by default IBL from a procedural studio environment plus a warm key,
+  a cool fill, a rim, two large unattenuated point lights used as softboxes and a
+  warm upward bounce that lights the ceiling like a real room. An equirectangular
+  `--environment` replaces the dome; `--environment-intensity` scales it. The key
+  light owns a 4096² shadow map.
 - **Background:** a straight vertical plaster wall, a straight cream porcelain
   floor and a thin rectangular skirting board. There is no cove and no curved
   wall/floor transition. The optional plain ceiling closes the room from above.
@@ -48,6 +49,7 @@ cargo run -p cabinetcraft -- render project.dcraft -o project.png \
   [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
   [--front | --detail] [--target x,y,z] [--zoom 2] \
   [--exposure -5..5] [--white-balance 2000..12000] [--safe-frame] [--orthographic] \
+  [--environment path] [--environment-intensity 0..4] \
   [--no-shadows] [--no-ceiling]
 ```
 
@@ -114,6 +116,8 @@ The helper accepts:
 - `--white-balance 2000..12000`: colour temperature in kelvin (6500 keeps the neutral render);
 - `--safe-frame`: draw the 90 % title-safe frame over the final picture;
 - `--orthographic`: use a real orthographic camera instead of the perspective one;
+- `--environment path`: an equirectangular PNG/JPEG/WebP used as the IBL map;
+- `--environment-intensity 0..4`: environment light multiplier (1 keeps the neutral map);
 - `--no-shadows` and `--no-ceiling` to turn those off;
 - `--ss n` to change supersampling.
 
@@ -142,8 +146,9 @@ render setting.
 - three-d has no area lights or soft-shadow filtering. The studio uses
   directional and point lights; shadow edges stay fairly crisp. The ceiling is a
   plain slab, not a lamp with a luminous panel.
-- The environment is procedural (a graded dome with two softboxes), not an HDRI,
-  and there is no screen-space reflection of the product in the floor.
+- The environment is procedural by default; an LDR equirectangular PNG/JPEG/WebP
+  can replace it. `.hdr`/`.exr` decoding and on-demand HDRI download are not enabled
+  yet, and there is no screen-space reflection of the product in the floor.
 - No normal/bump maps are generated from the albedo; grain is colour only.
 - The AO pass runs on the CPU after the GPU render; it is deterministic and cheap
   at the output resolution but not a physically based GI solution. The door gap
@@ -209,7 +214,7 @@ The MCP tool returns structured output:
 
 A native `wgpu` PBR renderer can reuse the same interface:
 
-- IBL/HDRI environment (the three-d helper already does a procedural version);
+- true HDR/EXR environment (the three-d helper already loads an LDR equirectangular map);
 - directional/area lights and shadows;
 - SSAO, TAA, tone mapping;
 - material textures, roughness and metalness (albedo textures already work);
@@ -234,7 +239,8 @@ attribution and license compliance.
 
 The three-d helper has unit tests for the material palette, texture tile
 resolution, texture path resolution, PNG decoding, UV tiling, the fitted camera,
-the room-aware camera and ceiling, the detail camera, the studio dome, depth
-linearization, contact occlusion and the AO application. It does not need a GPU
+the room-aware camera and ceiling, the detail camera, the studio dome, environment
+decoding and cube-map conversion, depth linearization, contact occlusion and the AO
+application. It does not need a GPU
 or a display for those tests. The GUI tests the render settings defaults and the
 dialog-to-helper option mapping.
