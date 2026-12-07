@@ -177,6 +177,30 @@ pub struct Baseboard {
     pub material: String,
 }
 
+/// Kind of a wall opening.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OpeningKind {
+    /// From the floor to the lintel; the sill is zero unless one is given.
+    #[default]
+    Door,
+    Window,
+}
+
+/// A door or window cut out of a wall: the hole a front or a glazing will later fill.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Opening {
+    #[serde(default)]
+    pub kind: OpeningKind,
+    /// Distance from the first point of the wall polyline to the near jamb, mm.
+    pub at: f64,
+    pub width: f64,
+    pub height: f64,
+    /// Bottom of the opening above the wall base, mm; a door starts at the floor.
+    #[serde(default)]
+    pub sill: f64,
+}
+
 /// A wall segment chain in plan: points are (X, Z) in mm, extruded up along Y.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Wall {
@@ -198,6 +222,9 @@ pub struct Wall {
     /// Optional skirting board along each segment, on the +Z face of the wall.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseboard: Option<Baseboard>,
+    /// Door and window openings, removed from the wall panels.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub openings: Vec<Opening>,
 }
 
 /// A floor slab: a closed polygon in plan, extruded down.
@@ -696,6 +723,8 @@ fn source_status(i: &Instance) -> SourceStatus {
 
 /// A wall as one panel per segment: length × height, thickness across. The optional baseboard
 /// follows each segment on the +Z face, standing on the wall base.
+/// Openings are removed: a segment with a door or a window becomes the piers between the holes
+/// plus the strip below and above each one, so no panel covers the opening.
 fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
     if w.points.len() < 2 {
         return Err(format!("wall {} “{}”: at least two points are needed", w.id, w.name));
@@ -711,7 +740,10 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
             return Err(format!("wall {} “{}”: the baseboard is taller than the wall", w.id, w.name));
         }
     }
+    validate_openings(w)?;
     let mut out = Vec::new();
+    // Distance from the first point of the polyline to the start of the current segment.
+    let mut along = 0.0;
     for (k, pair) in w.points.windows(2).enumerate() {
         let (a, b) = (pair[0], pair[1]);
         let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
@@ -720,33 +752,30 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
             continue;
         }
         let (ux, uz) = (dx / len, dz / len);
-        let frame = Frame::new([a[0], w.base, a[1]], [ux, 0.0, uz], [0.0, 1.0, 0.0]);
-        let panel = Panel {
-            name: wall_name(w, k),
-            pos: String::new(),
-            designation: String::new(),
-            material: w.material.clone(),
-            thickness: w.thickness,
-            segs: rect_segs(len, w.height),
-            size: (len, w.height),
-            texture: Texture::Default,
-            edges: Vec::new(),
-            frame: Some(frame),
-            holes: Vec::new(),
-            grooves: Vec::new(),
-        };
-        out.push(Part::new(w.id, Kind::Body, panel)?);
-        if let Some(bb) = &w.baseboard {
-            // Frame Z is the wall normal: the board sits on the +Z face, clear of the wall volume.
-            let origin = [a[0] - uz * w.thickness, w.base, a[1] + ux * w.thickness];
+        let base = wall_name(w, k);
+        // The openings of this segment, as offsets from its own start. Validation put each one inside one segment.
+        let mut cuts: Vec<OpeningSpan> = w
+            .openings
+            .iter()
+            .filter(|o| o.at >= along - 1e-6 && o.at + o.width <= along + len + 1e-6)
+            .map(|o| OpeningSpan {
+                start: (o.at - along).clamp(0.0, len),
+                end: (o.at + o.width - along).clamp(0.0, len),
+                sill: o.sill,
+                height: o.height,
+            })
+            .collect();
+        cuts.sort_by(|p, q| p.start.total_cmp(&q.start));
+        for piece in wall_pieces(&base, len, w.height, &cuts) {
+            let origin = [a[0] + ux * piece.at, w.base + piece.bottom, a[1] + uz * piece.at];
             let panel = Panel {
-                name: format!("{} baseboard", wall_name(w, k)),
+                name: piece.name,
                 pos: String::new(),
                 designation: String::new(),
-                material: bb.material.clone(),
-                thickness: bb.thickness,
-                segs: rect_segs(len, bb.height),
-                size: (len, bb.height),
+                material: w.material.clone(),
+                thickness: w.thickness,
+                segs: rect_segs(piece.width, piece.height),
+                size: (piece.width, piece.height),
                 texture: Texture::Default,
                 edges: Vec::new(),
                 frame: Some(Frame::new(origin, [ux, 0.0, uz], [0.0, 1.0, 0.0])),
@@ -755,8 +784,164 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
             };
             out.push(Part::new(w.id, Kind::Body, panel)?);
         }
+        if let Some(bb) = &w.baseboard {
+            // A door starts at the floor: the skirting stops at its jambs.
+            let doors: Vec<(f64, f64)> = cuts.iter().filter(|c| c.sill <= 1e-9).map(|c| (c.start, c.end)).collect();
+            let spans = free_spans(len, &doors);
+            for (n, (s, e)) in spans.iter().enumerate() {
+                // Frame Z is the wall normal: the board sits on the +Z face, clear of the wall volume.
+                let origin = [a[0] + ux * s - uz * w.thickness, w.base, a[1] + uz * s + ux * w.thickness];
+                let panel = Panel {
+                    name: baseboard_name(&base, n, spans.len()),
+                    pos: String::new(),
+                    designation: String::new(),
+                    material: bb.material.clone(),
+                    thickness: bb.thickness,
+                    segs: rect_segs(e - s, bb.height),
+                    size: (e - s, bb.height),
+                    texture: Texture::Default,
+                    edges: Vec::new(),
+                    frame: Some(Frame::new(origin, [ux, 0.0, uz], [0.0, 1.0, 0.0])),
+                    holes: Vec::new(),
+                    grooves: Vec::new(),
+                };
+                out.push(Part::new(w.id, Kind::Body, panel)?);
+            }
+        }
+        along += len;
     }
     Ok(out)
+}
+
+/// An opening on one wall segment, as offsets from the segment start.
+struct OpeningSpan {
+    start: f64,
+    end: f64,
+    sill: f64,
+    height: f64,
+}
+
+/// One panel of a wall segment: offset along the segment, bottom above the wall base and size.
+struct WallPiece {
+    name: String,
+    at: f64,
+    bottom: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Panels covering one wall segment around its openings: the piers between them, plus the strip
+/// below and above each one. The opening itself is left empty.
+fn wall_pieces(base: &str, len: f64, height: f64, cuts: &[OpeningSpan]) -> Vec<WallPiece> {
+    if cuts.is_empty() {
+        return vec![WallPiece { name: base.to_string(), at: 0.0, bottom: 0.0, width: len, height }];
+    }
+    // Several openings on one segment are numbered, so every piece of the wall keeps a distinct name.
+    let ordinal = |k: usize| (cuts.len() > 1).then_some(k + 1);
+    let label = |what: &str, k: Option<usize>| match k {
+        Some(k) => format!("{base} {what} {k}"),
+        None => format!("{base} {what}"),
+    };
+    let gaps: Vec<(f64, f64)> = cuts.iter().map(|c| (c.start, c.end)).collect();
+    let mut out = Vec::new();
+    let mut middle = 0;
+    for (s, e) in free_spans(len, &gaps) {
+        // A pier at the wall end is the left or the right of the opening; one between two holes is a middle pier.
+        let name = if s <= 1e-6 {
+            label("left", None)
+        } else if e >= len - 1e-6 {
+            label("right", None)
+        } else {
+            middle += 1;
+            label("pier", Some(middle))
+        };
+        out.push(WallPiece { name, at: s, bottom: 0.0, width: e - s, height });
+    }
+    for (k, c) in cuts.iter().enumerate() {
+        let width = c.end - c.start;
+        if c.sill > 1e-6 {
+            out.push(WallPiece { name: label("below", ordinal(k)), at: c.start, bottom: 0.0, width, height: c.sill });
+        }
+        let top = c.sill + c.height;
+        if height - top > 1e-6 {
+            out.push(WallPiece { name: label("above", ordinal(k)), at: c.start, bottom: top, width, height: height - top });
+        }
+    }
+    out
+}
+
+/// Parts of `0..len` left free by the given spans, in order. Spans may touch but not overlap.
+fn free_spans(len: f64, spans: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut cursor = 0.0;
+    for (s, e) in spans {
+        let (s, e) = (s.clamp(0.0, len), e.clamp(0.0, len));
+        if s - cursor > 1e-6 {
+            out.push((cursor, s));
+        }
+        cursor = cursor.max(e);
+    }
+    if len - cursor > 1e-6 {
+        out.push((cursor, len));
+    }
+    out
+}
+
+fn baseboard_name(base: &str, k: usize, count: usize) -> String {
+    if count == 1 { format!("{base} baseboard") } else { format!("{base} baseboard {}", k + 1) }
+}
+
+/// Openings of a wall: positive sizes, each inside one segment, clear of each other and of the wall top.
+/// Refused before anything is built, so a bad opening never leaves a half-wall behind.
+fn validate_openings(w: &Wall) -> Result<(), String> {
+    if w.openings.is_empty() {
+        return Ok(());
+    }
+    if w.points.len() < 2 {
+        return Err(format!("wall {} “{}”: an opening needs a polyline with at least two points", w.id, w.name));
+    }
+    let lengths: Vec<f64> = w.points.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).collect();
+    let total: f64 = lengths.iter().sum();
+    for (k, o) in w.openings.iter().enumerate() {
+        let at = format!("wall {} “{}”, opening {}", w.id, w.name, k + 1);
+        if !o.at.is_finite() || !o.width.is_finite() || !o.height.is_finite() || !o.sill.is_finite() {
+            return Err(format!("{at}: at, width, height and sill must be numbers"));
+        }
+        if o.width <= 0.0 || o.height <= 0.0 {
+            return Err(format!("{at}: width and height must be positive"));
+        }
+        if o.at < 0.0 {
+            return Err(format!("{at}: at must not be negative"));
+        }
+        if o.sill < 0.0 {
+            return Err(format!("{at}: sill must not be negative"));
+        }
+        if o.sill + o.height > w.height + 1e-9 {
+            return Err(format!("{at}: it reaches {} mm above the wall base, the wall is {} mm high", o.sill + o.height, w.height));
+        }
+        let end = o.at + o.width;
+        if end > total + 1e-6 {
+            return Err(format!("{at}: it ends at {end} mm, the wall polyline is only {total} mm long"));
+        }
+        // The hole has to sit on one segment: across a corner there is no jamb to hold it.
+        let mut start = 0.0;
+        let on_one_segment = lengths.iter().any(|len| {
+            let fits = o.at >= start - 1e-6 && end <= start + len + 1e-6;
+            start += len;
+            fits
+        });
+        if !on_one_segment {
+            return Err(format!("{at}: it crosses a corner of the polyline; place it on one segment"));
+        }
+    }
+    for (k, a) in w.openings.iter().enumerate() {
+        for (j, b) in w.openings.iter().enumerate().take(k) {
+            if a.at < b.at + b.width - 1e-6 && b.at < a.at + a.width - 1e-6 {
+                return Err(format!("wall {} “{}”: openings {} and {} overlap", w.id, w.name, j + 1, k + 1));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn wall_name(w: &Wall, k: usize) -> String {
@@ -1022,6 +1207,43 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let position = i.position;
             Ok(json!({"id": id, "position": position}))
         }
+        "instance.separate" => {
+            let (id, from) = separate_pair(args)?;
+            if id == from {
+                return Err("an instance cannot be separated from itself".into());
+            }
+            let gap = match args.get("gap") {
+                None | Some(Value::Null) => 1.0,
+                Some(v) => v.as_f64().ok_or("gap must be a number")?,
+            };
+            if gap <= 0.0 {
+                return Err("gap must be positive".into());
+            }
+            let (alo, ahi) = p.instance(id)?.bounds()?.ok_or("the instance has no parts")?;
+            let (blo, bhi) = p.instance(from)?.bounds()?.ok_or("the other instance has no parts")?;
+            // Only boxes that share volume can be pushed apart.
+            if !(0..3).all(|k| alo[k] < bhi[k] - 1e-9 && blo[k] < ahi[k] - 1e-9) {
+                return Err("the instances do not overlap: nothing to separate".into());
+            }
+            let axis = match args.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("z") => 2,
+                // The shorter push wins: the smaller overlap of the two floor axes.
+                None => {
+                    let overlap = |k: usize| ahi[k].min(bhi[k]) - alo[k].max(blo[k]);
+                    if overlap(0) <= overlap(2) { 0 } else { 2 }
+                }
+                Some(_) => return Err("axis must be x or z".into()),
+            };
+            // Move off the other box on the nearer side, leaving `gap` clear.
+            let forward = bhi[axis] - alo[axis] + gap;
+            let back = blo[axis] - ahi[axis] - gap;
+            let delta = if forward <= -back { forward } else { back };
+            let i = p.instance_mut(id)?;
+            i.position[axis] += delta;
+            let position = i.position;
+            Ok(json!({"id": id, "from": from, "axis": if axis == 0 { "x" } else { "z" }, "gap": gap, "delta": delta, "position": position}))
+        }
         "instance.remove" => {
             let id = u32_arg(args, "id")?;
             let n = p.instances.len();
@@ -1223,7 +1445,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let height = f64_arg(args, "height")?;
             let thickness = f64_arg(args, "thickness")?;
             let id = p.next_id();
-            p.walls.push(Wall {
+            let wall = Wall {
                 id,
                 name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
                 points,
@@ -1233,12 +1455,17 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 base: args.get("base").and_then(Value::as_f64).unwrap_or(0.0),
                 visible: true,
                 baseboard: baseboard_arg(args.get("baseboard"))?,
-            });
+                openings: openings_arg(args.get("openings"))?,
+            };
+            // An opening that does not fit refuses the whole wall.
+            validate_openings(&wall)?;
+            p.walls.push(wall);
             Ok(json!({"id": id}))
         }
         "wall.set" => {
             let id = u32_arg(args, "id")?;
-            let w = p.wall_mut(id)?;
+            // Work on a copy: an opening that no longer fits must leave the wall as it was.
+            let mut w = p.wall_mut(id)?.clone();
             if args.get("points").is_some() {
                 w.points = points_arg(args, "points")?;
             }
@@ -1261,6 +1488,12 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if args.get("baseboard").is_some() {
                 w.baseboard = baseboard_arg(args.get("baseboard"))?;
             }
+            // A list of openings replaces them; null clears them.
+            if args.get("openings").is_some() {
+                w.openings = openings_arg(args.get("openings"))?;
+            }
+            validate_openings(&w)?;
+            *p.wall_mut(id)? = w;
             Ok(json!({"id": id}))
         }
         "wall.remove" => {
@@ -1733,6 +1966,48 @@ fn baseboard_arg(v: Option<&Value>) -> Result<Option<Baseboard>, String> {
     }))
 }
 
+/// `openings` argument: absent or null is none, otherwise a list of holes.
+fn openings_arg(v: Option<&Value>) -> Result<Vec<Opening>, String> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    if v.is_null() {
+        return Ok(Vec::new());
+    }
+    let a = v.as_array().ok_or("openings must be a list of {kind, at, width, height, sill?}")?;
+    a.iter().map(opening_arg).collect()
+}
+
+/// One opening: a door unless the kind says window, and a sill on the floor unless one is given.
+fn opening_arg(v: &Value) -> Result<Opening, String> {
+    if v.as_object().is_none() {
+        return Err("an opening is {kind?, at, width, height, sill?}".into());
+    }
+    let kind = match v.get("kind").and_then(Value::as_str) {
+        None | Some("door") => OpeningKind::Door,
+        Some("window") => OpeningKind::Window,
+        Some(other) => return Err(format!("opening kind must be door or window, not “{other}”")),
+    };
+    let number = |key: &str| v.get(key).and_then(Value::as_f64).ok_or_else(|| format!("opening {key} is required"));
+    Ok(Opening {
+        kind,
+        at: number("at")?,
+        width: number("width")?,
+        height: number("height")?,
+        sill: v.get("sill").and_then(Value::as_f64).unwrap_or(0.0),
+    })
+}
+
+/// Instances of `instance.separate`: the one to move and the one to clear, as `{id, from}` or `{ids: [moving, fixed]}`.
+fn separate_pair(v: &Value) -> Result<(u32, u32), String> {
+    if v.get("ids").is_some() {
+        let ids = ids_arg(v)?;
+        if ids.len() != 2 {
+            return Err("instance.separate takes exactly two ids".into());
+        }
+        return Ok((ids[0], ids[1]));
+    }
+    Ok((u32_arg(v, "id")?, u32_arg(v, "from")?))
+}
+
 /// Default generated name: the requested one, or the group's name (or id).
 fn run_part_name(args: &Value, kind: &str, group: &Group) -> String {
     args.get("name")
@@ -1763,6 +2038,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("instance.set", "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one"),
     ("instance.reset", "{id} — drop every override"),
     ("instance.join", "{id, to, side: left|right|back|front, gap?: mm} — align an instance against another one"),
+    ("instance.separate", "{id, from, axis?: x|z, gap?: 1} — push an overlapping instance off another along the smaller floor axis; {ids: [moving, fixed]} works too"),
     ("instance.remove", "{id}"),
     ("instance.sync", "{id} — update the snapshot from its source part, keeping overrides"),
     ("instance.sync_all", "{only_changed?: true}"),
@@ -1773,8 +2049,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("instance.duplicate", "{id, position?: [x,y,z], rotation?} — copy an instance with its snapshot, source and overrides"),
     ("instance.array", "{id, rows?: 1…20, cols?: 1…20, dx, dz} — grid of copies along X and Z; returns the new ids"),
     ("instance.move_group", "{group, delta: [x,y,z]} — move every member of an explicit group"),
-    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?, baseboard?: {height, thickness, material?}}"),
-    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?, baseboard?: {height, thickness, material?}} — baseboard: null clears it"),
+    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?, baseboard?: {height, thickness, material?}, openings?: [{kind?: door|window, at, width, height, sill?}]}"),
+    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?, baseboard?, openings?} — baseboard: null clears it; openings: null clears them"),
     ("wall.remove", "{id}"),
     ("wall.visible", "{id, visible} — show or hide a wall"),
     ("floor.add", "{points: [[x,z],…], thickness, material?, name?, top?}"),
@@ -1960,11 +2236,13 @@ mod tests {
         }
         for wall in v["walls"].as_array_mut().unwrap() {
             wall.as_object_mut().unwrap().remove("baseboard");
+            wall.as_object_mut().unwrap().remove("openings");
         }
         let old = Assembly::load(&serde_json::to_string(&v).unwrap()).unwrap();
         assert!(old.ceiling.is_none());
         assert!(old.run_parts.is_empty());
         assert!(old.walls[0].baseboard.is_none());
+        assert!(old.walls[0].openings.is_empty(), "a wall without openings loads as a solid wall");
         assert_eq!(old.parts().unwrap().len(), 2, "wall and floor only");
     }
 
@@ -2477,6 +2755,236 @@ mod tests {
         let before = a.instances.clone();
         assert!(execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [0.0, 0.0, 10.0]})).is_err());
         assert_eq!(a.instances, before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_door_opening_leaves_the_wall_gap_empty() {
+        let mut a = Assembly::new("Room", "");
+        let wall = execute(
+            &mut a,
+            "wall.add",
+            &json!({
+                "points": [[0, 0], [3000, 0]],
+                "height": 2400.0,
+                "thickness": 100.0,
+                "material": "Plaster",
+                // A door has no sill unless one is given: the opening starts on the floor.
+                "openings": [{"kind": "door", "at": 1000.0, "width": 900.0, "height": 2100.0}]
+            }),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+
+        let parts = a.parts().unwrap();
+        assert_eq!(parts.len(), 3, "left pier, right pier and the strip above the door");
+        assert!(parts.iter().all(|p| p.owner == wall));
+        let piece = |name: &str| parts.iter().find(|p| p.panel.name == name).unwrap_or_else(|| panic!("no panel “{name}”"));
+        let left = piece("Wall 1 left");
+        assert_eq!(left.origin, [0.0, 0.0, 0.0]);
+        assert_eq!(left.size, [1000.0, 2400.0, 100.0]);
+        let right = piece("Wall 1 right");
+        assert_eq!(right.origin, [1900.0, 0.0, 0.0]);
+        assert_eq!(right.size, [1100.0, 2400.0, 100.0]);
+        let above = piece("Wall 1 above");
+        assert_eq!(above.origin, [1000.0, 2100.0, 0.0]);
+        assert_eq!(above.size, [900.0, 300.0, 100.0]);
+
+        // Nothing covers the doorway: a point in the hole is outside every panel box.
+        let door = [1500.0, 1000.0, 50.0];
+        assert!(parts.iter().all(|p| (0..3).any(|k| door[k] < p.origin[k] || door[k] > p.origin[k] + p.size[k])));
+        // The panels add up to the wall area minus the opening.
+        let area: f64 = parts.iter().map(|p| p.size[0] * p.size[1]).sum();
+        assert!((area - (3000.0 * 2400.0 - 900.0 * 2100.0)).abs() < 1e-6);
+
+        // The openings are document data: they survive save and load and rebuild the same panels.
+        let loaded = Assembly::load(&a.save()).unwrap();
+        assert_eq!(loaded.walls[0].openings, a.walls[0].openings);
+        assert_eq!(loaded.parts().unwrap().len(), 3);
+        assert!(COMMANDS.iter().any(|(name, help)| *name == "wall.add" && help.contains("openings")), "the command reference lists openings");
+    }
+
+    #[test]
+    fn a_window_opening_keeps_the_sill_and_the_lintel() {
+        let mut a = Assembly::new("Room", "");
+        execute(
+            &mut a,
+            "wall.add",
+            &json!({
+                "points": [[0, 0], [4000, 0]],
+                "height": 2500.0,
+                "thickness": 100.0,
+                "openings": [{"kind": "window", "at": 1000.0, "width": 1200.0, "height": 1400.0, "sill": 900.0}]
+            }),
+        )
+        .unwrap();
+        let parts = a.parts().unwrap();
+        assert_eq!(parts.len(), 4, "left pier, right pier, below and above the window");
+        let piece = |name: &str| parts.iter().find(|p| p.panel.name == name).unwrap_or_else(|| panic!("no panel “{name}”"));
+        assert_eq!(piece("Wall 1 left").size, [1000.0, 2500.0, 100.0]);
+        assert_eq!(piece("Wall 1 right").origin, [2200.0, 0.0, 0.0]);
+        assert_eq!(piece("Wall 1 right").size, [1800.0, 2500.0, 100.0]);
+        let below = piece("Wall 1 below");
+        assert_eq!(below.origin, [1000.0, 0.0, 0.0]);
+        assert_eq!(below.size, [1200.0, 900.0, 100.0]);
+        let above = piece("Wall 1 above");
+        assert_eq!(above.origin, [1000.0, 2300.0, 0.0]);
+        assert_eq!(above.size, [1200.0, 200.0, 100.0]);
+        let area: f64 = parts.iter().map(|p| p.size[0] * p.size[1]).sum();
+        assert!((area - (4000.0 * 2500.0 - 1200.0 * 1400.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_second_opening_adds_a_pier_and_cuts_the_baseboard() {
+        let mut a = Assembly::new("Room", "");
+        execute(
+            &mut a,
+            "wall.add",
+            &json!({
+                "points": [[0, 0], [5000, 0]],
+                "height": 2400.0,
+                "thickness": 100.0,
+                "material": "Plaster",
+                "baseboard": {"height": 100.0, "thickness": 18.0, "material": "Plinth"},
+                "openings": [
+                    {"at": 1000.0, "width": 900.0, "height": 2100.0},
+                    {"at": 3000.0, "width": 900.0, "height": 2100.0}
+                ]
+            }),
+        )
+        .unwrap();
+        let parts = a.parts().unwrap();
+        // Three wall piers, the strip above each door and the skirting stopped at both doorways.
+        assert_eq!(parts.len(), 8);
+        let names: Vec<&str> = parts.iter().map(|p| p.panel.name.as_str()).collect();
+        for name in ["Wall 1 left", "Wall 1 pier 1", "Wall 1 right", "Wall 1 above 1", "Wall 1 above 2"] {
+            assert!(names.contains(&name), "no panel “{name}”");
+        }
+        let pier = parts.iter().find(|p| p.panel.name == "Wall 1 pier 1").unwrap();
+        assert_eq!(pier.origin, [1900.0, 0.0, 0.0]);
+        assert_eq!(pier.size, [1100.0, 2400.0, 100.0]);
+        let boards: Vec<&Part> = parts.iter().filter(|p| p.panel.material == "Plinth").collect();
+        assert_eq!(boards.len(), 3, "the skirting stops at both door jambs");
+        assert_eq!(boards[0].panel.name, "Wall 1 baseboard 1");
+        assert_eq!(boards[0].origin, [0.0, 0.0, 100.0]);
+        assert_eq!(boards[0].size, [1000.0, 100.0, 18.0]);
+        assert_eq!(boards[1].origin, [1900.0, 0.0, 100.0]);
+        assert_eq!(boards[1].size, [1100.0, 100.0, 18.0]);
+        assert_eq!(boards[2].origin, [3900.0, 0.0, 100.0]);
+        assert_eq!(boards[2].size, [1100.0, 100.0, 18.0]);
+    }
+
+    #[test]
+    fn invalid_openings_are_refused() {
+        let mut a = Assembly::new("Room", "");
+        let wall = json!({"points": [[0, 0], [2000, 0], [2000, 2000]], "height": 2400.0, "thickness": 100.0});
+        for openings in [
+            json!([{"at": 100.0, "width": 0.0, "height": 2000.0}]),
+            json!([{"at": 100.0, "width": 900.0, "height": 0.0}]),
+            json!([{"at": 100.0, "width": 900.0, "height": 2500.0}]),
+            json!([{"at": 100.0, "width": 900.0, "height": 2000.0, "sill": 500.0}]),
+            json!([{"at": -10.0, "width": 900.0, "height": 2000.0}]),
+            json!([{"at": 100.0, "width": 900.0, "height": 2000.0, "sill": -1.0}]),
+            json!([{"at": 5000.0, "width": 900.0, "height": 2000.0}]),
+            // Across the corner at 2000 mm: no jamb would hold it.
+            json!([{"at": 1500.0, "width": 900.0, "height": 2000.0}]),
+            json!([{"at": 100.0, "width": 900.0, "height": 2000.0}, {"at": 500.0, "width": 900.0, "height": 2000.0}]),
+            json!([{"kind": "arch", "at": 100.0, "width": 900.0, "height": 2000.0}]),
+            json!([{"at": 100.0, "height": 2000.0}]),
+        ] {
+            let mut args = wall.clone();
+            args["openings"] = openings.clone();
+            assert!(execute(&mut a, "wall.add", &args).is_err(), "{openings} must be refused");
+        }
+        assert!(a.walls.is_empty(), "a refused wall is not added");
+
+        let id = execute(
+            &mut a,
+            "wall.add",
+            &json!({"points": [[0, 0], [2000, 0]], "height": 2400.0, "thickness": 100.0, "openings": [{"kind": "window", "at": 500.0, "width": 1000.0, "height": 1200.0, "sill": 900.0}]}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        assert_eq!(a.parts().unwrap().len(), 4);
+
+        // A shorter wall no longer holds the window: the command is refused and the wall stays as it was.
+        let before = a.walls[0].clone();
+        assert!(execute(&mut a, "wall.set", &json!({"id": id, "height": 1500.0})).is_err());
+        assert_eq!(a.walls[0], before);
+        // The list replaces the openings, and null clears them.
+        execute(&mut a, "wall.set", &json!({"id": id, "openings": []})).unwrap();
+        assert!(a.walls[0].openings.is_empty());
+        assert_eq!(a.parts().unwrap().len(), 1);
+        execute(&mut a, "wall.set", &json!({"id": id, "openings": [{"at": 500.0, "width": 1000.0, "height": 1200.0, "sill": 900.0}]})).unwrap();
+        assert_eq!(a.walls[0].openings[0].kind, OpeningKind::Door, "a missing kind is a door");
+        assert_eq!(a.walls[0].openings[0].sill, 900.0);
+        execute(&mut a, "wall.set", &json!({"id": id, "openings": null})).unwrap();
+        assert!(a.walls[0].openings.is_empty());
+    }
+
+    #[test]
+    fn separating_an_instance_clears_the_collision() {
+        let dir = scratch("separate");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [100.0, 0.0, 0.0], 0.0).unwrap();
+        assert_eq!(a.collisions(1.0).unwrap().len(), 1);
+
+        let r = execute(&mut a, "instance.separate", &json!({"id": right, "from": left})).unwrap();
+        assert_eq!(r["axis"], json!("x"), "X overlaps less than Z, so the shorter push is along X");
+        let (_, lhi) = instance_bounds(&a, left);
+        let (rlo, _) = instance_bounds(&a, right);
+        assert!((rlo[0] - lhi[0] - 1.0).abs() < 0.01, "a 1 mm gap is left: {}", rlo[0] - lhi[0]);
+        // Only the instance named first moves.
+        assert_eq!(a.instance(left).unwrap().position, [0.0, 0.0, 0.0]);
+        assert!(a.collisions(1.0).unwrap().is_empty());
+        let report = execute(&mut a, "project.validate", &json!({})).unwrap();
+        assert_eq!(report["collisions"], json!([]));
+        assert!(COMMANDS.iter().any(|(name, help)| *name == "instance.separate" && help.contains("gap")), "the command reference lists it");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn separation_uses_the_chosen_axis_and_refuses_bad_input() {
+        let dir = scratch("separate-invalid");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        let right = a.add(&file, None, [100.0, 0.0, 10.0], 0.0).unwrap();
+        let before = a.instances.clone();
+        for args in [
+            json!({"id": right, "from": left, "axis": "y"}),
+            json!({"id": right, "from": right}),
+            json!({"id": 99, "from": left}),
+            json!({"id": right, "from": 99}),
+            json!({"id": right, "from": left, "gap": 0.0}),
+            json!({"id": right, "from": left, "gap": -1.0}),
+            json!({"ids": [left, right, 99]}),
+            json!({"ids": [left]}),
+        ] {
+            assert!(execute(&mut a, "instance.separate", &args).is_err(), "{args} must be refused");
+            assert_eq!(a.instances, before, "{args} must not touch the instances");
+        }
+
+        // Z by request, even though X overlaps less.
+        let r = execute(&mut a, "instance.separate", &json!({"id": right, "from": left, "axis": "z"})).unwrap();
+        assert_eq!(r["axis"], json!("z"));
+        let (_, lhi) = instance_bounds(&a, left);
+        let (rlo, _) = instance_bounds(&a, right);
+        assert!((rlo[2] - lhi[2] - 1.0).abs() < 0.01);
+        assert!(a.collisions(1.0).unwrap().is_empty());
+
+        // Boxes that are already apart are refused: there is nothing to separate.
+        let apart = a.add(&file, None, [2000.0, 0.0, 0.0], 0.0).unwrap();
+        assert!(execute(&mut a, "instance.separate", &json!({"id": apart, "from": left})).is_err());
+        // The pair form names the moving instance first.
+        let other = a.add(&file, None, [2010.0, 0.0, 0.0], 0.0).unwrap();
+        let r = execute(&mut a, "instance.separate", &json!({"ids": [other, apart]})).unwrap();
+        assert_eq!(r["id"], json!(other));
+        assert!(a.collisions(1.0).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

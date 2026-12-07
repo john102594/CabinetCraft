@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use cabinetcraft_core::assembly::{self, Assembly, SourceState};
+use cabinetcraft_core::assembly::{self, Assembly, OpeningKind, SourceState};
 use cabinetcraft_core::budget;
 use cabinetcraft_core::design::{self, Project, Session};
 use cabinetcraft_core::nest::Params;
@@ -186,6 +186,91 @@ fn room_walls_and_floor_build_parts() {
     assert!(hi[0] >= 4000.0 && hi[2] >= 2500.0, "bounds cover the room in plan: {lo:?}–{hi:?}");
     assert!(hi[1] >= 2500.0, "the walls stand 2500 mm high: {hi:?}");
     assert!(lo[1] <= -80.0 + 1e-6, "the floor goes 80 mm below its top: {lo:?}");
+}
+
+#[test]
+fn wall_openings_leave_a_gap_and_survive_save_load() {
+    let mut a = Assembly::new("Room", "");
+    let wall = assembly::execute(
+        &mut a,
+        "wall.add",
+        &json!({
+            "points": [[0, 0], [4000, 0]],
+            "height": 2500.0,
+            "thickness": 100.0,
+            "material": "Plaster",
+            "openings": [{"kind": "door", "at": 1200.0, "width": 900.0, "height": 2100.0}]
+        }),
+    )
+    .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+
+    let parts = a.parts().unwrap();
+    assert_eq!(parts.len(), 3, "left pier, right pier and the strip above the door");
+    assert!(parts.iter().all(|p| p.owner == wall));
+
+    // The doorway is empty: a point inside it lies outside every panel box.
+    let door = [1500.0, 1000.0, 50.0];
+    assert!(parts.iter().all(|p| {
+        let hi = [p.origin[0] + p.size[0], p.origin[1] + p.size[1], p.origin[2] + p.size[2]];
+        (0..3).any(|k| door[k] < p.origin[k] || door[k] > hi[k])
+    }));
+    let area: f64 = parts.iter().map(|p| p.size[0] * p.size[1]).sum();
+    assert!((area - (4000.0 * 2500.0 - 900.0 * 2100.0)).abs() < 1e-6, "the opening area is missing from the panels");
+
+    // Openings are document data: they survive the round trip and rebuild the same wall.
+    let loaded = Assembly::load(&a.save()).unwrap();
+    assert_eq!(loaded, a);
+    assert_eq!(loaded.walls[0].openings.len(), 1);
+    assert_eq!(loaded.walls[0].openings[0].kind, OpeningKind::Door);
+    assert_eq!(loaded.walls[0].openings[0].at, 1200.0);
+    assert_eq!(loaded.parts().unwrap().len(), 3);
+
+    // An opening that no longer fits is refused and the wall stays whole.
+    let before = a.walls[0].clone();
+    assert!(assembly::execute(&mut a, "wall.set", &json!({"id": wall, "height": 1800.0})).is_err());
+    assert_eq!(a.walls[0], before);
+    assert_eq!(a.parts().unwrap().len(), 3);
+
+    // Clearing the list restores the solid wall.
+    assembly::execute(&mut a, "wall.set", &json!({"id": wall, "openings": null})).unwrap();
+    assert!(a.walls[0].openings.is_empty());
+    assert_eq!(a.parts().unwrap().len(), 1);
+}
+
+#[test]
+fn separation_clears_the_reported_collision() {
+    let scratch = Scratch::new("separate");
+    let file = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut a = Assembly::new("Kitchen", "");
+    let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+    let right = a.add(&file, None, [100.0, 0.0, 0.0], 0.0).unwrap();
+    let reported = |a: &mut Assembly| {
+        assembly::execute(a, "project.validate", &json!({})).unwrap()["collisions"].as_array().unwrap().len()
+    };
+    assert_eq!(reported(&mut a), 1, "the boxes overlap to start with");
+
+    let r = assembly::execute(&mut a, "instance.separate", &json!({"id": right, "from": left})).unwrap();
+    assert_eq!(r["axis"], json!("x"));
+    let (_, lhi) = a.instance(left).unwrap().bounds().unwrap().unwrap();
+    let (rlo, _) = a.instance(right).unwrap().bounds().unwrap().unwrap();
+    assert!((rlo[0] - lhi[0] - 1.0).abs() < 0.01, "a 1 mm gap is left");
+    assert_eq!(a.instance(left).unwrap().position, [0.0, 0.0, 0.0], "only the named instance moves");
+    assert_eq!(reported(&mut a), 0);
+    assert!(a.collisions(1.0).unwrap().is_empty());
+
+    // Unknown ids, boxes that do not overlap and an axis other than x or z are refused.
+    for args in [
+        json!({"id": 99, "from": left}),
+        json!({"id": right, "from": 99}),
+        json!({"id": right, "from": left}),
+        json!({"id": right, "from": left, "axis": "y"}),
+        json!({"id": right, "from": right}),
+    ] {
+        assert!(assembly::execute(&mut a, "instance.separate", &args).is_err(), "{args} must be refused");
+    }
 }
 
 #[test]
