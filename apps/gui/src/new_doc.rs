@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::assembly::Assembly;
-use cabinetcraft_core::design::{self, Session, Project};
+use cabinetcraft_core::design::{self, MountKind, Project, Session};
 use cabinetcraft_core::design::catalog::load_materials;
 use cabinetcraft_core::drawing_doc::Drawing;
 use cabinetcraft_core::render_doc::RenderDoc;
@@ -74,7 +74,7 @@ impl DoorType {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum PartKind {
     Basic,
     WithDoors,
@@ -113,6 +113,10 @@ pub struct State {
     height: f64,
     depth: f64,
     material: String,
+    /// Index of the applied template: 0 is Custom, then `design::templates::all()`.
+    template: usize,
+    /// How a basic or with-doors cabinet is fixed in the room.
+    mount: MountKind,
     /// Only used by the explicit "New material" form.
     thickness: f64,
     sheet: (f64, f64),
@@ -145,6 +149,8 @@ impl Default for State {
             height: 720.0,
             depth: 560.0,
             material: String::new(),
+            template: 0,
+            mount: MountKind::Standing,
             thickness: 18.0,
             sheet: (2800.0, 2070.0),
             materials: Vec::new(),
@@ -198,6 +204,32 @@ impl State {
         }
         self.step = Step::Parameters;
         self.error = None;
+    }
+
+    /// Fills the wizard fields from a preset; the fields stay editable afterwards.
+    fn apply_template(&mut self, t: &design::templates::Template) {
+        self.part_kind = match t.part_kind {
+            design::templates::PartKind::Basic => PartKind::Basic,
+            design::templates::PartKind::WithDoors => PartKind::WithDoors,
+            design::templates::PartKind::Corner => PartKind::Corner,
+            design::templates::PartKind::Countertop => PartKind::Countertop,
+        };
+        self.width = t.width;
+        self.corner_width_z = t.corner_width_z;
+        self.height = t.height;
+        self.depth = t.depth;
+        self.plinth = t.plinth;
+        self.door_type = match t.door_type {
+            design::templates::DoorType::None => DoorType::None,
+            design::templates::DoorType::Hinged => DoorType::Hinged,
+            design::templates::DoorType::Sliding => DoorType::Sliding,
+        };
+        self.door_leaves = t.door_leaves;
+        self.doors = t.doors;
+        self.drawers = t.drawers;
+        self.mount = t.mount;
+        // A corner unit has one doors flag, not a door type.
+        self.corner_doors = self.door_type != DoorType::None;
     }
 
     fn choose_source(&mut self) {
@@ -311,8 +343,16 @@ impl State {
                     },
                     "leaves": self.door_leaves,
                     "plinth": self.plinth,
+                    "mount": self.mount.as_str(),
                     "position": [0.0, 0.0, 0.0],
                 });
+                // Hardware the mount assumes, so the new cabinet validates without another edit.
+                let mount = design::templates::mount_fields(self.mount);
+                if let (Some(cabinet), Some(fields)) = (cabinet.as_object_mut(), mount.as_object()) {
+                    for (key, value) in fields {
+                        cabinet.insert(key.clone(), value.clone());
+                    }
+                }
                 if self.back {
                     cabinet["back"] = json!(self.material.trim());
                 }
@@ -437,6 +477,21 @@ impl State {
                     match kind {
                         Kind::Part => {
                             self.ensure_materials();
+                            ui.label(crate::i18n::t("Template"));
+                            let templates = design::templates::all();
+                            let selected = self.template.checked_sub(1).and_then(|i| templates.get(i)).map_or_else(|| crate::i18n::t("Custom"), |t| crate::i18n::t(t.name));
+                            egui::ComboBox::from_id_salt("new_doc_template").selected_text(selected).show_ui(ui, |ui| {
+                                if ui.selectable_label(self.template == 0, crate::i18n::t("Custom")).clicked() {
+                                    self.template = 0;
+                                }
+                                for (i, t) in templates.iter().enumerate() {
+                                    if ui.selectable_label(self.template == i + 1, crate::i18n::t(t.name)).clicked() {
+                                        self.template = i + 1;
+                                        self.apply_template(t);
+                                    }
+                                }
+                            });
+                            ui.end_row();
                             ui.label(crate::i18n::t("Furniture type"));
                             egui::ComboBox::from_id_salt("new_doc_part_kind").selected_text(crate::i18n::t(self.part_kind.label())).show_ui(ui, |ui| {
                                 for kind in [PartKind::Basic, PartKind::WithDoors, PartKind::Corner, PartKind::Countertop] {
@@ -552,6 +607,15 @@ impl State {
                                 ui.end_row();
                                 ui.label(crate::i18n::t("Back panel"));
                                 ui.checkbox(&mut self.back, crate::i18n::t("with back"));
+                                ui.end_row();
+                            }
+                            if matches!(self.part_kind, PartKind::Basic | PartKind::WithDoors) {
+                                ui.label(crate::i18n::t("Mounting"));
+                                egui::ComboBox::from_id_salt("new_doc_mount").selected_text(crate::i18n::t(crate::editors::mount_label(self.mount))).show_ui(ui, |ui| {
+                                    for kind in MountKind::ALL {
+                                        ui.selectable_value(&mut self.mount, kind, crate::i18n::t(crate::editors::mount_label(kind)));
+                                    }
+                                });
                                 ui.end_row();
                             }
                         }
@@ -878,6 +942,36 @@ mod tests {
         s.create_render(&render).unwrap();
         let r = RenderDoc::load(&std::fs::read_to_string(&render).unwrap()).unwrap();
         assert_eq!(r.source, part.display().to_string());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_template_fills_the_fields_and_creates_the_part() {
+        let templates = design::templates::all();
+        let dir = scratch("template");
+        let mut s = State { kind: Some(Kind::Part), material: "Board 18".into(), new_material: true, ..State::default() };
+
+        let drawers = templates.iter().find(|t| t.id == "base_drawers").unwrap();
+        s.apply_template(drawers);
+        assert_eq!(s.part_kind, PartKind::Basic);
+        assert_eq!((s.width, s.height, s.depth, s.plinth), (600.0, 820.0, 560.0, 100.0));
+        assert_eq!(s.drawers, 3);
+        assert_eq!(s.mount, MountKind::Standing);
+        let path = dir.join("drawers.cabprt");
+        s.create_part(&path).unwrap();
+        let p = Project::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(p.cabinets[0].drawers.len(), 3);
+        assert_eq!(p.cabinets[0].mount_kind(), MountKind::Standing);
+
+        let high = templates.iter().find(|t| t.id == "high_cabinet").unwrap();
+        s.apply_template(high);
+        assert_eq!((s.width, s.height, s.depth, s.plinth), (600.0, 720.0, 320.0, 0.0));
+        assert_eq!(s.mount, MountKind::HangingRail);
+        let path = dir.join("high.cabprt");
+        s.create_part(&path).unwrap();
+        let p = Project::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(p.cabinets[0].mount_kind(), MountKind::HangingRail);
+        assert!(p.cabinets[0].rail.is_some(), "the wizard adds the rail the mount assumes");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

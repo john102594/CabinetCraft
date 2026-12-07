@@ -368,6 +368,20 @@ pub fn texture_name(t: Texture) -> &'static str {
     }
 }
 
+/// Mount type as the interface names it; the strings are the translation keys.
+pub fn mount_label(kind: design::MountKind) -> &'static str {
+    match kind {
+        design::MountKind::Standing => "Standing",
+        design::MountKind::Anchored => "Anchored",
+        design::MountKind::FrenchCleat => "French cleat",
+        design::MountKind::HangingRail => "Hanging rail",
+        design::MountKind::Suspended => "Suspended",
+        design::MountKind::AdjustableLegs => "Adjustable legs",
+        design::MountKind::BuiltIn => "Built-in",
+        design::MountKind::Island => "Island",
+    }
+}
+
 /// Text field with a draft: typed text is kept while the field has focus
 /// and returned on leaving the field or Enter, if it differs from `value`.
 pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Option<String> {
@@ -505,6 +519,115 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
         }
     });
     cmds.extend(picks);
+
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(egui::RichText::new(crate::i18n::t("Mounting")).strong());
+    let mut mount_set = |v: Value| cmds.push(("cabinet.set", v));
+    props(ui, ("cab_mounting", id), |ui| {
+        let kind = c.mount_kind();
+        caption(ui, "Type");
+        let mut chosen = kind;
+        egui::ComboBox::from_id_salt(("cab_mount", id)).width(VALUE_W).selected_text(crate::i18n::t(mount_label(chosen))).show_ui(ui, |ui| {
+            for k in design::MountKind::ALL {
+                ui.selectable_value(&mut chosen, k, crate::i18n::t(mount_label(k)));
+            }
+        });
+        if chosen != kind {
+            // The default hardware of the type, so its fields appear and the mount validates at once.
+            let mut p = design::templates::mount_fields(chosen);
+            p["id"] = json!(id);
+            mount_set(p);
+        }
+        ui.end_row();
+        caption(ui, "Mount clearance").on_hover_text(crate::i18n::t("Gap between the cabinet and the wall or ceiling it is fixed to"));
+        if let Some(v) = mm(ui, c.mount_clearance, 0.0..=design::mount::MAX_CLEARANCE) {
+            mount_set(json!({ "id": id, "mount_clearance": v }));
+        }
+        ui.end_row();
+        caption(ui, "Mount height").on_hover_text(crate::i18n::t("Height of the fixing above the cabinet's bottom; 0 — automatic"));
+        if let Some(v) = mm(ui, c.mount_height, 0.0..=c.height.max(100.0)) {
+            mount_set(json!({ "id": id, "mount_height": v }));
+        }
+        ui.end_row();
+        if c.anchor.is_some() || kind == design::MountKind::Anchored {
+            let mut anchor = c.anchor.unwrap_or_default();
+            let mut changed = false;
+            caption(ui, "Anchor setback");
+            if let Some(v) = mm(ui, anchor.setback, 0.0..=100.0) {
+                anchor.setback = v;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Anchor count").on_hover_text(crate::i18n::t("Zero — two screws per started 600 mm of width"));
+            let mut count = anchor.count;
+            let r = crate::expr::add(ui, &mut count, |d| d.range(0..=20));
+            if (r.drag_stopped() || (r.changed() && !r.dragged())) && count != anchor.count {
+                anchor.count = count;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Anchor diameter");
+            if let Some(v) = mm(ui, anchor.diameter, 1.0..=12.0) {
+                anchor.diameter = v;
+                changed = true;
+            }
+            ui.end_row();
+            if changed {
+                mount_set(json!({ "id": id, "anchor": anchor }));
+            }
+        }
+        if c.rail.is_some() || kind == design::MountKind::HangingRail {
+            let mut rail = c.rail.unwrap_or_else(design::Cleat::rail);
+            let mut changed = false;
+            caption(ui, "Rail length").on_hover_text(crate::i18n::t("Zero — the cabinet width"));
+            if let Some(v) = mm(ui, rail.length, 0.0..=6000.0) {
+                rail.length = v;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Rail height");
+            if let Some(v) = mm(ui, rail.height, 1.0..=200.0) {
+                rail.height = v;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Rail offset");
+            if let Some(v) = mm(ui, rail.offset, 0.0..=100.0) {
+                rail.offset = v;
+                changed = true;
+            }
+            ui.end_row();
+            if changed {
+                mount_set(json!({ "id": id, "rail": rail }));
+            }
+        }
+        if c.cleat.is_some() || kind == design::MountKind::FrenchCleat {
+            let mut cleat = c.cleat.unwrap_or_else(design::Cleat::french);
+            let mut changed = false;
+            caption(ui, "Cleat length").on_hover_text(crate::i18n::t("Zero — the cabinet width"));
+            if let Some(v) = mm(ui, cleat.length, 0.0..=6000.0) {
+                cleat.length = v;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Cleat height");
+            if let Some(v) = mm(ui, cleat.height, 1.0..=250.0) {
+                cleat.height = v;
+                changed = true;
+            }
+            ui.end_row();
+            caption(ui, "Cleat offset");
+            if let Some(v) = mm(ui, cleat.offset, 0.0..=100.0) {
+                cleat.offset = v;
+                changed = true;
+            }
+            ui.end_row();
+            if changed {
+                mount_set(json!({ "id": id, "cleat": cleat }));
+            }
+        }
+    });
 
     ui.label(crate::i18n::t("Partitions (left face from the left edge, mm):"));
     for (i, &x) in c.partitions.iter().enumerate() {

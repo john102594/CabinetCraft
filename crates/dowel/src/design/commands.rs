@@ -53,6 +53,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("cabinet.remove", "{id}"),
     ("mount.list", "the mount types with the wall and ceiling they need, the hardware each adds and the default fields"),
     ("mount.validate", "{id | ...cabinet fields, wall?: true|false, ceiling?: true|false} → {valid, mount, issues}: a missing wall or ceiling, a clearance outside 0…200 mm, a missing rail or cleat, an anchor or mount point that does not fit"),
+    ("template.list", "the eight furniture presets as wizard fields: part kind, width, height, depth, plinth, doors, drawers and mount, each with the add command it creates"),
     ("shelf.add", "{cabinet, height, section?}"),
     ("shelf.remove", "{cabinet, index}"),
     ("partition.add", "{cabinet, x}"),
@@ -601,6 +602,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             return Ok(json!({"prices": pr.prices}));
         }
         "mount.list" | "mount.validate" => return mount::command(pr, cmd, p),
+        "template.list" => return Ok(templates::list()),
         "cabinet.add" => {
             let id = pr.next_id();
             let door_type = p.get("door_type").and_then(Value::as_str).unwrap_or("hinged").to_string();

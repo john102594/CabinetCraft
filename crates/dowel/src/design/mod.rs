@@ -26,6 +26,7 @@ pub mod analysis;
 pub mod motion;
 pub mod mount;
 pub mod sliding;
+pub mod templates;
 pub use commands::{COMMANDS, Session};
 pub use sliding::SlidingSystem;
 pub use mount::{Anchor, Cleat, MountKind};

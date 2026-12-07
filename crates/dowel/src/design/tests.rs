@@ -1670,3 +1670,137 @@ fn mount_validation_reports_place_and_fields() {
     s.execute("cabinet.set", &json!({"id": id, "mount_clearance": -3})).unwrap();
     assert!(codes(&s.execute("mount.validate", &json!({"id": id})).unwrap()).contains(&"mount-clearance".to_string()));
 }
+
+/// `template.list` reports the eight presets in the order the wizard shows them.
+#[test]
+fn template_list_reports_the_eight_presets() {
+    assert!(COMMANDS.iter().any(|(name, _)| *name == "template.list"), "the command reference lists it");
+    let mut s = mount_session();
+    let list = s.execute("template.list", &json!({})).unwrap();
+    let items = list["templates"].as_array().unwrap();
+    assert_eq!(items.len(), 8);
+    let ids: Vec<&str> = items.iter().map(|t| t["id"].as_str().unwrap()).collect();
+    assert_eq!(
+        ids,
+        [
+            "high_cabinet",
+            "base_drawers",
+            "base_doors",
+            "sink_unit",
+            "oven_tower",
+            "island",
+            "pantry",
+            "sliding_wardrobe",
+        ]
+    );
+    assert!(items.iter().all(|t| t["name"].as_str().is_some_and(|n| !n.is_empty())));
+    assert!(items.iter().all(|t| t["command"] == "cabinet.add"));
+    let base = items.iter().find(|t| t["id"] == "base_drawers").unwrap();
+    assert_eq!((base["part_kind"].as_str(), base["drawers"].as_u64()), (Some("basic"), Some(3)));
+    assert_eq!(base["mount"], "standing");
+    let high = items.iter().find(|t| t["id"] == "high_cabinet").unwrap();
+    assert_eq!((high["width"].as_f64(), high["height"].as_f64(), high["depth"].as_f64()), (Some(600.0), Some(720.0), Some(320.0)));
+    assert_eq!(high["mount"], "hanging_rail");
+    let wardrobe = items.iter().find(|t| t["id"] == "sliding_wardrobe").unwrap();
+    assert_eq!((wardrobe["door_type"].as_str(), wardrobe["door_leaves"].as_u64()), (Some("sliding"), Some(2)));
+}
+
+/// Every preset turns into a valid add command and the part keeps the wizard fields.
+#[test]
+fn templates_produce_valid_add_parameters() {
+    let create = |t: &templates::Template| -> (Session, Value) {
+        let mut s = Session::new(Project::new(t.name));
+        s.execute("material.add", &json!({"name": "Template board 18", "thickness": 18})).unwrap();
+        let (cmd, params) = t.add_command("Template board 18");
+        assert_eq!(cmd, t.command(), "{}", t.id);
+        let out = s.execute(cmd, &params).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        build(&s.project).unwrap_or_else(|e| panic!("{}: {e}", t.id));
+        (s, out)
+    };
+    for t in templates::all() {
+        let (mut s, out) = create(&t);
+        let id = out["id"].as_u64().unwrap() as u32;
+        match t.part_kind {
+            templates::PartKind::Basic | templates::PartKind::WithDoors => {
+                let mount = s.execute("mount.validate", &json!({"id": id})).unwrap();
+                assert_eq!(mount["valid"], true, "{}: {mount}", t.id);
+                let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{}: no cabinet", t.id));
+                assert_eq!((c.width, c.height, c.depth, c.plinth), (t.width, t.height, t.depth, t.plinth), "{}", t.id);
+                assert_eq!(c.mount, t.mount, "{}", t.id);
+                assert_eq!(c.drawers.len(), t.drawers as usize, "{}", t.id);
+                if t.door_type == templates::DoorType::Sliding {
+                    assert_eq!(s.project.sliding.len(), 1, "{}", t.id);
+                    assert_eq!(c.doors, 0, "{}", t.id);
+                } else {
+                    let doors = if t.door_type == templates::DoorType::Hinged { t.doors } else { 0 };
+                    assert_eq!(c.doors, doors, "{}", t.id);
+                }
+            }
+            templates::PartKind::Corner => {
+                let c = s.project.corners.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{}: no corner unit", t.id));
+                assert_eq!((c.width_x, c.width_z, c.height, c.depth), (t.width, t.corner_width_z, t.height, t.depth), "{}", t.id);
+            }
+            templates::PartKind::Countertop => {
+                let c = s.project.countertops.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{}: no countertop", t.id));
+                assert_eq!((c.length, c.depth), (t.width, t.depth), "{}", t.id);
+            }
+        }
+    }
+    // The same fields also cover the two other part kinds the wizard can start from.
+    let corner = templates::Template {
+        id: "corner_test",
+        name: "Corner unit",
+        part_kind: templates::PartKind::Corner,
+        width: 900.0,
+        corner_width_z: 950.0,
+        height: 820.0,
+        depth: 560.0,
+        plinth: 100.0,
+        door_type: templates::DoorType::Hinged,
+        door_leaves: 2,
+        doors: 2,
+        drawers: 0,
+        mount: MountKind::Standing,
+    };
+    let (s, _) = create(&corner);
+    assert_eq!((s.project.corners[0].width_x, s.project.corners[0].width_z), (900.0, 950.0));
+    let counter = templates::Template { id: "counter_test", name: "Countertop", part_kind: templates::PartKind::Countertop, width: 1800.0, depth: 600.0, ..corner };
+    let (s, _) = create(&counter);
+    assert_eq!((s.project.countertops[0].length, s.project.countertops[0].depth), (1800.0, 600.0));
+}
+
+/// The nested mount objects go through `cabinet.set` and the file unchanged.
+#[test]
+fn mount_fields_round_trip_through_cabinet_set() {
+    let mut s = mount_session();
+    let id = s
+        .execute("cabinet.add", &json!({"width": 900, "height": 720, "depth": 560, "material": "Mount board 18"}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "cabinet.set",
+        &json!({
+            "id": id,
+            "mount": "hanging_rail",
+            "mount_clearance": 12.5,
+            "mount_height": 180.0,
+            "anchor": {"setback": 4.0, "count": 6, "diameter": 5.0},
+            "rail": {"length": 700.0, "height": 25.0, "offset": 8.0},
+            "cleat": {"length": 500.0, "height": 80.0, "offset": 3.0},
+        }),
+    )
+    .unwrap();
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.mount_kind(), MountKind::HangingRail);
+    assert_eq!((c.mount_clearance, c.mount_height), (12.5, 180.0));
+    assert_eq!(c.anchor, Some(Anchor { setback: 4.0, count: 6, diameter: 5.0 }));
+    assert_eq!(c.rail, Some(Cleat { length: 700.0, height: 25.0, offset: 8.0 }));
+    assert_eq!(c.cleat, Some(Cleat { length: 500.0, height: 80.0, offset: 3.0 }));
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(back, s.project);
+    let c = &back.cabinets[0];
+    assert_eq!(c.mount_kind(), MountKind::HangingRail);
+    assert_eq!(c.rail.map(|r| r.length_for(c.width)), Some(700.0));
+    assert_eq!(c.cleat.map(|r| r.length_for(c.width)), Some(500.0));
+}
