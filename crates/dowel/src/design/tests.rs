@@ -1791,3 +1791,101 @@ fn oversize_shrinks_a_shelf_against_the_partition() {
     assert!((after.size[0] - (width - 1.0)).abs() < 1e-6, "the shelf shrinks at the partition");
     assert!((after.origin[0] - 16.0).abs() < 1e-6, "the end at the side stays put");
 }
+
+fn part_boxes(p: &Project) -> std::collections::BTreeMap<String, ([f64; 3], [f64; 3])> {
+    build(p).unwrap().into_iter().map(|p| (p.key.clone(), (p.origin, p.size))).collect()
+}
+
+fn part_by_key<'a>(parts: &'a [Part], key: &str) -> &'a Part {
+    parts.iter().find(|p| p.key == key).unwrap_or_else(|| panic!("no part “{key}”"))
+}
+
+/// A per-part offset moves only that part and survives save and load.
+#[test]
+fn part_offset_moves_only_that_part_and_round_trips() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    let side = format!("{id}:left-side");
+    let before = part_boxes(&s.project);
+    s.execute("part.set", &json!({"key": door, "offset": [10, 5, -2]})).unwrap();
+    let after = part_boxes(&s.project);
+    for k in 0..3 {
+        assert!((after[&door].0[k] - (before[&door].0[k] + [10.0, 5.0, -2.0][k])).abs() < 1e-6, "axis {k} moves by the offset");
+        assert!((after[&door].1[k] - before[&door].1[k]).abs() < 1e-6, "axis {k} keeps its size");
+    }
+    assert_eq!(after[&side], before[&side], "the rest of the cabinet stays put");
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(back, s.project);
+    assert_eq!(part_boxes(&back), after);
+    s.execute("part.set", &json!({"key": door, "offset": null})).unwrap();
+    assert_eq!(part_boxes(&s.project), before, "clearing restores the door");
+}
+
+/// A material override changes the board and its thickness; the door keeps its width and height.
+#[test]
+fn part_material_override_changes_the_board_and_round_trips() {
+    let mut s = wardrobe();
+    s.execute("material.add", &json!({"name": "Chipboard Oak 25", "thickness": 25})).unwrap();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    let side = format!("{id}:left-side");
+    let before = part_by_key(&build(&s.project).unwrap(), &door).clone();
+    let side_before = part_by_key(&build(&s.project).unwrap(), &side).clone();
+    s.execute("part.set", &json!({"key": door, "material": "Chipboard Oak 25"})).unwrap();
+    let after = part_by_key(&build(&s.project).unwrap(), &door).clone();
+    assert_eq!(crate::panel::material_name(&after.panel.material), "Chipboard Oak 25");
+    assert_eq!(after.panel.thickness, 25.0);
+    assert_eq!(after.size[2], 25.0, "the door grows through its thickness");
+    assert_eq!(after.origin[2], before.origin[2], "the back face stays where it was");
+    assert_eq!(after.panel.size, before.panel.size, "the width and height stay");
+    let parts = build(&s.project).unwrap();
+    assert_eq!(part_by_key(&parts, &side), &side_before, "other parts keep their material");
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(back, s.project);
+    let err = s.execute("part.set", &json!({"key": door, "material": "nope"})).unwrap_err();
+    assert!(err.contains("nope"), "the unknown material is named: {err}");
+    s.execute("part.set", &json!({"key": door, "material": null})).unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(part_by_key(&parts, &door), &before, "clearing restores the board");
+}
+
+/// An edge override replaces the banded sides of one part; the rest of the cabinet keeps its banding.
+#[test]
+fn part_edge_override_replaces_the_banded_sides() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let side = format!("{id}:left-side");
+    let door = format!("{id}:door:0");
+    let parts = build(&s.project).unwrap();
+    let before = part_by_key(&parts, &side).panel.edges.clone();
+    assert!(!before.is_empty(), "the side is banded by the cabinet");
+    s.execute("part.set", &json!({"key": side, "edges": {"material": "PVC 0.4 white", "segments": [0, 2], "clip": true, "allowance": 0.5}})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let after = part_by_key(&parts, &side);
+    let segments: Vec<usize> = after.panel.edges.iter().map(|e| e.segment).collect();
+    assert_eq!(segments, vec![0, 2], "only the chosen sides are banded");
+    assert!(after.panel.edges.iter().all(|e| e.clip && e.allowance == 0.5));
+    assert_eq!(part_by_key(&parts, &door).panel.edges.len(), 4, "the door keeps its banding");
+    let back = Project::load(&s.project.save()).unwrap();
+    assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
+    let err = s.execute("part.set", &json!({"key": side, "edges": {"material": "nope", "segments": [0]}})).unwrap_err();
+    assert!(err.contains("nope"), "the unknown banding is named: {err}");
+    s.execute("part.set", &json!({"key": side, "edges": null})).unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(part_by_key(&parts, &side).panel.edges, before, "clearing restores the banding");
+}
+
+/// Deleting a part also deletes its overrides; unknown part keys are refused.
+#[test]
+fn part_overrides_are_pruned_when_the_part_disappears() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let door = format!("{id}:door:0");
+    s.execute("part.set", &json!({"key": door, "offset": [5, 0, 0]})).unwrap();
+    assert!(s.project.part_edits.iter().any(|e| e.key == door));
+    let err = s.execute("part.set", &json!({"key": "nope", "offset": [1, 0, 0]})).unwrap_err();
+    assert!(err.contains("nope"), "the unknown part is named: {err}");
+    s.execute("cabinet.set", &json!({"id": id, "doors": 0})).unwrap();
+    assert!(s.project.part_edits.is_empty(), "the edit of the deleted door is gone: {:?}", s.project.part_edits);
+}

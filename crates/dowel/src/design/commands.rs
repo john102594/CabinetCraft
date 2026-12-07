@@ -60,6 +60,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("joint.list", "{part} — the carcass joints of a part: a, b, winner, explicit"),
     ("oversize.set", "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit"),
     ("oversize.clear", "{part, reference} — drop the oversize and restore the part"),
+    ("part.set", "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?, allowance?} | null} — per-part overrides; null clears one"),
+    ("part.clear", "{key} — drop every per-part override of a part"),
     ("countertop.add", "{material, length, depth, position?: [x,y,z] of the left bottom back corner, edge?, name?} → {id}"),
     ("countertop.set", "{id, ...fields}"),
     ("countertop.remove", "{id}"),
@@ -715,39 +717,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "joint.list" => {
             let part = s(p, "part")?;
-            let (owner, role) = part.split_once(':').ok_or_else(|| format!("not a part key: “{part}”"))?;
-            let id: u32 = owner.parse().map_err(|_| format!("not a part key: “{part}”"))?;
-            let Some(c) = pr.cabinets.iter().find(|c| c.id == id) else {
-                return Ok(Value::Array(Vec::new()));
-            };
-            let priority = c
-                .method
-                .as_ref()
-                .and_then(|name| pr.methods.iter().find(|m| &m.name == name))
-                .map_or(Priority::Sides, |m| m.priority);
-            let part_is_side = matches!(role, "left-side" | "right-side");
-            let others: &[&str] = if part_is_side {
-                &["top", "bottom"]
-            } else if matches!(role, "top" | "bottom") {
-                &["left-side", "right-side"]
-            } else {
-                &[]
-            };
-            let rows: Vec<Value> = others
-                .iter()
-                .map(|other_role| {
-                    let other = format!("{owner}:{other_role}");
-                    let explicit = pr.priority_over(part, &other);
-                    let sides_win = priority == Priority::Sides;
-                    let part_wins = explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
-                    json!({
-                        "a": part, "b": other,
-                        "winner": if part_wins { part } else { other.as_str() },
-                        "explicit": explicit.is_some(),
-                    })
-                })
-                .collect();
-            return Ok(Value::Array(rows));
+            return Ok(json!(pr.carcass_joints(part)));
         }
         "oversize.set" => {
             let part = s(p, "part")?.to_string();
@@ -793,6 +763,69 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 }
             }
             pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "part.set" => {
+            let key = s(p, "key")?.to_string();
+            let keys: std::collections::BTreeSet<String> = build(pr)?.into_iter().map(|part| part.key).collect();
+            if !keys.contains(&key) {
+                return Err(format!("no part “{key}”"));
+            }
+            // Parse and validate before taking the mutable borrow of the stored edit.
+            let offset = match p.get("offset") {
+                Some(Value::Null) => Some([0.0; 3]),
+                Some(v) => {
+                    let d: [f64; 3] = serde_json::from_value(v.clone()).map_err(|e| format!("offset: {e}"))?;
+                    if let Some(bad) = d.iter().find(|x| !x.is_finite()) {
+                        return Err(format!("offset {bad} is not a finite number"));
+                    }
+                    Some(d)
+                }
+                None => None,
+            };
+            let material = match p.get("material") {
+                Some(Value::Null) => Some(None),
+                Some(v) => match v.as_str() {
+                    Some(name) => Some(Some(pr.material(name)?.name.clone())),
+                    None => return Err("“material” must be a material name or null".into()),
+                },
+                None => None,
+            };
+            let edges = match p.get("edges") {
+                Some(Value::Null) => Some(None),
+                Some(v) => {
+                    let set: EdgeSet = serde_json::from_value(v.clone()).map_err(|e| format!("edges: {e}"))?;
+                    if !pr.edges.iter().any(|e| e.name == set.material) {
+                        return Err(format!("no edge banding “{}”", set.material));
+                    }
+                    if !(0.0..=50.0).contains(&set.allowance) {
+                        return Err(format!("allowance {} mm outside 0…50", set.allowance));
+                    }
+                    Some(Some(set))
+                }
+                None => None,
+            };
+            let i = match pr.part_edits.iter().position(|e| e.key == key) {
+                Some(i) => i,
+                None => {
+                    pr.part_edits.push(PartEdit { key: key.clone(), ..Default::default() });
+                    pr.part_edits.len() - 1
+                }
+            };
+            let edit = &mut pr.part_edits[i];
+            if let Some(d) = offset {
+                edit.offset = d;
+            }
+            if let Some(m) = material {
+                edit.material = m;
+            }
+            if let Some(e) = edges {
+                edit.edges = e;
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "part.clear" => {
+            let key = s(p, "key")?;
+            pr.part_edits.retain(|e| e.key != key);
         }
         "countertop.add" | "countertop.set" | "countertop.remove" => {
             let id = pr.next_id();

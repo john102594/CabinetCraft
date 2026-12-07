@@ -52,7 +52,10 @@ parts that no longer exist, and references to them, are pruned after every succe
 part also deletes its edits. Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference,
 delta}` moves the edge of the part that faces the reference by `delta` mm in the part's own plane — positive
 grows, negative shrinks, `0` removes the edit — and `oversize.clear` drops it. The reference part never changes,
-and an oversize never changes the thickness.
+and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
+translation in mm), `material` (a board from the project, with its thickness) and `edges` (the banded
+contour segments, banding name, trim and allowance). `part.set` merges them and `part.clear` drops every
+override of a part; the build applies offsets, material and banding before drilling.
 
 ## Project document (`.cabprj`)
 

@@ -537,13 +537,55 @@ pub struct PartEdit {
     /// Signed size changes relative to other parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oversize: Vec<Oversize>,
+    /// Translation of the built part, mm.
+    #[serde(default, skip_serializing_if = "is_zero_offset")]
+    pub offset: [f64; 3],
+    /// Material override for this part: a name from `Project.materials`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// Edge banding override for this part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<EdgeSet>,
+}
+
+fn is_zero_offset(v: &[f64; 3]) -> bool {
+    v.iter().all(|d| *d == 0.0)
 }
 
 impl PartEdit {
     /// Nothing left to apply: the entry can be dropped.
     pub fn is_empty(&self) -> bool {
-        self.priority_over.is_empty() && self.oversize.is_empty()
+        self.priority_over.is_empty()
+            && self.oversize.is_empty()
+            && is_zero_offset(&self.offset)
+            && self.material.is_none()
+            && self.edges.is_none()
     }
+}
+
+/// Edge banding override: the banded contour segments and the banding to use.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EdgeSet {
+    /// Edge banding name from `Project.edges`.
+    pub material: String,
+    /// Contour segment indices: 0 bottom, 1 left, 2 top, 3 right for a rectangle.
+    #[serde(default)]
+    pub segments: Vec<usize>,
+    /// Trim the blank by the banding thickness.
+    #[serde(default)]
+    pub clip: bool,
+    /// Jointing allowance, mm.
+    #[serde(default)]
+    pub allowance: f64,
+}
+
+/// One carcass joint of a part: the two keys, which one runs outside, and whether the choice is explicit.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct JointRow {
+    pub a: String,
+    pub b: String,
+    pub winner: String,
+    pub explicit: bool,
 }
 
 /// A signed size change of one part relative to another, in mm: the edge that faces the reference moves,
@@ -730,6 +772,37 @@ impl Project {
             (false, true) => Some(false),
             _ => None,
         }
+    }
+
+    /// The carcass joints of a part, if it is a side, top or bottom of a cabinet.
+    pub fn carcass_joints(&self, part: &str) -> Vec<JointRow> {
+        let Some((owner, role)) = part.split_once(':') else { return Vec::new() };
+        let Ok(id) = owner.parse::<u32>() else { return Vec::new() };
+        let Some(c) = self.cabinets.iter().find(|c| c.id == id) else { return Vec::new() };
+        let priority = c
+            .method
+            .as_ref()
+            .and_then(|name| self.methods.iter().find(|m| &m.name == name))
+            .map_or(Priority::Sides, |m| m.priority);
+        let part_is_side = matches!(role, "left-side" | "right-side");
+        let others: &[&str] = if part_is_side {
+            &["top", "bottom"]
+        } else if matches!(role, "top" | "bottom") {
+            &["left-side", "right-side"]
+        } else {
+            &[]
+        };
+        others
+            .iter()
+            .map(|&other_role| {
+                let other = format!("{owner}:{other_role}");
+                let explicit = self.priority_over(part, &other);
+                let sides_win = priority == Priority::Sides;
+                let part_wins = explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
+                let winner = if part_wins { part.to_string() } else { other.clone() };
+                JointRow { a: part.to_string(), b: other, winner, explicit: explicit.is_some() }
+            })
+            .collect()
     }
 
     /// Drops edits whose part no longer exists, and references to missing parts.
@@ -1122,6 +1195,68 @@ fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
     Ok(())
 }
 
+/// Applies the per-part overrides in order: translation, material (with its thickness), then edge banding.
+fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits {
+        let Some(i) = parts.iter().position(|part| part.key == edit.key) else { continue };
+        if edit.offset.iter().any(|d| *d != 0.0) {
+            let Some(frame) = parts[i].panel.frame.as_mut() else {
+                return Err(format!("part “{}” has no position", edit.key));
+            };
+            for (k, d) in edit.offset.iter().enumerate() {
+                frame.origin[k] += d;
+            }
+            parts[i].reposition();
+        }
+        if let Some(name) = &edit.material {
+            let m = p.material(name)?;
+            let mut panel = parts[i].panel.clone();
+            panel.material = full(&m.name, &m.article);
+            if (panel.thickness - m.thickness).abs() > 1e-9 {
+                panel.thickness = m.thickness;
+                let axis = (0..3)
+                    .find(|&k| panel.frame.is_some_and(|f| f.z[k].abs() > 0.5))
+                    .ok_or_else(|| format!("part “{}” is not aligned with the project axes", edit.key))?;
+                let mut size = parts[i].size;
+                size[axis] = m.thickness;
+                let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, parts[i].origin, size)
+                    .map_err(|e| format!("material of “{}”: {e}", edit.key))?;
+                part.id = parts[i].id;
+                part.key = parts[i].key.clone();
+                parts[i] = part;
+            } else {
+                parts[i].panel = panel;
+            }
+        }
+        if let Some(set) = &edit.edges {
+            let e = p
+                .edges
+                .iter()
+                .find(|e| e.name == set.material)
+                .ok_or_else(|| format!("no edge banding “{}”", set.material))?;
+            if !(0.0..=50.0).contains(&set.allowance) {
+                return Err(format!("edge allowance {} mm outside 0…50", set.allowance));
+            }
+            if let Some(&bad) = set.segments.iter().find(|&&s| s >= parts[i].panel.segs.len()) {
+                return Err(format!("part “{}” has {} edges, there is no edge {bad}", edit.key, parts[i].panel.segs.len()));
+            }
+            parts[i].panel.edges = set
+                .segments
+                .iter()
+                .map(|&segment| Edge {
+                    material: full(&e.name, &e.article),
+                    thickness: e.thickness,
+                    width: e.width,
+                    allowance: set.allowance,
+                    clip: set.clip,
+                    segment,
+                })
+                .collect();
+        }
+    }
+    Ok(())
+}
+
 /// Applies the signed oversizes: the edge of the part that faces the reference moves by `delta` mm, the
 /// opposite edge stays. An oversize changes the part in its own plane, never across its thickness.
 fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
@@ -1204,6 +1339,7 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     for s in &p.sliding {
         sliding::build(p, s, &mut parts).map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
     }
+    apply_part_edits(&mut parts, p, &p.part_edits)?;
     apply_oversizes(&mut parts, &p.part_edits)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.

@@ -27,7 +27,10 @@ outside the other at their joint and resizes both, `joint.clear {part, other}` r
 and `joint.list {part}` reports the carcass joints of a part with the current winner and whether the choice
 is explicit. Signed oversizes use the same keys: `oversize.set {part, reference, delta}` moves the edge of the
 part that faces the reference by `delta` mm in the part's plane (positive grows, negative shrinks) and
-`oversize.clear {part, reference}` restores it; the reference part is unchanged.
+`oversize.clear {part, reference}` restores it; the reference part is unchanged. Per-part overrides use
+`part.set {key, offset?, material?, edges?}` and `part.clear {key}`: `offset` translates the part in mm,
+`material` picks a project board (its thickness reshapes the part across the thickness), and `edges` names
+the banded contour segments with `segments`, `clip` and `allowance`.
 
 ## Library commands
 
