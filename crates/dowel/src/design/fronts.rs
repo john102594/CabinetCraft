@@ -441,10 +441,30 @@ pub(super) fn sections(c: &super::Cabinet, t: f64) -> Result<Vec<(f64, f64)>, St
     Ok(out)
 }
 
+/// What a generated front is: a drawer front or a door leaf.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrontKind {
+    Drawer,
+    Door,
+}
+
+impl FrontKind {
+    /// The name as the interface shows it (a translation key).
+    pub fn label(&self) -> &'static str {
+        match self {
+            FrontKind::Drawer => "Drawer front",
+            FrontKind::Door => "Door",
+        }
+    }
+}
+
 /// A front rectangle in cabinet coordinates (origin at the bottom-left-back corner of the cabinet): its min corner
-/// on the front plane and its size; the thickness comes from the material.
+/// on the front plane and its size; the thickness comes from the material. The index and kind are those of the
+/// generated list: drawer fronts from the bottom up first, then door leaves from left to right.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Front {
+pub struct Front {
+    pub index: usize,
+    pub kind: FrontKind,
     pub x: f64,
     pub y: f64,
     pub w: f64,
@@ -502,8 +522,8 @@ pub(super) fn layout(p: &Project, c: &super::Cabinet, sections: &[(f64, f64)]) -
     let fw = fx1 - fx0 - 2.0 * g;
     let mut front_y = c.plinth + if drawers.is_empty() { g } else { dg };
     let mut drawer_fronts = Vec::with_capacity(drawers.len());
-    for &hf in &drawers {
-        drawer_fronts.push(Front { x: fx0 + g, y: front_y, w: fw, h: hf, z: d });
+    for (index, &hf) in drawers.iter().enumerate() {
+        drawer_fronts.push(Front { index, kind: FrontKind::Drawer, x: fx0 + g, y: front_y, w: fw, h: hf, z: d });
         front_y += hf + dg;
     }
     // The door rule comes from the method; without one the cabinet keeps its own overhang.
@@ -531,10 +551,97 @@ pub(super) fn layout(p: &Project, c: &super::Cabinet, sections: &[(f64, f64)]) -
         }
         let z = if rule.mount == super::Mount::Inset { d - dm.thickness } else { d };
         for i in 0..c.doors {
-            leaves.push(Front { x: left + i as f64 * (dw + g), y: bottom, w: dw, h: dh, z });
+            leaves.push(Front { index: drawer_fronts.len() + i as usize, kind: FrontKind::Door, x: left + i as f64 * (dw + g), y: bottom, w: dw, h: dh, z });
         }
     }
+    apply_overrides(c, &mut drawer_fronts, &mut leaves)?;
     Ok(Fronts { drawers, drawer_fronts, leaves, front_top: front_y, gola: go })
+}
+
+/// Puts the per-front overrides of a cabinet onto the generated fronts and checks that they stay in the cabinet
+/// and add no overlap the generator did not already have (doors may hang over drawer fronts by their overhang).
+fn apply_overrides(c: &super::Cabinet, drawers: &mut [Front], leaves: &mut [Front]) -> Result<(), String> {
+    if c.fronts.is_empty() {
+        return Ok(());
+    }
+    let total = drawers.len() + leaves.len();
+    let generated: Vec<(f64, f64, f64, f64)> = drawers.iter().chain(leaves.iter()).map(|f| (f.x, f.y, f.w, f.h)).collect();
+    let mut seen = vec![false; total];
+    for o in &c.fronts {
+        if o.index >= total {
+            return Err(format!("front {} does not exist: the cabinet has {total} fronts (drawer fronts from the bottom up, then doors from left to right)", o.index + 1));
+        }
+        if std::mem::replace(&mut seen[o.index], true) {
+            return Err(format!("front {} is overridden twice", o.index + 1));
+        }
+        let f = if o.index < drawers.len() { &mut drawers[o.index] } else { &mut leaves[o.index - drawers.len()] };
+        let label = format!("front {} ({})", f.index + 1, f.kind.label());
+        if let Some(v) = o.width {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(format!("{label}: width {v} mm is not a positive number"));
+            }
+            f.w = v;
+        }
+        if let Some(v) = o.height {
+            if !(v.is_finite() && v > 0.0) {
+                return Err(format!("{label}: height {v} mm is not a positive number"));
+            }
+            f.h = v;
+        }
+        if let Some(v) = o.x {
+            if !v.is_finite() {
+                return Err(format!("{label}: offset X {v} mm is not a number"));
+            }
+            f.x += v;
+        }
+        if let Some(v) = o.y {
+            if !v.is_finite() {
+                return Err(format!("{label}: offset Y {v} mm is not a number"));
+            }
+            f.y += v;
+        }
+        // Inside the cabinet; what the generator already allows stays allowed (a door overhang below the bottom).
+        let (gx, gy, gw, gh) = generated[o.index];
+        let (lo_x, lo_y) = (gx.min(0.0), gy.min(0.0));
+        let (hi_x, hi_y) = ((gx + gw).max(c.width), (gy + gh).max(c.height));
+        if f.x < lo_x - 1e-6 || f.y < lo_y - 1e-6 || f.x + f.w > hi_x + 1e-6 || f.y + f.h > hi_y + 1e-6 {
+            return Err(format!("{label} at x {}…{} mm, y {}…{} mm does not stay inside the {}×{} mm cabinet", f.x, f.x + f.w, f.y, f.y + f.h, c.width, c.height));
+        }
+    }
+    // A new or larger overlap between two fronts is a mistake; the generator's own overlaps are kept.
+    let all: Vec<&Front> = drawers.iter().chain(leaves.iter()).collect();
+    for (i, a) in all.iter().enumerate() {
+        for (j, b) in all.iter().enumerate().skip(i + 1) {
+            let before = overlap(generated[i], generated[j]);
+            let after = overlap((a.x, a.y, a.w, a.h), (b.x, b.y, b.w, b.h));
+            if after > before + 1e-6 {
+                return Err(format!("front {} ({}) overlaps front {} ({})", a.index + 1, a.kind.label(), b.index + 1, b.kind.label()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Overlap area of two front rectangles, mm².
+fn overlap(a: (f64, f64, f64, f64), b: (f64, f64, f64, f64)) -> f64 {
+    let w = (a.0 + a.2).min(b.0 + b.2) - a.0.max(b.0);
+    let h = (a.1 + a.3).min(b.1 + b.3) - a.1.max(b.1);
+    if w > 1e-6 && h > 1e-6 { w * h } else { 0.0 }
+}
+
+/// Fronts of a cabinet with its overrides applied: drawer fronts from the bottom up, then door leaves from left
+/// to right. Their index is the key of `Cabinet::fronts`.
+pub fn list(p: &Project, c: &super::Cabinet) -> Result<Vec<Front>, String> {
+    let m = p.material(&c.material)?;
+    let sections = sections(c, m.thickness)?;
+    let layout = layout(p, c, &sections)?;
+    Ok(layout.drawer_fronts.into_iter().chain(layout.leaves).collect())
+}
+
+/// The front under a point in cabinet coordinates (x to the right, y up, mm from the bottom-left corner of the
+/// cabinet), if any.
+pub fn front_at(p: &Project, c: &super::Cabinet, at: [f64; 2]) -> Result<Option<Front>, String> {
+    Ok(list(p, c)?.into_iter().find(|f| at[0] >= f.x && at[0] <= f.x + f.w && at[1] >= f.y && at[1] <= f.y + f.h))
 }
 
 /// A part of a door leaf in its style.

@@ -428,7 +428,9 @@ pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Optio
 }
 
 /// Cabinet fields. Each change is a command `cabinet.set` etc.
-pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet, cmds: &mut Cmds) {
+/// Cabinet fields with the front selected in the 3D view (its index in the generated front list); `None` — the
+/// front chosen in the properties panel last time.
+pub fn cabinet_editor_at(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet, front: Option<usize>, cmds: &mut Cmds) {
     let id = c.id;
     let mut set = |key: &str, v: Value| cmds.push(("cabinet.set", json!({ "id": id, key: v })));
     let mut picks: Cmds = Vec::new();
@@ -785,8 +787,133 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
         ds.push(if ds.is_empty() { 140.0 } else { 280.0 });
         cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
     }
+    front_section(ui, project, c, front, cmds);
     if ui.button(crate::i18n::t("Delete cabinet")).clicked() {
         cmds.push(("cabinet.remove", json!({ "id": id })));
+    }
+}
+
+/// The front shown in the properties panel: a newly selected front from the 3D view wins once, then the row
+/// clicked here stays chosen.
+fn front_choice(ui: &egui::Ui, cabinet: u32, count: usize, front: Option<usize>) -> usize {
+    let id = egui::Id::new(("cab_front_sel", cabinet));
+    let sync = egui::Id::new(("cab_front_sync", cabinet));
+    match front {
+        Some(f) => {
+            if ui.data(|d| d.get_temp::<usize>(sync)) != Some(f) {
+                ui.data_mut(|d| {
+                    d.insert_temp(id, f);
+                    d.insert_temp(sync, f);
+                });
+            }
+        }
+        None => ui.data_mut(|d| d.remove::<usize>(sync)),
+    }
+    ui.data(|d| d.get_temp::<usize>(id)).unwrap_or(0).min(count.saturating_sub(1))
+}
+
+/// Generated front list (drawer fronts from the bottom up, then door leaves from left to right) and the editor of
+/// the chosen one: its own width and height and a shift from the generated position. The counts stay the generator.
+fn front_section(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet, front: Option<usize>, cmds: &mut Cmds) {
+    let Ok(fronts) = design::fronts::list(project, c) else { return };
+    if fronts.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(egui::RichText::new(crate::i18n::t("Fronts")).strong())
+        .on_hover_text(crate::i18n::t("Drawer fronts from the bottom up, then door leaves from left to right; the door and drawer counts stay the generator"));
+    let chosen = front_choice(ui, c.id, fronts.len(), front);
+    let mut next = chosen;
+    for f in &fronts {
+        ui.horizontal(|ui| {
+            if ui.selectable_label(f.index == chosen, format!("{} {}", f.index + 1, crate::i18n::t(f.kind.label()))).clicked() {
+                next = f.index;
+            }
+            ui.weak(format!("{} × {} mm", crate::num(f.w), crate::num(f.h)));
+        });
+    }
+    if next != chosen {
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(("cab_front_sel", c.id)), next));
+    }
+    let Some(f) = fronts.iter().find(|f| f.index == next) else { return };
+    ui.label(egui::RichText::new(format!("{} {} · {}", crate::i18n::t("Selected front"), next + 1, crate::i18n::t(f.kind.label()))).strong());
+    let mut entry = c.fronts.iter().find(|o| o.index == next).copied().unwrap_or(design::FrontOverride { index: next, ..Default::default() });
+    let (mut changed, mut reset) = (false, false);
+    props(ui, ("cab_front", c.id), |ui| {
+        caption(ui, "Width");
+        ui.horizontal(|ui| {
+            let mut on = entry.width.is_some();
+            if ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t("A width of its own instead of the generated one")).changed() {
+                entry.width = on.then_some(f.w);
+                changed = true;
+            }
+            match entry.width {
+                Some(w) => {
+                    let mut v = w;
+                    let r = crate::expr::add(ui, &mut v, |d| d.range(1.0..=c.width).suffix(crate::i18n::t(" mm")));
+                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != w {
+                        entry.width = Some(v);
+                        changed = true;
+                    }
+                }
+                None => {
+                    ui.weak(format!("{} mm", crate::num(f.w)));
+                }
+            }
+        });
+        ui.end_row();
+        caption(ui, "Height");
+        ui.horizontal(|ui| {
+            let mut on = entry.height.is_some();
+            if ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t("A height of its own instead of the generated one")).changed() {
+                entry.height = on.then_some(f.h);
+                changed = true;
+            }
+            match entry.height {
+                Some(h) => {
+                    let mut v = h;
+                    let r = crate::expr::add(ui, &mut v, |d| d.range(1.0..=c.height).suffix(crate::i18n::t(" mm")));
+                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != h {
+                        entry.height = Some(v);
+                        changed = true;
+                    }
+                }
+                None => {
+                    ui.weak(format!("{} mm", crate::num(f.h)));
+                }
+            }
+        });
+        ui.end_row();
+        caption(ui, "Offset X");
+        let dx = entry.x.unwrap_or(0.0);
+        if let Some(v) = mm(ui, dx, -c.width..=c.width) {
+            entry.x = (v.abs() > 1e-9).then_some(v);
+            changed = true;
+        }
+        ui.end_row();
+        caption(ui, "Offset Y");
+        let dy = entry.y.unwrap_or(0.0);
+        if let Some(v) = mm(ui, dy, -c.height..=c.height) {
+            entry.y = (v.abs() > 1e-9).then_some(v);
+            changed = true;
+        }
+        ui.end_row();
+    });
+    ui.horizontal(|ui| {
+        if ui.button(crate::i18n::t("Reset front")).clicked() {
+            reset = true;
+        }
+        ui.weak(crate::i18n::t(f.kind.label()));
+    });
+    if reset || changed {
+        let mut list = c.fronts.clone();
+        list.retain(|o| o.index != next);
+        if !reset {
+            list.push(entry);
+        }
+        list.sort_by_key(|o| o.index);
+        cmds.push(("cabinet.set", json!({ "id": c.id, "fronts": list })));
     }
 }
 

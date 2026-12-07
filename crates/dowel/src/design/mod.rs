@@ -28,7 +28,7 @@ pub mod mount;
 pub mod sliding;
 pub mod templates;
 pub use commands::{COMMANDS, Session};
-pub use fronts::{DoorStyle, HandleKind, HandlePosition};
+pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use sliding::SlidingSystem;
 pub use mount::{Anchor, Cleat, MountKind};
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
@@ -169,6 +169,27 @@ pub struct Shelf {
     pub height: f64,
 }
 
+/// Override of a generated cabinet front: an absolute size and a shift from where the generator put it.
+/// The door and drawer counts stay the generator: `index` points into the generated list (drawer fronts from the
+/// bottom up first, then door leaves from left to right). Fields left out keep the generated value.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq)]
+pub struct FrontOverride {
+    /// Index in the generated front list.
+    pub index: usize,
+    /// Width, mm; none — as generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    /// Height, mm; none — as generated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f64>,
+    /// Horizontal shift from the generated position, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<f64>,
+    /// Vertical shift from the generated position, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<f64>,
+}
+
 /// Cabinet: side panels, bottom and top between the side panels, plinth, partitions, shelves,
 /// overlay back panel and overlay doors. Axes: X — right, Y — up, Z — towards the front.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -244,6 +265,10 @@ pub struct Cabinet {
     /// Section with drawers (left to right from 0), if there are partitions.
     #[serde(default)]
     pub drawer_section: usize,
+    /// Per-front overrides by index in the generated list (drawer fronts from the bottom up first, then door leaves
+    /// from left to right). The door and drawer counts remain the generator.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fronts: Vec<FrontOverride>,
     /// Gola profile instead of handles: the doors are cut at the top and two strips inside make the finger recess;
     /// drawer fronts get a wide gap with a strip between them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1389,8 +1414,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         None => m,
     };
     // Drawers: fronts bottom to top with gap dg, box for ball-bearing drawer runners (13 mm per side).
-    for (i, &hf) in drawers.iter().enumerate() {
-        let front = fronts.drawer_fronts[i];
+    for (i, &front) in fronts.drawer_fronts.iter().enumerate() {
         let front_y = front.y;
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
@@ -1404,13 +1428,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
         let gola_below = go.is_some() && i > 0;
         let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0) + if gola_below { go.map_or(0.0, |go| go.strip - go.gap - go.lip) } else { 0.0 };
-        // Every front has a profile above it: in the gap, or the one under the top panel.
-        let bh = hf - dr.top - lift - go.map_or(0.0, |go| go.lip);
-        if !(hf > 0.0 && front.w > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
-            return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
+        // Every front has a profile above it: in the gap, or the one under the top panel. A per-front override
+        // moves and resizes the facade and the box that hangs on it.
+        let bh = front.h - dr.top - lift - go.map_or(0.0, |go| go.lip);
+        if !(front.h > 0.0 && front.w > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
+            return Err(format!("drawer {} (front {:.0} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1, front.h));
         }
-        let facade = rect("Drawer front", dm, front.w, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Drawer, facade, [front.x, front.y, d], [front.w, hf, dm.thickness])?;
+        let facade = rect("Drawer front", dm, front.w, front.h, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
+        add(Kind::Drawer, facade, [front.x, front.y, d], [front.w, front.h, dm.thickness])?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
@@ -1423,14 +1448,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
         if let Some(go) = go.filter(|_| i + 1 < drawers.len()) {
-            let lip = front_y + hf - go.lip;
+            let lip = front.y + front.h - go.lip;
             add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
             add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
         }
     }
     // The same profile above the top drawer, under the top panel.
     if let Some(go) = go.filter(|_| !drawers.is_empty()) {
-        let lip = (fronts.front_top - dg) - go.lip;
+        let lip = fronts.drawer_fronts.last().map_or(fronts.front_top - dg, |f| f.y + f.h) - go.lip;
         add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
         add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
     }

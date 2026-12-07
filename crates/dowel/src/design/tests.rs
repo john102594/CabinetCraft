@@ -1823,7 +1823,7 @@ fn old_cabinets_load_flat_with_no_handle() {
     assert_eq!((c.handle_length, c.handle_position), (fronts::DEFAULT_HANDLE_LENGTH, HandlePosition::Top));
     assert_eq!((c.door_style(), c.handle_kind()), (DoorStyle::Flat, HandleKind::None));
     let file = old.save();
-    assert!(!file.contains("\"style\"") && !file.contains("\"handle\""), "{file}");
+    assert!(!file.contains("\"style\"") && !file.contains("\"handle\"") && !file.contains("\"fronts\""), "{file}");
 }
 
 /// The style, handle, length and position go through cabinet.add, cabinet.set and the part file unchanged.
@@ -1857,6 +1857,153 @@ fn door_style_and_handle_round_trip() {
     s.execute("cabinet.set", &json!({"id": id, "handle": "gola"})).unwrap();
     assert!(s.project.cabinets[0].gola);
     assert!(Project::load(&s.project.save()).is_ok());
+}
+
+/// Per-front overrides: a leaf takes its own size and shift, round-trips through the file and is found by a point.
+#[test]
+fn front_overrides_round_trip_and_resize_the_leaf() {
+    let mut s = front_style_session();
+    let id = s
+        .execute("cabinet.add", &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    // The second leaf: 380 × 1900, 10 mm right and 10 mm up from where the generator put it.
+    s.execute("cabinet.set", &json!({"id": id, "fronts": [{"index": 1, "width": 380.0, "height": 1900.0, "x": 10.0, "y": 10.0}]}))
+        .unwrap();
+    let fronts = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(fronts.len(), 2);
+    assert_eq!((fronts[0].index, fronts[0].kind), (0, FrontKind::Door));
+    assert!((fronts[1].x - 411.0).abs() < 1e-6 && (fronts[1].y - 12.0).abs() < 1e-6, "{:?}", fronts[1]);
+    assert!((fronts[1].w - 380.0).abs() < 1e-6 && (fronts[1].h - 1900.0).abs() < 1e-6);
+    assert!((fronts[0].w - 397.0).abs() < 1e-6, "the other leaf stays as generated");
+    assert_eq!(fronts::front_at(&s.project, &s.project.cabinets[0], [600.0, 1000.0]).unwrap().map(|f| f.index), Some(1));
+    assert_eq!(fronts::front_at(&s.project, &s.project.cabinets[0], [200.0, 1000.0]).unwrap().map(|f| f.index), Some(0));
+    // The part builder takes the overridden leaf, not only the layout.
+    let parts = build(&s.project).unwrap();
+    let door = parts.iter().find(|p| p.kind == Kind::Door && p.origin[0] > 400.0).unwrap();
+    assert!((door.origin[0] - 411.0).abs() < 1e-6 && (door.origin[1] - 12.0).abs() < 1e-6, "{:?}", door.origin);
+    assert!((door.size[0] - 380.0).abs() < 1e-6 && (door.size[1] - 1900.0).abs() < 1e-6);
+    // The list is saved, read back and omitted when empty.
+    let file = s.project.save();
+    assert!(file.contains("\"fronts\""), "{file}");
+    assert_eq!(Project::load(&file).unwrap(), s.project);
+    s.execute("cabinet.set", &json!({"id": id, "fronts": []})).unwrap();
+    s.execute("cabinet.set", &json!({"id": id, "doors": 3})).unwrap();
+    assert!(!s.project.save().contains("\"fronts\""), "an empty list is not written");
+}
+
+/// `cabinet.add` takes the overrides too, not only `cabinet.set`.
+#[test]
+fn cabinet_add_takes_front_overrides() {
+    let mut s = front_style_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2,
+                "fronts": [{"index": 0, "width": 350.0, "height": 1800.0, "x": 5.0, "y": 15.0}]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    assert_eq!(s.project.cabinets[0].id, id);
+    let fronts = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(fronts[0].kind, FrontKind::Door);
+    assert!((fronts[0].w - 350.0).abs() < 1e-6 && (fronts[0].h - 1800.0).abs() < 1e-6);
+    assert!((fronts[0].x - 7.0).abs() < 1e-6 && (fronts[0].y - 17.0).abs() < 1e-6, "{:?}", fronts[0]);
+}
+/// The door and drawer counts remain the generator: an override is keyed by the generated index, not by a position.
+#[test]
+fn front_overrides_follow_the_generated_layout() {
+    let mut s = front_style_session();
+    let id = s
+        .execute("cabinet.add", &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute("cabinet.set", &json!({"id": id, "fronts": [{"index": 1, "width": 200.0}]})).unwrap();
+    assert!((fronts::list(&s.project, &s.project.cabinets[0]).unwrap()[1].w - 200.0).abs() < 1e-6);
+    // A third door moves leaf 1 to the middle; the override stays on index 1.
+    s.execute("cabinet.set", &json!({"id": id, "doors": 3})).unwrap();
+    let fronts = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(fronts.len(), 3);
+    assert!((fronts[1].w - 200.0).abs() < 1e-6, "{:?}", fronts[1]);
+    assert!((fronts[0].w - 264.0).abs() < 1e-6 && (fronts[2].w - 264.0).abs() < 1e-6);
+    // Drawer fronts come first in the generated list: the same index now names the top drawer front.
+    s.execute("cabinet.set", &json!({"id": id, "doors": 0, "drawers": [200.0, 300.0]})).unwrap();
+    let fronts = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(fronts.iter().map(|f| (f.index, f.kind)).collect::<Vec<_>>(), [(0, FrontKind::Drawer), (1, FrontKind::Drawer)]);
+    assert!((fronts[0].w - 796.0).abs() < 1e-6 && (fronts[1].w - 200.0).abs() < 1e-6);
+}
+
+/// A drawer front override resizes the facade and the box that hangs on it, not only the layout rectangle.
+#[test]
+fn drawer_front_override_resizes_the_facade_and_its_box() {
+    let mut s = front_style_session();
+    let id = s
+        .execute("cabinet.add", &json!({"width": 600, "height": 820, "depth": 560, "material": "Front board 18", "drawers": [200.0, 200.0]}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute("cabinet.set", &json!({"id": id, "fronts": [{"index": 1, "height": 180.0}]})).unwrap();
+    let fronts = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert!((fronts[1].h - 180.0).abs() < 1e-6);
+    let parts = build(&s.project).unwrap();
+    let mut facades: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Drawer).collect();
+    facades.sort_by(|a, b| a.origin[1].total_cmp(&b.origin[1]));
+    assert_eq!(facades.len(), 2);
+    assert!((facades[0].size[1] - 200.0).abs() < 1e-6 && (facades[1].size[1] - 180.0).abs() < 1e-6, "{:?}", facades.iter().map(|p| p.size).collect::<Vec<_>>());
+    // The box of the top drawer follows the shorter front.
+    let sides: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Body && p.panel.name == "Drawer side").collect();
+    assert_eq!(sides.len(), 4);
+    let top = sides.iter().map(|p| p.size[1]).fold(0.0, f64::max);
+    assert!(top < 180.0 - 20.0, "the top drawer box is {top} mm high");
+}
+/// Invalid overrides are reported and the command leaves the project unchanged.
+#[test]
+fn invalid_front_overrides_are_rejected() {
+    let mut s = front_style_session();
+    let id = s
+        .execute("cabinet.add", &json!({"width": 800, "height": 2000, "depth": 600, "material": "Front board 18", "doors": 2}))
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let mut set = |fronts: Value| s.execute("cabinet.set", &json!({"id": id, "fronts": fronts}));
+    let e = set(json!([{"index": 2, "width": 300.0}])).unwrap_err();
+    assert!(e.contains("front 3") && e.contains("does not exist"), "{e}");
+    let e = set(json!([{"index": 0, "width": 0.0}])).unwrap_err();
+    assert!(e.contains("front 1") && e.contains("width"), "{e}");
+    let e = set(json!([{"index": 0, "x": -10.0}])).unwrap_err();
+    assert!(e.contains("does not stay inside"), "{e}");
+    let e = set(json!([{"index": 0, "width": 500.0}])).unwrap_err();
+    assert!(e.contains("overlaps"), "{e}");
+    let e = set(json!([{"index": 0, "width": 300.0}, {"index": 0, "height": 300.0}])).unwrap_err();
+    assert!(e.contains("overridden twice"), "{e}");
+    assert!(s.project.cabinets[0].fronts.is_empty(), "a rejected command changes nothing");
+    assert_eq!(build(&s.project).unwrap().iter().filter(|p| p.kind == Kind::Door).count(), 2);
+}
+
+/// A door may hang over a drawer front by its overhang; an override may keep or shrink that overlap, not grow it.
+#[test]
+fn front_overrides_keep_the_generated_door_overhang() {
+    let mut s = front_style_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 820, "depth": 560, "material": "Front board 18", "drawers": [200.0], "doors": 1, "door_overhang": 20.0}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let before = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(before.len(), 2);
+    assert!(before[1].y < before[0].y + before[0].h, "the door starts below the top of the drawer front: {:?}", before[1]);
+    s.execute("cabinet.set", &json!({"id": id, "fronts": [{"index": 1, "width": 500.0}]})).unwrap();
+    let after = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert!((after[1].w - 500.0).abs() < 1e-6 && after[1].y == before[1].y);
+    // Growing the overlap is still an error.
+    let e = s.execute("cabinet.set", &json!({"id": id, "fronts": [{"index": 1, "y": -5.0}]})).unwrap_err();
+    assert!(e.contains("overlaps"), "{e}");
 }
 
 /// Flat, frame and glass fronts: one leaf, four frame parts or a frame with a glass panel, leaf by leaf.

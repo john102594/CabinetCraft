@@ -2776,7 +2776,18 @@ impl App {
             // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
             let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
             let vars = vec![(["W", bazis("alias.W")], c.width, "width"), (["H", bazis("alias.H")], c.height, "height"), (["D", bazis("alias.D")], c.depth, "depth"), (["P", bazis("alias.P")], c.plinth, "plinth"), (["T", bazis("alias.T")], t, "material thickness")];
-            expr::with_vars(vars, || editors::cabinet_editor(ui, &project, c, &mut cmds));
+            // A door or drawer front selected in 3D opens its row in the front editor. A frame door
+            // returns its stiles and rails as separate parts; the centre resolves the whole leaf.
+            let front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer)
+                .then(|| {
+                    let at = [
+                        part.origin[0] + part.size[0] / 2.0 - c.position[0],
+                        part.origin[1] + part.size[1] / 2.0 - c.position[1],
+                    ];
+                    design::fronts::front_at(&project, c, at).ok().flatten().map(|f| f.index)
+                })
+                .flatten();
+            expr::with_vars(vars, || editors::cabinet_editor_at(ui, &project, c, front, &mut cmds));
             if ui.button(crate::i18n::t("Explode into panels")).on_hover_text(crate::i18n::t("Parts become separate panels of a block; cabinet parameters stop applying")).clicked() {
                 cmds.push(("cabinet.explode", json!({ "id": c.id })));
             }
