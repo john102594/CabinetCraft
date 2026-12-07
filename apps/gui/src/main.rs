@@ -580,6 +580,8 @@ fn render_options(
         exposure: 0.0,
         white_balance: 6500,
         safe_frame: false,
+        environment: None,
+        environment_intensity: 1.0,
     }
 }
 

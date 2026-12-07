@@ -4,6 +4,12 @@
 //! helper runs in its own process, uses an invisible winit window and an offscreen
 //! render target, then writes a PNG. Materials are grouped from the same
 //! design::build + mesh::build pipeline the other adapters use.
+//!
+//! An optional equirectangular environment (PNG, JPEG or WebP) replaces the procedural studio
+//! dome as the image-based light. The panorama is converted to a cube map on the CPU, so the
+//! conversion is deterministic and tested without a GPU, and three-d builds the irradiance and
+//! prefilter maps from it. A document without an environment keeps the studio dome and renders
+//! exactly as before.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -44,6 +50,11 @@ const SHADOW_TEXTURE: u32 = 4096;
 pub const DEFAULT_SUPERSAMPLE: u32 = 3;
 /// Cube map face size for the procedural studio environment.
 const ENVIRONMENT_SIZE: u32 = 128;
+/// Cube map face size for a loaded equirectangular environment. three-d prefilters the map at
+/// 128 px, so 256 keeps the source sharper than the specular chain that consumes it.
+pub const ENVIRONMENT_FACE_SIZE: u32 = 256;
+/// Ambient light strength of the studio dome at the document's default environment intensity.
+const AMBIENT_INTENSITY: f32 = 0.40;
 /// Margin around the fitted silhouette, as a factor of the exact fit.
 const FRAME_MARGIN: f32 = 1.05;
 /// Default texture tile on parts, mm (length along the grain × width).
@@ -133,6 +144,10 @@ pub struct Options {
     pub white_balance: u32,
     /// Draws the 90 % safe frame over the final picture.
     pub safe_frame: bool,
+    /// Equirectangular environment image (PNG, JPEG or WebP); none keeps the procedural studio.
+    pub environment: Option<PathBuf>,
+    /// Multiplier on the image-based light, 0…4; 1 leaves the studio dome as it is.
+    pub environment_intensity: f32,
 }
 
 impl Default for Options {
@@ -153,6 +168,8 @@ impl Default for Options {
             exposure: 0.0,
             white_balance: 6500,
             safe_frame: false,
+            environment: None,
+            environment_intensity: 1.0,
         }
     }
 }
@@ -409,6 +426,127 @@ pub fn decode_albedo(bytes: &[u8], name: &str) -> Result<CpuTexture, String> {
 pub fn load_albedo(path: &Path) -> Result<CpuTexture, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     decode_albedo(&bytes, &path.display().to_string())
+}
+
+/// An equirectangular environment image: RGBA8, row 0 at the zenith, longitude wrapped at ±180°.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Equirectangular {
+    pub width: u32,
+    pub height: u32,
+    /// Row-major RGBA8, `width * height * 4` bytes, the layout the `image` crate decodes.
+    pub rgba: Vec<u8>,
+}
+
+impl Equirectangular {
+    /// Checks that the buffer matches the dimensions instead of letting the sampler read past it.
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("environment: the image is empty".into());
+        }
+        let expected = width as usize * height as usize * 4;
+        if rgba.len() != expected {
+            return Err(format!(
+                "environment: expected {expected} RGBA bytes for {width} × {height}, got {}",
+                rgba.len()
+            ));
+        }
+        Ok(Self { width, height, rgba })
+    }
+
+    /// A decoded image; its rows are already top-down, which is the panorama's convention.
+    pub fn from_rgba(image: &image::RgbaImage) -> Self {
+        let (width, height) = image.dimensions();
+        Self { width, height, rgba: image.as_raw().clone() }
+    }
+}
+
+/// Faces in the order three-d expects them: +X, -X, +Y, -Y, +Z, -Z.
+const CUBE_SIDES: [CubeSide; 6] = [
+    CubeSide::Right,
+    CubeSide::Left,
+    CubeSide::Top,
+    CubeSide::Bottom,
+    CubeSide::Front,
+    CubeSide::Back,
+];
+
+/// One RGBA texel with horizontal wrap and vertical clamp: longitude wraps, the poles do not.
+fn environment_texel(image: &Equirectangular, x: i64, y: i64) -> [u8; 4] {
+    let width = i64::from(image.width);
+    let height = i64::from(image.height);
+    let x = x.rem_euclid(width) as usize;
+    let y = y.clamp(0, height - 1) as usize;
+    let at = (y * width as usize + x) * 4;
+    [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]]
+}
+
+/// Samples a panorama along `direction` with bilinear filtering: +X is the middle of the picture
+/// and +Y is its top row. The cube conversion below uses the same mapping for every face.
+pub fn sample_equirectangular(image: &Equirectangular, direction: Vec3) -> [u8; 4] {
+    let length = direction.magnitude();
+    if !length.is_finite() || length < 1e-9 {
+        return [0, 0, 0, 255];
+    }
+    let d = direction / length;
+    let latitude = d.y.clamp(-1.0, 1.0).asin();
+    let longitude = d.z.atan2(d.x);
+    let u = (0.5 + longitude / std::f32::consts::TAU) * image.width as f32 - 0.5;
+    let v = (0.5 - latitude / std::f32::consts::PI) * image.height as f32 - 0.5;
+    let x0 = u.floor();
+    let y0 = v.floor();
+    let fx = u - x0;
+    let fy = v - y0;
+    let (x0, y0) = (x0 as i64, y0 as i64);
+    let corners = [
+        environment_texel(image, x0, y0),
+        environment_texel(image, x0, y0 + 1),
+        environment_texel(image, x0 + 1, y0),
+        environment_texel(image, x0 + 1, y0 + 1),
+    ];
+    // Bilinear: the two rows first, then the blend between them.
+    std::array::from_fn(|channel| {
+        let top = f32::from(corners[0][channel]) * (1.0 - fx) + f32::from(corners[2][channel]) * fx;
+        let bottom = f32::from(corners[1][channel]) * (1.0 - fx) + f32::from(corners[3][channel]) * fx;
+        (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8
+    })
+}
+
+/// One cube-map face, row 0 at the top of the face, sampled from the panorama.
+fn panorama_face(image: &Equirectangular, side: CubeSide, size: u32) -> Vec<[u8; 4]> {
+    let size = size.max(1);
+    (0..size * size)
+        .map(|index| {
+            let x = index % size;
+            let y = index / size;
+            let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+            let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+            sample_equirectangular(image, cube_direction(side, u, v))
+        })
+        .collect()
+}
+
+/// The six faces of the panorama in three-d's order: right, left, top, bottom, front, back.
+/// The conversion is pure: the same image and size always produce the same texels.
+pub fn equirectangular_to_cube(image: &Equirectangular, size: u32) -> [Vec<[u8; 4]>; 6] {
+    CUBE_SIDES.map(|side| panorama_face(image, side, size))
+}
+
+/// Decodes PNG, JPEG or WebP bytes into a panorama; an undecodable file is reported by name.
+pub fn decode_environment(bytes: &[u8], name: &str) -> Result<Equirectangular, String> {
+    let image = image::load_from_memory(bytes).map_err(|e| format!("environment {name}: {e}"))?;
+    Ok(Equirectangular::from_rgba(&image.to_rgba8()))
+}
+
+/// Loads an equirectangular environment from disk; the error names the file.
+pub fn load_environment(path: &Path) -> Result<Equirectangular, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("environment {}: {e}", path.display()))?;
+    decode_environment(&bytes, &path.display().to_string())
+}
+
+/// Ambient (image-based) light strength: the studio dome's level scaled by the document's
+/// environment intensity, so the default 1 leaves the studio unchanged.
+pub fn ambient_intensity(environment_intensity: f32) -> f32 {
+    AMBIENT_INTENSITY * environment_intensity.clamp(0.0, 4.0)
 }
 
 /// Resolved appearance for one grouped material.
@@ -775,10 +913,28 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
         }
     };
 
-    // A small procedural studio: a graded dome with two softboxes. It gives the
-    // glossy boards something to reflect and fills the shadow side with neutral light.
-    let environment_map = studio_environment(&context);
-    let ambient = AmbientLight::new_with_environment(&context, 0.40, Srgba::WHITE, &environment_map);
+    // A small procedural studio: a graded dome with two softboxes. It gives the glossy
+    // boards something to reflect and fills the shadow side with neutral light. A document
+    // with an environment map swaps the dome for the panorama; a document without one keeps
+    // the studio and therefore the same picture as before.
+    let loaded = match options.environment.as_deref() {
+        Some(path) => Some(environment_cube(&context, &load_environment(path)?, ENVIRONMENT_FACE_SIZE)),
+        None => None,
+    };
+    let studio;
+    let environment_map = match &loaded {
+        Some(map) => map,
+        None => {
+            studio = studio_environment(&context);
+            &studio
+        }
+    };
+    let ambient = AmbientLight::new_with_environment(
+        &context,
+        ambient_intensity(options.environment_intensity),
+        Srgba::WHITE,
+        environment_map,
+    );
     let mut key = DirectionalLight::new(
         &context,
         1.9,
@@ -1622,6 +1778,44 @@ fn environment_face(side: CubeSide, size: u32, key: Vec3, overhead: Vec3) -> Cpu
     rgba_texture("studio dome", size, size, rgba)
 }
 
+/// One loaded face as a clamp-to-edge CPU texture: mipmaps feed the prefilter pass, and clamping
+/// stops a bright edge from bleeding into the neighbouring face.
+fn environment_texture(name: &str, size: u32, texels: Vec<[u8; 4]>) -> CpuTexture {
+    CpuTexture {
+        name: name.to_owned(),
+        data: TextureData::RgbaU8(texels),
+        width: size,
+        height: size,
+        min_filter: Interpolation::Linear,
+        mag_filter: Interpolation::Linear,
+        mipmap: Some(Mipmap {
+            filter: Interpolation::Linear,
+            max_levels: u32::MAX,
+            max_ratio: 8,
+        }),
+        wrap_s: Wrapping::ClampToEdge,
+        wrap_t: Wrapping::ClampToEdge,
+    }
+}
+
+/// Uploads a panorama as a three-d cube map. The CPU conversion keeps the result independent of
+/// the GPU the helper runs on; three-d then derives the irradiance and prefilter maps from it for
+/// [`AmbientLight::new_with_environment`].
+fn environment_cube(context: &Context, image: &Equirectangular, size: u32) -> TextureCubeMap {
+    let size = size.max(1);
+    let [right, left, top, bottom, front, back] = equirectangular_to_cube(image, size);
+    let face = |texels: Vec<[u8; 4]>| environment_texture("environment", size, texels);
+    TextureCubeMap::new(
+        context,
+        &face(right),
+        &face(left),
+        &face(top),
+        &face(bottom),
+        &face(front),
+        &face(back),
+    )
+}
+
 fn studio_environment(context: &Context) -> TextureCubeMap {
     let key = vec3(-0.55, 0.82, 0.50).normalize();
     let overhead = vec3(0.10, 1.0, 0.10).normalize();
@@ -2135,5 +2329,80 @@ mod tests {
         frame_less[0].panel.frame = None;
         apply_opening(&mut frame_less, &project, 1.0, 1.0);
         assert!(frame_less[0].panel.frame.is_none());
+    }
+
+    /// A test panorama: the green channel falls from the zenith to the nadir and the red channel
+    /// marks the longitude, so every direction has its own colour.
+    fn panorama() -> Equirectangular {
+        let (width, height) = (16u32, 8u32);
+        let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                let sky = 255 - (y * 255 / (height - 1)) as u8;
+                rgba.extend_from_slice(&[(x as u8) * 16, sky, 64, 255]);
+            }
+        }
+        Equirectangular::new(width, height, rgba).unwrap()
+    }
+
+    fn encoded_png(image: &image::RgbaImage) -> Vec<u8> {
+        let mut png = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image.clone())
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+        png.into_inner()
+    }
+
+    #[test]
+    fn cube_map_conversion_is_deterministic_and_keeps_the_orientation() {
+        let image = panorama();
+        let size = 9;
+        let faces = equirectangular_to_cube(&image, size);
+        assert_eq!(faces, equirectangular_to_cube(&image, size), "the conversion is a pure function of the image");
+        assert!(faces.iter().all(|face| face.len() == (size * size) as usize), "every face is size × size");
+
+        // The centre texel of an odd face looks exactly along that face's axis, in three-d's
+        // side order: right, left, top, bottom, front, back.
+        let centre = ((size / 2) * size + size / 2) as usize;
+        let centres: Vec<[u8; 4]> = faces.iter().map(|face| face[centre]).collect();
+        assert!(centres[2][1] > 240, "the top face sees the zenith: {:?}", centres[2]);
+        assert!(centres[3][1] < 15, "the bottom face sees the nadir: {:?}", centres[3]);
+        // Longitude: the panorama marks it in the red channel, so the order of the side faces
+        // shows that +Z is a quarter turn from +X and -Z the other way.
+        assert!(centres[4][0] > centres[0][0], "+Z is three quarters across: {:?} {:?}", centres[4], centres[0]);
+        assert!(centres[0][0] > centres[5][0], "-Z is one quarter across: {:?} {:?}", centres[0], centres[5]);
+        assert_ne!(faces[0], faces[1], "the right and left faces see different longitudes");
+        assert_ne!(faces[4], faces[5], "the front and back faces see different longitudes");
+        // Sampling one direction twice cannot drift.
+        let direction = vec3(0.3, 0.5, -0.8);
+        assert_eq!(sample_equirectangular(&image, direction), sample_equirectangular(&image, direction));
+    }
+
+    #[test]
+    fn environment_files_decode_and_report_a_clear_error() {
+        let source = image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
+        let environment = decode_environment(&encoded_png(&source), "test.png").unwrap();
+        assert_eq!((environment.width, environment.height), (2, 1));
+        assert_eq!(&environment.rgba[..8], &[10, 20, 30, 255, 40, 50, 60, 255]);
+
+        let missing = load_environment(Path::new("/nonexistent/cabinetcraft/studio.hdr")).unwrap_err();
+        assert!(missing.contains("studio.hdr"), "{missing}");
+        let broken = decode_environment(b"not an image", "broken.webp").unwrap_err();
+        assert!(broken.contains("broken.webp"), "{broken}");
+        // A buffer that does not match its dimensions is refused instead of sampled out of bounds.
+        assert!(Equirectangular::new(4, 4, vec![0; 8]).is_err());
+        assert!(Equirectangular::new(0, 8, Vec::new()).is_err());
+    }
+
+    #[test]
+    fn a_document_without_environment_keeps_the_studio_light() {
+        let options = Options::default();
+        assert_eq!(options.environment, None, "the studio dome is the default light");
+        assert!((options.environment_intensity - 1.0).abs() < 1e-6);
+        assert!((ambient_intensity(1.0) - 0.40).abs() < 1e-6, "the default keeps the studio as it was");
+        assert!(ambient_intensity(0.0).abs() < 1e-6, "0 turns the environment light off");
+        assert!((ambient_intensity(4.0) - 1.60).abs() < 1e-6);
+        assert!(ambient_intensity(-1.0).abs() < 1e-6, "the range is clamped");
+        assert!((ambient_intensity(9.0) - 1.60).abs() < 1e-6);
     }
 }

@@ -5,6 +5,11 @@
 //! which carries the camera, opening, tone, safe-frame and projection settings. Changes go through
 //! [`cabinetcraft_core::render_doc::execute`], like every other document, so the window stays a thin
 //! adapter over the core commands.
+//!
+//! The environment map is stored and edited here and the helper can load it, but the shared CLI
+//! adapter does not send the path or the intensity yet: the picture keeps the helper's studio
+//! lighting until that adapter carries them. The field stays because the document is the source of
+//! truth for the native renderer.
 
 use std::path::{Path, PathBuf};
 
@@ -135,8 +140,8 @@ impl State {
     }
 
     /// Dialog choices to the helper's shared arguments. The helper has no preset or background
-    /// switch: those stay in the document for the native renderer, while the camera angles and the
-    /// opening are passed through.
+    /// switch: those stay in the document for the native renderer, while the camera angles, tone,
+    /// opening, safe frame, projection and environment map are passed through.
     fn options(&self) -> cabinetcraft_cli::render::RenderOptions {
         let camera = &self.doc.camera;
         cabinetcraft_cli::render::RenderOptions {
@@ -157,6 +162,8 @@ impl State {
             exposure: self.doc.exposure as f32,
             white_balance: self.doc.white_balance,
             safe_frame: self.doc.safe_frame,
+            environment: self.doc.environment.as_deref().map(|path| resolve_source(&self.path, path).to_string_lossy().into_owned()),
+            environment_intensity: self.doc.environment_intensity as f32,
         }
     }
 
@@ -366,8 +373,10 @@ impl State {
     }
 
     /// The look of the picture: exposure, white balance, environment map and safe frame. Saved in
-    /// the document so the native renderer and the PNG read the same values; exposure, white balance
-    /// and the safe frame reach the PNG now, while the HDRI download arrives with a later task.
+    /// the document so the native renderer and the PNG read the same values. Exposure, white balance
+    /// and the safe frame reach the PNG now; the helper can also load an equirectangular
+    /// environment, but the shared CLI adapter does not pass it yet, and HDRI download is a later
+    /// task.
     fn tone_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(crate::i18n::t("Exposure and environment"));
         let mut exposure = self.doc.exposure;
@@ -402,8 +411,8 @@ impl State {
         } else if intensity_changed {
             self.exec("render.set", json!({"environment_intensity": intensity}));
         }
-        ui.weak(crate::i18n::t("An HDRI or image, resolved relative to this document and loaded when the picture is rendered."));
-        ui.weak(crate::i18n::t("The environment map is kept for the native renderer; the PNG helper still renders its studio lighting."));
+        ui.weak(crate::i18n::t("An equirectangular PNG, JPEG or WebP, resolved relative to this document."));
+        ui.weak(crate::i18n::t("The PNG helper loads it as an environment map; the interactive preview keeps its studio lighting."));
     }
 
     /// Global opening of every door and drawer; the fraction is saved in the document, unlike the

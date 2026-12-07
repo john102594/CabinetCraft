@@ -96,10 +96,11 @@ pub struct RenderDoc {
     /// White balance in kelvin.
     #[serde(default = "default_white_balance")]
     pub white_balance: u32,
-    /// HDRI or environment map, resolved like `source`; the image is loaded on demand.
+    /// Equirectangular environment map, resolved like `source`; the image is loaded on demand.
+    /// The PNG helper decodes PNG, JPEG and WebP.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub environment: Option<String>,
-    /// 0…4.
+    /// Multiplier on the environment light, 0…4.
     #[serde(default = "default_intensity")]
     pub environment_intensity: f64,
     /// Draws the title-safe frame over the picture.

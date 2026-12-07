@@ -245,6 +245,20 @@ fn run(args: &[String]) -> Result<(), String> {
                 ),
                 None => None,
             };
+            let environment = opt(args, "--environment").map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+            let environment_intensity = match opt(args, "--environment-intensity") {
+                Some(v) => {
+                    let n = v
+                        .trim()
+                        .parse::<f32>()
+                        .map_err(|_| t(format!("--environment-intensity: not a number “{v}”")))?;
+                    if !(0.0..=4.0).contains(&n) {
+                        return Err(t("--environment-intensity: a number from 0 to 4 is required"));
+                    }
+                    n
+                }
+                None => 1.0,
+            };
             let out = opt(args, "-o")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Path::new(path).with_extension("png"));
@@ -266,6 +280,8 @@ fn run(args: &[String]) -> Result<(), String> {
                 exposure: 0.0,
                 white_balance: 6500,
                 safe_frame: false,
+                environment,
+                environment_intensity,
             };
             render::run(Path::new(path), &out, &options)?;
             println!("→ {}", out.display());
@@ -591,10 +607,26 @@ fn render_doc_settings(file: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Resolves a document-relative path against the directory of the document.
+fn resolve_doc_path(file: &str, value: &str) -> String {
+    let path = Path::new(value);
+    if path.is_absolute() {
+        return value.to_string();
+    }
+    Path::new(file)
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .map(|dir| dir.join(path))
+        .unwrap_or_else(|| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Renders the part the document points at; the file is the source of truth for the options.
 fn render_doc_render(file: &str, rest: &[String]) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let doc = render_doc::RenderDoc::load(&text)?;
+    let source = resolve_doc_path(file, &doc.source);
     let target = doc.camera.target;
     let options = render::RenderOptions {
         width: doc.width,
@@ -614,9 +646,11 @@ fn render_doc_render(file: &str, rest: &[String]) -> Result<(), String> {
         exposure: doc.exposure as f32,
         white_balance: doc.white_balance,
         safe_frame: doc.safe_frame,
+        environment: doc.environment.as_deref().map(|path| resolve_doc_path(file, path)),
+        environment_intensity: doc.environment_intensity as f32,
     };
     let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("png"));
-    render::run_source(Path::new(&doc.source), &out, &options)?;
+    render::run_source(Path::new(&source), &out, &options)?;
     println!("→ {}", out.display());
     Ok(())
 }

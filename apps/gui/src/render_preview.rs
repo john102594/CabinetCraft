@@ -9,6 +9,10 @@
 //! viewport camera API has no perspective mode, so the window reports the difference instead of
 //! faking it.
 //!
+//! The preview also ignores the render document's environment map and lights the parts with the
+//! viewport's own studio lighting. An HDRI-lit PNG therefore looks different from the preview even
+//! when the camera matches; the window says so instead of pretending a shared environment.
+//!
 //! Wiring assumptions:
 //! - `main.rs` declares `mod render_preview;` (it does not yet, so `cargo check` ignores this file).
 //! - `State::source` is the path the window resolved. A source stored relative to a `.cabredr`

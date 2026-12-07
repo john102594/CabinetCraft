@@ -38,6 +38,10 @@ pub struct RenderOptions {
     pub white_balance: u32,
     /// Draw the 90 % safe frame over the final picture.
     pub safe_frame: bool,
+    /// Equirectangular environment map, resolved before the helper is launched.
+    pub environment: Option<String>,
+    /// Environment light multiplier, 0…4.
+    pub environment_intensity: f32,
 }
 
 impl Default for RenderOptions {
@@ -59,6 +63,8 @@ impl Default for RenderOptions {
             exposure: 0.0,
             white_balance: 6500,
             safe_frame: false,
+            environment: None,
+            environment_intensity: 1.0,
         }
     }
 }
@@ -158,6 +164,14 @@ pub fn arguments(options: &RenderOptions) -> Vec<String> {
     if options.safe_frame {
         args.push("--safe-frame".into());
     }
+    if let Some(environment) = options.environment.as_deref().map(str::trim).filter(|path| !path.is_empty()) {
+        args.push("--environment".into());
+        args.push(environment.into());
+    }
+    if (options.environment_intensity - 1.0).abs() > f32::EPSILON {
+        args.push("--environment-intensity".into());
+        args.push(options.environment_intensity.clamp(0.0, 4.0).to_string());
+    }
     if !options.shadows {
         args.push("--no-shadows".into());
     }
@@ -245,5 +259,19 @@ mod tests {
         assert_eq!(after(&tuned, "--white-balance"), Some("3200"));
         assert!(tuned.iter().any(|a| a == "--safe-frame"));
         assert!(tuned.iter().any(|a| a == "--orthographic"));
+    }
+
+    #[test]
+    fn an_environment_reaches_the_helper_only_when_set() {
+        let mut options = RenderOptions::default();
+        let plain = arguments(&options);
+        assert_eq!(after(&plain, "--environment"), None);
+        assert_eq!(after(&plain, "--environment-intensity"), None);
+
+        options.environment = Some("/tmp/pano.png".into());
+        options.environment_intensity = 3.0;
+        let tuned = arguments(&options);
+        assert_eq!(after(&tuned, "--environment"), Some("/tmp/pano.png"));
+        assert_eq!(after(&tuned, "--environment-intensity"), Some("3"));
     }
 }
