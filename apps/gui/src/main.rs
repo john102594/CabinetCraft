@@ -597,6 +597,73 @@ enum MenuAct {
     Guide(usize, bool),
 }
 
+/// Commands that delete one selected part. A tree panel goes with its contents; a template part
+/// maps to the parameter that generates it, so its dependants follow and never the whole unit.
+fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Value)>, String> {
+    if part.id != 0 {
+        return Ok(vec![("object.remove", json!({ "ids": [part.id] }))]);
+    }
+    let (owner, role) = part.key.split_once(':').ok_or_else(|| format!("“{}” is not a part", part.key))?;
+    let id: u32 = owner.parse().map_err(|_| format!("“{}” is not a cabinet part", part.key))?;
+    // Persistent element ids; before normalisation the ordinal is the id (element_ids).
+    let index = |ids: &[u32], len: usize, uid: u32| -> Option<usize> {
+        ids.iter()
+            .position(|&x| x == uid)
+            .or_else(|| uid.checked_sub(1).map(|i| i as usize).filter(|&i| i < len && ids.get(i).copied().unwrap_or(0) == 0))
+    };
+    if let Some(c) = project.cabinets.iter().find(|c| c.id == id) {
+        if let Some(uid) = role.strip_prefix("shelf:").and_then(|x| x.parse::<u32>().ok()) {
+            let i = index(&c.shelves.iter().map(|s| s.id).collect::<Vec<_>>(), c.shelves.len(), uid)
+                .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+            return Ok(vec![("shelf.remove", json!({ "cabinet": id, "index": i }))]);
+        }
+        if let Some(uid) = role.strip_prefix("partition:").and_then(|x| x.parse::<u32>().ok()) {
+            let i = index(&c.partition_ids, c.partitions.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+            return Ok(vec![("partition.remove", json!({ "cabinet": id, "index": i }))]);
+        }
+        if role.starts_with("door:") {
+            if c.doors == 0 {
+                return Err(format!("“{}” is gone", part.panel.name));
+            }
+            return Ok(vec![("cabinet.set", json!({ "id": id, "doors": c.doors - 1 }))]);
+        }
+        if let Some(uid) = role.strip_prefix("drawer:").and_then(|x| x.split(':').next()).and_then(|x| x.parse::<u32>().ok()) {
+            let i = index(&c.drawer_ids, c.drawers.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+            let mut drawers = c.drawers.clone();
+            drawers.remove(i);
+            let mut drawer_ids = c.drawer_ids.clone();
+            if i < drawer_ids.len() {
+                drawer_ids.remove(i);
+            }
+            return Ok(vec![("cabinet.set", json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }))]);
+        }
+        return Err(format!("“{}” is the carcass: change the cabinet parameters", part.panel.name));
+    }
+    if let Some(c) = project.corners.iter().find(|c| c.id == id) {
+        if let Some(uid) = role.strip_prefix("shelf:").and_then(|x| x.parse::<u32>().ok()) {
+            let i = index(&c.shelf_ids, c.shelves.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+            let mut shelves = c.shelves.clone();
+            shelves.remove(i);
+            let mut shelf_ids = c.shelf_ids.clone();
+            if i < shelf_ids.len() {
+                shelf_ids.remove(i);
+            }
+            return Ok(vec![("corner.set", json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }))]);
+        }
+        return Err(format!("“{}” is a corner unit part: change the corner unit parameters", part.panel.name));
+    }
+    if project.countertops.iter().any(|c| c.id == id) {
+        return Ok(vec![("countertop.remove", json!({ "id": id }))]);
+    }
+    if let Some(s) = project.sliding.iter().find(|s| s.id == id) {
+        if role.starts_with("leaf:") && s.n > 1 {
+            return Ok(vec![("sliding_door.set", json!({ "id": id, "n": s.n - 1 }))]);
+        }
+        return Err(format!("“{}” is the sliding door: change the sliding-door parameters", part.panel.name));
+    }
+    Err(format!("“{}” is not a part of the project", part.panel.name))
+}
+
 /// Fields of the new material / edge banding form.
 struct NewMaterial {
     name: String,
@@ -2210,12 +2277,52 @@ impl App {
         act
     }
 
+    /// Deletes the selected parts. Each key is re-resolved against the rebuilt project, so removing
+    /// a template element never shifts the index of the next one.
+    fn delete_parts(&mut self) {
+        if self.session.is_none() {
+            return;
+        }
+        let keys: Vec<String> = {
+            let Ok(parts) = &self.parts else { return };
+            let mut keys: Vec<String> = Vec::new();
+            for i in self.selected_all() {
+                if !keys.contains(&parts[i].key) {
+                    keys.push(parts[i].key.clone());
+                }
+            }
+            keys
+        };
+        let mut refused: Vec<String> = Vec::new();
+        for key in keys {
+            let (Some(s), Ok(parts)) = (&self.session, &self.parts) else { return };
+            let Some(part) = parts.iter().find(|p| p.key == key) else { continue };
+            match delete_cmds(&s.project, part) {
+                Ok(cmds) => {
+                    for (cmd, p) in cmds {
+                        self.exec(cmd, p);
+                    }
+                }
+                Err(e) => refused.push(e),
+            }
+        }
+        self.selection.clear();
+        self.furniture_sel = None;
+        if !refused.is_empty() {
+            self.error = Some(refused.join("; "));
+        }
+    }
+
     fn menu_apply(&mut self, act: MenuAct) {
         if self.session.is_none() && act != MenuAct::Deselect {
             return;
         }
         match act {
             MenuAct::Delete => {
+                if !self.selected_all().is_empty() {
+                    self.delete_parts();
+                    return;
+                }
                 let ids = self.delete_targets();
                 if ids.is_empty() {
                     return;
@@ -2577,6 +2684,129 @@ impl App {
         };
         let project = s.project.clone();
         let mut cmds: Cmds = Vec::new();
+        let mut delete_part = false;
+        // The selected part comes first: its own overrides, then the cabinet or panel it comes from.
+        if part.id == 0 {
+            let edit = project.part_edits.iter().find(|e| e.key == part.key);
+            let short = |k: &str| k.split_once(':').map_or_else(|| k.to_string(), |(_, r)| r.to_string());
+            ui.heading(crate::i18n::t("Part"));
+            let current_offset = edit.map_or([0.0; 3], |e| e.offset);
+            let mut offset = current_offset;
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Offset"));
+                let mut done = false;
+                for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                    ui.label(*axis);
+                    let r = ui.add(egui::DragValue::new(&mut offset[k]).speed(1.0).range(-5000.0..=5000.0).suffix(" mm"));
+                    done |= r.drag_stopped() || (r.changed() && !r.dragged());
+                }
+                if done && offset != current_offset {
+                    cmds.push(("part.set", json!({ "key": part.key, "offset": offset })));
+                }
+                if current_offset != [0.0; 3] && ui.small_button(crate::i18n::t("Reset")).clicked() {
+                    cmds.push(("part.set", json!({ "key": part.key, "offset": null })));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Material"));
+                let current = crate::panel::material_name(&part.panel.material);
+                if let Some(pick) = editors::choose_material(ui, ("part_material", &part.key), Some(current), &project, true) {
+                    if pick.import && let Some(name) = &pick.name {
+                        cmds.push(("material.use", json!({ "name": name })));
+                    }
+                    cmds.push(("part.set", json!({ "key": part.key, "material": pick.name })));
+                }
+                if edit.and_then(|e| e.material.as_ref()).is_some() && ui.small_button(crate::i18n::t("Reset")).clicked() {
+                    cmds.push(("part.set", json!({ "key": part.key, "material": null })));
+                }
+            });
+            let (edge, clip, allowance) = &mut self.edging;
+            if edge.is_none() {
+                *edge = part.panel.edges.first().map(|e| panel::material_name(&e.material).to_string()).or_else(|| project.edges.first().map(|e| e.name.clone()));
+            }
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Edge banding"));
+                if let Some(pick) = editors::choose_edge(ui, ("part_edge", &part.key), edge.as_deref(), &project, false) {
+                    if pick.import && let Some(name) = &pick.name {
+                        cmds.push(("edge.use", json!({ "name": name })));
+                    }
+                    *edge = pick.name;
+                }
+                ui.checkbox(clip, crate::i18n::t("Trim"));
+                crate::expr::add(ui, allowance, |d| d.range(0.0..=10.0).speed(0.1).prefix(crate::i18n::t("allowance ")).suffix(crate::i18n::t(" mm")));
+            });
+            if part.panel.segs.len() == 4 {
+                let mut banded: Vec<usize> = part.panel.edges.iter().map(|e| e.segment).collect();
+                banded.sort_unstable();
+                banded.dedup();
+                let mut next = banded.clone();
+                ui.horizontal(|ui| {
+                    for (segment, label) in ["Bottom", "Left", "Top", "Right"].iter().enumerate() {
+                        let mut on = banded.contains(&segment);
+                        if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
+                            if on {
+                                next.push(segment);
+                            } else {
+                                next.retain(|&s| s != segment);
+                            }
+                        }
+                    }
+                });
+                if next != banded && let Some(name) = edge.clone().or_else(|| project.edges.first().map(|e| e.name.clone())) {
+                    cmds.push(("part.set", json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } })));
+                }
+            }
+            if edit.and_then(|e| e.edges.as_ref()).is_some() && ui.small_button(crate::i18n::t("Template banding")).clicked() {
+                cmds.push(("part.set", json!({ "key": part.key, "edges": null })));
+            }
+            let joints = project.carcass_joints(&part.key);
+            if !joints.is_empty() {
+                ui.separator();
+                ui.heading(crate::i18n::t("Priority"));
+                for row in &joints {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
+                        if row.winner == row.a {
+                            ui.weak(crate::i18n::t("this part wins"));
+                        } else if ui.button(crate::i18n::t("This part wins")).clicked() {
+                            cmds.push(("joint.set", json!({ "part": row.a, "over": row.b })));
+                        }
+                        if row.explicit && ui.small_button(crate::i18n::t("Method")).clicked() {
+                            cmds.push(("joint.clear", json!({ "part": row.a, "other": row.b })));
+                        }
+                    });
+                }
+                ui.separator();
+                ui.heading(crate::i18n::t("Oversize"));
+                for row in &joints {
+                    let delta = project
+                        .part_edits
+                        .iter()
+                        .find(|e| e.key == row.a)
+                        .and_then(|e| e.oversize.iter().find(|o| o.reference == row.b))
+                        .map_or(0.0, |o| o.delta);
+                    let mut d = delta;
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
+                        let r = ui.add(egui::DragValue::new(&mut d).speed(0.1).range(-100.0..=100.0).suffix(" mm"));
+                        if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta {
+                            cmds.push(("oversize.set", json!({ "part": row.a, "reference": row.b, "delta": d })));
+                        }
+                    });
+                }
+            }
+            let target = delete_cmds(&project, &part);
+            ui.horizontal(|ui| {
+                let hover = match &target {
+                    Ok(_) => crate::i18n::t("The part goes; the parts it holds go with it"),
+                    Err(e) => e.clone(),
+                };
+                if ui.add_enabled(target.is_ok(), egui::Button::new(crate::i18n::t("Delete part")).shortcut_text("Del")).on_disabled_hover_text(hover.clone()).on_hover_text(hover).clicked() {
+                    delete_part = true;
+                }
+            });
+            ui.separator();
+        }
         if let Some(c) = project.cabinets.iter().find(|c| c.id == part.owner) {
             ui.heading(crate::i18n::t(format!("Cabinet “{}”", c.name)));
             // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
@@ -2700,6 +2930,9 @@ impl App {
         }
         for (cmd, v) in cmds {
             self.exec(cmd, v);
+        }
+        if delete_part {
+            self.delete_parts();
         }
     }
 
@@ -3139,7 +3372,7 @@ fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::{free_name, render_options, render_path};
+    use super::{Project, Session, delete_cmds, design, free_name, json, render_options, render_path};
     use crate::settings::{RenderSettings, RenderView};
 
     #[test]
@@ -3171,5 +3404,61 @@ mod tests {
         assert_eq!(free_name(" Chipboard 16 ", &["Chipboard 16", "Chipboard 16 (2)"]), "Chipboard 16 (3)");
         // A number left from another project goes away where the plain name is free.
         assert_eq!(free_name("Chipboard 16 (2)", &[]), "Chipboard 16");
+    }
+
+    fn wardrobe_project() -> Project {
+        let mut s = Session::new(Project::new("Wardrobe"));
+        s.execute("material.add", &json!({ "name": "Chipboard White 16", "article": "W980", "thickness": 16 })).unwrap();
+        s.execute("edge.add", &json!({ "name": "PVC 0.4 white", "thickness": 0.4, "width": 19 })).unwrap();
+        let id = s
+            .execute("cabinet.add", &json!({ "width": 800, "height": 2000, "depth": 600, "material": "Chipboard White 16",
+                "edge": "PVC 0.4 white", "plinth": 80, "doors": 2 }))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        s.execute("partition.add", &json!({ "cabinet": id, "x": 392 })).unwrap();
+        s.execute("shelf.add", &json!({ "cabinet": id, "height": 400, "section": 0 })).unwrap();
+        s.project
+    }
+
+    #[test]
+    fn deleting_a_template_part_removes_only_that_part() {
+        let project = wardrobe_project();
+        let parts = design::build(&project).unwrap();
+        let id = project.cabinets[0].id;
+        let shelf = parts.iter().find(|p| p.key.starts_with(&format!("{id}:shelf:"))).unwrap();
+        let cmds = delete_cmds(&project, shelf).unwrap();
+        assert_eq!(cmds[0].0, "shelf.remove");
+        assert_eq!(cmds[0].1["cabinet"], json!(id));
+        assert_eq!(cmds[0].1["index"], json!(0));
+        let partition = parts.iter().find(|p| p.key.starts_with(&format!("{id}:partition:"))).unwrap();
+        let cmds = delete_cmds(&project, partition).unwrap();
+        assert_eq!(cmds[0].0, "partition.remove");
+        assert_eq!(cmds[0].1["index"], json!(0));
+        let door = parts.iter().find(|p| p.key == format!("{id}:door:0")).unwrap();
+        let cmds = delete_cmds(&project, door).unwrap();
+        assert_eq!(cmds[0].0, "cabinet.set");
+        assert_eq!(cmds[0].1["doors"], json!(1), "one door goes, the cabinet stays");
+    }
+
+    #[test]
+    fn deleting_the_carcass_is_refused_and_a_tree_panel_takes_its_contents() {
+        let project = wardrobe_project();
+        let parts = design::build(&project).unwrap();
+        let id = project.cabinets[0].id;
+        let side = parts.iter().find(|p| p.key == format!("{id}:left-side")).unwrap();
+        let err = delete_cmds(&project, side).unwrap_err();
+        assert!(err.contains("carcass"), "the carcass is refused: {err}");
+        let mut s = Session::new(project);
+        let pid = s
+            .execute("panel.add", &json!({ "material": "Chipboard White 16", "plane": "front", "size": [300.0, 300.0], "position": [1000.0, 0.0, 0.0] }))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let parts = design::build(&s.project).unwrap();
+        let tree = parts.iter().find(|p| p.id == pid as u32).expect("the free panel is a part");
+        let cmds = delete_cmds(&s.project, tree).unwrap();
+        assert_eq!(cmds[0].0, "object.remove");
+        assert_eq!(cmds[0].1["ids"], json!([pid]));
     }
 }
