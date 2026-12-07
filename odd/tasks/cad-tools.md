@@ -103,16 +103,17 @@ T20 — S15 — Assembly tree, visibility UI and exploded view. Route: pending.
 T21 — S16 — Project render and consolidated BOM. Route: pending.
 T22 — S18 — Drawing section, detail and auxiliary views. Route: pending.
 T23 — S19 — Drawing dimension kinds. Route: delegated. Status: implemented: aligned/horizontal/vertical/radial/diametral in `bc71368`, angular/chain/baseline in `0a55337`.
-T24 — S21 — Drawing title block, layers, PDF and print scale. Route: delegated. Status: implemented phase 1: layers, standard/compact/no title blocks, print scale and PDF. Commit: `0e10245`.
+T24 — S21 — Drawing title block, layers, PDF and print scale. Route: delegated. Status: implemented phase 1: layers, title blocks, print scale and PDF (`0e10245`); mount section views, automatic shelf/partition dimensions, BOM preview, true sheet numbering and `drawing export .pdf` in `e1f0cb1`.
 T25 — S22 — Render HDRI, sun, exposure and white balance. Route: delegated. Status: partial: exposure/white balance in `a36b2c6`; LDR equirectangular environment loading and IBL in `5593f5e`; true `.hdr`/`.exr` decoding remains.
 T26 — S23 — PBR maps and material library. Route: pending.
-T27 — S24 — Orthographic camera, safe frame and presets. Route: delegated. Status: partial: real orthographic rendering and the safe-frame overlay are in `a36b2c6`; the interactive preview stays parallel.
+T27 — S24 — Orthographic camera, safe frame and presets. Route: delegated. Status: partial: real orthographic rendering and the safe-frame overlay are in `a36b2c6`; the render window now writes a closed and an open pair by default in `f0387d4`; the interactive preview stays parallel.
 T28 — S25 — Render scene objects. Route: pending.
 T29 — S26 — Render queue, batch, denoise and history. Route: pending.
 T30 — S27 — Library gallery and thumbnails. Route: pending.
 T31 — S28 — Library favorites and collections UI. Route: delegated. Status: partial: filters and per-entry save are in `1c77aa5`; thumbnails and the visual gallery remain.
 T32 — S29 — Version history and autosave. Route: delegated. Status: partial phase 1: autosave, retention, restore and the history dialog are in `ac4c84a`; cloud sync and automatic merge remain out of scope.
 T33 — S30 — Plugin API. Route: pending.
+T34 — CLI project support: `Job::open` reads `.cabprj` and converts it with `Assembly::to_part_project`, so `cut`, `drawings`, `spec`, `smeta`, `check`, `obj` and `raskroy` run over projects. Commit: `e7fe610`.
 
 ## Log
 
@@ -129,3 +130,4 @@ L10 (2026-12-07): Wave 3 integrated. `cargo test --workspace` green: 157 core, 7
 L11 (2026-12-07): Wave 3 keeps these partials for later waves: glass uses the door material, mount/handle furniture views are boxes until their `.fr3d` models are wired, HDRI/environment loading, perspective interactive preview, and the plugin API.
 L12 (2026-12-07): Wave 4 integrated. `cargo test --workspace` green: 172 core, 70 GUI, 30 render helper and the remaining suites; `cargo clippy --workspace --all-targets -- -D warnings` clean. Commits: environment IBL `5593f5e`, per-front overrides `598caec`, wall openings/separation `bed9e03`, drawing layers/title blocks `0e10245`.
 L13 (2026-12-07): Wave 4 partials: 3D front resize handles, real wall-opening contours/3D reveals, collision highlighting, and true HDR/EXR environment decoding. The 3D front selection is wired through `main.rs` by the parent.
+L14 (2026-12-07): Real kitchen test exposed the CLI/project gap and the drawing gaps. Fixed `Job::open` (`.cabprj`), added mount section views, automatic cabinet dimensions, BOM preview, true sheet numbering, polyline contours and PDF export (`e7fe610`, `e1f0cb1`), and the Closed + open render pair (`f0387d4`). The clean test plan renders module A/B (600 × 750 × 350, no back, French cleat) and the 1200 mm run, with a 16-part final cut, 61.3 % sheet usage and closed/open PNGs.

@@ -258,7 +258,7 @@ Drawing
     name, size (mm), title, designation, material, order, scale, print_scale
     title_block   standard | compact | none
     layers[]      name, visible
-    views[]       kind, position, width, label, instance, layer
+    views[]       kind, position, width, label, instance, cabinet, cabinet_dimensions, layer
     dimensions[]  kind, from, to, via?, points[], offset, text, layer
     notes[]       text, layer
 ```
@@ -271,11 +271,15 @@ Drawing
 | `title_block` | `standard` (default), `compact` or `none` |
 | `layers[]` | named layers with a `visible` flag; empty — the default layer |
 | `views[] / dimensions[] / notes[] .layer` | layer name; empty — the default layer |
-| `views[].kind` | `front`, `top`, `side` or `isometric` |
+| `views[].kind` | `front`, `top`, `side`, `isometric` or `mount` |
+| `views[].cabinet` | mount view: cabinet id in the source; empty — the first cabinet |
+| `views[].cabinet_dimensions` | front view: dimension shelf heights and partition positions; false by default |
 | `views[].position` | top-left corner of the view area on the sheet, mm |
 | `views[].width` | width of the view area, mm; the parts are fitted into a 60 mm tall band |
 | `views[].instance` | empty — every part; otherwise only the parts of that project instance |
 | `views[].label` | caption under the view; empty — the view kind |
+
+A `mount` view sections the selected cabinet's mount: wall, cabinet back, cleat/rail or rod, screws and the clearance, profile, thickness and mount-height dimensions. A front view with `cabinet_dimensions` adds the shelf bottoms measured from the cabinet bottom and the partition left faces measured from the cabinet left edge; both use the view projection and print real millimetres.
 | `dimensions[].kind` | `aligned` (default), `horizontal`, `vertical`, `radial`, `diametral`, `angular`, `chain` or `baseline` |
 | `dimensions[].from`, `to` | measured segment in sheet coordinates, mm; radial/diametral use `from` as centre and `to` on the circle; angular uses `from → via → to`; chain/baseline use `from`, `points[]` and `to` |
 | `dimensions[].via` | angular vertex, sheet mm |
@@ -323,7 +327,8 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | `sheet.add` | `{name?, size?: [w,h], title?, designation?, material?, order?, scale?, title_block?, print_scale?} → {id}` |
 | `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
 | `layer.add` / `layer.set` / `layer.remove` | named layers and their visibility |
-| `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?, layer?} → {id}` |
+| `view.add` | `{sheet, kind: front\|top\|side\|isometric\|mount, position?: [x,y], width?, label?, instance?, cabinet?, cabinet_dimensions?, layer?} → {id}` |
+| `view.set` | `{sheet, id, kind?, label?, position?, width?, instance?, cabinet?, cabinet_dimensions?} → {id}` |
 | `view.remove` | `{sheet, id}` |
 | `dimension.add` | `{sheet, from: [x,y], to: [x,y], kind?: aligned\|horizontal\|vertical\|radial\|diametral\|angular\|chain\|baseline, via?: [x,y], points?: [[x,y]], offset?, text?, layer?} → {id}` |
 | `dimension.remove` | `{sheet, id}` |
@@ -332,7 +337,9 @@ Reached through `drawing_doc::execute`; the CLI and MCP call the same entry poin
 | `drawing.bom` | `{rows: [{name, material, size: [w, h, t], qty}]}` |
 | `drawing.html` | every sheet → `{html}` |
 
-Ids are unique across sheets, views and dimensions of one drawing (`Drawing::next_id`).
+Ids are unique across sheets, views and dimensions of one drawing (`Drawing::next_id`). The title block prints the sheet position (1, 2, …), not the internal id. `drawing export` writes SVG (one sheet), HTML (all sheets) or PDF (one sheet); `--sheet` selects the sheet.
+
+The CLI job commands `cut`, `drawings`, `spec`, `smeta`, `check`, `obj` and `raskroy` accept a `.cabprj`: the project is converted to a part project with `Assembly::to_part_project` and the same job pipeline runs over every instance, wall, floor and run part.
 
 ## Render document (`.cabredr`)
 
@@ -375,7 +382,7 @@ camera pitch outside −89.9…89.9°, a light intensity outside 0…10, an expo
 white balance outside 2000…12000 K and an environment intensity outside 0…4; `RenderDoc::load`
 validates the document it reads. `settings()` returns the compact JSON a backend consumes.
 
-The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper.
+The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper. The render window has **Closed + open** enabled by default: it writes `<base>-closed.png` and `<base>-open.png`, forcing doors and drawers to 0 and 1; turn it off for the single picture saved in the document.
 A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
 part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
 temporary file is removed afterwards. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white

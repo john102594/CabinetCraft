@@ -1304,3 +1304,15 @@ Print scale	Масштаб печати
 Size of the printed sheet, 0.1 to 10 times its paper size	Размер печатного листа, от 0,1 до 10 размеров бумаги
 Standard	Стандартный
 Compact	Компактный
+Closed + open	Закрыто + открыто
+Writes two pictures: every door and drawer fully closed, then fully open	Записывает два изображения: все двери и ящики полностью закрыты, затем полностью открыты
+The chosen name is the base: -closed.png and -open.png are written next to it.	Выбранное имя — база: рядом записываются -closed.png и -open.png.
+Rendered closed and open: {} and {}	Отрисовано закрыто и открыто: {} и {}
+Cabinet dimensions	Размеры шкафа
+Dimension the shelf heights and partition positions of a front view	Проставляет высоты полок и позиции перегородок на виде спереди
+First cabinet	Первый шкаф
+Mount	Крепление
+… {} more	… ещё {}
+A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:	Модель — это файл Bazis .b3d, собственная деталь .cabprt (старые .dcraft читаются) или проект .cabprj:
+  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]	  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]
+                                                        SVG of one sheet (the first by default), HTML of all or a PDF of the sheet	                                                        SVG одной страницы (первой по умолчанию), HTML всех или PDF страницы

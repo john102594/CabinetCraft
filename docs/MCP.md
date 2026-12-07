@@ -167,7 +167,9 @@ open. See `docs/DOCUMENTS.md` for the `.cabdraw` and `.cabredr` models.
 | `renderdoc_settings` | Compact settings for a render backend. |
 
 Drawing sheets also carry `layers` (named, visible), `title_block` (`standard`, `compact` or
-`none`) and `print_scale` (0.1…10); see `docs/DOCUMENTS.md`. Render documents carry an optional
+`none`) and `print_scale` (0.1…10); see `docs/DOCUMENTS.md`. `view.add` and `view.set` accept
+`kind: mount` for a French-cleat/rail/rod section and `cabinet_dimensions: true` on a front view to
+dimension shelf heights and partition positions. Render documents carry an optional
 equirectangular `environment` (PNG/JPEG/WebP) and `environment_intensity`.
 
 ## Principles

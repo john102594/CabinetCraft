@@ -121,6 +121,10 @@ The helper accepts:
 - `--no-shadows` and `--no-ceiling` to turn those off;
 - `--ss n` to change supersampling.
 
+The render window’s **Closed + open** option is on by default: it writes `<base>-closed.png` and
+`<base>-open.png` (doors and drawers at 0 and 1). Turn it off to write only the single picture saved
+in the document.
+
 **File → Export → Render settings…** stores its choices in
 `~/.config/cabinetcraft/settings.json` (or `%APPDATA%\cabinetcraft`) as a
 `render` object: resolution preset (1600×1000, 2000×1250 or 2400×1500), view

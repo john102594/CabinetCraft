@@ -1373,3 +1373,15 @@ Print scale	Escala de impresión
 Size of the printed sheet, 0.1 to 10 times its paper size	Tamaño de la hoja impresa, de 0,1 a 10 veces su tamaño de papel
 Standard	Estándar
 Compact	Compacto
+Closed + open	Cerrado + abierto
+Writes two pictures: every door and drawer fully closed, then fully open	Escribe dos imágenes: todas las puertas y cajones totalmente cerrados, luego totalmente abiertos
+The chosen name is the base: -closed.png and -open.png are written next to it.	El nombre elegido es la base: se escriben -closed.png y -open.png junto a él.
+Rendered closed and open: {} and {}	Renderizado cerrado y abierto: {} y {}
+Cabinet dimensions	Cotas del mueble
+Dimension the shelf heights and partition positions of a front view	Acota las alturas de estantes y posiciones de divisiones en una vista frontal
+First cabinet	Primer mueble
+Mount	Montaje
+… {} more	… {} más
+A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:	Un modelo es un archivo Bazis .b3d, tu propia pieza .cabprt (las piezas .dcraft viejas se leen) o un proyecto .cabprj:
+  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]	  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]
+                                                        SVG of one sheet (the first by default), HTML of all or a PDF of the sheet	                                                        SVG de una hoja (la primera por defecto), HTML de todas o PDF de la hoja
