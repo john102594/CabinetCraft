@@ -2,7 +2,8 @@
 //! rebuildable catalogue for search (name, categories, tags, materials, dimensions).
 //!
 //! The database lives in the config directory next to the material library. Deleting it loses
-//! nothing: `reindex` rebuilds it from the files.
+//! nothing: `reindex` rebuilds it from the files. Favorites, collections and thumbnails are
+//! index-only annotations; `reindex` preserves them because no file carries them.
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +43,15 @@ pub struct Entry {
     pub modified: u64,
     #[serde(default)]
     pub hash: String,
+    /// Cached thumbnail reference. Generated on demand; never written to the file.
+    #[serde(default)]
+    pub thumbnail: String,
+    /// Favorite flag. Index-only annotation.
+    #[serde(default)]
+    pub favorite: bool,
+    /// Collection label. Index-only annotation.
+    #[serde(default)]
+    pub collection: String,
 }
 
 impl Entry {
@@ -63,6 +73,9 @@ impl Entry {
             materials: p.materials.iter().map(|m| m.name.clone()).collect(),
             modified: modified(path),
             hash: p.content_hash(),
+            thumbnail: String::new(),
+            favorite: false,
+            collection: String::new(),
         }
     }
 
@@ -86,6 +99,9 @@ impl Entry {
             materials,
             modified: modified(path),
             hash: String::new(),
+            thumbnail: String::new(),
+            favorite: false,
+            collection: String::new(),
         }
     }
 }
@@ -101,6 +117,26 @@ fn modified(path: &Path) -> u64 {
         .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// True when `entries` already has `column`. Used to migrate databases created before S28.
+fn has_column(conn: &Connection, column: &str) -> Result<bool, String> {
+    let mut stmt = conn.prepare("PRAGMA table_info(entries)").map_err(|e| format!("library: {e}"))?;
+    let mut rows = stmt.query([]).map_err(|e| format!("library: {e}"))?;
+    while let Some(row) = rows.next().map_err(|e| format!("library: {e}"))? {
+        let name: String = row.get(1).map_err(|e| format!("library: {e}"))?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn ensure_column(conn: &Connection, column: &str, decl: &str) -> Result<(), String> {
+    if !has_column(conn, column)? {
+        conn.execute_batch(&format!("ALTER TABLE entries ADD COLUMN {column} {decl}")).map_err(|e| format!("library: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Catalogue database.
@@ -147,12 +183,19 @@ impl Index {
                 depth REAL,
                 materials TEXT NOT NULL DEFAULT '',
                 modified INTEGER NOT NULL DEFAULT 0,
-                hash TEXT NOT NULL DEFAULT ''
+                hash TEXT NOT NULL DEFAULT '',
+                thumbnail TEXT NOT NULL DEFAULT '',
+                favorite INTEGER NOT NULL DEFAULT 0,
+                collection TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS entries_kind ON entries(kind);
             CREATE INDEX IF NOT EXISTS entries_name ON entries(name);",
         )
         .map_err(|e| format!("library: {e}"))?;
+        // Databases created before S28 lack the annotation columns; add them in place.
+        ensure_column(&conn, "thumbnail", "TEXT NOT NULL DEFAULT ''")?;
+        ensure_column(&conn, "favorite", "INTEGER NOT NULL DEFAULT 0")?;
+        ensure_column(&conn, "collection", "TEXT NOT NULL DEFAULT ''")?;
         Ok(Index { conn })
     }
 
@@ -160,13 +203,14 @@ impl Index {
     pub fn upsert(&self, e: &Entry) -> Result<(), String> {
         self.conn
             .execute(
-                "INSERT INTO entries (path, kind, uid, name, client, categories, tags, description, width, height, depth, materials, modified, hash)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+                "INSERT INTO entries (path, kind, uid, name, client, categories, tags, description, width, height, depth, materials, modified, hash, thumbnail, favorite, collection)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
                  ON CONFLICT(path) DO UPDATE SET
                    kind=excluded.kind, uid=excluded.uid, name=excluded.name, client=excluded.client,
                    categories=excluded.categories, tags=excluded.tags, description=excluded.description,
                    width=excluded.width, height=excluded.height, depth=excluded.depth,
-                   materials=excluded.materials, modified=excluded.modified, hash=excluded.hash",
+                   materials=excluded.materials, modified=excluded.modified, hash=excluded.hash,
+                   thumbnail=excluded.thumbnail, favorite=excluded.favorite, collection=excluded.collection",
                 params![
                     e.path,
                     e.kind,
@@ -182,6 +226,9 @@ impl Index {
                     list(&e.materials),
                     e.modified as i64,
                     e.hash,
+                    e.thumbnail,
+                    e.favorite,
+                    e.collection,
                 ],
             )
             .map_err(|e| format!("library: {e}"))?;
@@ -192,6 +239,9 @@ impl Index {
     pub fn reindex(&mut self, roots: &[PathBuf]) -> Result<Stats, String> {
         let mut stats = Stats::default();
         let mut seen: Vec<String> = Vec::new();
+        // Favorites, collections and thumbnails exist only in the index: keep them while the
+        // file-derived columns are refreshed.
+        let previous = self.entries()?;
         for root in roots {
             if !root.exists() {
                 continue;
@@ -216,7 +266,12 @@ impl Index {
                     None
                 };
                 match parsed {
-                    Some((entry, part)) => {
+                    Some((mut entry, part)) => {
+                        if let Some(old) = previous.iter().find(|e| e.path == entry.path) {
+                            entry.thumbnail = old.thumbnail.clone();
+                            entry.favorite = old.favorite;
+                            entry.collection = old.collection.clone();
+                        }
                         self.upsert(&entry)?;
                         if part {
                             stats.parts += 1;
@@ -229,8 +284,7 @@ impl Index {
             }
         }
         // Forget files that disappeared from the scanned roots (rows outside the roots stay).
-        let all = self.entries()?;
-        for e in all {
+        for e in previous {
             if roots.iter().any(|r| e.path.starts_with(&path_key(r))) && !seen.contains(&e.path) {
                 self.conn.execute("DELETE FROM entries WHERE path = ?1", params![e.path]).map_err(|e| format!("library: {e}"))?;
                 stats.removed += 1;
@@ -242,7 +296,7 @@ impl Index {
     pub fn entries(&self) -> Result<Vec<Entry>, String> {
         let mut stmt = self
             .conn
-            .prepare("SELECT path, kind, uid, name, client, categories, tags, description, width, height, depth, materials, modified, hash FROM entries ORDER BY name")
+            .prepare("SELECT path, kind, uid, name, client, categories, tags, description, width, height, depth, materials, modified, hash, thumbnail, favorite, collection FROM entries ORDER BY name")
             .map_err(|e| format!("library: {e}"))?;
         let rows = stmt
             .query_map([], |r| {
@@ -261,6 +315,9 @@ impl Index {
                     materials: unlist(&r.get::<_, String>(11)?),
                     modified: r.get::<_, i64>(12)? as u64,
                     hash: r.get(13)?,
+                    thumbnail: r.get(14)?,
+                    favorite: r.get::<_, i64>(15)? != 0,
+                    collection: r.get(16)?,
                 })
             })
             .map_err(|e| format!("library: {e}"))?;
@@ -301,6 +358,24 @@ impl Index {
         let e = Entry::from_part(path, &p);
         self.upsert(&e)?;
         Ok(e)
+    }
+
+    /// Marks one row as favorite. The file is untouched.
+    pub fn set_favorite(&self, path: &Path, favorite: bool) -> Result<(), String> {
+        self.conn.execute("UPDATE entries SET favorite = ?1 WHERE path = ?2", params![favorite, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        Ok(())
+    }
+
+    /// Sets the collection label of one row. The file is untouched.
+    pub fn set_collection(&self, path: &Path, collection: &str) -> Result<(), String> {
+        self.conn.execute("UPDATE entries SET collection = ?1 WHERE path = ?2", params![collection, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        Ok(())
+    }
+
+    /// Sets the cached thumbnail reference of one row. The file is untouched.
+    pub fn set_thumbnail(&self, path: &Path, thumbnail: &str) -> Result<(), String> {
+        self.conn.execute("UPDATE entries SET thumbnail = ?1 WHERE path = ?2", params![thumbnail, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        Ok(())
     }
 
     /// Removes one row (the file stays).
@@ -390,6 +465,34 @@ mod tests {
         dir
     }
 
+    fn columns(index: &Index) -> Vec<String> {
+        let mut stmt = index.conn.prepare("PRAGMA table_info(entries)").unwrap();
+        let rows = stmt.query_map([], |r| r.get::<_, String>(1)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap()
+    }
+
+    fn sample_entry(path: &Path) -> Entry {
+        Entry {
+            path: path_key(path),
+            kind: "part".into(),
+            uid: "u1".into(),
+            name: "Base 600".into(),
+            client: String::new(),
+            categories: vec!["Kitchen base".into()],
+            tags: vec!["60 cm".into()],
+            description: "drawer base".into(),
+            width: Some(600.0),
+            height: Some(720.0),
+            depth: Some(560.0),
+            materials: vec!["Board".into()],
+            modified: 7,
+            hash: "abc".into(),
+            thumbnail: String::new(),
+            favorite: false,
+            collection: String::new(),
+        }
+    }
+
     #[test]
     fn indexes_and_searches_parts() {
         let dir = scratch("index");
@@ -433,5 +536,136 @@ mod tests {
         assert_eq!(stats.removed, 1);
         assert!(index.entries().unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn fresh_database_has_annotation_columns() {
+        let dir = scratch("fresh-columns");
+        let index = Index::open_at(&dir.join("index.sqlite")).unwrap();
+        let cols = columns(&index);
+        assert!(cols.iter().any(|c| c == "thumbnail"));
+        assert!(cols.iter().any(|c| c == "favorite"));
+        assert!(cols.iter().any(|c| c == "collection"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn old_database_migrates_annotation_columns() {
+        let dir = scratch("old-columns");
+        let db = dir.join("index.sqlite");
+        let old = rusqlite::Connection::open(&db).unwrap();
+        old.execute_batch(
+            "CREATE TABLE entries (
+                path TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                uid TEXT NOT NULL DEFAULT '',
+                name TEXT NOT NULL,
+                client TEXT NOT NULL DEFAULT '',
+                categories TEXT NOT NULL DEFAULT '',
+                tags TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
+                width REAL,
+                height REAL,
+                depth REAL,
+                materials TEXT NOT NULL DEFAULT '',
+                modified INTEGER NOT NULL DEFAULT 0,
+                hash TEXT NOT NULL DEFAULT ''
+            );
+            INSERT INTO entries (path, kind, name) VALUES ('/legacy/old.cabprt', 'part', 'Legacy');",
+        )
+        .unwrap();
+        drop(old);
+
+        let index = Index::open_at(&db).unwrap();
+        let cols = columns(&index);
+        assert!(cols.iter().any(|c| c == "thumbnail"));
+        assert!(cols.iter().any(|c| c == "favorite"));
+        assert!(cols.iter().any(|c| c == "collection"));
+        let rows = index.entries().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "Legacy");
+        assert!(rows[0].thumbnail.is_empty());
+        assert!(!rows[0].favorite);
+        assert!(rows[0].collection.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn upsert_roundtrips_annotations() {
+        let dir = scratch("roundtrip");
+        let file = dir.join("base.cabprt");
+        let index = Index::open_at(&dir.join("index.sqlite")).unwrap();
+        let mut e = sample_entry(&file);
+        e.thumbnail = "thumbs/base.png".into();
+        e.favorite = true;
+        e.collection = "Tall units".into();
+        index.upsert(&e).unwrap();
+
+        let rows = index.entries().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0], e);
+
+        drop(index);
+        let reopened = Index::open_at(&dir.join("index.sqlite")).unwrap();
+        assert_eq!(reopened.entries().unwrap(), vec![e]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn annotation_updates_persist_after_reopen() {
+        let dir = scratch("annotations");
+        let file = dir.join("base.cabprt");
+        let db = dir.join("index.sqlite");
+        let index = Index::open_at(&db).unwrap();
+        index.upsert(&sample_entry(&file)).unwrap();
+        index.set_favorite(&file, true).unwrap();
+        index.set_collection(&file, "Tall units").unwrap();
+        index.set_thumbnail(&file, "thumbs/base.png").unwrap();
+        drop(index);
+
+        let reopened = Index::open_at(&db).unwrap();
+        let rows = reopened.entries().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].favorite);
+        assert_eq!(rows[0].collection, "Tall units");
+        assert_eq!(rows[0].thumbnail, "thumbs/base.png");
+
+        reopened.set_favorite(&file, false).unwrap();
+        drop(reopened);
+        let reopened = Index::open_at(&db).unwrap();
+        assert!(!reopened.entries().unwrap()[0].favorite);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reindex_keeps_annotations() {
+        let dir = scratch("reindex-annotations");
+        let mut s = design::Session::new(Project::new("Tall"));
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+        s.execute("cabinet.add", &json!({"width": 400.0, "height": 2200.0, "depth": 600.0, "material": "Board"})).unwrap();
+        let file = dir.join("tall.cabprt");
+        crate::write(&file, s.project.save()).unwrap();
+        let mut index = Index::open_at(&dir.join("index.sqlite")).unwrap();
+        index.reindex(std::slice::from_ref(&dir)).unwrap();
+        index.set_favorite(&file, true).unwrap();
+        index.set_collection(&file, "Tall units").unwrap();
+        index.set_thumbnail(&file, "thumbs/tall.png").unwrap();
+
+        index.reindex(std::slice::from_ref(&dir)).unwrap();
+        let rows = index.entries().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].favorite);
+        assert_eq!(rows[0].collection, "Tall units");
+        assert_eq!(rows[0].thumbnail, "thumbs/tall.png");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn entry_json_accepts_the_old_shape() {
+        let e: Entry = serde_json::from_value(json!({"path": "/p/base.cabprt", "kind": "part", "name": "Base"})).unwrap();
+        assert_eq!(e.name, "Base");
+        assert!(!e.favorite);
+        assert!(e.collection.is_empty());
+        assert!(e.thumbnail.is_empty());
     }
 }
