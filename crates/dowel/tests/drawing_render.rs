@@ -113,6 +113,75 @@ fn drawing_save_and_load_keeps_sheets_views_and_dimensions() {
 }
 
 #[test]
+fn drawing_front_view_uses_the_real_panel_contour() {
+    let scratch = Scratch::new("contour");
+    let mut s = Session::new(Project::new("Shaped door"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    let id = s
+        .execute(
+            "panel.add",
+            &json!({
+                "material": "Board",
+                "plane": "front",
+                "size": [600.0, 720.0],
+                "position": [0.0, 0.0, 0.0],
+                "name": "Shaped door",
+                "kind": "door"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    // R80 at the top-right corner: five segments instead of four, so the outline is no longer a rectangle.
+    s.execute("panel.corner", &json!({"id": id, "at": [600.0, 720.0], "radius": 80.0})).unwrap();
+    let part = scratch.file("shaped.cabprt");
+    cabinetcraft_core::write(&part, s.project.save()).unwrap();
+
+    let mut d = Drawing::new("Shaped door", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Shaped door"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front"})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    let path = svg.split("<path ").nth(1).expect("the front view is a path, not a box");
+    let data = path.split("d=\"").nth(1).expect("the path has data").split('"').next().unwrap();
+    assert!(data.matches('L').count() > 4, "a rounded corner is a real polyline: {data}");
+    assert!(svg.matches("<rect").count() >= 3, "the sheet frame and title block remain");
+}
+
+#[test]
+fn drawing_bom_groups_parts_and_prints_the_table() {
+    let scratch = Scratch::new("bom");
+    let mut s = Session::new(Project::new("Two doors"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 2})).unwrap();
+    s.project.ensure_uid();
+    let part = scratch.file("two-doors.cabprt");
+    cabinetcraft_core::write(&part, s.project.save()).unwrap();
+
+    let mut d = Drawing::new("Two doors", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Two doors"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "drawing.set", &json!({"sheet": sheet, "bom": true})).unwrap();
+
+    let bom = drawing_doc::execute(&mut d, "drawing.bom", &json!({})).unwrap();
+    let rows = bom["rows"].as_array().unwrap();
+    assert!(
+        rows.iter().any(|r| r["name"] == json!("Door") && r["qty"] == json!(2)),
+        "two identical doors share one row: {rows:?}"
+    );
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains("Qty"), "the BOM has a header");
+    assert!(svg.contains(">2</text>"), "the grouped quantity is printed");
+
+    let back = Drawing::load(&d.save()).unwrap();
+    assert!(back.sheets[0].bom, "the flag survives save/load");
+}
+
+#[test]
 fn render_document_round_trip_and_validation() {
     let scratch = Scratch::new("render");
     let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
@@ -199,5 +268,5 @@ fn drawing_views_can_target_one_project_instance() {
 
     let svg = d.svg(sheet).unwrap();
     assert!(svg.contains("CC-100"));
-    assert!(svg.matches("<rect").count() >= 3 + built, "one box per part plus the frame");
+    assert!(svg.matches("<path").count() >= built, "one contour path per part plus the frame");
 }

@@ -1,4 +1,4 @@
-//! Product views from parts: front and axonometric (2D projections of bounding boxes).
+//! Product views from parts: real front contours and axonometric projections of bounding boxes.
 
 use crate::design::{Kind, Part};
 
@@ -25,6 +25,63 @@ pub fn front_view(parts: &[Part], doors: bool) -> Vec<FrontRect> {
         .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v.into_iter().map(|(_, r)| r).collect()
+}
+
+/// One part contour in the front view: closed loops in mm (X right, Y up).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrontContour {
+    /// Projected loops: the panel outline and its cut-outs.
+    pub loops: Vec<Vec<[f64; 2]>>,
+    pub kind: Kind,
+    /// Index in the parts list.
+    pub part: usize,
+}
+
+impl FrontContour {
+    /// Bounding box of all projected loops: ([min x, min y], [max x, max y]).
+    pub fn bounds(&self) -> Option<([f64; 2], [f64; 2])> {
+        self.loops.iter().flatten().fold(None, |acc, p| {
+            let (lo, hi) = acc.unwrap_or(([f64::MAX; 2], [f64::MIN; 2]));
+            Some(([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
+        })
+    }
+}
+
+/// Front view from the real panel contours, from far to near (draw in order).
+/// Without `doors`, doors and drawer fronts are hidden.
+/// A part edge-on to the view projects to a line: its loop is kept, so the edge still shows.
+pub fn front_contours(parts: &[Part], doors: bool) -> Vec<FrontContour> {
+    let mut v: Vec<(f64, FrontContour)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| doors || !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding))
+        .filter_map(|(i, p)| {
+            let loops: Vec<Vec<[f64; 2]>> = crate::contour::loops(&p.panel.segs)
+                .ok()?
+                .into_iter()
+                .map(|lp| {
+                    let mut pts = Vec::new();
+                    for (segment, reversed) in lp {
+                        let seg = if reversed { crate::contour::reversed(&p.panel.segs[segment]) } else { p.panel.segs[segment] };
+                        for q in crate::contour::tessellate(&seg, 0.05) {
+                            pts.push(match &p.panel.frame {
+                                Some(frame) => {
+                                    let world = frame.apply([q[0], q[1], 0.0]);
+                                    [world[0], world[1]]
+                                }
+                                None => [p.origin[0] + q[0], p.origin[1] + q[1]],
+                            });
+                        }
+                    }
+                    pts
+                })
+                .filter(|pts| pts.len() >= 2)
+                .collect();
+            (!loops.is_empty()).then_some((p.origin[2], FrontContour { loops, kind: p.kind, part: i }))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    v.into_iter().map(|(_, c)| c).collect()
 }
 
 /// View bounding box: ([min x, min y], [max x, max y]).

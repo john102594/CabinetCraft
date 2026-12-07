@@ -1,6 +1,6 @@
 //! Drawing document `.cabdraw`: sheets with orthographic views of a part or project, dimensions,
-//! notes and an editable title block. The SVG is generated from the built geometry; the document
-//! keeps the choices, not a bitmap.
+//! notes, an editable title block and an optional bill of materials. The SVG is generated from the
+//! built geometry; the document keeps the choices, not a bitmap.
 
 use std::path::Path;
 
@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::assembly::Assembly;
 use crate::design::{self, Part, Project};
+use crate::panel::material_name;
+use crate::view::{FrontContour, front_contours};
 
 pub const FORMAT: &str = "cabinetcraft-drawing/1";
 
@@ -79,6 +81,20 @@ pub struct Sheet {
     pub dimensions: Vec<Dimension>,
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Print the bill of materials (grouped source parts) on the sheet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bom: bool,
+}
+
+/// One row of the sheet bill of materials: identical source parts grouped.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct BomRow {
+    pub name: String,
+    /// Material as stored, `Name\rArticle`.
+    pub material: String,
+    /// Width × height × thickness, mm.
+    pub size: [f64; 3],
+    pub qty: usize,
 }
 
 fn default_sheet() -> (f64, f64) {
@@ -151,6 +167,11 @@ impl Drawing {
         }
     }
 
+    /// Source parts grouped for the sheet bill of materials.
+    pub fn bom(&self) -> Result<Vec<BomRow>, String> {
+        Ok(bom_rows(&self.source_parts()?))
+    }
+
     /// SVG of one sheet, A4 landscape unless the sheet says otherwise.
     pub fn svg(&self, sheet_id: u32) -> Result<String, String> {
         let sheet = self.sheet(sheet_id)?;
@@ -195,6 +216,29 @@ fn project(kind: ViewKind, p: &Part) -> (f64, f64, f64, f64) {
     }
 }
 
+/// Source parts grouped by name, material and size (rounded to 0.1 mm).
+fn bom_rows(parts: &[Part]) -> Vec<BomRow> {
+    let round = |v: f64| (v * 10.0).round() / 10.0;
+    let mut rows: Vec<BomRow> = Vec::new();
+    for p in parts {
+        let size = [round(p.panel.size.0), round(p.panel.size.1), round(p.panel.thickness)];
+        let same = |r: &BomRow| r.name == p.panel.name && r.material == p.panel.material && r.size == size;
+        match rows.iter_mut().find(|r| same(r)) {
+            Some(r) => r.qty += 1,
+            None => rows.push(BomRow { name: p.panel.name.clone(), material: p.panel.material.clone(), size, qty: 1 }),
+        }
+    }
+    rows.sort_by(|a, b| {
+        a.material
+            .cmp(&b.material)
+            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| a.size[0].total_cmp(&b.size[0]))
+            .then_with(|| a.size[1].total_cmp(&b.size[1]))
+            .then_with(|| a.size[2].total_cmp(&b.size[2]))
+    });
+    rows
+}
+
 fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) -> String {
     let (sw, sh) = sheet.size;
     let mut s = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}mm" height="{sh}mm" viewBox="0 0 {sw} {sh}">"#);
@@ -213,26 +257,63 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
     s.push_str(&text(x0 + 122.0, y0 + 10.0, 3.0, &format!("Scale {}", sheet.scale)));
     s.push_str(&text(x0 + 122.0, y0 + 30.0, 3.0, &format!("Sheet {}", sheet.id)));
 
+    // Front views use the real panel contours; the other views keep the projected boxes.
+    let fronts = if sheet.views.iter().any(|v| v.kind == ViewKind::Front) { front_contours(parts, true) } else { Vec::new() };
     for v in &sheet.views {
         let selected: Vec<&Part> = parts.iter().filter(|p| v.instance.is_none_or(|id| p.owner == id)).collect();
         if selected.is_empty() {
             continue;
         }
-        let boxes: Vec<(f64, f64, f64, f64)> = selected.iter().map(|p| project(v.kind, p)).collect();
-        let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
-        let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
-        let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
-        let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
-        let (bw, bh) = ((maxx - minx).max(1.0), (maxy - miny).max(1.0));
-        let k = (v.width / bw).min(60.0 / bh).min(10.0);
-        let ox = v.position[0] + (v.width - bw * k) / 2.0 - minx * k;
-        let oy = v.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
-        for (x, y, w, h) in boxes {
-            let (px, py) = (ox + x * k, oy - (y + h) * k);
-            s.push_str(&format!(r#"<rect x="{px:.2}" y="{py:.2}" width="{:.2}" height="{:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#, w * k, h * k));
+        let fit = |minx: f64, miny: f64, maxx: f64, maxy: f64| {
+            let (bw, bh) = ((maxx - minx).max(1.0), (maxy - miny).max(1.0));
+            let k = (v.width / bw).min(60.0 / bh).min(10.0);
+            let ox = v.position[0] + (v.width - bw * k) / 2.0 - minx * k;
+            let oy = v.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
+            (k, ox, oy)
+        };
+        let contours: Vec<&FrontContour> = if v.kind == ViewKind::Front {
+            fronts.iter().filter(|c| v.instance.is_none_or(|id| parts[c.part].owner == id)).collect()
+        } else {
+            Vec::new()
+        };
+        let contour_bounds = contours.iter().filter_map(|c| c.bounds()).fold(None, |acc, (lo, hi)| {
+            let (alo, ahi) = acc.unwrap_or(([f64::MAX; 2], [f64::MIN; 2]));
+            Some(([alo[0].min(lo[0]), alo[1].min(lo[1])], [ahi[0].max(hi[0]), ahi[1].max(hi[1])]))
+        });
+        let factor;
+        if let Some((lo, hi)) = contour_bounds {
+            let (k, ox, oy) = fit(lo[0], lo[1], hi[0], hi[1]);
+            factor = k;
+            for c in &contours {
+                let mut d = String::new();
+                for lp in c.loops.iter().filter(|lp| lp.len() >= 2) {
+                    for (i, p) in lp.iter().enumerate() {
+                        let x = ox + p[0] * k;
+                        let y = oy - p[1] * k;
+                        d.push_str(if i == 0 { "M" } else { "L" });
+                        d.push_str(&format!("{x:.2} {y:.2} "));
+                    }
+                    d.push_str("Z ");
+                }
+                if !d.is_empty() {
+                    s.push_str(&format!(r#"<path d="{}" fill="none" stroke='#000' stroke-width="0.25"/>"#, d.trim_end()));
+                }
+            }
+        } else {
+            let boxes: Vec<(f64, f64, f64, f64)> = selected.iter().map(|p| project(v.kind, p)).collect();
+            let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
+            let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
+            let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
+            let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
+            let (k, ox, oy) = fit(minx, miny, maxx, maxy);
+            factor = k;
+            for (x, y, w, h) in boxes {
+                let (px, py) = (ox + x * k, oy - (y + h) * k);
+                s.push_str(&format!(r#"<rect x="{px:.2}" y="{py:.2}" width="{:.2}" height="{:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#, w * k, h * k));
+            }
         }
         let label = if v.label.is_empty() { format!("{:?}", v.kind) } else { v.label.clone() };
-        s.push_str(&text(v.position[0], v.position[1] + 66.0, 3.5, &format!("{label}  1:{:.1}", 1.0 / k)));
+        s.push_str(&text(v.position[0], v.position[1] + 66.0, 3.5, &format!("{label}  1:{:.1}", 1.0 / factor)));
     }
 
     for d in &sheet.dimensions {
@@ -248,6 +329,45 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
         let measured = (dx * dx + dy * dy).sqrt();
         let label = if d.text.is_empty() { n(measured) } else { d.text.clone() };
         s.push_str(&text((ax + bx) / 2.0 - 8.0, (ay + by) / 2.0 - 1.5, 3.0, &label));
+    }
+
+    if sheet.bom {
+        let rows = bom_rows(parts);
+        if !rows.is_empty() {
+            // Just above the title block, in its width.
+            let (bx, bw) = (sw - 190.0, 185.0);
+            let row_h = 4.0;
+            let extra = usize::from(rows.len() > 20);
+            let shown = rows.len().min(20);
+            let height = (shown + 1 + extra) as f64 * row_h;
+            let top = y0 - 3.0 - height;
+            s.push_str(&format!(r#"<rect x="{bx}" y="{top:.2}" width="{bw}" height="{height:.2}" fill="none" stroke='#000' stroke-width="0.3"/>"#));
+            for cx in [bx + 52.0, bx + 104.0, bx + 160.0] {
+                s.push_str(&format!(r#"<line x1="{cx}" y1="{top:.2}" x2="{cx}" y2="{:.2}" stroke='#000' stroke-width="0.2"/>"#, top + height));
+            }
+            s.push_str(&format!(
+                r#"<line x1="{bx}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke='#000' stroke-width="0.2"/>"#,
+                top + row_h,
+                bx + bw,
+                top + row_h
+            ));
+            let head = top + row_h - 1.3;
+            s.push_str(&text(bx + 2.0, head, 2.8, &crate::i18n::t("Name")));
+            s.push_str(&text(bx + 54.0, head, 2.8, &crate::i18n::t("Material")));
+            s.push_str(&text(bx + 106.0, head, 2.8, &crate::i18n::t("Size")));
+            s.push_str(&text(bx + 162.0, head, 2.8, &crate::i18n::t("Qty")));
+            for (i, r) in rows.iter().take(shown).enumerate() {
+                let ry = top + (i + 2) as f64 * row_h - 1.3;
+                let size = format!("{} × {} × {}", n(r.size[0]), n(r.size[1]), n(r.size[2]));
+                s.push_str(&text(bx + 2.0, ry, 2.8, &r.name));
+                s.push_str(&text(bx + 54.0, ry, 2.8, material_name(&r.material)));
+                s.push_str(&text(bx + 106.0, ry, 2.8, &size));
+                s.push_str(&text(bx + 162.0, ry, 2.8, &r.qty.to_string()));
+            }
+            if extra == 1 {
+                s.push_str(&text(bx + 2.0, top + (shown + 2) as f64 * row_h - 1.3, 2.5, &format!("… {} more", rows.len() - shown)));
+            }
+        }
     }
 
     let mut y = sh - 30.0;
@@ -273,7 +393,24 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             if let Some(v) = args.get("source").and_then(Value::as_str) {
                 d.source = v.into();
             }
-            Ok(json!({"name": d.name, "client": d.client, "source": d.source}))
+            let mut sheet_bom = None;
+            if let Some(v) = args.get("bom") {
+                let bom = v.as_bool().ok_or("bom must be true or false")?;
+                let id = match args.get("sheet").and_then(Value::as_u64) {
+                    Some(id) => id as u32,
+                    None if d.sheets.len() == 1 => d.sheets[0].id,
+                    None if d.sheets.is_empty() => return Err("bom: the drawing has no sheets".into()),
+                    None => return Err("bom: pass the sheet id".into()),
+                };
+                d.sheet_mut(id)?.bom = bom;
+                sheet_bom = Some((id, bom));
+            }
+            let mut out = json!({"name": d.name, "client": d.client, "source": d.source});
+            if let Some((id, bom)) = sheet_bom {
+                out["sheet"] = json!(id);
+                out["bom"] = json!(bom);
+            }
+            Ok(out)
         }
         "sheet.add" => {
             let id = d.next_id();
@@ -289,6 +426,7 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
                 views: Vec::new(),
                 dimensions: Vec::new(),
                 notes: Vec::new(),
+                bom: false,
             });
             Ok(json!({"id": id}))
         }
@@ -376,6 +514,7 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             d.sheet_mut(sheet)?.notes.push(text.into());
             Ok(json!({"notes": d.sheet(sheet)?.notes.len()}))
         }
+        "drawing.bom" => Ok(json!({"rows": d.bom()?})),
         "drawing.svg" => {
             let sheet = u32_arg(args, "sheet")?;
             Ok(json!({"svg": d.svg(sheet)?}))
@@ -399,7 +538,7 @@ fn point2(v: Option<&Value>) -> Option<[f64; 2]> {
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("drawing.get", "the whole drawing as JSON"),
-    ("drawing.set", "{name?, client?, source?} — title and the .cabprt/.cabprj source"),
+    ("drawing.set", "{name?, client?, source?, sheet?, bom?} — title, source; bom prints the bill of materials on a sheet"),
     ("sheet.add", "{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}"),
     ("sheet.set", "{id, ...fields}"),
     ("sheet.remove", "{id}"),
@@ -408,6 +547,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("dimension.add", "{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}"),
     ("dimension.remove", "{sheet, id}"),
     ("note.add", "{sheet, text}"),
+    ("drawing.bom", "source parts grouped as [{name, material, size: [w,h,t], qty}]"),
     ("drawing.svg", "{sheet} → {svg}"),
     ("drawing.html", "all sheets → {html}"),
 ];
@@ -439,7 +579,8 @@ mod tests {
         execute(&mut d, "note.add", &json!({"sheet": sheet, "text": "18 mm board"})).unwrap();
         let svg = d.svg(sheet).unwrap();
         assert!(svg.contains("<svg") && svg.contains("CC-001") && svg.contains("600"));
-        assert!(svg.matches("<rect").count() > 3);
+        assert!(svg.matches("<path").count() >= 1, "the front view uses the panel contour");
+        assert!(svg.matches("<rect").count() >= 3);
         let html = d.html().unwrap();
         assert!(html.contains("<svg"));
         std::fs::remove_dir_all(&dir).unwrap();

@@ -373,6 +373,12 @@ impl State {
                 self.exec("sheet.set", serde_json::json!({"id": sheet.id, "scale": v}));
             }
             ui.end_row();
+            ui.label(crate::i18n::t("Bill of materials"));
+            let mut bom = sheet.bom;
+            if ui.checkbox(&mut bom, "").changed() {
+                self.exec("drawing.set", serde_json::json!({"sheet": sheet.id, "bom": bom}));
+            }
+            ui.end_row();
         });
         ui.weak(crate::i18n::t(format!(
             "{:.0} × {:.0} mm · {} views · {} dimensions",
