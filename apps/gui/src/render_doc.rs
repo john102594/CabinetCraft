@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design;
-use cabinetcraft_core::render_doc::{LightKind, RenderDoc};
+use cabinetcraft_core::render_doc::{LightKind, Projection, RenderDoc};
 use eframe::egui::{self, Color32};
 use serde_json::json;
 
@@ -290,6 +290,22 @@ impl State {
 
     fn camera_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(crate::i18n::t("Camera"));
+        let mut projection = self.doc.camera.projection;
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Projection"));
+            egui::ComboBox::from_id_salt("render_doc_projection")
+                .selected_text(projection_label(projection))
+                .width(140.0)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut projection, Projection::Perspective, crate::i18n::t("Perspective"));
+                    ui.selectable_value(&mut projection, Projection::Orthographic, crate::i18n::t("Orthographic"));
+                });
+            ui.weak(crate::i18n::t("Orthographic keeps parallel edges; perspective matches the eye."));
+        });
+        if projection != self.doc.camera.projection {
+            self.exec("render.set", json!({"projection": projection_name(projection)}));
+        }
+
         let (mut yaw, mut pitch) = (self.doc.camera.yaw, self.doc.camera.pitch);
         let mut angles_changed = false;
         ui.horizontal(|ui| {
@@ -339,6 +355,47 @@ impl State {
         if let Some(zoom) = set_zoom {
             self.exec("camera.set", json!({"zoom": zoom}));
         }
+    }
+
+    /// The look of the picture: exposure, white balance, environment map and safe frame. Saved in
+    /// the document so the native renderer and the PNG read the same values; the fields nearer the
+    /// rasterizer (the HDRI download, the tone mapping) arrive with a later task.
+    fn tone_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Exposure and environment"));
+        let mut exposure = self.doc.exposure;
+        let mut white_balance = self.doc.white_balance;
+        let mut safe_frame = self.doc.safe_frame;
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Exposure"));
+            changed |= ui.add(egui::DragValue::new(&mut exposure).range(-5.0..=5.0).speed(0.05).suffix(" EV")).changed();
+            ui.label(crate::i18n::t("White balance"));
+            changed |= ui.add(egui::DragValue::new(&mut white_balance).range(2000..=12000).speed(25.0).suffix(" K")).changed();
+            changed |= ui.checkbox(&mut safe_frame, crate::i18n::t("Safe frame")).changed();
+        });
+        if changed {
+            self.exec("render.set", json!({"exposure": exposure, "white_balance": white_balance, "safe_frame": safe_frame}));
+        }
+
+        let mut environment = self.doc.environment.clone().unwrap_or_default();
+        let mut intensity = self.doc.environment_intensity;
+        let mut environment_changed = false;
+        let mut intensity_changed = false;
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Environment"));
+            let width = (ui.available_width() - 260.0).max(160.0);
+            environment_changed = ui.add(egui::TextEdit::singleline(&mut environment).desired_width(width)).changed();
+            ui.label(crate::i18n::t("Environment intensity"));
+            intensity_changed = ui.add(egui::DragValue::new(&mut intensity).range(0.0..=4.0).speed(0.05)).changed();
+        });
+        if environment_changed {
+            // An empty field stores no map: the command turns the blank path into none.
+            self.exec("render.set", json!({"environment": environment.trim()}));
+        } else if intensity_changed {
+            self.exec("render.set", json!({"environment_intensity": intensity}));
+        }
+        ui.weak(crate::i18n::t("An HDRI or image, resolved relative to this document and loaded when the picture is rendered."));
+        ui.weak(crate::i18n::t("Saved for the native renderer; the PNG helper keeps its studio lighting."));
     }
 
     /// Global opening of every door and drawer; the fraction is saved in the document, unlike the
@@ -505,6 +562,21 @@ fn kind_label(kind: LightKind) -> String {
     })
 }
 
+/// The lowercase name the document stores, matching the serde rename.
+fn projection_name(projection: Projection) -> &'static str {
+    match projection {
+        Projection::Perspective => "perspective",
+        Projection::Orthographic => "orthographic",
+    }
+}
+
+fn projection_label(projection: Projection) -> String {
+    crate::i18n::t(match projection {
+        Projection::Perspective => "Perspective",
+        Projection::Orthographic => "Orthographic",
+    })
+}
+
 /// Shows the render window; `open` goes false when the user closes it.
 /// Content of the render tab.
 pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
@@ -526,6 +598,8 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
         state.output_ui(ui);
         ui.separator();
         state.camera_ui(ui);
+        ui.separator();
+        state.tone_ui(ui);
         ui.separator();
         state.opening_ui(ui);
         ui.separator();

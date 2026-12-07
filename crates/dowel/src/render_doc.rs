@@ -9,6 +9,15 @@ use serde_json::{Value, json};
 
 pub const FORMAT: &str = "cabinetcraft-render/1";
 
+/// Camera projection: natural perspective (the default) or parallel orthographic.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Projection {
+    #[default]
+    Perspective,
+    Orthographic,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Camera {
     /// Degrees around the vertical axis.
@@ -22,11 +31,13 @@ pub struct Camera {
     /// Relative zoom factor: 1 fits the model, 2 is twice as close; none — fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zoom: Option<f64>,
+    #[serde(default)]
+    pub projection: Projection,
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { yaw: 35.0, pitch: 20.0, target: [0.0; 3], zoom: None }
+        Camera { yaw: 35.0, pitch: 20.0, target: [0.0; 3], zoom: None, projection: Projection::Perspective }
     }
 }
 
@@ -79,6 +90,21 @@ pub struct RenderDoc {
     pub preset: String,
     #[serde(default)]
     pub camera: Camera,
+    /// Exposure compensation in EV, added to the physical lights.
+    #[serde(default)]
+    pub exposure: f64,
+    /// White balance in kelvin.
+    #[serde(default = "default_white_balance")]
+    pub white_balance: u32,
+    /// HDRI or environment map, resolved like `source`; the image is loaded on demand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    /// 0…4.
+    #[serde(default = "default_intensity")]
+    pub environment_intensity: f64,
+    /// Draws the title-safe frame over the picture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safe_frame: bool,
     #[serde(default = "default_true")]
     pub shadows: bool,
     #[serde(default = "default_true")]
@@ -107,6 +133,9 @@ fn default_height() -> u32 {
 fn default_preset() -> String {
     "studio".into()
 }
+fn default_white_balance() -> u32 {
+    6500
+}
 fn default_true() -> bool {
     true
 }
@@ -130,6 +159,11 @@ impl RenderDoc {
             height: default_height(),
             preset: default_preset(),
             camera: Camera::default(),
+            exposure: 0.0,
+            white_balance: default_white_balance(),
+            environment: None,
+            environment_intensity: 1.0,
+            safe_frame: false,
             shadows: true,
             ceiling: true,
             background: default_background(),
@@ -163,6 +197,15 @@ impl RenderDoc {
         if !(-89.9..=89.9).contains(&self.camera.pitch) {
             return Err("camera pitch must be between -90 and 90 degrees".into());
         }
+        if !(-5.0..=5.0).contains(&self.exposure) {
+            return Err("exposure must be between -5 and 5 EV".into());
+        }
+        if !(2000..=12000).contains(&self.white_balance) {
+            return Err("white balance must be between 2000 and 12000 K".into());
+        }
+        if !(0.0..=4.0).contains(&self.environment_intensity) {
+            return Err("environment intensity must be between 0 and 4".into());
+        }
         if !(0.0..=1.0).contains(&self.open_doors) {
             return Err("the door opening must be between 0 and 1".into());
         }
@@ -194,6 +237,11 @@ impl RenderDoc {
             "height": self.height,
             "preset": self.preset,
             "camera": self.camera,
+            "exposure": self.exposure,
+            "white_balance": self.white_balance,
+            "environment": self.environment,
+            "environment_intensity": self.environment_intensity,
+            "safe_frame": self.safe_frame,
             "shadows": self.shadows,
             "ceiling": self.ceiling,
             "background": self.background,
@@ -247,6 +295,29 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
             }
             if let Some(v) = args.get("open_drawers").and_then(Value::as_f64) {
                 r.open_drawers = v;
+            }
+            if let Some(v) = args.get("projection") {
+                r.camera.projection = projection(v)?;
+            }
+            if let Some(v) = number(args, "exposure")? {
+                r.exposure = v;
+            }
+            if let Some(v) = args.get("white_balance").filter(|v| !v.is_null()) {
+                r.white_balance = kelvin(v)?;
+            }
+            if let Some(v) = args.get("environment") {
+                r.environment = match v {
+                    Value::Null => None,
+                    Value::String(s) if s.trim().is_empty() => None,
+                    Value::String(s) => Some(s.trim().to_string()),
+                    _ => return Err("environment must be a path or null".into()),
+                };
+            }
+            if let Some(v) = number(args, "environment_intensity")? {
+                r.environment_intensity = v;
+            }
+            if let Some(v) = args.get("safe_frame").and_then(Value::as_bool) {
+                r.safe_frame = v;
             }
             r.validate()?;
             Ok(r.settings())
@@ -330,6 +401,27 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
     }
 }
 
+/// A numeric argument: absent or null leaves the field alone; present must be a number.
+fn number(args: &Value, key: &str) -> Result<Option<f64>, String> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v.as_f64().map(Some).ok_or_else(|| format!("{key} must be a number")),
+    }
+}
+
+/// Kelvin from JSON: a whole non-negative number; the range is checked by `validate`.
+fn kelvin(v: &Value) -> Result<u32, String> {
+    v.as_u64().and_then(|k| u32::try_from(k).ok()).ok_or_else(|| "white balance must be a whole number of kelvin".into())
+}
+
+fn projection(v: &Value) -> Result<Projection, String> {
+    match v.as_str() {
+        Some("perspective") => Ok(Projection::Perspective),
+        Some("orthographic") => Ok(Projection::Orthographic),
+        _ => Err("projection must be perspective or orthographic".into()),
+    }
+}
+
 fn vec3(v: &Value) -> Option<[f64; 3]> {
     let a = v.as_array()?;
     (a.len() == 3).then(|| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)])
@@ -343,7 +435,7 @@ fn vec3_u8(v: &Value) -> Option<[u8; 3]> {
 pub const COMMANDS: &[(&str, &str)] = &[
     ("render.get", "the whole render document as JSON"),
     ("render.settings", "compact settings for a backend"),
-    ("render.set", "{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1}"),
+    ("render.set", "{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1, projection?: perspective|orthographic, exposure?: -5…5 EV, white_balance?: 2000…12000 K, environment?: path|null, environment_intensity?: 0…4, safe_frame?: bool}"),
     ("camera.set", "{yaw?, pitch?, target?: [x,y,z], zoom?: relative factor, 1 fits | null}"),
     ("light.add", "{name?, kind: sun|point, at?: [x,y,z], intensity?, color?: [r,g,b], shadows?} → {id}"),
     ("light.set", "{id, name?, at?, intensity?, color?, shadows?}"),
@@ -398,5 +490,99 @@ mod tests {
         let old = RenderDoc::load(&value.to_string()).unwrap();
         assert_eq!((old.open_doors, old.open_drawers), (0.0, 0.0));
         assert!(old.validate().is_ok());
+    }
+
+    #[test]
+    fn tone_fields_round_trip_and_old_files_load_defaults() {
+        let mut r = RenderDoc::new("Tone", "part.cabprt");
+        assert_eq!(r.camera.projection, Projection::Perspective, "the natural view is the default");
+        assert_eq!((r.exposure, r.white_balance), (0.0, 6500));
+        assert_eq!((r.environment.as_deref(), r.environment_intensity), (None, 1.0));
+        assert!(!r.safe_frame, "the safe frame is off by default");
+
+        execute(
+            &mut r,
+            "render.set",
+            &json!({
+                "projection": "orthographic",
+                "exposure": 1.25,
+                "white_balance": 8000,
+                "environment": " studio.hdr ",
+                "environment_intensity": 0.6,
+                "safe_frame": true,
+            }),
+        )
+        .unwrap();
+        assert_eq!(r.camera.projection, Projection::Orthographic);
+        assert_eq!((r.exposure, r.white_balance), (1.25, 8000));
+        assert_eq!(r.environment.as_deref(), Some("studio.hdr"), "the path is trimmed");
+        assert_eq!(r.environment_intensity, 0.6);
+        assert!(r.safe_frame);
+        let settings = r.settings();
+        assert_eq!(settings["exposure"], 1.25);
+        assert_eq!(settings["white_balance"], 8000);
+        assert_eq!(settings["environment"], "studio.hdr");
+        assert_eq!(settings["environment_intensity"], 0.6);
+        assert_eq!(settings["safe_frame"], json!(true));
+        assert_eq!(settings["camera"]["projection"], "orthographic");
+
+        let text = r.save();
+        assert!(text.contains("\"projection\": \"orthographic\""), "serde writes the lowercase name");
+        let back = RenderDoc::load(&text).unwrap();
+        assert_eq!(back, r, "the fields survive a save/load round trip");
+
+        // An empty command changes nothing; an empty string and null both clear the environment.
+        let mut untouched = back.clone();
+        execute(&mut untouched, "render.set", &json!({})).unwrap();
+        assert_eq!(untouched, back);
+        let mut cleared = back.clone();
+        execute(&mut cleared, "render.set", &json!({"environment": "  "})).unwrap();
+        assert_eq!(cleared.environment, None);
+        execute(&mut cleared, "render.set", &json!({"environment": "night.hdr"})).unwrap();
+        assert_eq!(cleared.environment.as_deref(), Some("night.hdr"));
+        execute(&mut cleared, "render.set", &json!({"environment": null})).unwrap();
+        assert_eq!(cleared.environment, None);
+
+        // A file written before these fields existed loads with their defaults.
+        let mut value = serde_json::to_value(&r).unwrap();
+        let object = value.as_object_mut().unwrap();
+        for key in ["exposure", "white_balance", "environment", "environment_intensity", "safe_frame"] {
+            object.remove(key);
+        }
+        object.get_mut("camera").unwrap().as_object_mut().unwrap().remove("projection");
+        let old = RenderDoc::load(&value.to_string()).unwrap();
+        assert_eq!(old.camera.projection, Projection::Perspective);
+        assert_eq!((old.exposure, old.white_balance), (0.0, 6500));
+        assert_eq!((old.environment.as_deref(), old.environment_intensity), (None, 1.0));
+        assert!(!old.safe_frame);
+        assert!(old.validate().is_ok());
+    }
+
+    #[test]
+    fn tone_ranges_are_validated_atomically() {
+        let mut r = RenderDoc::new("Range", "part.cabprt");
+        let before = r.clone();
+        for args in [
+            json!({"exposure": 5.1}),
+            json!({"exposure": -5.1}),
+            json!({"white_balance": 1999}),
+            json!({"white_balance": 12001}),
+            json!({"environment_intensity": -0.01}),
+            json!({"environment_intensity": 4.01}),
+            json!({"white_balance": -100}),
+            json!({"white_balance": 6500.5}),
+            json!({"projection": "fisheye"}),
+            json!({"environment": 3}),
+            json!({"exposure": "bright"}),
+        ] {
+            let err = execute(&mut r, "render.set", &args).unwrap_err();
+            assert!(!err.is_empty(), "{args}");
+            assert_eq!(r, before, "{args} left the document untouched");
+        }
+
+        // The range edges are inside.
+        execute(&mut r, "render.set", &json!({"exposure": -5.0, "white_balance": 2000, "environment_intensity": 0.0})).unwrap();
+        execute(&mut r, "render.set", &json!({"exposure": 5.0, "white_balance": 12000, "environment_intensity": 4.0})).unwrap();
+        assert_eq!((r.exposure, r.white_balance, r.environment_intensity), (5.0, 12000, 4.0));
     }
 }
