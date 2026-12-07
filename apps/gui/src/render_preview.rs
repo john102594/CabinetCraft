@@ -4,6 +4,11 @@
 //! project. The caller shows it, then writes the returned camera into the render document. It lives
 //! outside `render_doc.rs` so the render window is only one user of the preview.
 //!
+//! The viewport camera is a parallel projection (millimetres per pixel): an orthographic render
+//! document matches it, while a perspective document can only be previewed approximately here. The
+//! viewport camera API has no perspective mode, so the window reports the difference instead of
+//! faking it.
+//!
 //! Wiring assumptions:
 //! - `main.rs` declares `mod render_preview;` (it does not yet, so `cargo check` ignores this file).
 //! - `State::source` is the path the window resolved. A source stored relative to a `.cabredr`

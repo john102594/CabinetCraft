@@ -1,10 +1,10 @@
 //! Render workspace window (`.cabredr`): output, camera, lights and material overrides.
 //!
 //! The document is the reproducible description of a picture; the PNG itself is produced by the
-//! external `cabinetcraft-render` helper through [`cabinetcraft_cli::render::run_source`], the same
-//! adapter the CLI and File -> Export use. Changes go through
-//! [`cabinetcraft_core::render_doc::execute`], like every other document, so the window stays a
-//! thin adapter over the core commands.
+//! external `cabinetcraft-render` helper. The window launches the helper through the CLI adapter,
+//! which carries the camera, opening, tone, safe-frame and projection settings. Changes go through
+//! [`cabinetcraft_core::render_doc::execute`], like every other document, so the window stays a thin
+//! adapter over the core commands.
 
 use std::path::{Path, PathBuf};
 
@@ -134,8 +134,9 @@ impl State {
         }
     }
 
-    /// Dialog choices to helper arguments. The helper has no preset or background switch: those
-    /// stay in the document for the native renderer, while the PNG is the three-quarter view.
+    /// Dialog choices to the helper's shared arguments. The helper has no preset or background
+    /// switch: those stay in the document for the native renderer, while the camera angles and the
+    /// opening are passed through.
     fn options(&self) -> cabinetcraft_cli::render::RenderOptions {
         let camera = &self.doc.camera;
         cabinetcraft_cli::render::RenderOptions {
@@ -152,6 +153,10 @@ impl State {
             supersample: None,
             open_doors: self.doc.open_doors as f32,
             open_drawers: self.doc.open_drawers as f32,
+            projection: camera.projection,
+            exposure: self.doc.exposure as f32,
+            white_balance: self.doc.white_balance,
+            safe_frame: self.doc.safe_frame,
         }
     }
 
@@ -302,6 +307,9 @@ impl State {
                 });
             ui.weak(crate::i18n::t("Orthographic keeps parallel edges; perspective matches the eye."));
         });
+        if self.doc.camera.projection == Projection::Perspective {
+            ui.weak(crate::i18n::t("The preview is always parallel, so the saved perspective only affects the PNG."));
+        }
         if projection != self.doc.camera.projection {
             self.exec("render.set", json!({"projection": projection_name(projection)}));
         }
@@ -358,8 +366,8 @@ impl State {
     }
 
     /// The look of the picture: exposure, white balance, environment map and safe frame. Saved in
-    /// the document so the native renderer and the PNG read the same values; the fields nearer the
-    /// rasterizer (the HDRI download, the tone mapping) arrive with a later task.
+    /// the document so the native renderer and the PNG read the same values; exposure, white balance
+    /// and the safe frame reach the PNG now, while the HDRI download arrives with a later task.
     fn tone_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(crate::i18n::t("Exposure and environment"));
         let mut exposure = self.doc.exposure;
@@ -395,7 +403,7 @@ impl State {
             self.exec("render.set", json!({"environment_intensity": intensity}));
         }
         ui.weak(crate::i18n::t("An HDRI or image, resolved relative to this document and loaded when the picture is rendered."));
-        ui.weak(crate::i18n::t("Saved for the native renderer; the PNG helper keeps its studio lighting."));
+        ui.weak(crate::i18n::t("The environment map is kept for the native renderer; the PNG helper still renders its studio lighting."));
     }
 
     /// Global opening of every door and drawer; the fraction is saved in the document, unlike the
@@ -608,4 +616,47 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
         state.materials_ui(ui);
         state.preview_ui(ui);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(doc: RenderDoc) -> State {
+        State {
+            doc,
+            path: PathBuf::new(),
+            dirty: false,
+            error: None,
+            status: String::new(),
+            preview: None,
+            preview3d: crate::render_preview::State::load(""),
+            material_name: String::new(),
+            material_value: String::new(),
+        }
+    }
+
+    fn value<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
+        arguments.iter().position(|argument| argument == flag).and_then(|at| arguments.get(at + 1)).map(String::as_str)
+    }
+
+    #[test]
+    fn tone_flags_reach_the_helper_only_when_they_change_the_picture() {
+        // A document from before the tone fields: the helper keeps its neutral defaults.
+        let mut doc = RenderDoc::new("Test", "part.cabprt");
+        let plain = cabinetcraft_cli::render::arguments(&state(doc.clone()).options());
+        assert_eq!(value(&plain, "--exposure"), None);
+        assert_eq!(value(&plain, "--white-balance"), None);
+        assert!(!plain.iter().any(|argument| argument == "--safe-frame" || argument == "--orthographic"));
+
+        doc.exposure = 1.25;
+        doc.white_balance = 3200;
+        doc.safe_frame = true;
+        doc.camera.projection = Projection::Orthographic;
+        let tuned = cabinetcraft_cli::render::arguments(&state(doc).options());
+        assert_eq!(value(&tuned, "--exposure"), Some("1.25"));
+        assert_eq!(value(&tuned, "--white-balance"), Some("3200"));
+        assert!(tuned.iter().any(|argument| argument == "--safe-frame"));
+        assert!(tuned.iter().any(|argument| argument == "--orthographic"));
+    }
 }

@@ -13,6 +13,7 @@ use cabinetcraft_core::panel;
 use cabinetcraft_core::partlib::{self, Search};
 use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::render_doc;
+use cabinetcraft_core::render_doc::Projection;
 use cabinetcraft_core::report;
 
 const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
@@ -258,9 +259,13 @@ fn run(args: &[String]) -> Result<(), String> {
                 target,
                 zoom,
                 supersample,
-                // The plain render command has no document to carry the opening.
+                // The plain render command has no document to carry the opening or the tone.
                 open_doors: 0.0,
                 open_drawers: 0.0,
+                projection: Projection::Perspective,
+                exposure: 0.0,
+                white_balance: 6500,
+                safe_frame: false,
             };
             render::run(Path::new(path), &out, &options)?;
             println!("→ {}", out.display());
@@ -602,9 +607,13 @@ fn render_doc_render(file: &str, rest: &[String]) -> Result<(), String> {
         target: target.iter().any(|v| *v != 0.0).then(|| target.map(|v| v as f32)),
         zoom: doc.camera.zoom.map(|z| z as f32),
         supersample: None,
-        // The document is the source of truth: the same fraction the GUI tab shows.
+        // The document is the source of truth: the same fraction and tone the GUI tab shows.
         open_doors: doc.open_doors as f32,
         open_drawers: doc.open_drawers as f32,
+        projection: doc.camera.projection,
+        exposure: doc.exposure as f32,
+        white_balance: doc.white_balance,
+        safe_frame: doc.safe_frame,
     };
     let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("png"));
     render::run_source(Path::new(&doc.source), &out, &options)?;

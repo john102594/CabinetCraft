@@ -7,6 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use cabinetcraft_core::render_doc::Projection;
+
 /// Options passed to the cabinetcraft-render helper.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderOptions {
@@ -28,6 +30,14 @@ pub struct RenderOptions {
     pub open_doors: f32,
     /// Global drawer opening, 0 closed … 1 fully open.
     pub open_drawers: f32,
+    /// Camera projection saved in the render document.
+    pub projection: Projection,
+    /// Exposure compensation in EV, applied to the final picture.
+    pub exposure: f32,
+    /// White balance in kelvin, applied to the final picture.
+    pub white_balance: u32,
+    /// Draw the 90 % safe frame over the final picture.
+    pub safe_frame: bool,
 }
 
 impl Default for RenderOptions {
@@ -45,6 +55,10 @@ impl Default for RenderOptions {
             supersample: None,
             open_doors: 0.0,
             open_drawers: 0.0,
+            projection: Projection::Perspective,
+            exposure: 0.0,
+            white_balance: 6500,
+            safe_frame: false,
         }
     }
 }
@@ -130,6 +144,20 @@ pub fn arguments(options: &RenderOptions) -> Vec<String> {
         args.push("--open-drawers".into());
         args.push(open_drawers.to_string());
     }
+    if options.projection == Projection::Orthographic {
+        args.push("--orthographic".into());
+    }
+    if options.exposure.abs() > f32::EPSILON {
+        args.push("--exposure".into());
+        args.push(options.exposure.to_string());
+    }
+    if options.white_balance != 6500 {
+        args.push("--white-balance".into());
+        args.push(options.white_balance.to_string());
+    }
+    if options.safe_frame {
+        args.push("--safe-frame".into());
+    }
     if !options.shadows {
         args.push("--no-shadows".into());
     }
@@ -198,5 +226,24 @@ mod tests {
         let clamped = arguments(&options);
         assert_eq!(after(&clamped, "--open-doors"), Some("1"));
         assert_eq!(after(&clamped, "--open-drawers"), None);
+    }
+
+    #[test]
+    fn tone_and_projection_reach_the_helper_only_when_set() {
+        let mut options = RenderOptions::default();
+        let plain = arguments(&options);
+        assert_eq!(after(&plain, "--exposure"), None);
+        assert_eq!(after(&plain, "--white-balance"), None);
+        assert!(!plain.iter().any(|a| a == "--safe-frame" || a == "--orthographic"));
+
+        options.exposure = 1.25;
+        options.white_balance = 3200;
+        options.safe_frame = true;
+        options.projection = Projection::Orthographic;
+        let tuned = arguments(&options);
+        assert_eq!(after(&tuned, "--exposure"), Some("1.25"));
+        assert_eq!(after(&tuned, "--white-balance"), Some("3200"));
+        assert!(tuned.iter().any(|a| a == "--safe-frame"));
+        assert!(tuned.iter().any(|a| a == "--orthographic"));
     }
 }

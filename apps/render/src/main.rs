@@ -2,9 +2,10 @@
 
 use std::path::PathBuf;
 
+use cabinetcraft_core::render_doc::Projection;
 use cabinetcraft_render::{Options, Preset, View, render};
 
-const USAGE: &str = "usage: cabinetcraft-render <part.cabprt> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--open-doors 0..1] [--open-drawers 0..1] [--no-shadows] [--no-ceiling]";
+const USAGE: &str = "usage: cabinetcraft-render <part.cabprt> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--open-doors 0..1] [--open-drawers 0..1] [--exposure -5..5] [--white-balance 2000..12000] [--safe-frame] [--orthographic] [--no-shadows] [--no-ceiling]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,6 +35,8 @@ fn main() {
                             | "--zoom"
                             | "--open-doors"
                             | "--open-drawers"
+                            | "--exposure"
+                            | "--white-balance"
                     ))
         })
         .map(|(_, a)| a);
@@ -100,6 +103,21 @@ fn main() {
         },
         None => 0.0,
     };
+    // Tone: exposure in EV and white balance in kelvin, exactly as the render document stores them.
+    let exposure = match value("--exposure") {
+        Some(v) => match v.trim().parse::<f32>() {
+            Ok(ev) if (-5.0..=5.0).contains(&ev) => ev,
+            _ => fail("--exposure: a number from -5 to 5 EV is required"),
+        },
+        None => 0.0,
+    };
+    let white_balance = match value("--white-balance") {
+        Some(v) => match v.trim().parse::<u32>() {
+            Ok(k) if (2000..=12000).contains(&k) => k,
+            _ => fail("--white-balance: a whole number from 2000 to 12000 K is required"),
+        },
+        None => 6500,
+    };
     let preset = if front {
         Preset::Front
     } else if detail {
@@ -121,6 +139,14 @@ fn main() {
         zoom,
         open_doors: fraction("--open-doors"),
         open_drawers: fraction("--open-drawers"),
+        projection: if args.iter().any(|a| a == "--orthographic") {
+            Projection::Orthographic
+        } else {
+            Projection::Perspective
+        },
+        exposure,
+        white_balance,
+        safe_frame: args.iter().any(|a| a == "--safe-frame"),
     };
     match render(PathBuf::from(project).as_path(), &output, &options) {
         Ok(report) => {

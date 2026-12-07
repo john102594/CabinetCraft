@@ -12,6 +12,7 @@ use cabinetcraft_core::design::motion::{self, Motion};
 use cabinetcraft_core::design::{self, Material, Part, Project};
 use cabinetcraft_core::geom::Frame;
 use cabinetcraft_core::mesh;
+use cabinetcraft_core::render_doc::Projection;
 use three_d::*;
 use winit::dpi::LogicalSize;
 use winit::event_loop::EventLoop;
@@ -47,6 +48,12 @@ const ENVIRONMENT_SIZE: u32 = 128;
 const FRAME_MARGIN: f32 = 1.05;
 /// Default texture tile on parts, mm (length along the grain × width).
 pub const DEFAULT_TEXTURE_TILE: [f32; 2] = [1000.0, 1000.0];
+/// Safe-frame inset from each edge, as a fraction of the picture: 5 % keeps 90 % of the frame.
+pub const SAFE_FRAME_INSET: f64 = 0.05;
+/// Safe-frame outline thickness, pixels.
+pub const SAFE_FRAME_THICKNESS: u32 = 2;
+/// Opacity of the safe-frame outline over the picture.
+pub const SAFE_FRAME_ALPHA: f32 = 0.6;
 
 /// Orbit camera angles in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -118,6 +125,14 @@ pub struct Options {
     pub open_doors: f32,
     /// Global drawer opening, 0 closed … 1 fully open.
     pub open_drawers: f32,
+    /// Camera projection; the render document defaults to perspective.
+    pub projection: Projection,
+    /// Exposure compensation in EV, applied to the final picture.
+    pub exposure: f32,
+    /// White balance in kelvin, applied to the final picture.
+    pub white_balance: u32,
+    /// Draws the 90 % safe frame over the final picture.
+    pub safe_frame: bool,
 }
 
 impl Default for Options {
@@ -134,6 +149,10 @@ impl Default for Options {
             zoom: DEFAULT_ZOOM,
             open_doors: 0.0,
             open_drawers: 0.0,
+            projection: Projection::Perspective,
+            exposure: 0.0,
+            white_balance: 6500,
+            safe_frame: false,
         }
     }
 }
@@ -832,15 +851,29 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
         lights.push(&bounce);
     }
 
-    let mut camera = Camera::new_perspective(
-        Viewport::new_at_origo(render_width, render_height),
-        fit.eye,
-        fit.target,
-        vec3(0.0, 1.0, 0.0),
-        Rad(fov_y.to_radians()),
-        fit.z_near,
-        fit.z_far,
-    );
+    let viewport = Viewport::new_at_origo(render_width, render_height);
+    let mut camera = match options.projection {
+        Projection::Perspective => Camera::new_perspective(
+            viewport,
+            fit.eye,
+            fit.target,
+            vec3(0.0, 1.0, 0.0),
+            Rad(fov_y.to_radians()),
+            fit.z_near,
+            fit.z_far,
+        ),
+        // The parallel view keeps the fitted framing: three-d multiplies the height argument by
+        // the eye-to-target distance, so the argument is the tangent of the half field of view.
+        Projection::Orthographic => Camera::new_orthographic(
+            viewport,
+            fit.eye,
+            fit.target,
+            vec3(0.0, 1.0, 0.0),
+            2.0 * (fov_y.to_radians() * 0.5).tan(),
+            fit.z_near,
+            fit.z_far,
+        ),
+    };
     camera.tone_mapping = ToneMapping::Aces;
     camera.color_mapping = ColorMapping::ComputeToSrgb;
 
@@ -886,10 +919,16 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // and the line where the product meets the floor get a soft darkening that
     // the shadow map alone cannot provide.
     let depth = downsample_depth(&depth, render_width, render_height, width, height, supersample);
-    let screen_camera = ScreenCamera::new(fit, width, height, aspect, fov_y);
+    let screen_camera = ScreenCamera::new(fit, width, height, aspect, fov_y, options.projection);
     let world_radius = ((hi - lo).magnitude() * 0.012).clamp(6.0, 45.0);
     let ao = screen_ao(&depth, &screen_camera, world_radius);
     apply_ao(&mut image, &ao, 1.0);
+    // The picture leaves the renderer in display sRGB: exposure and white balance are the last
+    // colour step before the safe frame is drawn on top.
+    apply_tone(&mut image, Tone::new(options.exposure, options.white_balance));
+    if options.safe_frame {
+        draw_safe_frame(&mut image);
+    }
     image
         .save_with_format(output, image::ImageFormat::Png)
         .map_err(|e| format!("{}: {e}", output.display()))?;
@@ -909,6 +948,13 @@ pub fn linear_depth(depth: f32, z_near: f32, z_far: f32) -> f32 {
     let near = z_near.max(0.0001);
     let far = z_far.max(near + 0.0001);
     2.0 * near * far / (far + near - ndc * (far - near))
+}
+
+/// Window depth to distance along the view axis for a parallel projection: the mapping is linear.
+pub fn linear_depth_orthographic(depth: f32, z_near: f32, z_far: f32) -> f32 {
+    let near = z_near.max(0.0001);
+    let far = z_far.max(near + 0.0001);
+    near + depth.clamp(0.0, 1.0) * (far - near)
 }
 
 /// Reduces a supersampled depth buffer to output resolution, keeping the
@@ -946,42 +992,64 @@ pub fn downsample_depth(
     out
 }
 
+/// How a depth pixel maps back into the scene: a perspective frustum or a parallel view.
+#[derive(Clone, Copy)]
+enum ScreenProjection {
+    Perspective { tan_y: f32 },
+    Orthographic { half_height: f32 },
+}
+
 /// The camera state needed to turn a depth pixel into a view-space position.
 struct ScreenCamera {
     fit: CameraFit,
     width: u32,
     height: u32,
-    tan_y: f32,
     aspect: f32,
     forward: Vec3,
     right: Vec3,
     up: Vec3,
+    projection: ScreenProjection,
 }
 
 impl ScreenCamera {
-    fn new(fit: CameraFit, width: u32, height: u32, aspect: f32, fov_y: f32) -> Self {
+    fn new(fit: CameraFit, width: u32, height: u32, aspect: f32, fov_y: f32, projection: Projection) -> Self {
         let forward = (fit.target - fit.eye).normalize();
         let right = camera_right(forward);
         let up = right.cross(forward);
+        let tan_y = (fov_y.to_radians() * 0.5).tan();
+        let projection = match projection {
+            Projection::Perspective => ScreenProjection::Perspective { tan_y },
+            // The parallel view covers the same height at the target plane as the perspective frame.
+            Projection::Orthographic => ScreenProjection::Orthographic { half_height: fit.distance * tan_y },
+        };
         Self {
             fit,
             width,
             height,
-            tan_y: (fov_y.to_radians() * 0.5).tan(),
             aspect,
             forward,
             right,
             up,
+            projection,
+        }
+    }
+
+    /// Distance along the view axis for a normalized depth sample.
+    fn linear(&self, depth: f32) -> f32 {
+        match self.projection {
+            ScreenProjection::Perspective { .. } => linear_depth(depth, self.fit.z_near, self.fit.z_far),
+            ScreenProjection::Orthographic { .. } => linear_depth_orthographic(depth, self.fit.z_near, self.fit.z_far),
         }
     }
 
     fn position(&self, x: u32, y: u32, depth: f32) -> Vec3 {
         let ndc_x = 2.0 * (x as f32 + 0.5) / self.width as f32 - 1.0;
         let ndc_y = 1.0 - 2.0 * (y as f32 + 0.5) / self.height as f32;
-        self.fit.eye
-            + self.forward * depth
-            + self.right * (ndc_x * self.tan_y * self.aspect * depth)
-            + self.up * (ndc_y * self.tan_y * depth)
+        let (offset_x, offset_y) = match self.projection {
+            ScreenProjection::Perspective { tan_y } => (ndc_x * tan_y * self.aspect * depth, ndc_y * tan_y * depth),
+            ScreenProjection::Orthographic { half_height } => (ndc_x * half_height * self.aspect, ndc_y * half_height),
+        };
+        self.fit.eye + self.forward * depth + self.right * offset_x + self.up * offset_y
     }
 }
 
@@ -1039,13 +1107,7 @@ fn screen_ao(depth: &[f32], camera: &ScreenCamera, world_radius: f32) -> Vec<f32
     }
     let linear: Vec<f32> = depth
         .iter()
-        .map(|&d| {
-            if d >= 0.9999 {
-                1e10
-            } else {
-                linear_depth(d, camera.fit.z_near, camera.fit.z_far)
-            }
-        })
+        .map(|&d| if d >= 0.9999 { 1e10 } else { camera.linear(d) })
         .collect();
     let mut normals = vec![vec3(0.0, 0.0, 0.0); count];
     for y in 0..height {
@@ -1153,6 +1215,164 @@ pub fn apply_ao(image: &mut image::RgbaImage, ao: &[f32], strength: f32) {
         let factor = 1.0 - (1.0 - factor) * strength;
         for channel in 0..3 {
             pixel[channel] = (pixel[channel] as f32 * factor).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+}
+
+/// sRGB byte to linear light, 0…1.
+fn srgb_to_linear(byte: u8) -> f64 {
+    let value = f64::from(byte) / 255.0;
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear light to an sRGB byte, clamped to the displayable range.
+fn linear_to_srgb(value: f64) -> u8 {
+    let value = value.clamp(0.0, 1.0);
+    let encoded = if value <= 0.003_130_8 {
+        12.92 * value
+    } else {
+        1.055 * value.powf(1.0 / 2.4) - 0.055
+    };
+    (encoded * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+/// Approximate sRGB colour of a blackbody at `kelvin`, from Tanner Helland's fit.
+/// The channels are clamped because the blue term goes slightly negative near 1900 K.
+fn blackbody_rgb(kelvin: u32) -> [f64; 3] {
+    let t = f64::from(kelvin.clamp(1000, 40_000)) / 100.0;
+    let red = if t <= 66.0 {
+        255.0
+    } else {
+        329.698_727_446 * (t - 60.0).powf(-0.133_204_759_2)
+    };
+    let green = if t <= 66.0 {
+        99.470_802_586_1 * t.ln() - 161.119_568_166_1
+    } else {
+        288.122_169_528_3 * (t - 60.0).powf(-0.075_514_849_2)
+    };
+    let blue = if t >= 66.0 {
+        255.0
+    } else if t <= 19.0 {
+        0.0
+    } else {
+        138.517_731_223_1 * (t - 10.0).ln() - 305.044_792_730_7
+    };
+    [red, green, blue].map(|channel| channel.clamp(0.0, 255.0))
+}
+
+/// Per-channel gains that neutralise a light of `kelvin`, relative to 6500 K.
+/// Green is exactly 1 and 6500 K is exactly `[1, 1, 1]`; the gains are clamped to 0.25…4.
+pub fn white_balance_gains(kelvin: u32) -> [f32; 3] {
+    let reference = blackbody_rgb(6500);
+    let light = blackbody_rgb(kelvin);
+    let green = reference[1] / light[1];
+    let gain = |channel: usize| {
+        let ratio = reference[channel] / light[channel] / green;
+        // The fit is an sRGB value; raising the ratio to the sRGB exponent approximates
+        // the same ratio in linear light, which is where the gains are applied.
+        ratio.max(0.0).powf(2.2).clamp(0.25, 4.0) as f32
+    };
+    [gain(0), 1.0, gain(2)]
+}
+
+/// Exposure and white balance applied to the final sRGB raster.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Tone {
+    /// Linear-light multiplier: 2^EV.
+    pub exposure: f32,
+    /// Per-channel white-balance gains; green is 1.
+    pub gains: [f32; 3],
+}
+
+impl Default for Tone {
+    fn default() -> Self {
+        Self::neutral()
+    }
+}
+
+impl Tone {
+    /// Exposure in EV and white balance in kelvin, as the render document stores them.
+    pub fn new(exposure_ev: f32, white_balance: u32) -> Self {
+        Self {
+            exposure: exposure_ev.clamp(-8.0, 8.0).exp2(),
+            gains: white_balance_gains(white_balance),
+        }
+    }
+
+    /// The identity transform: no exposure change at 6500 K.
+    pub fn neutral() -> Self {
+        Self {
+            exposure: 1.0,
+            gains: [1.0; 3],
+        }
+    }
+
+    /// True when the transform leaves every pixel as it is.
+    pub fn is_neutral(&self) -> bool {
+        (self.exposure - 1.0).abs() <= 1e-6 && self.gains.iter().all(|gain| (gain - 1.0).abs() <= 1e-6)
+    }
+
+    /// Maps one sRGB colour through the transform; alpha is not part of the colour.
+    pub fn apply(&self, rgb: [u8; 3]) -> [u8; 3] {
+        if self.is_neutral() {
+            return rgb;
+        }
+        std::array::from_fn(|channel| {
+            let linear = srgb_to_linear(rgb[channel]) * f64::from(self.exposure) * f64::from(self.gains[channel]);
+            linear_to_srgb(linear)
+        })
+    }
+}
+
+/// Applies an exposure and white balance to every pixel; alpha is untouched.
+pub fn apply_tone(image: &mut image::RgbaImage, tone: Tone) {
+    if tone.is_neutral() {
+        return;
+    }
+    for pixel in image.pixels_mut() {
+        let [r, g, b, a] = pixel.0;
+        let [r, g, b] = tone.apply([r, g, b]);
+        pixel.0 = [r, g, b, a];
+    }
+}
+
+/// Inclusive pixel bounds of the 90 % safe frame: left, top, right, bottom.
+pub fn safe_frame_rect(width: u32, height: u32) -> (u32, u32, u32, u32) {
+    let last_x = width.saturating_sub(1);
+    let last_y = height.saturating_sub(1);
+    let inset_x = ((f64::from(width) * SAFE_FRAME_INSET).round() as u32).min(last_x);
+    let inset_y = ((f64::from(height) * SAFE_FRAME_INSET).round() as u32).min(last_y);
+    (inset_x, inset_y, last_x - inset_x, last_y - inset_y)
+}
+
+/// Draws the 90 % safe frame as a two-pixel white outline at 60 % opacity. The same picture
+/// always produces the same pixels.
+pub fn draw_safe_frame(image: &mut image::RgbaImage) {
+    let (width, height) = image.dimensions();
+    if width < 4 || height < 4 {
+        return;
+    }
+    let (left, top, right, bottom) = safe_frame_rect(width, height);
+    let thickness = SAFE_FRAME_THICKNESS
+        .min((right - left).div_ceil(2))
+        .min((bottom - top).div_ceil(2))
+        .max(1);
+    for y in 0..height {
+        let horizontal = (y >= top && y - top < thickness) || (y <= bottom && bottom - y < thickness);
+        for x in 0..width {
+            let vertical = (x >= left && x - left < thickness) || (x <= right && right - x < thickness);
+            let on = (horizontal && x >= left && x <= right) || (vertical && y >= top && y <= bottom);
+            if on {
+                let pixel = image.get_pixel_mut(x, y);
+                for channel in 0..4 {
+                    let value = f32::from(pixel[channel]);
+                    pixel[channel] = (value + (255.0 - value) * SAFE_FRAME_ALPHA).round() as u8;
+                }
+            }
         }
     }
 }
@@ -1601,6 +1821,7 @@ mod tests {
             height,
             width as f32 / height as f32,
             FOV_Y,
+            Projection::Perspective,
         )
     }
 
@@ -1691,6 +1912,82 @@ mod tests {
     }
 
     #[test]
+    fn tone_is_neutral_at_zero_ev_and_6500_k() {
+        let tone = Tone::new(0.0, 6500);
+        assert!(tone.is_neutral());
+        assert_eq!(white_balance_gains(6500), [1.0, 1.0, 1.0]);
+        for value in 0..=255u8 {
+            assert_eq!(tone.apply([value; 3]), [value; 3], "{value}");
+        }
+    }
+
+    #[test]
+    fn one_ev_doubles_the_light_and_clamps() {
+        let tone = Tone::new(1.0, 6500);
+        let lit = tone.apply([128, 128, 128]);
+        assert!(lit[0] > 128 && lit[0] < 255, "{lit:?}");
+        assert_eq!(tone.apply([255; 3]), [255; 3], "white does not clip");
+        assert_eq!(tone.apply([0; 3]), [0; 3], "black stays black");
+        let down = Tone::new(-1.0, 6500).apply([128; 3]);
+        assert!(down[0] < 128 && down[0] > 0, "{down:?}");
+        // The exposure is a linear multiplier: two stops are twice one stop.
+        let one = f64::from(Tone::new(1.0, 6500).exposure);
+        let two = f64::from(Tone::new(2.0, 6500).exposure);
+        assert!((two - one * one).abs() < 1e-5);
+    }
+
+    #[test]
+    fn white_balance_corrects_warm_and_cool_light() {
+        let warm = white_balance_gains(3200);
+        assert!(warm[2] > warm[0], "warm light needs more blue than red: {warm:?}");
+        assert!((warm[1] - 1.0).abs() < 1e-6, "green is the reference");
+        let cool = white_balance_gains(9000);
+        assert!(cool[0] > cool[2], "cool light needs more red than blue: {cool:?}");
+        // A neutral grey under warm light comes out cooler, and the other way round.
+        let warm_pixel = Tone::new(0.0, 3200).apply([128; 3]);
+        assert!(warm_pixel[2] > warm_pixel[0], "{warm_pixel:?}");
+        let cool_pixel = Tone::new(0.0, 9000).apply([128; 3]);
+        assert!(cool_pixel[0] > cool_pixel[2], "{cool_pixel:?}");
+        // Any kelvin stays finite and inside the gain clamp.
+        for kelvin in [0, 1000, 2000, 12_000, 40_000] {
+            let gains = white_balance_gains(kelvin);
+            assert!(gains.iter().all(|gain| gain.is_finite() && (0.25..=4.0).contains(gain)), "{kelvin}: {gains:?}");
+        }
+    }
+
+    #[test]
+    fn apply_tone_preserves_alpha() {
+        let mut image = image::RgbaImage::from_raw(2, 1, vec![100, 100, 100, 40, 200, 200, 200, 255]).unwrap();
+        apply_tone(&mut image, Tone::new(1.0, 6500));
+        assert_eq!(image.get_pixel(0, 0)[3], 40);
+        assert_eq!(image.get_pixel(1, 0)[3], 255);
+        let mut untouched = image::RgbaImage::from_raw(1, 1, vec![10, 20, 30, 40]).unwrap();
+        apply_tone(&mut untouched, Tone::neutral());
+        assert_eq!(untouched.get_pixel(0, 0), &image::Rgba([10, 20, 30, 40]));
+    }
+
+    #[test]
+    fn safe_frame_outline_is_deterministic_and_inside_the_picture() {
+        assert_eq!(safe_frame_rect(2400, 1500), (120, 75, 2279, 1424));
+        let mut first = image::RgbaImage::from_pixel(20, 10, image::Rgba([80, 80, 80, 255]));
+        let mut second = first.clone();
+        draw_safe_frame(&mut first);
+        draw_safe_frame(&mut second);
+        assert_eq!(first, second, "the same picture always draws the same frame");
+        let (left, top, ..) = safe_frame_rect(20, 10);
+        assert_ne!(first.get_pixel(left, top), &image::Rgba([80, 80, 80, 255]));
+        assert_eq!(first.get_pixel(10, 5), &image::Rgba([80, 80, 80, 255]), "the inside stays untouched");
+        assert_eq!(first.get_pixel(0, 0), &image::Rgba([80, 80, 80, 255]), "the border outside the frame stays");
+    }
+
+    #[test]
+    fn orthographic_depth_is_linear_between_the_planes() {
+        assert!((linear_depth_orthographic(0.0, 100.0, 1000.0) - 100.0).abs() < 0.01);
+        assert!((linear_depth_orthographic(1.0, 100.0, 1000.0) - 1000.0).abs() < 0.01);
+        assert!((linear_depth_orthographic(0.5, 100.0, 1000.0) - 550.0).abs() < 0.01);
+    }
+
+    #[test]
     fn studio_dome_has_a_bright_softbox() {
         let key = vec3(-0.55, 0.82, 0.50).normalize();
         let overhead = vec3(0.10, 1.0, 0.10).normalize();
@@ -1734,6 +2031,31 @@ mod tests {
             .map(|(x, y)| x.abs().max(y.abs()))
             .fold(0.0_f32, f32::max);
         assert!(reach > 0.85, "the model only reaches {reach} of the frame");
+    }
+
+    #[test]
+    fn orthographic_camera_keeps_the_fitted_frame() {
+        let lo = vec3(-18.0, 0.0, -18.0);
+        let hi = vec3(3300.0, 2100.0, 1838.0);
+        let fit = fit_camera(lo, hi, 1.6, View::default(), FOV_Y);
+        // The same construction the renderer uses for an orthographic document: three-d scales
+        // the height argument by the eye-to-target distance.
+        let camera = Camera::new_orthographic(
+            Viewport::new_at_origo(1600, 1000),
+            fit.eye,
+            fit.target,
+            vec3(0.0, 1.0, 0.0),
+            2.0 * (FOV_Y.to_radians() * 0.5).tan(),
+            fit.z_near,
+            fit.z_far,
+        );
+        let view_projection = camera.projection() * camera.view();
+        for corner in corners(lo, hi) {
+            let clip = view_projection * vec4(corner.x, corner.y, corner.z, 1.0);
+            assert!(clip.w > 0.0);
+            assert!((clip.x / clip.w).abs() <= 1.0, "x {} at {corner:?}", clip.x / clip.w);
+            assert!((clip.y / clip.w).abs() <= 1.0, "y {} at {corner:?}", clip.y / clip.w);
+        }
     }
 
     #[test]

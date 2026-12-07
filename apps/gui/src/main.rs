@@ -563,9 +563,13 @@ fn render_options(
         target: None,
         zoom: None,
         supersample: None,
-        // The part file has no opening state; the render document carries its own.
+        // The part file has no opening or tone state; the render document carries its own.
         open_doors: 0.0,
         open_drawers: 0.0,
+        projection: cabinetcraft_core::render_doc::Projection::Perspective,
+        exposure: 0.0,
+        white_balance: 6500,
+        safe_frame: false,
     }
 }
 
