@@ -27,6 +27,7 @@ mod textures;
 mod theme;
 mod theme_store;
 mod tools;
+mod versions;
 mod viewport;
 
 use craft_ui::docking::{Action, DockArea, DockStyle, Layout, Node, Permissions, StackEntry};
@@ -181,6 +182,15 @@ fn main() -> eframe::Result {
 /// Window panes (layout via craft-ui docking).
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 enum AuxKind {
+    Project,
+    Drawing,
+    Render,
+}
+
+/// Kind of the active tab, for autosaved versions: its own Save is the text a snapshot keeps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DocumentKind {
+    Part,
     Project,
     Drawing,
     Render,
@@ -698,6 +708,10 @@ struct App {
     furniture_sel: Option<u32>,
     /// Settings kept between launches (fastener folders, language).
     settings: settings::Settings,
+    /// Autosaved versions of the open documents (the config folder folder "versions").
+    versions: versions::Store,
+    /// The "Version history" window is open.
+    versions_win: bool,
     /// Loaded fastener meshes: file → triangles.
     meshes: std::collections::HashMap<String, std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>>,
     /// Fastener to place between panels.
@@ -797,6 +811,8 @@ impl Default for App {
             aux_close: None,
             theme_store: theme_store::State::default(),
             save_as_at: None,
+            versions: versions::Store::new(),
+            versions_win: false,
             docs: vec![docs::Doc::empty()],
             active: 0,
             dirty: false,
@@ -1268,6 +1284,172 @@ impl App {
         Ok(())
     }
 
+    /// File the active tab would autosave: an unsaved document has none and is skipped.
+    fn snapshot_target(&self) -> Option<(PathBuf, DocumentKind, bool)> {
+        match self.aux_tab {
+            Some(AuxKind::Project) => self.project.as_ref().map(|s| (s.path.clone(), DocumentKind::Project, s.dirty)),
+            Some(AuxKind::Drawing) => self.drawing_doc.as_ref().map(|s| (s.path.clone(), DocumentKind::Drawing, s.dirty)),
+            Some(AuxKind::Render) => self.render_doc.as_ref().map(|s| (s.path.clone(), DocumentKind::Render, s.dirty)),
+            None => {
+                self.session.as_ref()?;
+                Some((self.path.clone()?, DocumentKind::Part, self.dirty))
+            }
+        }
+    }
+
+    /// The document's own Save text: the snapshot keeps exactly what Save would write.
+    fn snapshot_contents(&self, kind: DocumentKind) -> Result<String, String> {
+        let text = match kind {
+            DocumentKind::Part => self.session.as_ref().map(|s| s.project.save()),
+            DocumentKind::Project => self.project.as_ref().map(|s| s.doc.save()),
+            DocumentKind::Drawing => self.drawing_doc.as_ref().map(|s| s.doc.save()),
+            DocumentKind::Render => match self.render_doc.as_ref() {
+                Some(s) => {
+                    s.doc.validate()?;
+                    Some(s.doc.save())
+                }
+                None => None,
+            },
+        };
+        text.ok_or_else(|| crate::i18n::t("The document is not open"))
+    }
+
+    /// One autosave step (tests drive the clock): a snapshot only when the active document is dirty,
+    /// saved to a file and its interval has passed.
+    fn autosave_at(&mut self, now: std::time::Instant, wall: std::time::SystemTime) -> Result<Option<PathBuf>, String> {
+        let Some((path, kind, dirty)) = self.snapshot_target() else { return Ok(None) };
+        if !dirty || !self.versions.wait(&path, now, self.settings.autosave_interval()).is_zero() {
+            return Ok(None);
+        }
+        let text = self.snapshot_contents(kind)?;
+        self.versions.save(&path, &text, now, wall)
+    }
+
+    /// Writes a version now ("Snapshot now"), whatever the interval and the dirty marker.
+    fn snapshot_now(&mut self) -> Result<Option<PathBuf>, String> {
+        let (path, kind, _) = self.snapshot_target().ok_or_else(|| crate::i18n::t("Save the document first: unsaved documents have no versions."))?;
+        let text = self.snapshot_contents(kind)?;
+        self.versions.save(&path, &text, std::time::Instant::now(), std::time::SystemTime::now())
+    }
+
+    /// Autosave as the window runs: schedules the next frame, so it fires even while the user is idle.
+    fn autosave_tick(&mut self, ctx: &egui::Context) {
+        if !self.settings.autosave || self.versions.root().is_none() {
+            return;
+        }
+        let Some((path, _, dirty)) = self.snapshot_target() else { return };
+        if !dirty {
+            return;
+        }
+        let interval = self.settings.autosave_interval();
+        let wait = self.versions.wait(&path, std::time::Instant::now(), interval);
+        if !wait.is_zero() {
+            ctx.request_repaint_after(wait);
+            return;
+        }
+        if let Err(e) = self.autosave_at(std::time::Instant::now(), std::time::SystemTime::now()) {
+            self.error = Some(crate::i18n::t(format!("Autosave failed: {e}")));
+        }
+        ctx.request_repaint_after(interval);
+    }
+
+    /// Restores a version: writes it to a new file beside the live document and opens that file.
+    /// The live document is never replaced; with unsaved changes the new file stays on disk.
+    fn restore_version(&mut self, snapshot: &versions::Snapshot) -> Result<(), String> {
+        let (live, kind, dirty) = self.snapshot_target().ok_or_else(|| crate::i18n::t("Save the document first: unsaved documents have no versions."))?;
+        let destination = versions::free_restore_path(&live, &snapshot.stamp());
+        versions::restore(&snapshot.path, &destination)?;
+        self.status = crate::i18n::t(format!("Restored: {}", destination.display()));
+        match kind {
+            DocumentKind::Part => self.open(destination),
+            DocumentKind::Project if !dirty => self.open_project(destination),
+            DocumentKind::Drawing if !dirty => self.open_drawing(destination),
+            DocumentKind::Render if !dirty => self.open_render(destination),
+            _ => self.error = Some(crate::i18n::t(format!("The version was saved as “{}”; save the open document first to open it.", destination.display()))),
+        }
+        Ok(())
+    }
+
+    /// "Version history": snapshots of the active document with restore, a manual snapshot and the
+    /// autosave settings.
+    fn versions_window(&mut self, ctx: &egui::Context) {
+        if !self.versions_win {
+            return;
+        }
+        let target = self.snapshot_target();
+        let root = self.versions.root().map(std::path::Path::to_path_buf);
+        let mut snapshots = Vec::new();
+        let mut list_error = None;
+        if let (Some(root), Some((path, _, _))) = (&root, &target) {
+            match versions::list(root, path) {
+                Ok(list) => snapshots = list,
+                Err(e) => list_error = Some(e),
+            }
+        }
+        let mut open = self.versions_win;
+        let mut restore = None;
+        let mut snapshot_now = false;
+        let mut autosave = self.settings.autosave;
+        let mut minutes = self.settings.autosave_minutes;
+        egui::Window::new(crate::i18n::t("Version history")).id(egui::Id::new("versions_window")).open(&mut open).resizable(true).default_width(460.0).show(ctx, |ui| {
+            ui.checkbox(&mut autosave, crate::i18n::t("Autosave"));
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Minutes between versions"));
+                ui.add(egui::DragValue::new(&mut minutes).range(1..=120));
+            });
+            ui.weak(crate::i18n::t("Autosave keeps versions of the open document while it has unsaved changes; the document and its file stay untouched."));
+            ui.separator();
+            match (&target, &root) {
+                (Some((document, _, _)), Some(_)) => {
+                    ui.horizontal(|ui| {
+                        ui.strong(document.file_name().map_or_else(|| document.display().to_string(), |n| n.to_string_lossy().into_owned()));
+                        if ui.button(crate::i18n::t("Snapshot now")).clicked() {
+                            snapshot_now = true;
+                        }
+                    });
+                    if let Some(e) = &list_error {
+                        ui.colored_label(Color32::from_rgb(220, 70, 70), e);
+                    }
+                    if snapshots.is_empty() {
+                        ui.weak(crate::i18n::t("No versions yet."));
+                    }
+                    egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                        for snapshot in &snapshots {
+                            ui.horizontal(|ui| {
+                                ui.label(snapshot.when().unwrap_or_else(|| snapshot.name.clone())).on_hover_text(snapshot.path.display().to_string());
+                                ui.weak(format!("{} KB", snapshot.size.div_ceil(1024)));
+                                if ui.button(crate::i18n::t("Restore")).on_hover_text(crate::i18n::t("Write this version to a new file beside the document and open it; the live file is not replaced")).clicked() {
+                                    restore = Some(snapshot.clone());
+                                }
+                            });
+                        }
+                    });
+                }
+                _ => {
+                    ui.weak(crate::i18n::t("Save the document first: unsaved documents have no versions."));
+                }
+            }
+        });
+        self.versions_win = open;
+        if autosave != self.settings.autosave || minutes != self.settings.autosave_minutes {
+            self.settings.autosave = autosave;
+            self.settings.autosave_minutes = minutes;
+            self.settings.save();
+        }
+        if snapshot_now {
+            match self.snapshot_now() {
+                Ok(Some(path)) => self.status = crate::i18n::t(format!("Snapshot saved: {}", path.display())),
+                Ok(None) => self.status = crate::i18n::t("No changes since the last version."),
+                Err(e) => self.error = Some(crate::i18n::t(format!("Autosave failed: {e}"))),
+            }
+        }
+        if let Some(snapshot) = restore
+            && let Err(e) = self.restore_version(&snapshot)
+        {
+            self.error = Some(crate::i18n::t(format!("Restore failed: {e}")));
+        }
+    }
+
     /// Renders the open project next to its `.cabprt` with the external `cabinetcraft-render`
     /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
     fn render_image(&mut self) {
@@ -1415,6 +1597,8 @@ impl eframe::App for App {
     // Also runs while the window is minimized, when `ui` does not: a close from the taskbar must ask too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.quit_check(ctx);
+        // Runs minimized too: a version is written even when the window has not been drawn for a while.
+        self.autosave_tick(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -1605,6 +1789,7 @@ impl eframe::App for App {
         self.catalog_windows(&ctx);
         self.render_settings_window(&ctx);
         self.aux_close_window(&ctx);
+        self.versions_window(&ctx);
         if let Some(w) = &mut self.new_doc {
             match new_doc::show(&ctx, w) {
                 Some(new_doc::Outcome::Created(kind, path)) => {
@@ -1645,6 +1830,9 @@ impl App {
                 }
                 if labeled(ui, Icon::SaveAs, "Save as", "Save as…", false).clicked() {
                     self.save(true);
+                }
+                if ui.small_button(crate::i18n::t("Versions…")).on_hover_text(crate::i18n::t("Autosaved versions of the open document: list, restore and autosave settings")).clicked() {
+                    self.versions_win = true;
                 }
                 ui.separator();
                 let (undo, redo) = (self.can_undo(), self.can_redo());
@@ -3167,6 +3355,60 @@ mod tests {
         assert_eq!(front.view, None, "the front view is straight on");
     }
 
+    /// The "Version history" window draws with no document open (and points at Save first).
+    #[test]
+    fn version_history_window_opens() {
+        use eframe::egui;
+        let ctx = egui::Context::default();
+        let mut app = crate::App { versions_win: true, ..crate::App::default() };
+        let mut frame = eframe::Frame::_new_kittest();
+        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..Default::default() };
+        let mut out = ctx.run_ui(input, |ui| eframe::App::ui(&mut app, ui, &mut frame));
+        out.textures_delta.clear();
+        assert!(app.versions_win);
+    }
+    /// Autosave keeps a version of a dirty part without saving it or clearing the unsaved marker.
+    #[test]
+    fn autosave_writes_a_version_without_saving_the_document() {
+        use std::time::{Duration, Instant, SystemTime};
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-autosave-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let live = dir.join("kitchen.cabprt");
+        std::fs::write(&live, cabinetcraft_core::design::Project::new("Kitchen").save()).unwrap();
+        let mut app = crate::App::default();
+        app.open(live.clone());
+        app.exec("project.rename", serde_json::json!({ "name": "Renamed" }));
+        assert!(app.dirty);
+        let before = std::fs::read_to_string(&live).unwrap();
+        app.versions = crate::versions::Store::with_root(Some(dir.join("versions")));
+        let snapshot = app.autosave_at(Instant::now(), SystemTime::now()).unwrap().expect("a version is written");
+        assert!(snapshot.exists());
+        assert!(app.dirty, "autosave leaves the document dirty");
+        assert_eq!(std::fs::read_to_string(&live).unwrap(), before, "the live file is not touched");
+        assert!(std::fs::read_to_string(&snapshot).unwrap().contains("Renamed"));
+        // Unchanged text is not written again, even when the interval has passed.
+        let later = Instant::now() + Duration::from_secs(121);
+        assert!(app.autosave_at(later, SystemTime::now()).unwrap().is_none(), "the same text is not versioned twice");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An unsaved document has no file to key a history on, so autosave leaves it alone.
+    #[test]
+    fn autosave_skips_unsaved_documents() {
+        use std::time::{Instant, SystemTime};
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-autosave-unsaved-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = crate::App::default();
+        app.exec("project.rename", serde_json::json!({ "name": "Draft" }));
+        assert!(app.dirty);
+        app.versions = crate::versions::Store::with_root(Some(dir.join("versions")));
+        assert!(app.snapshot_target().is_none(), "no file, nothing to version");
+        assert_eq!(app.autosave_at(Instant::now(), SystemTime::now()), Ok(None));
+        assert!(!dir.join("versions").exists(), "no folder is made for an unsaved document");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn free_name_skips_taken() {
         assert_eq!(free_name("MDF 16", &["Chipboard 16"]), "MDF 16");

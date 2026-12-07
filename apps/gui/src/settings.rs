@@ -36,6 +36,10 @@ pub struct Settings {
     pub seed_library: bool,
     /// PNG render dialog choices.
     pub render: RenderSettings,
+    /// Write a version of the open document while it has unsaved changes.
+    pub autosave: bool,
+    /// Minutes between autosave versions (one minute at least).
+    pub autosave_minutes: u32,
     /// Built-in theme id, an imported theme path or "custom".
     pub theme: String,
     /// Name shown in the settings window (imported or custom theme).
@@ -58,6 +62,8 @@ impl Default for Settings {
             // Unlike the derived default: new projects copy the library unless the person turns it off.
             seed_library: true,
             render: RenderSettings::default(),
+            autosave: true,
+            autosave_minutes: 2,
             theme: "cabinetcraft-dark".into(),
             theme_name: "CabinetCraft Dark".into(),
             custom_theme: None,
@@ -156,6 +162,10 @@ impl Settings {
         if s.render.width == 0 || s.render.height == 0 {
             s.render = RenderSettings::default();
         }
+        if s.autosave_minutes == 0 {
+            s.autosave_minutes = 2;
+        }
+        s.autosave_minutes = s.autosave_minutes.min(1440);
         if s.theme.is_empty() {
             s.theme = "cabinetcraft-dark".into();
         }
@@ -195,6 +205,11 @@ impl Settings {
         crate::keys::parse(self.keys.get(action).map(String::as_str).or(default)?)
     }
 
+    /// Time between autosave versions; a zero or tiny value still waits a minute.
+    pub fn autosave_interval(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(u64::from(self.autosave_minutes.max(1)) * 60)
+    }
+
     /// Shortcut as text for menus and tooltips ("" means unassigned).
     pub fn key_label(&self, action: &str) -> String {
         self.shortcut(action).map(|sc| crate::keys::format(sc.modifiers, sc.logical_key)).unwrap_or_default()
@@ -231,6 +246,32 @@ mod tests {
         assert!(s.render.ceiling);
         assert_eq!((s.render.width, s.render.height), (2400, 1500));
         assert_eq!(s.render.view, RenderView::ThreeQuarter);
+    }
+
+    /// Settings written before autosave existed start with it on, every two minutes.
+    #[test]
+    fn old_settings_files_get_autosave_defaults() {
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.autosave);
+        assert_eq!(s.autosave_minutes, 2);
+        assert_eq!(s.autosave_interval().as_secs(), 120);
+        let s: Settings = serde_json::from_str("{\"language\": \"en\"}").unwrap();
+        assert!(s.autosave);
+        assert_eq!(s.autosave_minutes, 2);
+        let s: Settings = serde_json::from_str("{\"autosave\": false}").unwrap();
+        assert!(!s.autosave);
+        assert_eq!(s.autosave_minutes, 2);
+    }
+
+    #[test]
+    fn autosave_settings_round_trip() {
+        let s = Settings { autosave: false, autosave_minutes: 7, ..Settings::default() };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!((back.autosave, back.autosave_minutes), (false, 7));
+        assert_eq!(back.autosave_interval().as_secs(), 420);
+        // A manually edited zero still waits a minute.
+        let s = Settings { autosave_minutes: 0, ..Settings::default() };
+        assert_eq!(s.autosave_interval().as_secs(), 60);
     }
 
     #[test]
