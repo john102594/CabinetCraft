@@ -131,9 +131,12 @@ pub fn parts(job: &Job) -> Result<Vec<Part>, String> {
     Ok(job
         .panels
         .iter()
-        .filter_map(|p| {
+        .enumerate()
+        .filter_map(|(i, p)| {
             let (lo, hi) = p.bounds()?;
-            Some(Part { owner: 0, id: 0, kind: design::guess_kind(p), panel: p.clone(), origin: lo, size: std::array::from_fn(|i| hi[i] - lo[i]) })
+            // Imported Bazis boards are addressed by their own position number (ArtPos).
+            let key = format!("bazis:{}", if p.pos.is_empty() { (i + 1).to_string() } else { p.pos.clone() });
+            Some(Part { owner: 0, id: 0, key, kind: design::guess_kind(p), panel: p.clone(), origin: lo, size: std::array::from_fn(|i| hi[i] - lo[i]) })
         })
         .collect())
 }

@@ -535,7 +535,8 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
             if (done(&r1) || done(&r2)) && (sec != sh.section || h != sh.height) {
                 let mut shelves = c.shelves.clone();
-                shelves[i] = design::Shelf { section: sec, height: h };
+                // Keep the persistent id: editing a shelf must not change the identity of its part.
+                shelves[i] = design::Shelf { id: shelves[i].id, section: sec, height: h };
                 cmds.push(("cabinet.set", json!({ "id": id, "shelves": shelves })));
             }
             if ui.small_button(crate::i18n::t("delete")).clicked() {

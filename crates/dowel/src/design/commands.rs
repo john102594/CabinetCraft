@@ -105,7 +105,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("budget.get", "boards (m²), edge banding (m) and hardware with prices"),
     ("budget.set_price", "{kind: board|edge|hardware, name, price} — a price override kept in the project"),
     ("budget.clear_price", "{kind, name}"),
-    ("parts", "the parts list: name, material, length, width, thickness, cabinet"),
+    ("parts", "the parts list: key, name, material, length, width, thickness, cabinet"),
     ("check", "model check: overlapping panels, fasteners and hardware without a panel, parts larger than a sheet → [{kind, message, parts}]"),
     ("undo", "undo the last change"),
     ("redo", "redo what was undone"),
@@ -144,7 +144,8 @@ impl Session {
     }
 
     /// Replaces the whole project (script result): one undo entry; the project must build.
-    pub fn apply_project(&mut self, next: Project) -> Result<(), String> {
+    pub fn apply_project(&mut self, mut next: Project) -> Result<(), String> {
+        next.normalize_part_ids();
         build(&next)?;
         self.undo.push(std::mem::replace(&mut self.project, next));
         self.redo.clear();
@@ -171,7 +172,7 @@ impl Session {
                         .map(|part| {
                             let (l, w) = part.panel.cut_size();
                             json!({
-                                "pos": part.panel.pos, "name": part.panel.name, "owner": part.owner,
+                                "pos": part.panel.pos, "key": part.key, "name": part.panel.name, "owner": part.owner,
                                 "material": crate::panel::material_name(&part.panel.material),
                                 "length": l, "width": w, "thickness": part.panel.thickness,
                             })
@@ -189,6 +190,7 @@ impl Session {
         }
         let mut next = self.project.clone();
         let out = apply(&mut next, cmd, p)?;
+        next.normalize_part_ids();
         build(&next)?;
         // Nothing changed (a guide line where one already is): no empty undo step.
         if next != self.project {
@@ -643,7 +645,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "shelf.add" => {
-            let shelf = Shelf { section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize, height: f(p, "height")? };
+            let shelf = Shelf { id: 0, section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize, height: f(p, "height")? };
             cabinet_mut(pr, p, "cabinet")?.shelves.push(shelf);
         }
         "shelf.remove" => {
@@ -665,6 +667,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 return Err(format!("no partition {i}"));
             }
             c.partitions.remove(i);
+            if i < c.partition_ids.len() {
+                c.partition_ids.remove(i);
+            }
         }
         "countertop.add" | "countertop.set" | "countertop.remove" => {
             let id = pr.next_id();

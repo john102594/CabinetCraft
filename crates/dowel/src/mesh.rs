@@ -379,7 +379,7 @@ mod tests {
             holes: Vec::new(),
             grooves: Vec::new(),
         };
-        Part { owner: 1, id: 0, kind: Kind::Body, panel, origin: [0.0; 3], size: [0.0; 3] }
+        Part { owner: 1, id: 0, key: String::new(), kind: Kind::Body, panel, origin: [0.0; 3], size: [0.0; 3] }
     }
 
     fn tri_area(m: &Mesh, normal: [f32; 3]) -> f64 {

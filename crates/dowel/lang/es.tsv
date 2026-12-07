@@ -629,7 +629,7 @@ the panel has {} edges, there is no edge {}	el panel tiene {} aristas, no existe
 the panel is not along the project axes	el panel no está alineado con los ejes del proyecto
 the parameters must be an object	los parámetros deben ser un objeto
 the partitions leave a section {} mm wide	los separadores dejan una sección de {} mm de ancho
-the parts list: name, material, length, width, thickness, cabinet	la lista de piezas: nombre, material, largo, ancho, espesor, mueble
+the parts list: key, name, material, length, width, thickness, cabinet	la lista de piezas: clave, nombre, material, largo, ancho, espesor, mueble
 the position axes are not a right-handed orthonormal frame: {}	los ejes de posición no forman una base ortonormal dextrógira: {}
 the project serialises	el proyecto se serializa
 the whole project as JSON	todo el proyecto como JSON

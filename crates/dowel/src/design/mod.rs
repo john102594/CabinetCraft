@@ -152,6 +152,9 @@ fn default_gap() -> f64 {
 /// its bottom face is above the top face of the bottom, mm.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Shelf {
+    /// Persistent id: keeps the part key stable when another shelf is inserted before this one.
+    #[serde(default)]
+    pub id: u32,
     #[serde(default)]
     pub section: usize,
     pub height: f64,
@@ -193,6 +196,9 @@ pub struct Cabinet {
     /// Left faces of partitions from the cabinet's left edge, mm.
     #[serde(default)]
     pub partitions: Vec<f64>,
+    /// Persistent ids parallel to `partitions`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partition_ids: Vec<u32>,
     #[serde(default)]
     pub shelves: Vec<Shelf>,
     /// Number of doors across the width; 0 — open cabinet.
@@ -207,6 +213,9 @@ pub struct Cabinet {
     /// Drawers: front heights bottom to top, mm. Doors cover the height above them.
     #[serde(default)]
     pub drawers: Vec<f64>,
+    /// Persistent ids parallel to `drawers`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawer_ids: Vec<u32>,
     /// Drawer runner length (box depth), mm; none — cabinet depth rounded down to 50 mm.
     #[serde(default)]
     pub drawer_depth: Option<f64>,
@@ -313,6 +322,9 @@ pub struct Corner {
     /// Shelf heights above the top of the bottom, mm.
     #[serde(default)]
     pub shelves: Vec<f64>,
+    /// Persistent ids parallel to `shelves`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shelf_ids: Vec<u32>,
     /// Doors on both wings.
     #[serde(default)]
     pub doors: bool,
@@ -602,6 +614,7 @@ impl Project {
         let mut p: Project = serde_json::from_value(v).map_err(|e| format!("project: {e}"))?;
         p.format = FORMAT.into();
         p.rename_legacy_fasteners();
+        p.normalize_part_ids();
         build(&p)?;
         Ok(p)
     }
@@ -652,6 +665,23 @@ impl Project {
     pub fn ensure_uid(&mut self) {
         if self.uid.is_empty() {
             self.uid = new_uid();
+        }
+    }
+
+    /// Assigns persistent ids to the template list elements (partitions, shelves, drawer fronts) so a part
+    /// key survives inserting or removing another element. Ids are unique within their own template.
+    pub fn normalize_part_ids(&mut self) {
+        for c in &mut self.cabinets {
+            let mut next = 1 + c.partition_ids.iter().chain(c.drawer_ids.iter()).chain(c.shelves.iter().map(|s| &s.id)).copied().max().unwrap_or(0);
+            sync_ids(&mut c.partition_ids, c.partitions.len(), &mut next);
+            sync_ids(&mut c.drawer_ids, c.drawers.len(), &mut next);
+            for s in &mut c.shelves {
+                if s.id == 0 { s.id = next; next += 1; }
+            }
+        }
+        for c in &mut self.corners {
+            let mut next = 1 + c.shelf_ids.iter().copied().max().unwrap_or(0);
+            sync_ids(&mut c.shelf_ids, c.shelves.len(), &mut next);
         }
     }
 
@@ -841,6 +871,9 @@ pub struct Part {
     pub owner: u32,
     /// Object tree panel id; 0 — a template part (cabinet etc.) or a Bazis model part.
     pub id: u32,
+    /// Stable identity of the part: `<owner>:<role>` for template parts, `tree:<id>` for tree panels.
+    /// Survives rebuilds and list inserts, so a per-part edit keeps pointing at the same board.
+    pub key: String,
     pub kind: Kind,
     pub panel: Panel,
     /// Bounding box min corner, mm.
@@ -853,7 +886,13 @@ impl Part {
     /// Positioned part: the bounding box is computed from the position, contour and thickness.
     pub(crate) fn new(owner: u32, kind: Kind, panel: Panel) -> Result<Part, String> {
         let (lo, hi) = panel.bounds().ok_or_else(|| format!("part “{}” has no position", panel.name))?;
-        Ok(Part { owner, id: 0, kind, panel, origin: lo, size: std::array::from_fn(|k| hi[k] - lo[k]) })
+        Ok(Part { owner, id: 0, key: String::new(), kind, panel, origin: lo, size: std::array::from_fn(|k| hi[k] - lo[k]) })
+    }
+
+    /// Sets the stable key of a generated part.
+    pub(crate) fn with_key(mut self, key: String) -> Self {
+        self.key = key;
+        self
     }
 
     /// Recomputes the bounding box from the panel frame; used after moving or rotating a part.
@@ -912,6 +951,17 @@ const LEFT: usize = 1;
 const TOP: usize = 2;
 const RIGHT: usize = 3;
 
+/// Persistent ids for a template list, falling back to ordinals when they were never assigned.
+/// Keeps `build` total for a project that has not been normalised yet.
+fn element_ids(ids: &[u32], len: usize) -> Vec<u32> {
+    if ids.len() == len { ids.to_vec() } else { (1..=len as u32).collect() }
+}
+
+/// A persistent id, or the ordinal when the element has none yet.
+fn uid_or(id: u32, ordinal: usize) -> u32 {
+    if id != 0 { id } else { ordinal as u32 + 1 }
+}
+
 fn rect(name: &str, mat: &Material, sx: f64, sy: f64, texture: Texture, edged: &[usize], edge: Option<&EdgeMaterial>) -> Panel {
     poly(name, mat, &[[sx, 0.0], [0.0, 0.0], [0.0, sy], [sx, sy]], texture, edged, edge)
 }
@@ -950,6 +1000,20 @@ fn poly(name: &str, mat: &Material, pts: &[[f64; 2]], texture: Texture, edged: &
         frame: None,
         holes: Vec::new(),
         grooves: Vec::new(),
+    }
+}
+
+/// Keeps an id vector the same length as its values, filling missing or repeated ids from `next`.
+fn sync_ids(ids: &mut Vec<u32>, len: usize, next: &mut u32) {
+    ids.truncate(len);
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..len {
+        let cur = ids.get(i).copied().unwrap_or(0);
+        if cur == 0 || !seen.insert(cur) {
+            let id = *next;
+            *next += 1;
+            if i < ids.len() { ids[i] = id; } else { ids.push(id); }
+        }
     }
 }
 
@@ -1195,7 +1259,7 @@ fn objects(p: &Project, owner: u32, list: &[Object], parent: &Frame, out: &mut V
                     holes: fp.holes.clone(),
                     grooves: fp.grooves.clone(),
                 };
-                out.push(Part { id: fp.id, ..Part::new(owner, fp.kind, panel)? });
+                out.push(Part { id: fp.id, key: format!("tree:{}", fp.id), ..Part::new(owner, fp.kind, panel)? });
             }
         }
     }
@@ -1224,8 +1288,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         return Err(format!("size {w}×{h}×{d} with {t} mm boards and a {} mm plinth leaves no inner space", c.plinth));
     }
     let o = c.position;
-    let mut add = |kind: Kind, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-        out.push(Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?);
+    let mut add = |kind: Kind, role: &str, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
+        let part = Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?;
+        out.push(part.with_key(format!("{}:{role}", c.id)));
         Ok(())
     };
     // Vertical parts: contour X — depth (from the back edge to the front edge), Y — height, grain along the height.
@@ -1272,30 +1337,30 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         Priority::Sides => (sh, sy),
         Priority::TopBottom => (h - c.plinth - 2.0 * t, c.plinth + t),
     };
-    add(Kind::Body, grooved(vertical("Left side", sh2), true, true), [0.0, sy2, 0.0], [t, sh2, d])?;
-    add(Kind::Body, grooved(vertical("Right side", sh2), true, false), [w - t, sy2, 0.0], [t, sh2, d])?;
+    add(Kind::Body, "left-side", grooved(vertical("Left side", sh2), true, true), [0.0, sy2, 0.0], [t, sh2, d])?;
+    add(Kind::Body, "right-side", grooved(vertical("Right side", sh2), true, false), [w - t, sy2, 0.0], [t, sh2, d])?;
     // Horizontal parts have their back face up — inside for the bottom.
-    add(Kind::Body, grooved(horizontal("Bottom", bw2), false, true), [bx2, by2, 0.0], [bw2, bh2, d])?;
-    add(Kind::Body, grooved(horizontal("Top panel", bw2), false, false), [bx2, h - t, 0.0], [bw2, bh2, d])?;
+    add(Kind::Body, "bottom", grooved(horizontal("Bottom", bw2), false, true), [bx2, by2, 0.0], [bw2, bh2, d])?;
+    add(Kind::Body, "top", grooved(horizontal("Top panel", bw2), false, false), [bx2, h - t, 0.0], [bw2, bh2, d])?;
     // Partitions and shelves stop at a grooved back panel.
     let inner_d = d - back_z;
     let vertical = |name: &str, height: f64| rect(name, m, inner_d, height, Texture::Vertical, &[RIGHT], edge);
     let horizontal = |name: &str, length: f64| rect(name, m, length, inner_d, Texture::Horizontal, &[TOP], edge);
     if c.plinth > 0.0 && !c.legs {
-        add(Kind::Body, rect("Plinth", m, inner_w, c.plinth, Texture::Horizontal, &[], None), [t, 0.0, d - t], [inner_w, c.plinth, t])?;
+        add(Kind::Body, "plinth", rect("Plinth", m, inner_w, c.plinth, Texture::Horizontal, &[], None), [t, 0.0, d - t], [inner_w, c.plinth, t])?;
     }
 
     // Partitions and the sections between them.
-    let mut xs = c.partitions.clone();
-    xs.sort_by(f64::total_cmp);
+    let mut xs: Vec<(f64, u32)> = c.partitions.iter().copied().zip(element_ids(&c.partition_ids, c.partitions.len())).collect();
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut sections = Vec::new();
     let mut left = t;
-    for &x in &xs {
+    for &(x, uid) in &xs {
         if x < left || x + t > w - t {
             return Err(format!("a partition at {x} mm does not fit (free from {left} to {} mm)", w - 2.0 * t));
         }
         sections.push((left, x - left));
-        add(Kind::Body, vertical("Partition", inner_h), [x, c.plinth + t, back_z], [t, inner_h, inner_d])?;
+        add(Kind::Body, &format!("partition:{uid}"), vertical("Partition", inner_h), [x, c.plinth + t, back_z], [t, inner_h, inner_d])?;
         left = x + t;
     }
     sections.push((left, w - t - left));
@@ -1324,7 +1389,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     } else {
         dg + drawers.iter().map(|hf| hf + dg).sum::<f64>() - t
     };
-    for s in &c.shelves {
+    for (si, s) in c.shelves.iter().enumerate() {
         let &(sx, sw) = sections
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
@@ -1334,7 +1399,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         if s.section == c.drawer_section && s.height < drawer_zone {
             return Err(format!("a shelf at {} mm falls into the drawer zone (up to {drawer_zone} mm)", s.height));
         }
-        add(Kind::Body, horizontal("Shelf", sw), [sx, c.plinth + t + s.height, back_z], [sw, t, inner_d])?;
+        add(Kind::Body, &format!("shelf:{}", uid_or(s.id, si)), horizontal("Shelf", sw), [sx, c.plinth + t + s.height, back_z], [sw, t, inner_d])?;
     }
 
     match (back_material, groove) {
@@ -1343,11 +1408,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             let into = g.depth - BackGroove::PLAY;
             let (bw, bh) = (inner_w + 2.0 * into, inner_h + 2.0 * into);
             let at = [t - into, c.plinth + t - into, g.offset + (width - bm.thickness) / 2.0];
-            add(Kind::Back, rect("Back panel", bm, bw, bh, Texture::Default, &[], None), at, [bw, bh, bm.thickness])?;
+            add(Kind::Back, "back", rect("Back panel", bm, bw, bh, Texture::Default, &[], None), at, [bw, bh, bm.thickness])?;
         }
         (Some(bm), None) => {
             let bh = h - c.plinth;
-            add(Kind::Back, rect("Back panel", bm, w, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [w, bh, bm.thickness])?;
+            add(Kind::Back, "back", rect("Back panel", bm, w, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [w, bh, bm.thickness])?;
         }
         (None, _) => {}
     }
@@ -1363,7 +1428,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     let fx1 = if c.drawer_section + 1 == sections.len() { w } else { dsx + dsw + t / 2.0 };
     // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
     let fw = fx1 - fx0 - 2.0 * g;
+    let dids = element_ids(&c.drawer_ids, drawers.len());
     for (i, &hf) in drawers.iter().enumerate() {
+        let duid = dids[i];
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
         // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
@@ -1382,30 +1449,30 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
         }
         let facade = rect("Drawer front", dm, fw, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Drawer, facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
+        add(Kind::Drawer, &format!("drawer:{duid}:front"), facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
-        add(Kind::Body, side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
-        add(Kind::Body, side("Drawer side"), [bx + bw - t, by, bz], [t, bh, bd])?;
+        add(Kind::Body, &format!("drawer:{duid}:side-left"), side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
+        add(Kind::Body, &format!("drawer:{duid}:side-right"), side("Drawer side"), [bx + bw - t, by, bz], [t, bh, bd])?;
         let wall = |name| rect(name, m, bw - 2.0 * t, bh, Texture::Horizontal, &[TOP], edge);
-        add(Kind::Body, wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
-        add(Kind::Body, wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
-        add(Kind::Body, rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
+        add(Kind::Body, &format!("drawer:{duid}:wall-front"), wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
+        add(Kind::Body, &format!("drawer:{duid}:wall-back"), wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
+        add(Kind::Body, &format!("drawer:{duid}:bottom"), rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
         if let Some(go) = go.filter(|_| i + 1 < drawers.len()) {
             let lip = front_y + hf - go.lip;
-            add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
-            add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
+            add(Kind::Body, &format!("drawer:{duid}:gola-floor"), rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
+            add(Kind::Body, &format!("drawer:{duid}:gola-back"), rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
         }
         front_y += hf + dg;
     }
     // The same profile above the top drawer, under the top panel.
     if let Some(go) = go.filter(|_| !drawers.is_empty()) {
         let lip = (front_y - dg) - go.lip;
-        add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
-        add(Kind::Body, rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
+        add(Kind::Body, "gola-top-floor", rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
+        add(Kind::Body, "gola-top-back", rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
     }
 
     if c.doors > 0 {
@@ -1434,15 +1501,15 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         for i in 0..c.doors {
             let x = left + i as f64 * (dw + g);
             let door = rect("Door", dm, dw, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-            add(Kind::Door, door, [x, bottom, z], [dw, dh, dm.thickness])?;
+            add(Kind::Door, &format!("door:{i}"), door, [x, bottom, z], [dw, dh, dm.thickness])?;
         }
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
         // sides and under the top panel.
         if let Some(go) = go {
             let ceiling = h - t;
             let floor = ceiling - go.strip;
-            add(Kind::Body, rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge), [t, floor - t, d - go.strip], [inner_w, t, go.strip])?;
-            add(Kind::Body, rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge), [t, floor, d - go.setback - t], [inner_w, go.strip, t])?;
+            add(Kind::Body, "gola-door-floor", rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge), [t, floor - t, d - go.strip], [inner_w, t, go.strip])?;
+            add(Kind::Body, "gola-door-back", rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge), [t, floor, d - go.setback - t], [inner_w, go.strip, t])?;
         }
     } else if front_y > h + 1e-6 {
         return Err(format!("drawers are higher than the cabinet: fronts up to {front_y} mm with a height of {h} mm"));
@@ -1461,33 +1528,35 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         return Err(format!("the wings {}×{} must be at least 100 mm more than depth {d} plus the board; inner height {inner_h} mm", c.width_x, c.width_z));
     }
     let o = c.position;
-    let mut add = |kind: Kind, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-        out.push(Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?);
+    let mut add = |kind: Kind, role: &str, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
+        let part = Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?;
+        out.push(part.with_key(format!("{}:{role}", c.id)));
         Ok(())
     };
     // L-shaped horizontals in plan (X, Z): front edges form the inner corner (segments 3 and 4).
     // shortcut: on views an L-part is drawn as its bounding box (a square); exact 3D needs polyhedra.
     let l_shape = |name| poly(name, m, &[[ax, 0.0], [0.0, 0.0], [0.0, bz], [d, bz], [d, d], [ax, d]], Texture::Horizontal, &[3, 4], edge);
     let side = |name| rect(name, m, d, h, Texture::Vertical, &[RIGHT], edge);
-    add(Kind::Body, side("Wing X side"), [ax, 0.0, 0.0], [t, h, d])?;
-    add(Kind::Body, side("Wing Z side"), [0.0, 0.0, bz], [d, h, t])?;
-    add(Kind::Body, l_shape("Corner bottom"), [0.0, c.plinth, 0.0], [ax, t, bz])?;
-    add(Kind::Body, l_shape("Corner top"), [0.0, h - t, 0.0], [ax, t, bz])?;
-    for &sh in &c.shelves {
+    add(Kind::Body, "wing-x-side", side("Wing X side"), [ax, 0.0, 0.0], [t, h, d])?;
+    add(Kind::Body, "wing-z-side", side("Wing Z side"), [0.0, 0.0, bz], [d, h, t])?;
+    add(Kind::Body, "bottom", l_shape("Corner bottom"), [0.0, c.plinth, 0.0], [ax, t, bz])?;
+    add(Kind::Body, "top", l_shape("Corner top"), [0.0, h - t, 0.0], [ax, t, bz])?;
+    let sids = element_ids(&c.shelf_ids, c.shelves.len());
+    for (si, &sh) in c.shelves.iter().enumerate() {
         if sh < 0.0 || sh + t > inner_h {
             return Err(format!("a shelf at {sh} mm does not fit (inside is {inner_h} mm)"));
         }
-        add(Kind::Body, l_shape("Corner shelf"), [0.0, c.plinth + t + sh, 0.0], [ax, t, bz])?;
+        add(Kind::Body, &format!("shelf:{}", sids[si]), l_shape("Corner shelf"), [0.0, c.plinth + t + sh, 0.0], [ax, t, bz])?;
     }
     if c.plinth > 0.0 {
-        add(Kind::Body, rect("Plinth", m, ax - d + t, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d - t], [ax - d + t, c.plinth, t])?;
-        add(Kind::Body, rect("Plinth", m, bz - d, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d], [t, c.plinth, bz - d])?;
+        add(Kind::Body, "plinth-x", rect("Plinth", m, ax - d + t, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d - t], [ax - d + t, c.plinth, t])?;
+        add(Kind::Body, "plinth-z", rect("Plinth", m, bz - d, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d], [t, c.plinth, bz - d])?;
     }
     if let Some(name) = &c.back {
         let bm = p.material(name)?;
         let bh = h - c.plinth;
-        add(Kind::Back, rect("Back panel", bm, c.width_x, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [c.width_x, bh, bm.thickness])?;
-        add(Kind::Back, rect("Back panel", bm, c.width_z, bh, Texture::Default, &[], None), [-bm.thickness, c.plinth, 0.0], [bm.thickness, bh, c.width_z])?;
+        add(Kind::Back, "back-x", rect("Back panel", bm, c.width_x, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [c.width_x, bh, bm.thickness])?;
+        add(Kind::Back, "back-z", rect("Back panel", bm, c.width_z, bh, Texture::Default, &[], None), [-bm.thickness, c.plinth, 0.0], [bm.thickness, bh, c.width_z])?;
     }
     if c.doors {
         let dm = match &c.door_material {
@@ -1501,8 +1570,8 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
             return Err("the doors do not fit".into());
         }
         let door = |w| rect("Door", dm, w, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Door, door(dwx), [d + dm.thickness + g, c.plinth + g, d], [dwx, dh, dm.thickness])?;
-        add(Kind::Door, door(dwz), [d, c.plinth + g, d + g], [dm.thickness, dh, dwz])?;
+        add(Kind::Door, "door-x", door(dwx), [d + dm.thickness + g, c.plinth + g, d], [dwx, dh, dm.thickness])?;
+        add(Kind::Door, "door-z", door(dwz), [d, c.plinth + g, d + g], [dm.thickness, dh, dwz])?;
     }
     Ok(())
 }
@@ -1516,7 +1585,7 @@ fn countertop(p: &Project, ct: &Countertop, out: &mut Vec<Part>) -> Result<(), S
         return Err(format!("size {}×{} must be greater than zero", ct.length, ct.depth));
     }
     let panel = rect("Countertop", m, ct.length, ct.depth, Texture::Horizontal, &[TOP], p.edge(&ct.edge)?);
-    out.push(Part::placed(ct.id, Kind::Body, panel, ct.position, [ct.length, m.thickness, ct.depth])?);
+    out.push(Part::placed(ct.id, Kind::Body, panel, ct.position, [ct.length, m.thickness, ct.depth])?.with_key(format!("{}:countertop", ct.id)));
     Ok(())
 }
 

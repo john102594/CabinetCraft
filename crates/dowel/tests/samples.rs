@@ -161,7 +161,7 @@ fn all_samples_parse() {
         let parts: Vec<cabinetcraft_core::design::Part> = ex
             .panels
             .iter()
-            .map(|p| cabinetcraft_core::design::Part { owner: 0, id: 0, kind: cabinetcraft_core::design::Kind::Body, panel: p.clone(), origin: [0.0; 3], size: [0.0; 3] })
+            .map(|p| cabinetcraft_core::design::Part { owner: 0, id: 0, key: String::new(), kind: cabinetcraft_core::design::Kind::Body, panel: p.clone(), origin: [0.0; 3], size: [0.0; 3] })
             .collect();
         let mesh = cabinetcraft_core::mesh::build(&parts, |_| false);
         if !mesh.errors.is_empty() {

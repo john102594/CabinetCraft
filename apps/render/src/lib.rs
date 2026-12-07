@@ -1438,6 +1438,7 @@ mod tests {
         Part {
             owner: 1,
             id: 0,
+            key: String::new(),
             kind: design::Kind::Body,
             panel: Panel {
                 name: "panel".into(),
@@ -1758,6 +1759,7 @@ mod tests {
         Part {
             owner: 1,
             id: 0,
+            key: String::new(),
             kind,
             panel: Panel {
                 name: "front".into(),

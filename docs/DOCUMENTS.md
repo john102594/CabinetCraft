@@ -31,6 +31,20 @@ project.
 The saved JSON is tagged `"format": "dowel-craft/2"`. Older tags `basis-craft/2` and
 `basis-craft/1` are still read and normalised to the current tag on load.
 
+### Part identity
+
+Every built part carries a stable `key`: `<owner>:<role>` for template parts (`1:left-side`,
+`1:shelf:3`, `1:door:0`) and `tree:<id>` for panels of the object tree. The key is computed at build
+time and is not stored; what is stored is the identity it derives from:
+
+- `Shelf.id`, plus `Cabinet.partition_ids`, `Cabinet.drawer_ids` and `Corner.shelf_ids`, parallel to
+  their value lists. Assigned on load and kept in sync by the commands, so inserting or removing another
+  element never retargets an existing part.
+- Fixed roles (sides, bottom, top, plinth, back) and door ordinals need no stored id.
+
+All four fields are optional on read: a file saved before they existed loads unchanged and gains ids on
+load. The `parts` command returns the key of every row.
+
 ## Project document (`.cabprj`)
 
 A project stores:

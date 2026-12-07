@@ -1481,3 +1481,143 @@ fn sliding_project_round_trip() {
     assert_eq!(back.sliding[0].hardware_kit, "Sliding kit 120");
     assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
 }
+/// Every built part carries a non-empty key, unique within the project.
+#[test]
+fn parts_carry_unique_keys() {
+    let mut s = wardrobe();
+    let rows = s.execute("parts", &json!({})).unwrap();
+    let keys: Vec<String> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["key"].as_str().unwrap_or("").to_string())
+        .collect();
+    assert!(!keys.is_empty());
+    assert!(
+        keys.iter().all(|k| !k.is_empty()),
+        "every part has a key: {keys:?}"
+    );
+    let unique: std::collections::BTreeSet<&String> = keys.iter().collect();
+    assert_eq!(unique.len(), keys.len(), "keys are unique: {keys:?}");
+}
+
+/// Inserting a shelf below an existing one, or a partition before an existing one, keeps their keys.
+#[test]
+fn inserting_elements_keeps_existing_part_keys() {
+    let mut s = wardrobe();
+    fn keys(s: &mut Session) -> Vec<String> {
+        s.execute("parts", &json!({}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["key"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+    let before = keys(&mut s);
+    assert!(
+        before.iter().all(|k| !k.is_empty()),
+        "keys before the insert: {before:?}"
+    );
+    let id = s.project.cabinets[0].id;
+    s.execute(
+        "shelf.add",
+        &json!({"cabinet": id, "height": 200, "section": 0}),
+    )
+    .unwrap();
+    s.execute("partition.add", &json!({"cabinet": id, "x": 200}))
+        .unwrap();
+    let after = keys(&mut s);
+    for k in &before {
+        assert!(after.contains(k), "key {k} survived the insert: {after:?}");
+    }
+    assert!(
+        after.len() > before.len(),
+        "the insert added parts: {} -> {}",
+        before.len(),
+        after.len()
+    );
+}
+
+/// A file saved before persistent ids existed loads unchanged and every part gains a unique key.
+#[test]
+fn legacy_file_without_part_ids_gains_keys() {
+    let s = wardrobe();
+    let mut v: Value = serde_json::from_str(&s.project.save()).unwrap();
+    for c in v["cabinets"].as_array_mut().unwrap() {
+        let o = c.as_object_mut().unwrap();
+        o.remove("partition_ids");
+        o.remove("drawer_ids");
+        for sh in c["shelves"].as_array_mut().unwrap() {
+            sh.as_object_mut().unwrap().remove("id");
+        }
+    }
+    let back = Project::load(&v.to_string()).unwrap();
+    let keys: Vec<String> = build(&back)
+        .unwrap()
+        .iter()
+        .map(|p| p.key.clone())
+        .collect();
+    assert!(
+        keys.iter().all(|k| !k.is_empty()),
+        "legacy parts gain keys: {keys:?}"
+    );
+    let unique: std::collections::BTreeSet<&String> = keys.iter().collect();
+    assert_eq!(unique.len(), keys.len(), "keys are unique: {keys:?}");
+}
+
+/// Editing a shelf keeps the identity of its part: the key follows the board, not the list position.
+#[test]
+fn editing_a_shelf_keeps_its_part_key() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    // plinth 80 + board 16 + shelf height 400.
+    let shelf = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key.contains(":shelf:") && (p.origin[1] - 496.0).abs() < 1e-6)
+        .expect("the shelf at 400 mm");
+    let key = shelf.key;
+    let mut shelves = s.project.cabinets[0].shelves.clone();
+    shelves[0].height = 500.0;
+    s.execute("cabinet.set", &json!({"id": id, "shelves": shelves}))
+        .unwrap();
+    let moved = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == key)
+        .expect("the shelf keeps its key after the edit");
+    assert!(
+        (moved.origin[1] - 596.0).abs() < 1e-6,
+        "the key followed the board to its new height: {}",
+        moved.origin[1]
+    );
+}
+
+/// Removing one partition keeps the key of the other: ids are removed with their value, not from the end.
+#[test]
+fn removing_a_partition_keeps_the_other_key() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    s.execute("partition.add", &json!({"cabinet": id, "x": 200}))
+        .unwrap();
+    let keys = |s: &mut Session| -> Vec<String> {
+        build(&s.project)
+            .unwrap()
+            .iter()
+            .filter(|p| p.key.contains(":partition:"))
+            .map(|p| p.key.clone())
+            .collect()
+    };
+    let before = keys(&mut s);
+    assert_eq!(before.len(), 2, "two partitions, sorted by x: {before:?}");
+    // Keys come back sorted by x, so before[0] is the partition at 200 mm. The command's index is
+    // insertion order: index 0 removes the partition at 392 mm, and the one at 200 mm must keep its key.
+    s.execute("partition.remove", &json!({"cabinet": id, "index": 0}))
+        .unwrap();
+    assert_eq!(
+        keys(&mut s),
+        vec![before[0].clone()],
+        "the surviving partition keeps its key"
+    );
+}

@@ -11,7 +11,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `project_import` | Import a BAZIS model as an editable project. |
 | `project_save` | Save the part to `.cabprt`. |
 | `command` | Run any design command with JSON parameters. |
-| `parts` | Parts list with material, cut size and thickness. |
+| `parts` | Parts list with the stable part key, material, cut size and thickness. |
 | `smeta` | Material and hardware estimate. |
 | `cut` | Nest parts on sheets; returns sheets and waste. |
 | `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. |
