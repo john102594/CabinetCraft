@@ -24,6 +24,10 @@ pub struct RenderOptions {
     pub zoom: Option<f32>,
     /// Supersampling factor; none keeps the helper default.
     pub supersample: Option<u32>,
+    /// Global door opening, 0 closed … 1 fully open.
+    pub open_doors: f32,
+    /// Global drawer opening, 0 closed … 1 fully open.
+    pub open_drawers: f32,
 }
 
 impl Default for RenderOptions {
@@ -39,6 +43,8 @@ impl Default for RenderOptions {
             target: None,
             zoom: None,
             supersample: None,
+            open_doors: 0.0,
+            open_drawers: 0.0,
         }
     }
 }
@@ -65,44 +71,79 @@ pub fn helper() -> PathBuf {
     PathBuf::from(name)
 }
 
+
+/// Renders a part directly, or a project through a temporary free-panel part project.
+pub fn run_source(source: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
+    let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    if ext == cabinetcraft_core::design::PROJECT_EXT {
+        let text = std::fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
+        let assembly = cabinetcraft_core::assembly::Assembly::load(&text)?;
+        let part = assembly.to_part_project("Render")?;
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!("cabinetcraft-render-{}-{nanos}.cabprt", std::process::id()));
+        cabinetcraft_core::write(&tmp, part.save()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let result = run(&tmp, output, options);
+        let _ = std::fs::remove_file(&tmp);
+        return result;
+    }
+    run(source, output, options)
+}
+
+/// Helper arguments: everything after the project and the output path.
+pub fn arguments(options: &RenderOptions) -> Vec<String> {
+    let mut args = vec![
+        "--width".to_string(),
+        options.width.to_string(),
+        "--height".to_string(),
+        options.height.to_string(),
+    ];
+    if let Some((yaw, pitch)) = options.view {
+        args.push("--view".into());
+        args.push(format!("{yaw},{pitch}"));
+    }
+    if options.front {
+        args.push("--front".into());
+    }
+    if options.detail {
+        args.push("--detail".into());
+    }
+    if let Some(target) = options.target {
+        args.push("--target".into());
+        args.push(format!("{},{},{}", target[0], target[1], target[2]));
+    }
+    if let Some(zoom) = options.zoom {
+        args.push("--zoom".into());
+        args.push(zoom.to_string());
+    }
+    if let Some(supersample) = options.supersample {
+        args.push("--ss".into());
+        args.push(supersample.to_string());
+    }
+    // Opening is a fraction; the render document already validates it and the helper clamps too.
+    let open_doors = options.open_doors.clamp(0.0, 1.0);
+    if open_doors > 0.0 {
+        args.push("--open-doors".into());
+        args.push(open_doors.to_string());
+    }
+    let open_drawers = options.open_drawers.clamp(0.0, 1.0);
+    if open_drawers > 0.0 {
+        args.push("--open-drawers".into());
+        args.push(open_drawers.to_string());
+    }
+    if !options.shadows {
+        args.push("--no-shadows".into());
+    }
+    if !options.ceiling {
+        args.push("--no-ceiling".into());
+    }
+    args
+}
+
 /// Renders project to output with the given options.
 pub fn run(project: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
     let helper = helper();
     let mut command = Command::new(&helper);
-    command
-        .arg(project)
-        .arg("-o")
-        .arg(output)
-        .arg("--width")
-        .arg(options.width.to_string())
-        .arg("--height")
-        .arg(options.height.to_string());
-    if let Some((yaw, pitch)) = options.view {
-        command.arg("--view").arg(format!("{yaw},{pitch}"));
-    }
-    if options.front {
-        command.arg("--front");
-    }
-    if options.detail {
-        command.arg("--detail");
-    }
-    if let Some(target) = options.target {
-        command
-            .arg("--target")
-            .arg(format!("{},{},{}", target[0], target[1], target[2]));
-    }
-    if let Some(zoom) = options.zoom {
-        command.arg("--zoom").arg(zoom.to_string());
-    }
-    if let Some(supersample) = options.supersample {
-        command.arg("--ss").arg(supersample.to_string());
-    }
-    if !options.shadows {
-        command.arg("--no-shadows");
-    }
-    if !options.ceiling {
-        command.arg("--no-ceiling");
-    }
+    command.arg(project).arg("-o").arg(output).args(arguments(options));
     #[cfg(windows)]
     {
         // The GUI is a Windows subsystem app: do not flash a console for the helper.
@@ -129,4 +170,33 @@ pub fn run(project: &Path, output: &Path, options: &RenderOptions) -> Result<(),
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        let at = args.iter().position(|a| a == flag)?;
+        args.get(at + 1).map(String::as_str)
+    }
+
+    #[test]
+    fn opening_reaches_the_helper_only_when_open() {
+        let mut options = RenderOptions::default();
+        let closed = arguments(&options);
+        assert_eq!(after(&closed, "--open-doors"), None);
+        assert_eq!(after(&closed, "--open-drawers"), None);
+        options.open_doors = 0.75;
+        options.open_drawers = 1.0;
+        let open = arguments(&options);
+        assert_eq!(after(&open, "--open-doors"), Some("0.75"));
+        assert_eq!(after(&open, "--open-drawers"), Some("1"));
+        // The helper receives a fraction even if an adapter passes a raw value.
+        options.open_doors = 3.0;
+        options.open_drawers = -1.0;
+        let clamped = arguments(&options);
+        assert_eq!(after(&clamped, "--open-doors"), Some("1"));
+        assert_eq!(after(&clamped, "--open-drawers"), None);
+    }
 }

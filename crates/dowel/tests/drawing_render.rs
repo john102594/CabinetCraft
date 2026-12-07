@@ -1,0 +1,203 @@
+//! Drawing (".cabdraw") and render (".cabredr") documents end to end through the public API:
+//! sheets with views, dimensions and a title block, the camera/lights/material model and the
+//! format tags that keep the two documents apart.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::json;
+
+use cabinetcraft_core::assembly::Assembly;
+use cabinetcraft_core::design::{Project, Session};
+use cabinetcraft_core::drawing_doc::{self, Drawing};
+use cabinetcraft_core::render_doc::{self, RenderDoc};
+
+/// A fresh temporary directory per test, removed when the test ends (also on panic).
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(test: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("cabinetcraft-drawing-render-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Scratch(dir)
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Saves a part with one cabinet at `path`; returns the path.
+fn write_part(path: &Path, name: &str, width: f64) -> PathBuf {
+    let mut s = Session::new(Project::new(name));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "price": 25.0})).unwrap();
+    s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
+    s.project.ensure_uid();
+    cabinetcraft_core::write(path, s.project.save()).unwrap();
+    path.to_path_buf()
+}
+
+#[test]
+fn drawing_renders_a_sheet_with_a_title_block_and_a_view() {
+    let scratch = Scratch::new("sheet");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Base drawing", part.to_str().unwrap());
+    drawing_doc::execute(&mut d, "drawing.set", &json!({"client": "Acme Kitchens"})).unwrap();
+    let sheet = drawing_doc::execute(
+        &mut d,
+        "sheet.add",
+        &json!({"name": "A4", "title": "Base cabinet", "designation": "CC-001", "material": "Board", "order": "1"}),
+    )
+    .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front", "position": [26, 24], "width": 100})).unwrap();
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100], "text": "600"})).unwrap();
+
+    assert_eq!(d.sheets.len(), 1);
+    assert_eq!(d.sheets[0].views.len(), 1);
+    assert_eq!(d.sheets[0].dimensions.len(), 1);
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.starts_with("<svg"), "a sheet is one SVG document");
+    assert!(svg.ends_with("</svg>"));
+    assert!(svg.contains("CC-001"), "the title block shows the designation");
+    assert!(svg.contains("Base cabinet"));
+    assert!(svg.contains("Scale 1:10"));
+    assert!(svg.contains("Sheet 1"));
+    assert!(svg.contains("Base drawing · Acme Kitchens"));
+    assert!(svg.contains("Front"), "the view is labelled");
+    assert!(svg.contains("600"), "the dimension keeps its text");
+    assert!(svg.matches("<rect").count() >= 3, "background, frame, title block and part boxes");
+    assert!(svg.contains("<line"), "the title block and dimensions use lines");
+
+    let html = d.html().unwrap();
+    assert!(html.contains("<!doctype html>"));
+    assert!(html.contains("<svg"), "the HTML embeds the sheet SVG");
+    assert!(html.contains("Base drawing"));
+}
+
+#[test]
+fn drawing_save_and_load_keeps_sheets_views_and_dimensions() {
+    let scratch = Scratch::new("round-trip");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Base drawing", part.to_str().unwrap());
+    d.client = "Acme Kitchens".into();
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Base cabinet", "designation": "CC-001"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front", "width": 120})).unwrap();
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "isometric", "label": "Iso"})).unwrap();
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100]})).unwrap();
+    drawing_doc::execute(&mut d, "note.add", &json!({"sheet": sheet, "text": "18 mm board"})).unwrap();
+
+    let text = d.save();
+    let back = Drawing::load(&text).unwrap();
+    assert_eq!(back, d, "the drawing survives a save/load round trip");
+    assert_eq!(back.format, drawing_doc::FORMAT);
+    assert_eq!(back.client, "Acme Kitchens");
+    assert_eq!(back.sheets.len(), 1);
+    assert_eq!(back.sheets[0].views.len(), 2);
+    assert_eq!(back.sheets[0].dimensions.len(), 1);
+    assert_eq!(back.sheets[0].notes, vec!["18 mm board".to_string()]);
+    assert_eq!(back.sheets[0].views[1].kind, drawing_doc::ViewKind::Isometric);
+    assert!(back.svg(sheet).unwrap().contains("Front"), "the reloaded drawing still renders");
+}
+
+#[test]
+fn render_document_round_trip_and_validation() {
+    let scratch = Scratch::new("render");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut r = RenderDoc::new("Studio", part.to_str().unwrap());
+    let set = render_doc::execute(&mut r, "render.set", &json!({"width": 1200, "height": 900, "preset": "wall-floor"})).unwrap();
+    assert_eq!(set["width"], json!(1200));
+    assert_eq!(set["preset"], json!("wall-floor"));
+    render_doc::execute(&mut r, "camera.set", &json!({"yaw": 45.0, "pitch": 15.0, "target": [300, 400, 0], "zoom": 2.0})).unwrap();
+    let light = render_doc::execute(&mut r, "light.add", &json!({"name": "Fill", "kind": "point", "at": [0, 2000, 0], "intensity": 0.4})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    render_doc::execute(&mut r, "material.set", &json!({"name": "Board", "value": "oak.png"})).unwrap();
+
+    assert_eq!(r.lights.len(), 2, "the default sun plus the added fill");
+    let text = r.save();
+    let back = RenderDoc::load(&text).unwrap();
+    assert_eq!(back, r);
+    assert_eq!(back.width, 1200);
+    assert_eq!(back.height, 900);
+    assert_eq!(back.preset, "wall-floor");
+    assert_eq!(back.camera.yaw, 45.0);
+    assert_eq!(back.camera.pitch, 15.0);
+    assert_eq!(back.camera.target, [300.0, 400.0, 0.0]);
+    assert_eq!(back.camera.zoom, Some(2.0));
+    assert_eq!(back.lights.iter().find(|l| l.id == light).unwrap().kind, render_doc::LightKind::Point);
+    assert_eq!(back.materials.get("Board").map(String::as_str), Some("oak.png"));
+
+    let settings = back.settings();
+    assert_eq!(settings["width"], json!(1200));
+    assert_eq!(settings["camera"]["yaw"], json!(45.0));
+
+    // A picture below the minimum is refused, and the document on disk is validated on load.
+    let mut too_small = back.clone();
+    assert!(render_doc::execute(&mut too_small, "render.set", &json!({"width": 100})).is_err());
+    let mut too_steep = back.clone();
+    assert!(render_doc::execute(&mut too_steep, "camera.set", &json!({"pitch": 120.0})).is_err());
+    let mut bad = back.clone();
+    bad.width = 100;
+    assert!(RenderDoc::load(&bad.save()).is_err());
+
+    // The command reference lists the commands the test drives through `execute`.
+    for name in ["render.set", "camera.set", "light.add", "material.set"] {
+        assert!(render_doc::COMMANDS.iter().any(|(n, _)| *n == name), "{name} is documented");
+    }
+}
+
+#[test]
+fn both_documents_refuse_a_foreign_format_tag() {
+    let drawing = json!({"format": "cabinetcraft-render/1", "name": "Wrong"}).to_string();
+    let err = Drawing::load(&drawing).unwrap_err();
+    assert!(err.contains("unknown format"), "{err}");
+
+    let render = json!({"format": "cabinetcraft-drawing/1", "name": "Wrong"}).to_string();
+    let err = RenderDoc::load(&render).unwrap_err();
+    assert!(err.contains("unknown format"), "{err}");
+
+    let untagged = json!({"name": "No tag"}).to_string();
+    assert!(Drawing::load(&untagged).is_err());
+    assert!(RenderDoc::load(&untagged).is_err());
+}
+
+#[test]
+fn drawing_views_can_target_one_project_instance() {
+    let scratch = Scratch::new("project");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut a = Assembly::new("Kitchen", "Acme Kitchens");
+    let instance = a.add(&part, Some("Base unit"), [0.0, 0.0, 0.0], 0.0).unwrap();
+    let built = a.parts().unwrap().len();
+    assert!(built > 1, "a cabinet builds several parts");
+    let project_file = scratch.file("kitchen.cabprj");
+    cabinetcraft_core::write(&project_file, a.save()).unwrap();
+
+    let mut d = Drawing::new("Kitchen drawing", project_file.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Kitchen", "designation": "CC-100"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    drawing_doc::execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "instance": instance, "label": "Base unit"})).unwrap();
+
+    let parts = d.source_parts().unwrap();
+    assert_eq!(parts.len(), built, "a project source yields the built parts of its instances");
+    assert!(parts.iter().all(|p| p.owner == instance));
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains("CC-100"));
+    assert!(svg.matches("<rect").count() >= 3 + built, "one box per part plus the frame");
+}

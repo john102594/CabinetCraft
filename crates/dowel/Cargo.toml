@@ -17,6 +17,7 @@ ab_glyph = "0.2"
 interprocess = "2"
 # Boolean operations for panel faces with grooves.
 i_overlay = "9"
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 # Security descriptor (SDDL) for the window's named pipe.

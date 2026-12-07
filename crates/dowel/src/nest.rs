@@ -3,7 +3,7 @@
 //! remainder choice and cut direction; the layout with the fewest sheets wins, and on a tie —
 //! the one with the largest single offcut (fewer small offcuts).
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Params {
     /// Sheet size, mm: length (along sheet grain) × width.
     pub sheet: (f64, f64),
@@ -12,7 +12,7 @@ pub struct Params {
     pub trim: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     /// Part index on the caller's side.
     pub id: usize,
@@ -22,7 +22,7 @@ pub struct Item {
     pub grain: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Placed {
     pub id: usize,
     /// Bottom-left corner on the sheet.
@@ -34,14 +34,14 @@ pub struct Placed {
     pub rotated: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Sheet {
     pub parts: Vec<Placed>,
     /// Free remainders after nesting (non-overlapping): offcuts and waste.
     pub free: Vec<Rect>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,
@@ -56,7 +56,7 @@ impl Sheet {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Layout {
     pub sheets: Vec<Sheet>,
     /// Parts that don't fit on a clean sheet.

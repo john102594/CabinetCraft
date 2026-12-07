@@ -1,10 +1,14 @@
 //! CabinetCraft core: reading Bazis-Mebelshchik models, parts list, sheet cutting.
 
+pub mod assembly;
 pub mod b3d;
+pub mod budget;
 pub mod config;
+pub mod cut;
 pub mod contour;
 pub mod design;
 pub mod drawing;
+pub mod drawing_doc;
 pub mod export;
 pub mod fasteners;
 pub mod geom;
@@ -17,7 +21,9 @@ pub mod nest;
 pub mod obj;
 pub mod pdf;
 pub mod panel;
+pub mod partlib;
 pub mod raskroy;
+pub mod render_doc;
 pub mod report;
 pub mod view;
 

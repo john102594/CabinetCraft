@@ -1,10 +1,10 @@
-//! Command line entry point: cabinetcraft-render <project.dcraft> -o out.png.
+//! Command line entry point: cabinetcraft-render <part.cabprt> -o out.png.
 
 use std::path::PathBuf;
 
 use cabinetcraft_render::{Options, Preset, View, render};
 
-const USAGE: &str = "usage: cabinetcraft-render <project.dcraft> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--no-shadows] [--no-ceiling]";
+const USAGE: &str = "usage: cabinetcraft-render <part.cabprt> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--open-doors 0..1] [--open-drawers 0..1] [--no-shadows] [--no-ceiling]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -25,7 +25,15 @@ fn main() {
                 && (*i == 0
                     || !matches!(
                         args[i - 1].as_str(),
-                        "-o" | "--width" | "--height" | "--view" | "--ss" | "--target" | "--zoom"
+                        "-o"
+                            | "--width"
+                            | "--height"
+                            | "--view"
+                            | "--ss"
+                            | "--target"
+                            | "--zoom"
+                            | "--open-doors"
+                            | "--open-drawers"
                     ))
         })
         .map(|(_, a)| a);
@@ -84,6 +92,14 @@ fn main() {
         },
         None => cabinetcraft_render::DEFAULT_ZOOM,
     };
+    // Opening fractions: 0 keeps the fronts closed, 1 is fully open.
+    let fraction = |flag: &str| match value(flag) {
+        Some(v) => match v.trim().parse::<f32>() {
+            Ok(f) if (0.0..=1.0).contains(&f) => f,
+            _ => fail(&format!("{flag}: a number from 0 to 1 is required")),
+        },
+        None => 0.0,
+    };
     let preset = if front {
         Preset::Front
     } else if detail {
@@ -103,6 +119,8 @@ fn main() {
         preset,
         target,
         zoom,
+        open_doors: fraction("--open-doors"),
+        open_drawers: fraction("--open-drawers"),
     };
     match render(PathBuf::from(project).as_path(), &output, &options) {
         Ok(report) => {

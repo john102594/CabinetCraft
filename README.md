@@ -14,7 +14,7 @@ QuadFurn was evaluated as an alternative. It is a good panel CAD with an optimiz
 
 - **Sliding doors:** two-track and multi-track systems, overlap and clearance rules, tracks, rollers, guides, drilling and validation.
 - **Kitchen hardware:** catalog of hinges, runners, lift systems, handles and connectors, with drilling rules and BOM.
-- **Assemblies:** multiple products in one scene, transforms, collisions and consolidated BOM.
+- **Assemblies:** multiple products in one project file (`.cabprj`), transforms, collisions and consolidated BOM.
 - **Professional rendering:** glTF/OBJ export plus a Blender headless sidecar, with a material catalog; native `wgpu` PBR later.
 - **LLM/MCP:** high-level, validated tools over the existing command API, with undo and structured errors.
 
@@ -57,7 +57,7 @@ cargo build --release
 Run the desktop app:
 
 ```sh
-cargo run -p cabinetcraft -- path/to/project.dcraft
+cargo run -p cabinetcraft -- path/to/part.cabprt
 ```
 
 Run a command through the same binary (commands and `mcp` work without a window):
@@ -99,6 +99,8 @@ Resolve conflicts, run the checks above and keep the CabinetCraft-specific modul
 
 - `docs/ROADMAP.md` — phases and milestones.
 - `docs/ARCHITECTURE.md` — workspace map, data flow and planned modules.
+- `docs/DOCUMENTS.md` — part (`.cabprt`), project (`.cabprj`), drawing (`.cabdraw`) and render (`.cabredr`) documents; cut, budget and library workspaces.
+- `docs/THEMES.md` — built-in themes, colour editor and VS Code theme import.
 - `docs/LIBRARIES.md` — board and edge-band libraries (the "Libraries" menu).
 - `docs/SLIDING_DOORS.md` — sliding-door geometry, rules and commands.
 - `docs/RENDERING.md` — render backends, Blender sidecar and materials.

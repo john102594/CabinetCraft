@@ -25,6 +25,8 @@ rfd = "0.17"
 png = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 interprocess = "2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+ureq = { version = "3.6.0", features = ["rustls"] }
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1"

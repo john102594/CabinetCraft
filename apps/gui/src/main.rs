@@ -9,6 +9,7 @@ use std::path::PathBuf;
 mod catalog;
 mod chrome;
 mod docs;
+mod draw_doc;
 mod editors;
 mod expr;
 mod i18n;
@@ -16,10 +17,15 @@ mod icons;
 mod keys;
 mod library;
 mod live;
+mod new_doc;
+mod project;
+mod render_doc;
+mod render_preview;
 mod settings;
 mod structure;
 mod textures;
 mod theme;
+mod theme_store;
 mod tools;
 mod viewport;
 
@@ -66,6 +72,15 @@ fn main() -> eframe::Result {
     let mode = args.iter().position(|a| a == "--mode").and_then(|i| args.get(i + 1)).cloned();
     let file = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--"))).map(|(_, a)| a);
     let mut app = App::default();
+    let pane = match tab.as_deref() {
+        Some("parts") => Pane::Parts,
+        Some("cut") => Pane::Cut,
+        Some("library") => Pane::Library,
+        Some("project") => Pane::Project,
+        _ => Pane::Model,
+    };
+    // Before a file opens: a document tab must not be sent back to the part editor.
+    app.show_pane(pane);
     if let Some(f) = file {
         app.open(PathBuf::from(f));
     }
@@ -77,16 +92,26 @@ fn main() -> eframe::Result {
         Some("textured") => viewport::Mode::Textured,
         _ => viewport::Mode::Solid,
     };
-    let pane = match tab.as_deref() {
-        Some("parts") => Pane::Parts,
-        Some("cut") => Pane::Cut,
-        Some("library") => Pane::Library,
-        Some("project") => Pane::Project,
-        _ => Pane::Model,
-    };
     // No file means a full-window start page, as in cadcraft.
     app.start = (file.is_none() && tab.is_none()) || tab.as_deref() == Some("start");
-    app.show_pane(pane);
+    if args.iter().any(|a| a == "--new") {
+        app.new_document();
+        app.start = false;
+    }
+    if args.iter().any(|a| a == "--settings") {
+        app.drafting = true;
+        app.start = false;
+    }
+    if args.iter().any(|a| a == "--theme-store") {
+        app.theme_store.open();
+        app.start = false;
+    }
+    // A normal launch always lands on the start page with the new-document assistant, never in a
+    // blank project. Opening a file or a screenshot flag keeps its own starting point.
+    if file.is_none() && tab.is_none() && !args.iter().any(|a| a == "--new" || a == "--settings" || a == "--theme-store") {
+        app.start = true;
+        app.new_document();
+    }
     app.quad = args.iter().any(|a| a == "--quad");
     // For screenshots: doors and drawers open, fully or by the given share (0…1).
     if let Some(i) = args.iter().position(|a| a == "--open") {
@@ -154,6 +179,13 @@ fn main() -> eframe::Result {
 }
 
 /// Window panes (layout via craft-ui docking).
+#[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
+enum AuxKind {
+    Project,
+    Drawing,
+    Render,
+}
+
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 enum Pane {
     Tools,
@@ -531,6 +563,9 @@ fn render_options(
         target: None,
         zoom: None,
         supersample: None,
+        // The part file has no opening state; the render document carries its own.
+        open_doors: 0.0,
+        open_drawers: 0.0,
     }
 }
 
@@ -611,6 +646,22 @@ struct App {
     drafting: bool,
     /// The "Render settings" window is open.
     render_settings: bool,
+    /// Open project document (.cabprj) window.
+    project: Option<project::State>,
+    /// Open drawing document (.cabdraw) window.
+    drawing_doc: Option<draw_doc::State>,
+    /// Open render document (.cabredr) window.
+    render_doc: Option<render_doc::State>,
+    /// New-document wizard.
+    new_doc: Option<new_doc::State>,
+    /// Which non-part document is shown in the main area (its tab is active).
+    aux_tab: Option<AuxKind>,
+    /// Non-part document waiting for the unsaved-changes question.
+    aux_close: Option<AuxKind>,
+    /// The Open VSX theme store.
+    theme_store: theme_store::State,
+    /// Last time "Save as" opened its dialog, to ignore a double click.
+    save_as_at: Option<std::time::Instant>,
     /// The start page is shown (instead of the work panes), like the "Start" tab in cadcraft.
     start: bool,
     /// Parts hidden with the eye icon in "Model structure" (not drawn in 3D or the front view).
@@ -704,6 +755,8 @@ pub(crate) struct GuideTool {
 impl Default for App {
     fn default() -> Self {
         let settings = settings::Settings::load();
+        let installed: Vec<(String, theme::Tokens)> = settings.installed_themes.iter().map(|t| (t.id.clone(), t.tokens)).collect();
+        theme::init(&settings.theme, settings.custom_theme, &installed);
         i18n::set_language(&settings.language);
         let textures = textures::TextureLib::new(settings.texture_dirs.clone());
         let mut app = App {
@@ -732,6 +785,14 @@ impl Default for App {
             start: false,
             drafting: false,
             render_settings: false,
+            project: None,
+            drawing_doc: None,
+            render_doc: None,
+            new_doc: None,
+            aux_tab: None,
+            aux_close: None,
+            theme_store: theme_store::State::default(),
+            save_as_at: None,
             docs: vec![docs::Doc::empty()],
             active: 0,
             dirty: false,
@@ -784,8 +845,22 @@ impl Default for App {
 
 impl App {
     fn open(&mut self, path: PathBuf) {
+        // Documents that are not a part open in their own window.
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT)) {
+            self.open_project(path);
+            return;
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::DRAWING_EXT)) {
+            self.open_drawing(path);
+            return;
+        }
+        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::RENDER_EXT)) {
+            self.open_render(path);
+            return;
+        }
         match Job::open(&path) {
             Ok(job) => {
+                self.aux_tab = None;
                 // An empty unsaved project is replaced by the file, otherwise the file opens in a new tab.
                 if !self.current_is_blank() {
                     self.add_doc(docs::Doc::empty());
@@ -803,6 +878,92 @@ impl App {
                 self.error = None;
                 self.card = 0;
                 self.refresh();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Opens a project document in its own window.
+    /// Opening another document of the same kind would replace the open one. Refuse while it has
+    /// unsaved changes instead of losing them silently.
+    fn project_open_guard(&mut self) -> bool {
+        if self.project.as_ref().is_some_and(|p| p.dirty) {
+            self.error = Some(crate::i18n::t("Save the open project before opening another one."));
+            return false;
+        }
+        true
+    }
+
+    fn drawing_open_guard(&mut self) -> bool {
+        if self.drawing_doc.as_ref().is_some_and(|d| d.dirty) {
+            self.error = Some(crate::i18n::t("Save the open drawing before opening another one."));
+            return false;
+        }
+        true
+    }
+
+    fn render_open_guard(&mut self) -> bool {
+        if self.render_doc.as_ref().is_some_and(|r| r.dirty) {
+            self.error = Some(crate::i18n::t("Save the open render before opening another one."));
+            return false;
+        }
+        true
+    }
+
+    fn open_project(&mut self, path: PathBuf) {
+        if !self.project_open_guard() {
+            return;
+        }
+        match project::State::open(&path) {
+            Ok(p) => {
+                self.project = Some(p);
+                self.aux_tab = Some(AuxKind::Project);
+                self.start = false;
+                self.error = None;
+                chrome::remember(&path);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Opens the new-document wizard (part, project, drawing or render).
+    fn new_document(&mut self) {
+        self.new_doc = Some(new_doc::State::default());
+    }
+
+    fn open_project_dialog(&mut self) {
+        if let Some(p) = rfd::FileDialog::new().add_filter(crate::i18n::t("CabinetCraft project"), &[design::PROJECT_EXT]).pick_file() {
+            self.open_project(p);
+        }
+    }
+
+    fn open_drawing(&mut self, path: PathBuf) {
+        if !self.drawing_open_guard() {
+            return;
+        }
+        match draw_doc::State::open(&path) {
+            Ok(d) => {
+                self.drawing_doc = Some(d);
+                self.aux_tab = Some(AuxKind::Drawing);
+                self.start = false;
+                self.error = None;
+                chrome::remember(&path);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn open_render(&mut self, path: PathBuf) {
+        if !self.render_open_guard() {
+            return;
+        }
+        match render_doc::State::open(&path) {
+            Ok(r) => {
+                self.render_doc = Some(r);
+                self.aux_tab = Some(AuxKind::Render);
+                self.start = false;
+                self.error = None;
+                chrome::remember(&path);
             }
             Err(e) => self.error = Some(e),
         }
@@ -868,13 +1029,16 @@ impl App {
         }
     }
 
-    /// Make a tab visible (active in its group).
+    /// Make a tab visible (active in its group). The part editor comes forward: the Start page and an
+    /// open project, drawing or render document step aside.
     fn show_pane(&mut self, pane: Pane) {
         if matches!(pane, Pane::Model | Pane::Parts | Pane::Cut) {
             self.view = pane;
         } else {
             let _ = self.layout.apply(Action::Activate { panel: pane });
         }
+        self.start = false;
+        self.aux_tab = None;
     }
 
     /// "Model analysis": a window with the problems.
@@ -897,6 +1061,7 @@ impl App {
 
     /// New empty project (cutting parameters are kept).
     /// The new project opens in a new tab; open ones are left untouched.
+    #[cfg(test)]
     fn new_project(&mut self) {
         self.add_doc(docs::Doc::empty());
         self.seed_library();
@@ -920,7 +1085,8 @@ impl App {
     }
 
     fn open_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().add_filter("Models", &["dcraft", "b3d", "fr3d"]).pick_file() {
+        // Parts in the new and the former extension, plus the Bazis models.
+        if let Some(p) = rfd::FileDialog::new().add_filter("CabinetCraft documents", &[design::PART_EXT, "dcraft", design::PROJECT_EXT, design::DRAWING_EXT, design::RENDER_EXT, "b3d", "fr3d"]).pick_file() {
             self.open(p);
         }
     }
@@ -934,25 +1100,162 @@ impl App {
         self.refresh();
     }
 
+    fn can_undo(&self) -> bool {
+        match self.aux_tab {
+            Some(AuxKind::Project) => self.project.as_ref().is_some_and(|p| p.can_undo()),
+            Some(_) => false,
+            None => self.session.as_ref().is_some_and(|s| s.can_undo()),
+        }
+    }
+
+    fn can_redo(&self) -> bool {
+        match self.aux_tab {
+            Some(AuxKind::Project) => self.project.as_ref().is_some_and(|p| p.can_redo()),
+            Some(_) => false,
+            None => self.session.as_ref().is_some_and(|s| s.can_redo()),
+        }
+    }
+
+    fn undo(&mut self) {
+        match self.aux_tab {
+            Some(AuxKind::Project) => {
+                if let Some(p) = &mut self.project {
+                    p.undo();
+                }
+            }
+            Some(_) => {}
+            None => self.exec("undo", json!({})),
+        }
+    }
+
+    fn redo(&mut self) {
+        match self.aux_tab {
+            Some(AuxKind::Project) => {
+                if let Some(p) = &mut self.project {
+                    p.redo();
+                }
+            }
+            Some(_) => {}
+            None => self.exec("redo", json!({})),
+        }
+    }
+
     fn save(&mut self, ask: bool) {
+        // Save what the active tab shows: a project, drawing or render document saves its own file.
+        if let Some(kind) = self.aux_tab {
+            self.save_aux(kind, ask);
+            return;
+        }
         let Some(s) = &self.session else {
             self.error = Some("The Bazis model is open read-only".into());
             return;
         };
-        let path = match (&self.path, ask) {
-            (Some(p), false) if cabinetcraft_core::design::is_project_file(p) => Some(p.clone()),
-            _ => rfd::FileDialog::new().add_filter("CabinetCraft project", &["dcraft"]).set_file_name(format!("{}.dcraft", s.project.name)).save_file(),
+        if ask {
+            // A double click queues two events. The first dialog is synchronous, so without this
+            // guard the second event immediately opens another dialog after the first closes.
+            if self.save_as_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+                return;
+            }
+            self.save_as_at = Some(std::time::Instant::now());
+        }
+        let mut path = match (&self.path, ask) {
+            (Some(p), false) if design::is_part_file(p) => Some(p.clone()),
+            _ => rfd::FileDialog::new().add_filter("CabinetCraft part", &[design::PART_EXT]).set_file_name(format!("{}.{}", s.project.name, design::PART_EXT)).save_file(),
         };
-        if let Some(p) = path
-            && let Err(e) = self.save_to(p)
-        {
-            self.error = Some(e);
+        if let Some(p) = path.as_mut() {
+            if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(design::PART_EXT)) {
+                p.set_extension(design::PART_EXT);
+            }
+            if let Err(e) = self.save_to(p.clone()) {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Save the project, drawing or render document of the active tab. "Save" writes its own file;
+    /// "Save as" picks a new one and makes it the document's file.
+    fn save_aux(&mut self, kind: AuxKind, ask: bool) {
+        if ask {
+            // A double click queues two events: the first dialog is synchronous, so the second one would open right after it closes.
+            if self.save_as_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+                return;
+            }
+            self.save_as_at = Some(std::time::Instant::now());
+        }
+        if !ask {
+            match kind {
+                AuxKind::Project => {
+                    if let Some(s) = &mut self.project {
+                        s.save();
+                    }
+                }
+                AuxKind::Drawing => {
+                    if let Some(s) = &mut self.drawing_doc {
+                        s.save();
+                    }
+                }
+                AuxKind::Render => {
+                    if let Some(s) = &mut self.render_doc {
+                        s.save();
+                    }
+                }
+            }
+            return;
+        }
+        let (filter, ext, current) = match kind {
+            AuxKind::Project => ("CabinetCraft project", design::PROJECT_EXT, self.project.as_ref().map(|s| s.path.clone())),
+            AuxKind::Drawing => ("CabinetCraft drawing", design::DRAWING_EXT, self.drawing_doc.as_ref().map(|s| s.path.clone())),
+            AuxKind::Render => ("CabinetCraft render", design::RENDER_EXT, self.render_doc.as_ref().map(|s| s.path.clone())),
+        };
+        let mut dialog = rfd::FileDialog::new().add_filter(filter, &[ext]);
+        if let Some(name) = current.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) {
+            dialog = dialog.set_file_name(name);
+        }
+        let Some(mut p) = dialog.save_file() else { return };
+        if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
+            p.set_extension(ext);
+        }
+        let written = match kind {
+            AuxKind::Project => self.project.as_mut().map(|s| {
+                let r = cabinetcraft_core::write(&p, s.doc.save());
+                if r.is_ok() {
+                    s.path = p.clone();
+                    s.dirty = false;
+                }
+                r
+            }),
+            AuxKind::Drawing => self.drawing_doc.as_mut().map(|s| {
+                let r = cabinetcraft_core::write(&p, s.doc.save());
+                if r.is_ok() {
+                    s.path = p.clone();
+                    s.dirty = false;
+                }
+                r
+            }),
+            AuxKind::Render => self.render_doc.as_mut().map(|s| {
+                let r = cabinetcraft_core::write(&p, s.doc.save());
+                if r.is_ok() {
+                    s.path = p.clone();
+                    s.dirty = false;
+                }
+                r
+            }),
+        };
+        match written {
+            Some(Ok(())) => {
+                self.status = format!("Saved: {}", p.display());
+                chrome::remember(&p);
+            }
+            Some(Err(e)) => self.error = Some(format!("{}: {e}", p.display())),
+            None => {}
         }
     }
 
     /// Write our project to a file; it becomes the tab's file.
     fn save_to(&mut self, p: PathBuf) -> Result<(), String> {
-        let s = self.session.as_ref().ok_or("The Bazis model is open read-only")?;
+        let s = self.session.as_mut().ok_or("The Bazis model is open read-only")?;
+        // A part gets its stable id on the first save, so projects can track it across saves.
+        s.project.ensure_uid();
         cabinetcraft_core::write(&p, s.project.save()).map_err(|e| format!("{}: {e}", p.display()))?;
         self.status = format!("Saved: {}", p.display());
         self.dirty = false;
@@ -961,7 +1264,7 @@ impl App {
         Ok(())
     }
 
-    /// Renders the open project next to its `.dcraft` with the external `cabinetcraft-render`
+    /// Renders the open project next to its `.cabprt` with the external `cabinetcraft-render`
     /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
     fn render_image(&mut self) {
         self.render_now(false);
@@ -981,9 +1284,9 @@ impl App {
         let Some(path) = self
             .path
             .clone()
-            .filter(|p| cabinetcraft_core::design::is_project_file(p))
+            .filter(|p| design::is_part_file(p))
         else {
-            self.error = Some("Save the project as a .dcraft file first, then render".into());
+            self.error = Some("Save the part as a .cabprt file first, then render".into());
             return;
         };
         if self.dirty
@@ -1203,16 +1506,34 @@ impl eframe::App for App {
         });
         if self.start {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.start_page(ui));
+        } else if let Some(kind) = self.aux_tab {
+            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::current().panel())).show(ui, |ui| match kind {
+                AuxKind::Project => {
+                    if let Some(p) = &mut self.project {
+                        project::panel(ui, frame, p);
+                    }
+                }
+                AuxKind::Drawing => {
+                    if let Some(d) = &mut self.drawing_doc {
+                        draw_doc::panel(ui, d);
+                    }
+                }
+                AuxKind::Render => {
+                    if let Some(r) = &mut self.render_doc {
+                        render_doc::panel(ui, frame, r);
+                    }
+                }
+            });
         } else {
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::T.chrome_dark)).show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::current().chrome_dark())).show(ui, |ui| {
             let layout = self.layout.clone();
             // Palette colors as in cadcraft: headers lighter than the background, the active tab bluish.
             let mut style = DockStyle::from_ui(ui);
             style.min_pane = 96.0;
-            let t = &theme::T;
-            (style.background, style.tab_background, style.active_background) = (t.panel, t.chrome, t.tab_active);
-            (style.text, style.inactive_text, style.accent) = (t.text, t.text_dim, t.accent);
-            style.border = Stroke::new(1.0, t.border);
+            let t = theme::current();
+            (style.background, style.tab_background, style.active_background) = (t.panel(), t.chrome(), t.tab_active());
+            (style.text, style.inactive_text, style.accent) = (t.text(), t.text_dim(), t.accent());
+            style.border = Stroke::new(1.0, t.border());
             let out = DockArea::new(egui::Id::new("dock")).show(ui, &layout, &style, |p| i18n::t(p.label()), permissions, |ui, pane| match pane {
                 Pane::Tools => side(ui, "tools", |ui| self.tools_panel(ui)),
                 // Canvas: the view chosen in the top bar.
@@ -1255,6 +1576,22 @@ impl eframe::App for App {
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
+        if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
+            for candidate in &applied.themes {
+                let id = format!("installed:{}", candidate.name);
+                match self.settings.installed_themes.iter_mut().find(|t| t.id == id) {
+                    Some(theme) => theme.tokens = candidate.tokens,
+                    None => self.settings.installed_themes.push(settings::InstalledTheme { id, name: candidate.name.clone(), tokens: candidate.tokens }),
+                }
+            }
+            theme::set_current(applied.tokens);
+            theme::apply(&ctx);
+            self.settings.theme = format!("installed:{}", applied.selected);
+            self.settings.theme_name = applied.selected;
+            self.settings.custom_theme = None;
+            self.settings.save();
+            self.theme_store.open = false;
+        }
         self.close_window(&ctx);
         self.texture_window(&ctx);
         self.cabinet_window(&ctx);
@@ -1263,6 +1600,22 @@ impl eframe::App for App {
         self.methods_window(&ctx);
         self.catalog_windows(&ctx);
         self.render_settings_window(&ctx);
+        self.aux_close_window(&ctx);
+        if let Some(w) = &mut self.new_doc {
+            match new_doc::show(&ctx, w) {
+                Some(new_doc::Outcome::Created(kind, path)) => {
+                    self.new_doc = None;
+                    match kind {
+                        new_doc::Kind::Part => self.open(path),
+                        new_doc::Kind::Project => self.open_project(path),
+                        new_doc::Kind::Drawing => self.open_drawing(path),
+                        new_doc::Kind::Render => self.open_render(path),
+                    }
+                }
+                Some(new_doc::Outcome::Cancelled) => self.new_doc = None,
+                None => {}
+            }
+        }
         self.take_screenshot(&ctx);
     }
 }
@@ -1271,14 +1624,17 @@ impl App {
     /// Top icon bar (as in cadcraft): file, undo, export, check; project name.
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         use icons::{Icon, labeled, labeled_if};
-        egui::Panel::top("toolbar").exact_size(34.0).frame(egui::Frame::NONE.fill(theme::T.chrome).inner_margin(egui::Margin::symmetric(10, 0))).show(ui, |ui| {
+        egui::Panel::top("toolbar").exact_size(34.0).frame(egui::Frame::NONE.fill(theme::current().chrome()).inner_margin(egui::Margin::symmetric(10, 0))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if labeled(ui, Icon::New, "New", "New project", false).clicked() {
-                    self.new_project();
+                if labeled(ui, Icon::New, "New", "New document: cabinet, project, drawing or render", false).clicked() {
+                    self.new_document();
                 }
-                if labeled(ui, Icon::Open, "Open", "Open… (.dcraft, .b3d, .fr3d)", false).clicked() {
+                if labeled(ui, Icon::Open, "Open", "Open… (.cabprt, .b3d, .fr3d)", false).clicked() {
                     self.open_dialog();
+                }
+                if labeled(ui, Icon::Block, "Project", "Project: several parts and the room (.cabprj)", false).clicked() {
+                    self.open_project_dialog();
                 }
                 if labeled(ui, Icon::Save, "Save", "Save (Ctrl+S)", false).clicked() {
                     self.save(false);
@@ -1287,12 +1643,12 @@ impl App {
                     self.save(true);
                 }
                 ui.separator();
-                let (undo, redo) = self.session.as_ref().map_or((false, false), |s| (s.can_undo(), s.can_redo()));
+                let (undo, redo) = (self.can_undo(), self.can_redo());
                 if labeled_if(ui, undo, Icon::Undo, "Undo", "Undo (Ctrl+Z)", false).clicked() {
-                    self.exec("undo", json!({}));
+                    self.undo();
                 }
                 if labeled_if(ui, redo, Icon::Redo, "Redo", "Redo (Ctrl+Y)", false).clicked() {
-                    self.exec("redo", json!({}));
+                    self.redo();
                 }
                 ui.separator();
                 let export = labeled(ui, Icon::Export, "Export", "Export: cutting, BAZIS-Cutting, specification, estimate, .b3d, drawings", false);
@@ -1316,24 +1672,36 @@ impl App {
                     (Pane::Parts, Icon::Table, "Parts", "Parts table (Ctrl+3): sizes, material, edge banding"),
                     (Pane::Cut, Icon::CutSheet, "Cutting", "Sheet cutting maps (Ctrl+4)"),
                 ] {
-                    if icons::labeled(ui, icon, text, tip, !self.start && self.view == pane).clicked() {
-                        self.start = false;
-                        self.view = pane;
+                    if icons::labeled(ui, icon, text, tip, !self.start && self.aux_tab.is_none() && self.view == pane).clicked() {
+                        self.show_pane(pane);
                     }
                 }
                 if self.session.is_none() && labeled(ui, Icon::Unlock, "Edit model", "Make editable: import the Bazis model into your own project", false).clicked() {
                     self.make_editable();
                 }
                 ui.separator();
-                let title = format!("{} — parts: {}", self.job.name, self.job.panels.len());
-                ui.label(egui::RichText::new(crate::i18n::t(title)).strong());
-                if self.session.is_none() {
-                    ui.weak(crate::i18n::t("(Bazis model, read-only)"));
+                if self.start {
+                    ui.label(egui::RichText::new("CabinetCraft").strong());
+                } else if let Some(kind) = self.aux_tab {
+                    // The active tab names the document in front, not the part behind it.
+                    let (label, name) = match kind {
+                        AuxKind::Project => ("Project", self.project.as_ref().map(|p| p.doc.name.clone())),
+                        AuxKind::Drawing => ("Drawing", self.drawing_doc.as_ref().map(|d| d.doc.name.clone())),
+                        AuxKind::Render => ("Render", self.render_doc.as_ref().map(|r| r.doc.name.clone())),
+                    };
+                    let title = format!("{} — {}", crate::i18n::t(label), name.unwrap_or_default());
+                    ui.label(egui::RichText::new(title).strong());
+                } else {
+                    let title = format!("{} — parts: {}", self.job.name, self.job.panels.len());
+                    ui.label(egui::RichText::new(crate::i18n::t(title)).strong());
+                    if self.session.is_none() {
+                        ui.weak(crate::i18n::t("(Bazis model, read-only)"));
+                    }
                 }
             });
         });
-        egui::Panel::top("menu").frame(egui::Frame::NONE.fill(theme::T.chrome).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::top("doc_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(theme::T.chrome_dark)).show(ui, |ui| self.doc_tabs(ui));
+        egui::Panel::top("menu").frame(egui::Frame::NONE.fill(theme::current().chrome()).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("doc_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(theme::current().chrome_dark())).show(ui, |ui| self.doc_tabs(ui));
     }
 
     /// Hotkey action (`keys::ACTIONS`).
@@ -1346,30 +1714,27 @@ impl App {
     }
 
     fn hotkey(&mut self, id: &str) {
-        let (undo, redo) = self.session.as_ref().map_or((false, false), |s| (s.can_undo(), s.can_redo()));
         match id {
             "save" => self.save(false),
             "ruler" => self.toggle_ruler(),
             "guide" => self.toggle_guides(),
             "open" => self.open.0 = !self.open.0,
-            "undo" if undo => self.exec("undo", json!({})),
-            "redo" if redo => self.exec("redo", json!({})),
+            "undo" => self.undo(),
+            "redo" => self.redo(),
             "delete" => self.menu_apply(MenuAct::Delete),
             "grid" => {
                 self.settings.grid.on = !self.settings.grid.on;
                 self.settings.save();
             }
             "view.3d" | "view.parts" | "view.cut" => {
-                self.start = false;
-                self.view = match id {
+                self.show_pane(match id {
                     "view.3d" => Pane::Model,
                     "view.parts" => Pane::Parts,
                     _ => Pane::Cut,
-                };
+                });
             }
             "cam.front" | "cam.left" | "cam.top" | "cam.iso" | "cam.fit" => {
-                self.start = false;
-                self.view = Pane::Model;
+                self.show_pane(Pane::Model);
                 // In "4 views" three views are already front, left, top: the camera applies to the one big view.
                 if id != "cam.fit" {
                     self.quad = false;
@@ -2388,9 +2753,9 @@ impl App {
                     for i in design::motion::clashes(parts, &motions) {
                         clash[i] = true;
                     }
-                    self.open_cache = Some(viewport::Opening { revision: self.revision, motions: std::sync::Arc::new(motions), f, clash: std::sync::Arc::new(clash) });
+                    self.open_cache = Some(viewport::Opening { revision: self.revision, motions: std::sync::Arc::new(motions), f, f_doors: None, f_drawers: None, clash: std::sync::Arc::new(clash) });
                 }
-                self.open_cache.clone().map(|o| viewport::Opening { f, ..o })
+                self.open_cache.clone().map(|o| viewport::Opening { f, f_doors: None, f_drawers: None, ..o })
             }
             _ => None,
         };
@@ -2779,7 +3144,7 @@ mod tests {
 
     #[test]
     fn render_outputs_use_view_suffixes() {
-        let project = std::path::Path::new("/tmp/kitchen.dcraft");
+        let project = std::path::Path::new("/tmp/kitchen.cabprt");
         assert_eq!(render_path(project, ""), project.with_file_name("kitchen.png"));
         assert_eq!(render_path(project, "-front"), project.with_file_name("kitchen-front.png"));
         assert_eq!(render_path(project, "-detail"), project.with_file_name("kitchen-detail.png"));

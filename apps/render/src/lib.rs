@@ -1,4 +1,4 @@
-//! Render a .dcraft project to PNG with three-d (OpenGL).
+//! Render a .cabprt part (or legacy .dcraft) to PNG with three-d (OpenGL).
 //!
 //! This is intentionally independent from the design viewport (wgpu): the render
 //! helper runs in its own process, uses an invisible winit window and an offscreen
@@ -8,7 +8,9 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use cabinetcraft_core::design::motion::{self, Motion};
 use cabinetcraft_core::design::{self, Material, Part, Project};
+use cabinetcraft_core::geom::Frame;
 use cabinetcraft_core::mesh;
 use three_d::*;
 use winit::dpi::LogicalSize;
@@ -112,6 +114,10 @@ pub struct Options {
     pub target: Option<[f32; 3]>,
     /// Detail zoom factor (1 keeps the fitted distance, 2 is twice as close).
     pub zoom: f32,
+    /// Global door opening, 0 closed … 1 fully open.
+    pub open_doors: f32,
+    /// Global drawer opening, 0 closed … 1 fully open.
+    pub open_drawers: f32,
 }
 
 impl Default for Options {
@@ -126,6 +132,49 @@ impl Default for Options {
             preset: Preset::ThreeQuarter,
             target: None,
             zoom: DEFAULT_ZOOM,
+            open_doors: 0.0,
+            open_drawers: 0.0,
+        }
+    }
+}
+
+/// Turns and slides the fronts of `parts` in place for the render: doors swing by `open_doors`,
+/// drawers slide out by `open_drawers` (0 — closed, 1 — fully open). The project itself is not
+/// changed; a part that cannot be moved (no frame) stays closed.
+pub fn apply_opening(parts: &mut [Part], project: &Project, open_doors: f32, open_drawers: f32) {
+    let open_doors = f64::from(open_doors).clamp(0.0, 1.0);
+    let open_drawers = f64::from(open_drawers).clamp(0.0, 1.0);
+    if open_doors <= 0.0 && open_drawers <= 0.0 {
+        return;
+    }
+    // The same hinge models the GUI viewport uses tell a door which edge it turns about.
+    let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
+    let hinges: Vec<[f64; 3]> = design::furniture(project)
+        .into_iter()
+        .filter(|(furniture, _)| furniture.kind == hinge)
+        .map(|(_, frame)| frame.origin)
+        .collect();
+    let motions = motion::motions(parts, &hinges);
+    for (part, m) in parts.iter_mut().zip(motions) {
+        let Some(m) = m else { continue };
+        let fraction = match m {
+            Motion::Swing { .. } => open_doors,
+            Motion::Slide { .. } => open_drawers,
+        };
+        if fraction <= 0.0 {
+            continue;
+        }
+        let Some(frame) = part.panel.frame else { continue };
+        // Turning the whole panel frame moves every vertex and normal the mesh builds from it.
+        part.panel.frame = Some(Frame {
+            origin: motion::moved(m, fraction, frame.origin),
+            x: motion::turned(m, fraction, frame.x),
+            y: motion::turned(m, fraction, frame.y),
+            z: motion::turned(m, fraction, frame.z),
+        });
+        if let Some((lo, hi)) = part.panel.bounds() {
+            part.origin = lo;
+            part.size = std::array::from_fn(|k| hi[k] - lo[k]);
         }
     }
 }
@@ -295,7 +344,7 @@ pub fn tile_uvs(uvs: &[Vec2], tile: [f32; 2]) -> Vec<Vec2> {
 }
 
 /// Resolves a project texture reference: relative paths are relative to the
-/// .dcraft file, absolute paths are used as they are.
+/// .cabprt file (legacy .dcraft), absolute paths are used as they are.
 pub fn texture_path(project_dir: &Path, reference: &str) -> PathBuf {
     let path = Path::new(reference);
     if path.is_absolute() {
@@ -580,7 +629,8 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let text = std::fs::read_to_string(project_path)
         .map_err(|e| format!("{}: {e}", project_path.display()))?;
     let project = Project::load(&text).map_err(|e| format!("{}: {e}", project_path.display()))?;
-    let parts = design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
+    let mut parts = design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
+    apply_opening(&mut parts, &project, options.open_doors, options.open_drawers);
     let mesh = mesh::build(&parts, |_| false);
     for (index, error) in &mesh.errors {
         eprintln!("cabinetcraft-render: part {index}: {error}");
@@ -1701,5 +1751,67 @@ mod tests {
         .clamped()
         .direction();
         assert!(top.y > 0.99);
+    }
+
+    /// A front-facing door or drawer panel: thickness along Z, so motion::motions recognises it.
+    fn front(kind: design::Kind, origin: [f64; 3], size: [f64; 3]) -> Part {
+        Part {
+            owner: 1,
+            id: 0,
+            kind,
+            panel: Panel {
+                name: "front".into(),
+                pos: String::new(),
+                designation: String::new(),
+                material: "Board 18".into(),
+                thickness: size[2],
+                segs: Vec::new(),
+                size: (size[0], size[1]),
+                texture: Texture::Default,
+                edges: Vec::new(),
+                frame: Some(Frame { origin, x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] }),
+                holes: Vec::new(),
+                grooves: Vec::new(),
+            },
+            origin,
+            size,
+        }
+    }
+
+    #[test]
+    fn opening_turns_doors_and_slides_drawers() {
+        let project = Project::new("Open");
+        let closed = vec![
+            front(design::Kind::Door, [0.0, 0.0, 0.0], [400.0, 700.0, 18.0]),
+            front(design::Kind::Drawer, [600.0, 0.0, 0.0], [500.0, 200.0, 18.0]),
+        ];
+
+        // The default keeps the current picture: every frame stays where the builder put it.
+        let mut same = closed.clone();
+        apply_opening(&mut same, &project, 0.0, 0.0);
+        assert_eq!(same, closed);
+
+        let mut opened = closed.clone();
+        apply_opening(&mut opened, &project, 1.0, 1.0);
+        // A door turns about its hinge edge: its free edge comes out in front of the cabinet.
+        let edge = |p: &Part| p.panel.frame.unwrap().apply([p.panel.size.0, 0.0, 0.0]);
+        let before = edge(&closed[0]);
+        let after = edge(&opened[0]);
+        assert!(after[2] > before[2] + closed[0].panel.size.0 * 0.95, "{before:?} → {after:?}");
+        assert!(opened[0].panel.frame.unwrap().z[0].abs() > 0.5, "the door faces sideways when open");
+        // A drawer front slides straight out.
+        let drawer_z = |parts: &[Part]| parts[1].panel.frame.unwrap().origin[2];
+        assert!(drawer_z(&opened) > drawer_z(&closed) + 50.0, "{} → {}", drawer_z(&closed), drawer_z(&opened));
+        // Half the fraction is half the movement.
+        let mut half = closed.clone();
+        apply_opening(&mut half, &project, 0.5, 1.0);
+        let half_z = edge(&half[0])[2];
+        assert!(half_z > before[2] && half_z < after[2]);
+
+        // A part that cannot be moved is left closed instead of panicking.
+        let mut frame_less = closed.clone();
+        frame_less[0].panel.frame = None;
+        apply_opening(&mut frame_less, &project, 1.0, 1.0);
+        assert!(frame_less[0].panel.frame.is_none());
     }
 }

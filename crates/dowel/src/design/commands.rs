@@ -48,7 +48,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("method.use", "{name} — copy a global method into the project (the cabinet then references it)"),
     ("method.apply", "{name} — refresh the project's copy from the global library"),
     ("method.status", "the project's methods and whether each matches the global library"),
-    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, doors?, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
+    ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
     ("cabinet.set", "{id, ...cabinet fields} — change the parameters"),
     ("cabinet.remove", "{id}"),
     ("shelf.add", "{cabinet, height, section?}"),
@@ -96,6 +96,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("block.set", "{id, name?, frame?} — a block of the object tree"),
     ("block.remove", "{id} — a block with all its contents"),
     ("cabinet.explode", "{id} — explode a cabinet: its parts become panels of a block with the same number (likewise corner.explode, countertop.explode)"),
+    ("cut.plan", "the consolidated cut list of the project (identical parts grouped)"),
+    ("cut.run", "{name?, sheet?: [length, width], kerf?, trim?} → run summary; the run is kept in the project"),
+    ("cut.history", "the kept cut runs and the selected one"),
+    ("cut.select", "{id} — choose the run to export"),
+    ("cut.remove", "{id}"),
+    ("cut.refresh", "re-nest every kept run after the project changed"),
+    ("budget.get", "boards (m²), edge banding (m) and hardware with prices"),
+    ("budget.set_price", "{kind: board|edge|hardware, name, price} — a price override kept in the project"),
+    ("budget.clear_price", "{kind, name}"),
     ("parts", "the parts list: name, material, length, width, thickness, cabinet"),
     ("check", "model check: overlapping panels, fasteners and hardware without a panel, parts larger than a sheet → [{kind, message, parts}]"),
     ("undo", "undo the last change"),
@@ -187,6 +196,28 @@ impl Session {
             self.redo.clear();
         }
         Ok(out)
+    }
+}
+
+/// Nesting settings from a command: sheet (length × width), kerf and trim.
+fn cut_params(v: &Value) -> crate::nest::Params {
+    let sheet = v.get("sheet").and_then(Value::as_array).and_then(|a| {
+        if a.len() == 2 { Some((a[0].as_f64()?, a[1].as_f64()?)) } else { None }
+    });
+    crate::nest::Params {
+        sheet: sheet.unwrap_or((2800.0, 2070.0)),
+        kerf: v.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
+        trim: v.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
+    }
+}
+
+fn budget_kind(v: &Value) -> Result<crate::budget::Kind, String> {
+    match v.get("kind").and_then(Value::as_str) {
+        Some("board" | "material") => Ok(crate::budget::Kind::Board),
+        Some("edge") => Ok(crate::budget::Kind::Edge),
+        Some("hardware") => Ok(crate::budget::Kind::Hardware),
+        Some("cut") => Ok(crate::budget::Kind::Cut),
+        _ => Err("kind must be board, edge, hardware or cut".into()),
     }
 }
 
@@ -505,17 +536,97 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .collect();
             return Ok(json!({ "methods": list }));
         }
+        "cut.plan" => {
+            let groups = crate::cut::consolidated(&build(pr)?);
+            return Ok(json!({
+                "groups": groups,
+                "parts": groups.iter().map(|g| g.qty).sum::<usize>(),
+                "area": groups.iter().map(|g| g.length * g.width * g.qty as f64).sum::<f64>() / 1e6,
+            }));
+        }
+        "cut.run" => {
+            let groups = crate::cut::consolidated(&build(pr)?);
+            if groups.is_empty() {
+                return Err("the project has no parts to cut".into());
+            }
+            let params = cut_params(p);
+            let name = p.get("name").and_then(Value::as_str).unwrap_or("Cut run");
+            let sheets = crate::cut::sheet_map(&pr.materials, params);
+            let id = crate::cut::run(&mut pr.cut, &groups, params, &sheets, name);
+            let run = pr.cut.get(id).ok_or("the run disappeared")?;
+            return Ok(run.summary());
+        }
+        "cut.history" => {
+            let runs: Vec<Value> = pr.cut.runs.iter().map(|r| r.summary()).collect();
+            return Ok(json!({"runs": runs, "selected": pr.cut.selected}));
+        }
+        "cut.select" => {
+            let id = idx(p, "id")? as u32;
+            pr.cut.select(id)?;
+            return Ok(json!({"selected": id}));
+        }
+        "cut.remove" => {
+            let id = idx(p, "id")? as u32;
+            if !pr.cut.remove(id) {
+                return Err(format!("no cut run {id}"));
+            }
+            return Ok(json!({"removed": id}));
+        }
+        "cut.refresh" => {
+            let groups = crate::cut::consolidated(&build(pr)?);
+            let sheets = crate::cut::sheet_map(&pr.materials, cut_params(p));
+            pr.cut.refresh(&groups, &sheets);
+            return Ok(json!({"runs": pr.cut.runs.len()}));
+        }
+        "budget.get" => {
+            let parts = build(pr)?;
+            let hardware = hardware(pr)?;
+            let sheets = pr.cut.selected_run().map_or(0, |r| r.sheets());
+            let b = crate::budget::build(&parts, &pr.materials, &pr.edges, &hardware, sheets, &pr.prices);
+            return Ok(json!({"budget": b, "prices": pr.prices}));
+        }
+        "budget.set_price" => {
+            let kind = budget_kind(p)?;
+            let name = s(p, "name")?;
+            let price = f(p, "price")?;
+            pr.prices.insert(crate::budget::key(kind, name), price);
+            return Ok(json!({"prices": pr.prices}));
+        }
+        "budget.clear_price" => {
+            let kind = budget_kind(p)?;
+            let name = s(p, "name")?;
+            pr.prices.remove(&crate::budget::key(kind, name));
+            return Ok(json!({"prices": pr.prices}));
+        }
         "cabinet.add" => {
             let id = pr.next_id();
+            let door_type = p.get("door_type").and_then(Value::as_str).unwrap_or("hinged").to_string();
+            if !matches!(door_type.as_str(), "none" | "hinged" | "sliding") {
+                return Err("door_type must be none, hinged or sliding".into());
+            }
+            let leaves = p.get("leaves").and_then(Value::as_u64).unwrap_or(2) as u32;
+            if door_type == "sliding" && !(2..=3).contains(&leaves) {
+                return Err("sliding leaves must be 2 or 3".into());
+            }
             let mut v = p.clone();
-            v.as_object_mut().ok_or("the parameters must be an object")?.insert("id".into(), json!(id));
+            let obj = v.as_object_mut().ok_or("the parameters must be an object")?;
+            obj.insert("id".into(), json!(id));
+            obj.remove("door_type");
+            obj.remove("leaves");
             let mut c: Cabinet = serde_json::from_value(v).map_err(|e| format!("cabinet: {e}"))?;
+            if door_type != "hinged" {
+                c.doors = 0;
+            }
             if c.name.is_empty() {
                 c.name = crate::i18n::t(format!("Cabinet {id}"));
             }
             ensure_method(pr, c.method.as_deref())?;
             pr.cabinets.push(c);
-            return Ok(json!({ "id": id }));
+            if door_type == "sliding" {
+                let summary = sliding::command(pr, "sliding_door.add", &json!({ "cabinet": id, "n": leaves }))?;
+                return Ok(json!({ "id": id, "door_type": door_type, "sliding": summary }));
+            }
+            return Ok(json!({ "id": id, "door_type": door_type }));
         }
         "cabinet.set" => {
             let c = cabinet_mut(pr, p, "id")?;

@@ -6,6 +6,17 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::theme::Tokens;
+
+/// A theme downloaded from the store and kept in settings.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct InstalledTheme {
+    /// Stable id, for example `installed:Dracula Theme`.
+    pub id: String,
+    pub name: String,
+    pub tokens: Tokens,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -25,6 +36,14 @@ pub struct Settings {
     pub seed_library: bool,
     /// PNG render dialog choices.
     pub render: RenderSettings,
+    /// Built-in theme id, an imported theme path or "custom".
+    pub theme: String,
+    /// Name shown in the settings window (imported or custom theme).
+    pub theme_name: String,
+    /// Edited colours; used when `theme` is "custom".
+    pub custom_theme: Option<Tokens>,
+    /// Themes downloaded from the store, available in the selector.
+    pub installed_themes: Vec<InstalledTheme>,
 }
 
 impl Default for Settings {
@@ -39,6 +58,10 @@ impl Default for Settings {
             // Unlike the derived default: new projects copy the library unless the person turns it off.
             seed_library: true,
             render: RenderSettings::default(),
+            theme: "cabinetcraft-dark".into(),
+            theme_name: "CabinetCraft Dark".into(),
+            custom_theme: None,
+            installed_themes: Vec::new(),
         }
     }
 }
@@ -133,6 +156,36 @@ impl Settings {
         if s.render.width == 0 || s.render.height == 0 {
             s.render = RenderSettings::default();
         }
+        if s.theme.is_empty() {
+            s.theme = "cabinetcraft-dark".into();
+        }
+        if s.theme == "custom" && s.custom_theme.is_none() {
+            s.theme = "cabinetcraft-dark".into();
+            s.theme_name = "CabinetCraft Dark".into();
+        }
+        // A theme installed before the theme library existed was stored as one custom palette;
+        // turn it into a normal installed entry so it appears in the selector.
+        if s.theme == "custom"
+            && let Some(tokens) = s.custom_theme
+        {
+            let name = if s.theme_name.trim().is_empty() { "Custom".to_string() } else { s.theme_name.clone() };
+            let id = format!("installed:{name}");
+            if !s.installed_themes.iter().any(|t| t.id == id) {
+                s.installed_themes.push(InstalledTheme { id: id.clone(), name: name.clone(), tokens });
+            }
+            s.theme = id;
+            s.theme_name = name;
+            s.custom_theme = None;
+        }
+        if s.theme.starts_with("installed:") && !s.installed_themes.iter().any(|t| t.id == s.theme) {
+            s.theme = "cabinetcraft-dark".into();
+            s.theme_name = "CabinetCraft Dark".into();
+        }
+        if s.theme_name.is_empty() {
+            s.theme_name = crate::theme::builtin(&s.theme).map(|_| {
+                crate::theme::builtins().iter().find(|(id, ..)| *id == s.theme).map(|(_, label, _)| label.to_string()).unwrap_or_else(|| "Custom".into())
+            }).unwrap_or_else(|| "Custom".into());
+        }
         s
     }
 
@@ -178,6 +231,24 @@ mod tests {
         assert!(s.render.ceiling);
         assert_eq!((s.render.width, s.render.height), (2400, 1500));
         assert_eq!(s.render.view, RenderView::ThreeQuarter);
+    }
+
+    #[test]
+    fn theme_settings_round_trip() {
+        let s = Settings {
+            theme: "custom".into(),
+            theme_name: "Ocean".into(),
+            custom_theme: Some(Tokens::vscode_dark()),
+            installed_themes: vec![InstalledTheme { id: "installed:Dracula".into(), name: "Dracula".into(), tokens: Tokens::vscode_dark() }],
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&s).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.theme, "custom");
+        assert_eq!(back.theme_name, "Ocean");
+        assert_eq!(back.custom_theme, s.custom_theme);
+        assert_eq!(back.installed_themes.len(), 1);
+        assert_eq!(back.installed_themes[0].id, "installed:Dracula");
     }
 
     #[test]

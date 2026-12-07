@@ -73,16 +73,9 @@ impl App {
         let mut pick = None;
         let can_add = editable && has_material;
         group(ui, "Modules", |ui| {
-            for (icon, kind, tip) in [
-                (Icon::Cabinet, "cabinet", "Floor cabinet — placed to the right of the modules"),
-                (Icon::WallCabinet, "wall", "Wall cabinet — above the floor ones"),
-                (Icon::Corner, "corner", "Corner unit (L-shaped)"),
-                (Icon::Countertop, "countertop", "Countertop over the floor cabinets"),
-                (Icon::PanelFree, "panel", "Panel by two corners: click a corner, then the opposite one (in 3D from the front, left or top); its thickness is the material's"),
-            ] {
-                if tool(ui, can_add, icon, tip, kind == "panel" && self.drawing.is_some()).clicked() {
-                    pick = Some(Pick::Add(kind));
-                }
+            let (icon, kind, tip) = (Icon::PanelFree, "panel", "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's");
+            if tool(ui, can_add, icon, tip, kind == "panel" && self.drawing.is_some()).clicked() {
+                pick = Some(Pick::Add(kind));
             }
         });
         group(ui, "Panels and fronts into an opening", |ui| {
@@ -429,6 +422,19 @@ impl App {
 
     /// New module or panel with default dimensions; placed to the right of the modules and selected at once.
     pub(crate) fn add_object(&mut self, kind: &str) {
+        // A part contains one cabinet (a corner unit is one too): the editor never adds a second one.
+        if matches!(kind, "cabinet" | "wall" | "corner")
+            && self.session.as_ref().is_some_and(|s| !s.project.cabinets.is_empty() || !s.project.corners.is_empty())
+        {
+            self.error = Some(crate::i18n::t("A part already has its cabinet; add shelves, partitions, panels or fronts instead."));
+            return;
+        }
+        // A countertop on its own is not a cabinet: only one is added to a part as well.
+        if kind == "countertop" && self.session.as_ref().is_some_and(|s| !s.project.countertops.is_empty())
+        {
+            self.error = Some(crate::i18n::t("A part already has its countertop."));
+            return;
+        }
         // The last material used, the project's first or the library's first, copied into the project.
         let Some(material) = self.default_material() else { return };
         // A free panel gets no edge banding when it is created, so no default banding is copied for it.

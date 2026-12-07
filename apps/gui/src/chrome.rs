@@ -4,7 +4,6 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Color32, RichText};
-use serde_json::json;
 
 use crate::tools::Modify;
 use crate::viewport::Mode;
@@ -99,6 +98,13 @@ fn markdown(ui: &mut egui::Ui, text: &str) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TabTarget {
+    Start,
+    Part(usize),
+    Aux(crate::AuxKind),
+}
+
 impl App {
     /// Menu under the icon bar: everything the program has, as text.
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
@@ -123,11 +129,14 @@ impl App {
                 });
             });
             ui.menu_button(crate::i18n::t("File"), |ui| {
-                if ui.button(crate::i18n::t("New project")).clicked() {
-                    self.new_project();
+                if ui.button(crate::i18n::t("New…")).clicked() {
+                    self.new_document();
                 }
                 if ui.button(crate::i18n::t("Open…")).clicked() {
                     self.open_dialog();
+                }
+                if ui.button(crate::i18n::t("Open project (.cabprj)…")).clicked() {
+                    self.open_project_dialog();
                 }
                 ui.menu_button(crate::i18n::t("Recent"), |ui| {
                     let list = recent();
@@ -163,12 +172,11 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Edit"), |ui| {
-                let (undo, redo) = self.session.as_ref().map_or((false, false), |s| (s.can_undo(), s.can_redo()));
-                if ui.add_enabled(undo, egui::Button::new(crate::i18n::t("Undo")).shortcut_text(self.settings.key_label("undo"))).clicked() {
-                    self.exec("undo", json!({}));
+                if ui.add_enabled(self.can_undo(), egui::Button::new(crate::i18n::t("Undo")).shortcut_text(self.settings.key_label("undo"))).clicked() {
+                    self.undo();
                 }
-                if ui.add_enabled(redo, egui::Button::new(crate::i18n::t("Redo")).shortcut_text(self.settings.key_label("redo"))).clicked() {
-                    self.exec("redo", json!({}));
+                if ui.add_enabled(self.can_redo(), egui::Button::new(crate::i18n::t("Redo")).shortcut_text(self.settings.key_label("redo"))).clicked() {
+                    self.redo();
                 }
                 ui.separator();
                 if ui.add_enabled(editable && !self.delete_targets().is_empty(), egui::Button::new(crate::i18n::t("Delete")).shortcut_text(self.settings.key_label("delete"))).clicked() {
@@ -185,12 +193,12 @@ impl App {
             ui.menu_button(crate::i18n::t("View"), |ui| {
                 for (label, pane) in [("3D", Pane::Model), ("Parts", Pane::Parts), ("Cutting", Pane::Cut)] {
                     if ui.button(crate::i18n::t(label)).clicked() {
-                        self.start = false;
                         self.show_pane(pane);
                     }
                 }
                 if ui.button(crate::i18n::t("Start")).clicked() {
                     self.start = true;
+                    self.aux_tab = None;
                 }
                 ui.separator();
                 for (label, yaw, pitch) in [("Front", 0.0, 0.0), ("Left", 90.0, 0.0), ("Top", 0.0, 89.9), ("Axonometric", crate::viewport::Camera::AXON.0, crate::viewport::Camera::AXON.1)] {
@@ -220,10 +228,8 @@ impl App {
             });
             ui.menu_button(crate::i18n::t("Insert"), |ui| {
                 let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !cabinetcraft_core::design::catalog::load_materials().is_empty());
-                for (kind, label) in [("cabinet", "Floor cabinet"), ("wall", "Wall cabinet"), ("corner", "Corner unit"), ("countertop", "Countertop"), ("panel", "Free panel")] {
-                    if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t(label))).clicked() {
-                        if kind == "panel" { self.toggle_draw() } else { self.add_object(kind) }
-                    }
+                if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t("Free panel"))).clicked() {
+                    self.toggle_draw();
                 }
                 ui.separator();
                 for (plane, label) in [("horizontal", "Shelf into an opening"), ("vertical", "Partition into an opening"), ("front", "Front panel into an opening"), ("door", "Door into an opening"), ("drawers", "Drawers into an opening")] {
@@ -273,81 +279,202 @@ impl App {
 
     /// Document strip under the menu (like cadcraft's file tabs): "+" for a new project, "Start", the current project.
     pub(crate) fn doc_tabs(&mut self, ui: &mut egui::Ui) {
-        let t = &crate::theme::T;
+        let t = crate::theme::current();
         let r = ui.max_rect();
         let mut x = r.left() + 6.0;
         let plus = egui::Rect::from_min_size(egui::pos2(x, r.top() + 4.0), egui::vec2(18.0, 18.0));
         let resp = ui.interact(plus, ui.id().with("doc+"), egui::Sense::click());
         if resp.hovered() {
-            ui.painter().rect_filled(plus, 2.0, t.control_hover);
+            ui.painter().rect_filled(plus, 2.0, t.control_hover());
         }
-        ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), t.text);
-        if resp.on_hover_text(crate::i18n::t("New project")).clicked() {
-            self.new_project();
+        ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), t.text());
+        if resp.on_hover_text(crate::i18n::t("New document")).clicked() {
+            self.new_document();
         }
         x += 26.0;
-        // "Start" plus one tab per open project; "*" means unsaved changes.
-        let mut tabs: Vec<(String, Option<usize>, f32)> = vec![(crate::i18n::t("Start"), None, 110.0)];
+        // "Start", one tab per open part, then the open project, drawing and render. "*" means unsaved changes.
+        // The empty project a launch starts with is not a document: it gets no tab while Start or a
+        // project, drawing or render is on screen.
+        let mut tabs: Vec<(String, TabTarget, f32)> = vec![(crate::i18n::t("Start"), TabTarget::Start, 110.0)];
         for i in 0..self.docs.len() {
+            if self.doc_is_blank(i) && (self.start || self.aux_tab.is_some()) {
+                continue;
+            }
             let (title, dirty) = if i == self.active { (self.doc_title(), self.dirty) } else { (self.docs[i].title(), self.docs[i].dirty) };
-            tabs.push((format!("{title}{}", if dirty { " *" } else { "" }), Some(i), 180.0));
+            tabs.push((format!("{title}{}", if dirty { " *" } else { "" }), TabTarget::Part(i), 180.0));
         }
-        let (mut switch, mut close) = (None, None);
-        for (label, doc, w) in tabs {
-            let tr = egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w, r.height()));
-            let resp = ui.interact(tr, ui.id().with(("doc", doc)), egui::Sense::click());
-            let active = match doc {
-                None => self.start,
-                Some(i) => !self.start && i == self.active,
+        let mut aux = |kind: crate::AuxKind, name: &str, dirty: bool| {
+            let label = match kind {
+                crate::AuxKind::Project => "Project",
+                crate::AuxKind::Drawing => "Drawing",
+                crate::AuxKind::Render => "Render",
             };
-            let fill = if active { t.tab_active } else if resp.hovered() { t.chrome } else { t.chrome_dark };
+            tabs.push((format!("{} — {name}{}", crate::i18n::t(label), if dirty { " *" } else { "" }), TabTarget::Aux(kind), 200.0));
+        };
+        if let Some(p) = &self.project {
+            aux(crate::AuxKind::Project, &p.doc.name, p.dirty);
+        }
+        if let Some(d) = &self.drawing_doc {
+            aux(crate::AuxKind::Drawing, &d.doc.name, d.dirty);
+        }
+        if let Some(r) = &self.render_doc {
+            aux(crate::AuxKind::Render, &r.doc.name, r.dirty);
+        }
+        let (mut switch, mut close, mut aux_close, mut activate_aux) = (None, None, None, None);
+        for (index, (label, target, w)) in tabs.into_iter().enumerate() {
+            let tr = egui::Rect::from_min_size(egui::pos2(x, r.top()), egui::vec2(w, r.height()));
+            let resp = ui.interact(tr, ui.id().with(("doc", index)), egui::Sense::click());
+            let active = match target {
+                TabTarget::Start => self.start,
+                TabTarget::Part(i) => !self.start && self.aux_tab.is_none() && i == self.active,
+                TabTarget::Aux(kind) => !self.start && self.aux_tab == Some(kind),
+            };
+            let fill = if active { t.tab_active() } else if resp.hovered() { t.chrome() } else { t.chrome_dark() };
             ui.painter().rect_filled(tr, 0.0, fill);
-            let text_w = if doc.is_some() { w - 30.0 } else { w - 16.0 };
+            let closable = !matches!(target, TabTarget::Start);
+            let text_w = if closable { w - 30.0 } else { w - 16.0 };
             let clip = ui.painter().with_clip_rect(egui::Rect::from_min_size(tr.min, egui::vec2(8.0 + text_w, tr.height())));
-            clip.text(egui::pos2(tr.left() + 8.0, tr.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(13.0), if active { t.text } else { t.text_dim });
-            if let Some(i) = doc
+            clip.text(egui::pos2(tr.left() + 8.0, tr.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(13.0), if active { t.text() } else { t.text_dim() });
+            if closable
                 && (active || resp.hovered() || ui.rect_contains_pointer(tr))
             {
                 let cr = egui::Rect::from_center_size(egui::pos2(tr.right() - 12.0, tr.center().y), egui::vec2(14.0, 14.0));
-                let cresp = ui.interact(cr, ui.id().with(("docx", i)), egui::Sense::click());
+                let cresp = ui.interact(cr, ui.id().with(("docx", index)), egui::Sense::click());
                 if cresp.hovered() {
-                    ui.painter().rect_filled(cr, 2.0, t.control_hover);
+                    ui.painter().rect_filled(cr, 2.0, t.control_hover());
                 }
-                ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(14.0), t.text);
+                ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(14.0), t.text());
                 if cresp.on_hover_text(crate::i18n::t("Close")).clicked() {
-                    close = Some(i);
+                    match target {
+                        TabTarget::Part(i) => close = Some(i),
+                        TabTarget::Aux(kind) => aux_close = Some(kind),
+                        TabTarget::Start => {}
+                    }
                 }
             }
-            ui.painter().vline(tr.right(), tr.y_range(), egui::Stroke::new(1.0, t.border));
+            ui.painter().vline(tr.right(), tr.y_range(), egui::Stroke::new(1.0, t.border()));
             if resp.on_hover_text(label.clone()).clicked() {
-                match doc {
-                    None => self.start = true,
-                    Some(i) => switch = Some(i),
+                match target {
+                    TabTarget::Start => {
+                        self.start = true;
+                        self.aux_tab = None;
+                    }
+                    TabTarget::Part(i) => switch = Some(i),
+                    TabTarget::Aux(kind) => activate_aux = Some(kind),
                 }
             }
             x += w;
         }
         if let Some(i) = close {
+            // Closing a part tab does not hide an open project, drawing or render.
             self.request_close(i);
+        } else if let Some(kind) = aux_close {
+            self.aux_close = Some(kind);
         } else if let Some(i) = switch {
+            self.aux_tab = None;
             self.switch_doc(i);
+        } else if let Some(kind) = activate_aux {
+            self.aux_tab = Some(kind);
+            self.start = false;
         }
+    }
+
+
+    /// The unsaved-changes question for a project, drawing or render tab.
+    pub(crate) fn aux_close_window(&mut self, ctx: &egui::Context) {
+        let Some(kind) = self.aux_close else { return };
+        let (title, dirty) = match kind {
+            crate::AuxKind::Project => self.project.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
+            crate::AuxKind::Drawing => self.drawing_doc.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
+            crate::AuxKind::Render => self.render_doc.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
+        };
+        if !dirty {
+            self.close_aux(kind);
+            return;
+        }
+        let mut action = 0;
+        egui::Window::new(crate::i18n::t("Unsaved changes"))
+            .id(egui::Id::new("aux_close_window"))
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(crate::i18n::t(format!("Save changes to “{title}”?")));
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("Save")).clicked() {
+                        action = 1;
+                    }
+                    if ui.button(crate::i18n::t("Don't save")).clicked() {
+                        action = 2;
+                    }
+                    if ui.button(crate::i18n::t("Cancel")).clicked() {
+                        action = 3;
+                    }
+                });
+            });
+        match action {
+            1 => {
+                match kind {
+                    crate::AuxKind::Project => {
+                        if let Some(s) = &mut self.project {
+                            s.save();
+                        }
+                    }
+                    crate::AuxKind::Drawing => {
+                        if let Some(s) = &mut self.drawing_doc {
+                            s.save();
+                        }
+                    }
+                    crate::AuxKind::Render => {
+                        if let Some(s) = &mut self.render_doc {
+                            s.save();
+                        }
+                    }
+                }
+                let saved = match kind {
+                    crate::AuxKind::Project => self.project.as_ref().is_none_or(|s| !s.dirty),
+                    crate::AuxKind::Drawing => self.drawing_doc.as_ref().is_none_or(|s| !s.dirty),
+                    crate::AuxKind::Render => self.render_doc.as_ref().is_none_or(|s| !s.dirty),
+                };
+                if saved {
+                    self.close_aux(kind);
+                }
+            }
+            2 => self.close_aux(kind),
+            3 => {
+                // Cancel keeps the program open when the prompt came from closing the window.
+                self.aux_close = None;
+                self.quitting = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn close_aux(&mut self, kind: crate::AuxKind) {
+        match kind {
+            crate::AuxKind::Project => self.project = None,
+            crate::AuxKind::Drawing => self.drawing_doc = None,
+            crate::AuxKind::Render => self.render_doc = None,
+        }
+        if self.aux_tab == Some(kind) {
+            self.aux_tab = None;
+        }
+        self.aux_close = None;
     }
 
     /// Full-window start page, as in cadcraft: title and framed buttons on the left, recent files on the right.
     pub(crate) fn start_page(&mut self, ui: &mut egui::Ui) {
-        let t = &crate::theme::T;
+        let t = crate::theme::current();
         let r = ui.max_rect();
         let p = ui.painter().clone();
         let left = egui::Rect::from_min_size(r.min, egui::vec2(300.0, r.height()));
-        p.rect_filled(left, 0.0, t.chrome_dark);
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(left.right(), r.top()), r.max), 0.0, t.chrome);
-        p.text(egui::pos2(left.left() + 34.0, left.top() + 70.0), egui::Align2::LEFT_CENTER, "CabinetCraft", egui::FontId::proportional(28.0), t.text);
-        p.text(egui::pos2(left.left() + 34.0, left.top() + 98.0), egui::Align2::LEFT_CENTER, crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))), egui::FontId::proportional(12.0), t.text_faint);
+        p.rect_filled(left, 0.0, t.chrome_dark());
+        p.rect_filled(egui::Rect::from_min_max(egui::pos2(left.right(), r.top()), r.max), 0.0, t.chrome());
+        p.text(egui::pos2(left.left() + 34.0, left.top() + 70.0), egui::Align2::LEFT_CENTER, "CabinetCraft", egui::FontId::proportional(28.0), t.text());
+        p.text(egui::pos2(left.left() + 34.0, left.top() + 98.0), egui::Align2::LEFT_CENTER, crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))), egui::FontId::proportional(12.0), t.text_faint());
         let sample = sample();
         let mut y = left.top() + 140.0;
         let mut action = None;
-        let mut buttons = vec![("Open…", "open"), ("New project", "new")];
+        let mut buttons = vec![("Open…", "open"), ("New", "new")];
         if sample.is_some() {
             buttons.push(("Open a sample", "sample"));
         }
@@ -355,15 +482,15 @@ impl App {
         for (label, cmd) in buttons {
             let br = egui::Rect::from_min_size(egui::pos2(left.left() + 34.0, y), egui::vec2(220.0, 34.0));
             let resp = ui.interact(br, ui.id().with(("start", cmd)), egui::Sense::click());
-            p.rect_stroke(br, 2.0, egui::Stroke::new(1.0, if resp.hovered() { t.text } else { t.text_dim }), egui::StrokeKind::Inside);
-            p.text(egui::pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), egui::FontId::proportional(14.0), t.text);
+            p.rect_stroke(br, 2.0, egui::Stroke::new(1.0, if resp.hovered() { t.text() } else { t.text_dim() }), egui::StrokeKind::Inside);
+            p.text(egui::pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), egui::FontId::proportional(14.0), t.text());
             if resp.clicked() {
                 action = Some(cmd);
             }
             y += 44.0;
         }
         let main = egui::Rect::from_min_max(egui::pos2(left.right() + 36.0, r.top() + 40.0), r.max);
-        p.text(main.min, egui::Align2::LEFT_TOP, crate::i18n::t("Recent"), egui::FontId::proportional(22.0), t.text);
+        p.text(main.min, egui::Align2::LEFT_TOP, crate::i18n::t("Recent"), egui::FontId::proportional(22.0), t.text());
         let list = recent();
         let mut open = None;
         let mut y = main.top() + 44.0;
@@ -371,13 +498,13 @@ impl App {
             let row = egui::Rect::from_min_size(egui::pos2(main.left(), y), egui::vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0));
             let resp = ui.interact(row, ui.id().with(("recent", i)), egui::Sense::click());
             if resp.hovered() {
-                p.rect_filled(row, 2.0, t.control_hover.gamma_multiply(0.5));
+                p.rect_filled(row, 2.0, t.control_hover().gamma_multiply(0.5));
             }
             let name = path.file_name().map_or_else(|| path.display().to_string(), |f| f.to_string_lossy().into_owned());
             let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
             let clip = p.with_clip_rect(row.shrink(2.0));
-            clip.text(egui::pos2(row.left() + 10.0, row.top() + 13.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(14.0), t.text);
-            clip.text(egui::pos2(row.left() + 10.0, row.top() + 30.0), egui::Align2::LEFT_CENTER, dir, egui::FontId::proportional(12.0), t.text_faint);
+            clip.text(egui::pos2(row.left() + 10.0, row.top() + 13.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(14.0), t.text());
+            clip.text(egui::pos2(row.left() + 10.0, row.top() + 30.0), egui::Align2::LEFT_CENTER, dir, egui::FontId::proportional(12.0), t.text_faint());
             if resp.on_hover_text(path.display().to_string()).clicked() {
                 open = Some(path.clone());
             }
@@ -387,8 +514,8 @@ impl App {
             }
         }
         if list.is_empty() {
-            p.text(main.center(), egui::Align2::CENTER_CENTER, crate::i18n::t("There is nothing here yet."), egui::FontId::proportional(18.0), t.text);
-            p.text(main.center() + egui::vec2(0.0, 26.0), egui::Align2::CENTER_CENTER, crate::i18n::t("To get started, create or open a project."), egui::FontId::proportional(14.0), t.text_dim);
+            p.text(main.center(), egui::Align2::CENTER_CENTER, crate::i18n::t("There is nothing here yet."), egui::FontId::proportional(18.0), t.text());
+            p.text(main.center() + egui::vec2(0.0, 26.0), egui::Align2::CENTER_CENTER, crate::i18n::t("To get started, create or open a project."), egui::FontId::proportional(14.0), t.text_dim());
         }
         ui.allocate_rect(r, egui::Sense::hover());
         if let Some(path) = open {
@@ -397,13 +524,7 @@ impl App {
         match action {
             Some("open") => self.open_dialog(),
             Some("new") => {
-                if self.current_is_blank() {
-                    // The project created at startup is still empty: seed it instead of opening a second blank tab.
-                    self.seed_library();
-                } else {
-                    self.new_project();
-                }
-                self.leave_start();
+                self.new_document();
             }
             Some("sample") => {
                 if let Some(s) = sample {
@@ -413,12 +534,6 @@ impl App {
             Some("help") => self.help = true,
             _ => {}
         }
-    }
-
-    /// After a choice on the start page, go to the model.
-    fn leave_start(&mut self) {
-        self.start = false;
-        self.show_pane(Pane::Model);
     }
 
     /// File -> Export -> Render settings: output size, view, shadows and ceiling.
@@ -500,6 +615,113 @@ impl App {
         let mut open = self.drafting;
         let mut language = None;
         egui::Window::new(crate::i18n::t("Settings")).id(egui::Id::new("settings_window")).open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.heading(crate::i18n::t("Appearance"));
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Theme"));
+                let installed = self.settings.installed_themes.clone();
+                egui::ComboBox::from_id_salt("theme_choice").selected_text(self.settings.theme_name.clone()).show_ui(ui, |ui| {
+                    for (id, label, tokens) in crate::theme::builtins() {
+                        if ui.selectable_label(self.settings.theme == id, label).clicked() {
+                            self.settings.theme = id.into();
+                            self.settings.theme_name = label.into();
+                            self.settings.custom_theme = None;
+                            crate::theme::set_current(tokens);
+                            crate::theme::apply(ctx);
+                            self.settings.save();
+                        }
+                    }
+                    if !installed.is_empty() {
+                        ui.separator();
+                    }
+                    for theme in &installed {
+                        if ui.selectable_label(self.settings.theme == theme.id, &theme.name).clicked() {
+                            self.settings.theme = theme.id.clone();
+                            self.settings.theme_name = theme.name.clone();
+                            self.settings.custom_theme = None;
+                            crate::theme::set_current(theme.tokens);
+                            crate::theme::apply(ctx);
+                            self.settings.save();
+                        }
+                    }
+                    if let Some(tokens) = self.settings.custom_theme {
+                        ui.separator();
+                        if ui.selectable_label(self.settings.theme == "custom", crate::i18n::t("Custom")).clicked() {
+                            self.settings.theme = "custom".into();
+                            self.settings.theme_name = crate::i18n::t("Custom");
+                            crate::theme::set_current(tokens);
+                            crate::theme::apply(ctx);
+                            self.settings.save();
+                        }
+                    }
+                });
+                if self.settings.theme.starts_with("installed:")
+                    && ui.button(crate::i18n::t("Remove theme")).clicked()
+                {
+                    let current = self.settings.theme.clone();
+                    self.settings.installed_themes.retain(|t| t.id != current);
+                    let dark = crate::theme::Tokens::dark();
+                    crate::theme::set_current(dark);
+                    crate::theme::apply(ctx);
+                    self.settings.theme = "cabinetcraft-dark".into();
+                    self.settings.theme_name = "CabinetCraft Dark".into();
+                    self.settings.save();
+                }
+                if ui.button(crate::i18n::t("Theme store")).clicked() {
+                    self.theme_store.open();
+                }
+            });
+            ui.weak(crate::i18n::t("The selected theme is saved automatically."));
+            egui::CollapsingHeader::new(crate::i18n::t("Edit colours")).show(ui, |ui| {
+                let mut tokens = crate::theme::current();
+                let mut changed = false;
+                egui::Grid::new("theme_colours").num_columns(2).striped(true).show(ui, |ui| {
+                    macro_rules! colour {
+                        ($label:expr, $field:ident) => {
+                            ui.label(crate::i18n::t($label));
+                            if ui.color_edit_button_srgb(&mut tokens.$field).changed() {
+                                changed = true;
+                            }
+                            ui.end_row();
+                        };
+                    }
+                    colour!("Bars", chrome);
+                    colour!("Deep bars", chrome_dark);
+                    colour!("Panels", panel);
+                    colour!("Active tab", tab_active);
+                    colour!("Controls", control);
+                    colour!("Hover", control_hover);
+                    colour!("Borders", border);
+                    colour!("Text", text);
+                    colour!("Dim text", text_dim);
+                    colour!("Faint text", text_faint);
+                    colour!("Accent", accent);
+                    colour!("Fields", field);
+                    colour!("Viewport", viewport);
+                    colour!("Grid", grid);
+                    colour!("Grid major", grid_major);
+                });
+                if ui.checkbox(&mut tokens.dark, crate::i18n::t("Dark theme")).changed() {
+                    changed = true;
+                }
+                if changed {
+                    crate::theme::set_current(tokens);
+                    crate::theme::apply(ctx);
+                    self.settings.theme = "custom".into();
+                    self.settings.theme_name = crate::i18n::t("Custom");
+                    self.settings.custom_theme = Some(tokens);
+                    self.settings.save();
+                }
+                if ui.button(crate::i18n::t("Reset to CabinetCraft Dark")).clicked() {
+                    let t = crate::theme::Tokens::dark();
+                    crate::theme::set_current(t);
+                    crate::theme::apply(ctx);
+                    self.settings.theme = "cabinetcraft-dark".into();
+                    self.settings.theme_name = "CabinetCraft Dark".into();
+                    self.settings.custom_theme = None;
+                    self.settings.save();
+                }
+            });
+            ui.separator();
             ui.heading(crate::i18n::t("Language"));
             ui.horizontal(|ui| {
                 // Each language by its own name, whatever the current one.

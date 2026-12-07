@@ -5,6 +5,7 @@ use craft_ui::buttons::{ButtonVisuals, IconButton, IconButtonStyle};
 use eframe::egui::{self, Color32, Painter, Pos2, Rect, Stroke, pos2};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[allow(dead_code)]
 pub enum Icon {
     New,
     Open,
@@ -59,10 +60,7 @@ pub enum Icon {
     EyeOff,
 }
 
-/// Icon colors: regular lines, created (blue), points (orange).
-const BASE: Color32 = Color32::from_rgb(0xcf, 0xd4, 0xdb);
-const ACCENT: Color32 = Color32::from_rgb(0x4f, 0xa3, 0xf7);
-const POINT: Color32 = Color32::from_rgb(0xf5, 0x9e, 0x3b);
+/// Kept for destructive marks: delete/erase icons.
 const DANGER: Color32 = Color32::from_rgb(0xe5, 0x5b, 0x5b);
 
 struct Pen<'a> {
@@ -154,7 +152,8 @@ impl Pen<'_> {
 /// Draws `icon` in square `rect`; `dim` — disabled.
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
     let alpha = |c: Color32| if dim { c.gamma_multiply(0.35) } else { c };
-    let pen = Pen { p, r: rect, w: (rect.width() / 16.0).clamp(1.0, 1.6), base: alpha(BASE), acc: alpha(ACCENT), pt: alpha(POINT) };
+    let t = crate::theme::current();
+    let pen = Pen { p, r: rect, w: (rect.width() / 16.0).clamp(1.0, 1.6), base: alpha(t.text()), acc: alpha(t.accent()), pt: alpha(Color32::from_rgb(0xf5, 0x9e, 0x3b)) };
     let (b, a) = (pen.base, pen.acc);
     use Icon::*;
     match icon {
@@ -455,14 +454,15 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
 }
 
 fn style() -> IconButtonStyle {
-    let visuals = |fill| ButtonVisuals { fill, stroke: Stroke::NONE, icon: BASE };
+    let t = crate::theme::current();
+    let visuals = |fill| ButtonVisuals { fill, stroke: Stroke::NONE, icon: t.text() };
     IconButtonStyle {
         normal: visuals(Color32::TRANSPARENT),
-        hovered: visuals(Color32::from_rgb(0x5c, 0x67, 0x7c).gamma_multiply(0.6)),
+        hovered: visuals(t.control_hover().gamma_multiply(0.6)),
         pressed: None,
-        selected: visuals(Color32::from_rgb(0x2f, 0x5f, 0x99)),
+        selected: visuals(t.accent().gamma_multiply(0.75)),
         corner_radius: egui::CornerRadius::same(3),
-        focus_stroke: Stroke::new(1.0, ACCENT),
+        focus_stroke: Stroke::new(1.0, t.accent()),
     }
 }
 
@@ -505,17 +505,18 @@ pub fn tool(ui: &mut egui::Ui, enabled: bool, icon: Icon, tooltip: &str, selecte
     let tooltip = crate::i18n::t(tooltip);
     let text = crate::i18n::t(caption(icon));
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(74.0, 54.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let t = crate::theme::current();
     let fill = if selected {
-        Color32::from_rgb(0x2f, 0x5f, 0x99)
+        t.accent().gamma_multiply(0.75)
     } else if enabled && resp.hovered() {
-        Color32::from_rgb(0x5c, 0x67, 0x7c).gamma_multiply(0.6)
+        t.control_hover().gamma_multiply(0.6)
     } else {
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, 4.0, fill);
     let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 19.0), egui::vec2(30.0, 30.0));
     paint(ui.painter(), icon_rect, icon, !enabled);
-    let color = if enabled { Color32::from_rgb(0xd7, 0xdb, 0xe0) } else { Color32::from_rgb(0x87, 0x8d, 0x96).gamma_multiply(0.7) };
+    let color = if enabled { t.text() } else { t.text_faint().gamma_multiply(0.7) };
     // A long caption (Russian "Guide lines") gets a smaller font rather than breaking mid-word.
     let wide = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(11.0), color).size().x;
     let size = if wide > rect.width() - 2.0 { (11.0 * (rect.width() - 2.0) / wide).max(8.0) } else { 11.0 };
@@ -533,14 +534,15 @@ pub fn labeled(ui: &mut egui::Ui, icon: Icon, text: &str, tooltip: &str, selecte
 /// Same, can be disabled (pale, not clickable).
 pub fn labeled_if(ui: &mut egui::Ui, enabled: bool, icon: Icon, text: &str, tooltip: &str, selected: bool) -> egui::Response {
     let text = crate::i18n::t(text);
-    let color = if enabled { Color32::from_rgb(0xd7, 0xdb, 0xe0) } else { Color32::from_rgb(0x80, 0x86, 0x90) };
+    let t = crate::theme::current();
+    let color = if enabled { t.text() } else { t.text_faint() };
     let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.0), color);
     let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0 + galley.size().x + 10.0, 26.0), sense);
     let fill = if selected {
-        Color32::from_rgb(0x2f, 0x5f, 0x99)
+        t.accent().gamma_multiply(0.75)
     } else if resp.hovered() {
-        Color32::from_rgb(0x5c, 0x67, 0x7c).gamma_multiply(0.6)
+        t.control_hover().gamma_multiply(0.6)
     } else {
         Color32::TRANSPARENT
     };

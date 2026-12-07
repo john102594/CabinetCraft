@@ -5,7 +5,7 @@
 1. **Core first.** `crates/dowel` owns the domain and must not depend on egui, CLI parsing or MCP transport.
 2. **One command surface.** GUI, CLI and MCP call the same core commands. A feature is not “done” when only one adapter can use it.
 3. **Deterministic geometry.** Given the same project and inputs, parts, drilling, nesting and reports must be reproducible.
-4. **Compatible by default.** Keep `.dcraft` and BAZIS interop working; version any breaking format change.
+4. **Compatible by default.** Save parts as `.cabprt` and projects as `.cabprj`; keep reading `.dcraft` and BAZIS interop working; version any breaking format change.
 5. **Small modules.** New domains (sliding doors, hardware, assemblies, rendering) get their own modules and tests.
 
 ## Workspace
@@ -15,9 +15,15 @@ crates/dowel        `cabinetcraft-core`
   src/design/        project model, cabinets, fronts, free panels, commands
   src/design/commands.rs  command dispatch and JSON parameters
   src/design/catalog.rs   global board and edge-band libraries (materials.json, edges.json)
+  src/assembly.rs    project document (.cabprj): instances, overrides, room surfaces
+  src/cut.rs         cut workspace: consolidated list, runs and history
+  src/budget.rs      estimate workspace: boards, edges, hardware, prices
+  src/partlib.rs     part library index (SQLite, rebuildable)
   src/nest.rs        sheet cutting
   src/report.rs      reports and documents
   src/drawing.rs     drawings
+  src/drawing_doc.rs drawing document (.cabdraw): sheets, views, dimensions, SVG
+  src/render_doc.rs  render document (.cabredr): camera, lights, materials, output
   src/pdf.rs         PDF generation
   src/export.rs      BAZIS export
   src/obj.rs         OBJ export
@@ -35,14 +41,55 @@ apps/console         Windows console helper
 ```
 config dir (materials.json, edges.json)
     -> design::catalog -> material.use / edge.use -> project copies
-.dcraft / .b3d
-    -> Project (materials, edges, cabinets, free panels, blocks, hardware)
-    -> design::build -> Vec<Part>
-    -> parts / smeta / cut / drawings / export
+.cabprt / .dcraft          part document -> Project
+.cabprj                    project document -> Assembly (instances, walls, floors, cut, prices)
+    -> design::build -> Vec<Part>          per instance, overrides applied, transformed
+    -> cut::consolidated -> nest::nest     cut workspace
+    -> budget::build                       budget workspace
+    -> parts / smeta / drawings / export
     -> GUI viewport, CLI output, MCP response
+.cabdraw                   drawing document -> drawing_doc::Drawing -> SVG/HTML per sheet
+.cabredr                   render document -> render_doc::RenderDoc -> backend settings
 ```
 
 Every mutation goes through a command. The GUI’s property editors and the MCP tools should not mutate `Project` directly if a command exists.
+
+## Documents and assemblies
+
+Core: `crates/dowel/src/assembly.rs`; the part model stays in `src/design/`. The core, the desktop
+project window and the MCP tools are implemented; the CLI is not.
+
+- **Chosen model:** a project is its own document (`.cabprj`), not a folder of product files and not a
+  list stored inside a part.
+- A project holds `Instance`s. Each one embeds a parametric snapshot of the part and a source record
+  (path, uid, content hash).
+- Per-instance overrides (overall width/height/depth and body/door/back/edge materials) apply to the
+  snapshot only; the part file is never edited.
+- Transforms: position `[x, y, z]` and rotation around Y.
+- Frozen by default: the snapshot changes only through `instance.sync`/`sync_all`; `instance.status`
+  reports `current`, `changed`, `missing`, `invalid` or `snapshot`.
+- Room surfaces: walls are polyline chains in plan with one panel per segment; floors are closed
+  polygons extruded down.
+- Consolidated parts, cut list and estimate run over every instance in project coordinates; collisions
+  are axis-aligned box checks with a tolerance.
+- Commands: `project.metadata`, `instance.*`, `wall.*`, `floor.*`, `project.validate`,
+  `project.info`, plus `cut.*` and `budget.*`, which also exist on a part.
+- See `docs/DOCUMENTS.md` for the document model and the adapter status.
+
+## Drawing and render documents
+
+Core: `crates/dowel/src/drawing_doc.rs` and `crates/dowel/src/render_doc.rs`; the field model and
+command lists are in `docs/DOCUMENTS.md`.
+
+- A drawing document (`.cabdraw`) points at a part or a project and keeps sheets, views, dimensions,
+  notes and the title block. `svg(sheet)` and `html()` regenerate the sheets from the built parts; no
+  bitmap is stored.
+- A render document (`.cabredr`) keeps the camera, lights, material overrides and output settings.
+  `settings()` is the contract with a render backend, which produces the raster.
+- Both formats are tagged and refuse a foreign tag on load. Tests live in the modules and in
+  `crates/dowel/tests/drawing_render.rs`.
+- The CLI (`drawing`, `renderdoc`) and MCP (`drawing_*`, `renderdoc_*`) are wired; the GUI has no
+  editor for either document yet.
 
 ## Planned modules
 
@@ -67,16 +114,6 @@ Suggested location: `crates/dowel/src/design/hardware.rs` plus `library.rs`.
 - Commands: `hardware.add`, `hardware.remove`, `hardware.set`, `hardware.catalog`.
 - Keep `.fr3d` compatibility; add a native catalog for common kitchen hardware.
 
-### Assemblies
-
-Suggested location: `crates/dowel/src/design/assembly.rs`.
-
-- Types: `Assembly`, `ProductInstance`, `Transform`.
-- A product instance references a `.dcraft`/product and a position/rotation.
-- Aggregated BOM across instances; collision checks between products; shared materials.
-- Commands: `assembly.add`, `assembly.place`, `assembly.remove`, `assembly.bom`.
-- Rendering: export the whole assembly, not one product at a time.
-
 ### Rendering
 
 Suggested location: `crates/dowel/src/render/` for export, `apps/gui` for the viewport.
@@ -97,20 +134,20 @@ Suggested location: `apps/mcp`.
 
 ## Compatibility
 
-- `.dcraft` is JSON tagged `"format": "dowel-craft/2"`; missing fields fall back to defaults, so older files load unchanged. Version the format for a breaking change.
+- Part documents are `.cabprt`; `.dcraft` is read with the same JSON tag, `"format": "dowel-craft/2"`. Missing fields fall back to defaults, so older files load unchanged. Version the format for a breaking change.
+- Project documents are `.cabprj`, tagged `"cabinetcraft-project/1"`; their embedded snapshots carry the part format unchanged.
 - BAZIS `.b3d`/`.fr3d` import/export must keep working; add fixtures.
 - Do not rename command names or JSON fields without a migration.
 
 ## Testing
 
 - Unit tests in the core for every new rule (sliding clearances, drilling, BOM, nesting).
-- Golden files for `.dcraft`/`.b3d` round-trips and report output.
+- Golden files for `.cabprt`/`.dcraft`/`.b3d` round-trips, project documents and report output.
 - MCP integration tests for each tool.
 - GUI smoke tests only where the core cannot cover the behavior.
 
 ## Open questions
 
 - Do sliding doors belong to a cabinet template or to a free-standing opening?
-- Are assemblies a list of product files or a single project with instances?
 - Does the first render backend ship as a Blender sidecar or require a separate Blender install?
 - How much of the BAZIS compatibility layer remains a product requirement?

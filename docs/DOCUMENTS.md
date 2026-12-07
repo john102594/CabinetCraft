@@ -1,0 +1,376 @@
+# Documents and workspaces
+
+CabinetCraft has four document extensions. A **part** is one parametric product. A **project** places
+parts in a room. A **drawing** lays out views and dimensions of a part or a project. A **render** keeps
+the camera, lights and output settings of a picture. All four are wired end to end (core, GUI, CLI and
+MCP). The cut and budget workspaces belong to an open document, and the part library is an index over
+files; none of them is a file type.
+
+## Document types
+
+| Extension | Document | Format tag | Status |
+|---|---|---|---|
+| `.cabprt` | Part: one parametric product | `dowel-craft/2` | implemented |
+| `.cabprj` | Project: part instances, room, cut and prices | `cabinetcraft-project/1` | implemented |
+| `.cabdraw` | Drawing: sheets, views, dimensions and title block | `cabinetcraft-drawing/1` | implemented |
+| `.cabredr` | Render: camera, lights, materials and output | `cabinetcraft-render/1` | implemented |
+
+New part files use `.cabprt`. Files saved before the rename (`.dcraft`) are read as parts: the content
+and the format tag are the same, only the extension changed.
+
+The extension constants live in `crates/dowel/src/design/mod.rs` (`PART_EXT`, `PROJECT_EXT`,
+`DRAWING_EXT`, `RENDER_EXT`). `design::is_part_file` accepts `.cabprt` and `.dcraft`, case-insensitive.
+
+## Part document (`.cabprt`)
+
+One part holds the materials and edge bandings it uses, its cabinets, countertops, corner units, free
+panels, manufacturing methods and sliding systems. It also stores the cut run history and the price
+overrides of its own estimate. A part never contains another part file: placing parts together is a
+project.
+
+The saved JSON is tagged `"format": "dowel-craft/2"`. Older tags `basis-craft/2` and
+`basis-craft/1` are still read and normalised to the current tag on load.
+
+## Project document (`.cabprj`)
+
+A project stores:
+
+- `name`, `client` and free-text `notes`;
+- `instances`: placed parts;
+- `walls` and `floors`: the room;
+- `cut`: optimisation runs and the selected one;
+- `prices`: estimate overrides.
+
+Ids are unique across instances, walls and floors. The format tag is `cabinetcraft-project/1`; a file
+with another tag is refused.
+
+### Instances: snapshot plus overrides
+
+Each instance embeds a full copy of the part at the moment it was placed, so the project opens even
+when the source file is gone. Editing an instance never writes the part file: it changes the
+embedded copy or an override.
+
+```text
+Instance
+  snapshot    the part file as it was, with materials, cabinets and everything else
+  source      path, uid and content hash of the part file
+  position    [x, y, z] in project coordinates, mm
+  rotation    degrees around Y (up)
+  overrides   width, height, depth and component materials
+```
+
+| Override | Effect on the snapshot |
+|---|---|
+| `cabinet` | cabinet id the other overrides apply to; absent — the first cabinet |
+| `width`, `height`, `depth` | overall size of that cabinet, mm; must be positive |
+| `materials.body` | carcass board (`material`) |
+| `materials.door` | door and front board (`door_material`) |
+| `materials.back` | back panel board (`back`) |
+| `materials.edge` | edge banding (`edge`) |
+
+Material overrides must name a material or edge banding already copied into the snapshot; an unknown
+component or a missing name is refused. Only one cabinet per instance can be overridden; place a
+second instance for another cabinet of the same part. `instance.set` with `null` clears a size or
+material override; `instance.reset` clears all of them.
+
+### Frozen by default
+
+The source record keeps the file path, the part `uid` and the content hash at placement. The instance
+stays on its snapshot until it is explicitly synced; a changed file is never picked up silently.
+
+`instance.status` reports one state per instance:
+
+| State | Meaning |
+|---|---|
+| `current` | the source file parses and its hash matches the snapshot's |
+| `changed` | the source file parses but its hash differs |
+| `missing` | the source file does not exist |
+| `invalid` | the source file exists but cannot be read or parsed |
+| `snapshot` | the instance has no source path; it travels with the project |
+
+`instance.sync {id}` reloads the source into the snapshot and updates path, uid and hash. The
+overrides are kept and revalidated against the new snapshot. `instance.sync_all {only_changed}`
+does the same for every instance; with `only_changed` (the default) it skips the ones already
+`current`. A file that no longer parses leaves the instance as it was, with a structured error.
+
+The content hash is computed over the saved JSON. Any edit to the part file changes it — including a
+new description, tag or uid — so a metadata-only edit also shows as `changed`.
+
+### Room surfaces
+
+Room tools draw in plan: points are `[x, z]` pairs in millimetres.
+
+- **Wall.** A polyline chain, extruded up along Y from `base` to `base + height`. One panel is built
+  per segment: length from the segment, height from the wall, thickness across. Zero-length segments
+  are skipped. A chain with more than two points numbers its segments after the wall name.
+- **Floor.** A closed polygon, extruded down from `top` by `thickness`. One panel per floor.
+
+Walls and floors become ordinary parts, so they appear in the parts list, cut list, estimate and
+exports like any other panel.
+
+### Project commands
+
+Reached through `assembly::execute`; the GUI and MCP call the same entry point. The CLI has no project
+commands yet.
+
+| Command | Purpose |
+|---|---|
+| `project.metadata` | set name, client and notes |
+| `instance.add` | place a `.cabprt` (or `.dcraft`) as a frozen snapshot |
+| `instance.set` / `instance.reset` / `instance.remove` | change overrides, clear them, remove |
+| `instance.sync` / `instance.sync_all` | update snapshots from their source files |
+| `instance.status` | source state per instance |
+| `wall.add` / `wall.set` / `wall.remove` | plan polylines |
+| `floor.add` / `floor.set` / `floor.remove` | plan polygons |
+| `project.validate` | axis-aligned overlaps, changed sources and counts |
+| `project.info` | counts and overall bounds |
+
+`project.validate` uses the bounding box of each instance's built parts and reports pairs that overlap
+on all three axes, with a tolerance in mm. It is a first check, not a clearance or door-travel test.
+
+## Drawing document (`.cabdraw`)
+
+A drawing is its own document. It points at one `.cabprt` or `.cabprj` source, keeps the layout
+choices and regenerates the sheets from the built geometry on demand; no bitmap is stored.
+
+```text
+Drawing
+  name, client
+  source        .cabprt or .cabprj
+  sheets[]
+    name, size (mm), title, designation, material, order, scale
+    views[]       kind, position, width, label, instance
+    dimensions[]  from, to, offset, text
+    notes[]
+```
+
+| Field | Meaning |
+|---|---|
+| `size` | sheet size in mm; A4 landscape 297 × 210 by default |
+| `scale` | printed as `Scale …` in the title block; `1:10` by default |
+| `views[].kind` | `front`, `top`, `side` or `isometric` |
+| `views[].position` | top-left corner of the view area on the sheet, mm |
+| `views[].width` | width of the view area, mm; the parts are fitted into a 60 mm tall band |
+| `views[].instance` | empty — every part; otherwise only the parts of that project instance |
+| `views[].label` | caption under the view; empty — the view kind |
+| `dimensions[].from`, `to` | measured segment in sheet coordinates, mm |
+| `dimensions[].offset` | distance of the dimension line from the measured segment, mm (6 by default) |
+| `dimensions[].text` | override text; empty — the measured distance in mm |
+| `notes[]` | free-text lines in the lower-left area of the sheet |
+
+### Title block
+
+The SVG draws the title block at the bottom right of every sheet (185 × 55 mm): the designation (or
+the title when the designation is empty), the title, the drawing name and client, the scale and the
+sheet number. `material` and `order` stay in the document for adapters and are not printed by the
+current SVG.
+
+`Drawing::svg(sheet)` builds one sheet; `Drawing::html()` embeds every sheet in a printable page.
+`source_parts()` reads the source file: a project contributes the built parts of all its instances,
+and a view with `instance` keeps only the parts of that instance.
+
+### Drawing commands
+
+Reached through `drawing_doc::execute`; the CLI and MCP call the same entry point.
+
+| Command | Purpose |
+|---|---|
+| `drawing.get` | the whole drawing as JSON |
+| `drawing.set` | `{name?, client?, source?}` — title and the `.cabprt`/`.cabprj` source |
+| `sheet.add` | `{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}` |
+| `sheet.set` / `sheet.remove` | change the sheet fields / delete a sheet |
+| `view.add` | `{sheet, kind: front\|top\|side\|isometric, position?: [x,y], width?, label?, instance?} → {id}` |
+| `view.remove` | `{sheet, id}` |
+| `dimension.add` | `{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}` |
+| `dimension.remove` | `{sheet, id}` |
+| `note.add` | `{sheet, text}` |
+| `drawing.svg` | `{sheet} → {svg}` |
+| `drawing.html` | every sheet → `{html}` |
+
+Ids are unique across sheets, views and dimensions of one drawing (`Drawing::next_id`).
+
+## Render document (`.cabredr`)
+
+A render document keeps what a render needs to be reproducible: the source, the camera, the lights,
+material overrides and the output settings. It does not contain the picture; a render backend receives
+`RenderDoc::settings()` and produces the raster.
+
+```text
+RenderDoc
+  name, source
+  width × height     pixels, 2400 × 1500 by default
+  preset             studio by default; wall-floor, transparent, detail
+  camera             yaw, pitch, target, zoom
+  shadows, ceiling, background
+  lights[]           kind, at, intensity, color, shadows
+  materials          material name → texture path or colour
+```
+
+| Field | Meaning |
+|---|---|
+| `camera.yaw` / `pitch` | degrees around the vertical axis and above the horizon; 35° / 20° by default |
+| `camera.target` | point the camera looks at, project mm |
+| `camera.zoom` | relative zoom factor (1 fits the model); absent — fit |
+| `lights[].kind` | `sun` (direction in `at`) or `point` (position in `at`) |
+| `lights[].intensity` | 0…10 |
+| `lights[].color` | RGB |
+| `preset` | free-form name for the backend; studio, wall-floor, transparent and detail are the intended ones |
+| `materials` | source material name → texture path or colour override |
+
+A new document starts with one sun light. Validation refuses a picture smaller than 320 × 200, a
+camera pitch outside −89.9…89.9° and a light intensity outside 0…10; `RenderDoc::load` validates the
+document it reads. `settings()` returns the compact JSON a backend consumes.
+
+The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper.
+A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
+part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
+temporary file is removed afterwards. The helper currently consumes the size, camera, shadows and
+ceiling; the preset, background and the light/material overrides stay in the document for the native
+renderer.
+
+### Render commands
+
+Reached through `render_doc::execute`; the CLI and MCP call the same entry point.
+
+| Command | Purpose |
+|---|---|
+| `render.get` | the whole render document as JSON |
+| `render.settings` | compact settings for a backend |
+| `render.set` | `{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1}` |
+| `camera.set` | `{yaw?, pitch?, target?: [x,y,z], zoom?: relative factor (1 fits) \| null}` |
+| `light.add` | `{name?, kind: sun\|point, at?: [x,y,z], intensity?, color?: [r,g,b], shadows?} → {id}` |
+| `light.set` / `light.remove` | change a light / delete it by id |
+| `material.set` | `{name, value}` — texture path or colour override |
+| `material.remove` | `{name}` |
+
+## Coordinate convention
+
+The core is Y-up, millimetres:
+
+- X to the right,
+- Y up,
+- Z toward the front.
+
+Front views use X and Y. Room tools draw in plan, the X–Z plane, and extrude along Y: walls go up
+from their base, floors go down from their top. Instance rotation is around Y, in degrees,
+counter-clockwise seen from above. Plan data is never treated as XY then mapped to a Z height.
+
+## Cut workspace
+
+The cut workspace is part of a document, not a file type. Both `.cabprt` and `.cabprj` save it in a
+`cut` field: optimisation runs plus the selected one.
+
+The list is derived from the built parts, so instance overrides, walls and floors are already
+included. Identical parts are grouped by material (article number stripped), thickness, cut length,
+cut width and grain, and counted.
+
+| Command | Purpose |
+|---|---|
+| `cut.plan` | the consolidated list with part count and area |
+| `cut.run` | nest the list and save a run |
+| `cut.history` | saved runs and the selected one |
+| `cut.select` | choose the run for export |
+| `cut.remove` | delete a run; selecting falls back to the last remaining |
+| `cut.refresh` | re-nest every kept run against the current list, keeping its settings |
+
+A run is nested per material: every board uses its own sheet size, kerf and trim (from the
+material copy, falling back to the run settings), so carcass and door materials never share a
+sheet. The run stores one `BoardRun` per material with its parameters, groups and layout; totals
+and usage are aggregated. A new run is selected automatically. `cut.refresh` keeps the parameters
+and the name, and replaces the groups and layouts, so old runs follow model changes instead of
+going stale.
+
+## Budget workspace
+
+The budget is a view over the built parts, not a document of its own. It has four row kinds:
+
+| Kind | Quantity | Unit | Default price |
+|---|---|---|---|
+| Board | panel area | m² | material price per m²; a per-sheet price is divided by the sheet area |
+| Edge | banded segment lengths plus allowance | m | edge banding price per metre |
+| Hardware | counts from the built model | pcs | 0 unless a price is set |
+| Cutting | sheets of the selected cut run | sheets | 0 unless a price is set |
+
+Price overrides are stored in the document under stable keys: `board:Name`, `edge:Name`,
+`hardware:Name` and `cut:Name` (the cutting row is called `Cutting`). `budget.get` returns the
+rows, total and weight; `budget.set_price` and `budget.clear_price` take `kind` (`board`, `edge`,
+`hardware` or `cut`), `name` and `price`. A missing override falls back to the material or edge
+banding copy embedded in the part.
+
+A project consolidates every instance: materials and edge bandings are merged by name, hardware
+counts are summed, and the project's price overrides apply to the whole estimate.
+
+## Part library
+
+The part library catalogs saved documents for reuse. **The files are the source of truth.** The
+index is a convenience that can be deleted and rebuilt at any time.
+
+| Piece | Location |
+|---|---|
+| Part and project files | the roots chosen by the user |
+| SQLite index | `library.sqlite` in the config directory |
+| Roots | `library-roots.json` in the config directory |
+
+The index has one row per file: path, kind (part or project), uid, name, client, categories, tags,
+description, overall width/height/depth, materials, modification time and content hash. Metadata
+lives inside the part — `uid`, `categories`, `tags` and `description` are normal part fields — so a
+part keeps its identity and classification when it is copied to another machine.
+
+Reindex (`partlib::Index::reindex`; `library_reindex` in MCP) walks the roots, parses
+`.cabprt`/`.dcraft` and `.cabprj` files, inserts
+or updates their rows and forgets rows whose file disappeared under a scanned root. Hidden folders,
+`target` and `node_modules` are skipped. Files that are not parts or projects, and documents that do
+not parse, are counted as skipped, not as errors. Rows outside the roots are left alone.
+
+Search takes free text over name, description, categories, tags and materials (every word must
+match) plus exact facets: `category`, `tag`, `material`, `kind` and a result `limit` (200 by default).
+`Index::set_metadata` writes categories, tags and description into the part file, ensures its uid and
+refreshes the row; `Index::forget` removes one row and leaves the file.
+
+## Compatibility rules
+
+- Save parts as `.cabprt`; read `.dcraft` as a part with the same format.
+- Do not change the `dowel-craft/2` tag, rename fields or change their meaning in a way that breaks
+  an existing `.dcraft`. New fields are optional and defaulted.
+- Empty new fields (uid, categories, tags, description, cut, prices) are omitted on save, so a part
+  that does not use them serialises as before.
+- A part saved for the first time gains its uid. Otherwise an untouched file serialises as before; an
+  older format tag is normalised to `dowel-craft/2`.
+- Projects are `.cabprj`, tag `cabinetcraft-project/1`. Their embedded snapshots carry the part's
+  `dowel-craft/2` content unchanged.
+- Drawing documents are `.cabdraw`, tag `cabinetcraft-drawing/1`; render documents are
+  `.cabredr`, tag `cabinetcraft-render/1`. Both refuse another tag on load.
+
+## Status
+
+Implemented in the core:
+
+- `assembly.rs`: project model, instance overrides and sync, walls and floors, project commands.
+- `cut.rs`: consolidated groups, runs, history and refresh, used by parts and projects.
+- `budget.rs`: board, edge, hardware and cutting rows with price overrides, used by parts and projects.
+- `partlib.rs`: SQLite index, reindex, search facets, roots and metadata writing.
+- `drawing_doc.rs`: `.cabdraw` sheets, views, dimensions, notes, title block, SVG and HTML.
+- `render_doc.rs`: `.cabredr` camera, lights, material overrides, output settings and validation.
+- `design::Project` stores `cut`, `prices`, `uid`, `categories`, `tags` and `description`.
+- Tests in the modules, in `crates/dowel/tests/documents.rs` and in
+  `crates/dowel/tests/drawing_render.rs`.
+
+Implemented in the adapters:
+
+- GUI: the **New document** wizard offers Cabinet, Project, Drawing and Render cards, then asks for
+  the parameters (dimensions, material, doors/drawers or name/client/source) before creating the
+  file. The part editor saves `.cabprt` and reads `.dcraft`. A `.cabprj` opens in its own project
+  window with Instances, Room, Cut, Budget and Library tabs, a 3D preview and join buttons.
+  `.cabdraw` and `.cabredr` open in their own sheet and render windows.
+- MCP: `assembly_new`/`open`/`save`/`command`/`parts`/`status`/`validate`, `cut_run`/`history`/
+  `select`, `budget` and `library_reindex`/`search`/`tag`. `drawing_new`/`open`/`command`/`export`
+  and `renderdoc_new`/`open`/`command`/`settings` work on the document files. One document is open at
+  a time; with a project document open, the part tools are off. See `docs/MCP.md`.
+- CLI: `drawing new|export|<command>` and `renderdoc new|settings|render|<command>` work on the same
+  files.
+
+Still pending:
+
+- The render helper consumes size/camera/shadows/ceiling; preset, background and light/material
+  overrides wait for the native backend.
+- Automated tests for the project, drawing and render windows.

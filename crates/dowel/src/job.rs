@@ -1,4 +1,4 @@
-//! Shared flow for CLI and window: open a model (Bazis `.b3d` or our `.dcraft`),
+//! Shared flow for CLI and window: open a model (Bazis `.b3d` or our `.cabprt`; legacy `.dcraft` still reads),
 //! nest by material and build documents.
 
 use std::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub struct Job {
     pub hardware: Vec<(String, usize)>,
     /// Fastener holes of the Bazis model that landed in no panel.
     pub holes_lost: usize,
-    /// Our own project, if a `.dcraft` is open: sheet sizes and coefficients come from it.
+    /// Our own part, if a `.cabprt` (or legacy `.dcraft`) is open: sheet sizes and coefficients come from it.
     pub project: Option<Project>,
     /// Bazis model blocks and each panel's block (in `panels` order) — for import into our project.
     pub blocks: Vec<panel::BlockInfo>,

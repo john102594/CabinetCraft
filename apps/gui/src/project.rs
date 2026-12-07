@@ -1,0 +1,874 @@
+//! Project window (`.cabprj`): instances of saved parts, room surfaces, cut workspace and estimate.
+//!
+//! It is a separate window from the part editor: assembly tools never create or edit a part,
+//! they place frozen snapshots and change only instance overrides.
+
+use std::path::{Path, PathBuf};
+
+use cabinetcraft_core::assembly::{self, Assembly, SourceState, SourceStatus};
+use cabinetcraft_core::budget::{self, Budget, Kind};
+use cabinetcraft_core::cut::Group;
+use cabinetcraft_core::design::Part;
+use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::partlib::{self, Entry};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Instances,
+    Room,
+    Cut,
+    Budget,
+    Library,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoomTool {
+    Wall,
+    Floor,
+}
+
+struct PlanItem {
+    id: u32,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+/// New position for an instance dragged in 3D: the floor axes snap to the 10 mm grid used by the
+/// plan, the height follows a height drag and is kept otherwise (the viewport moves one axis).
+fn dragged_position(position: [f64; 3], delta: [f64; 3], snap: bool) -> [f64; 3] {
+    let grid = |v: f64| if snap { (v / 10.0).round() * 10.0 } else { v };
+    [grid(position[0] + delta[0]), position[1] + delta[1], grid(position[2] + delta[2])]
+}
+
+pub struct State {
+    pub doc: Assembly,
+    pub path: PathBuf,
+    pub dirty: bool,
+    tab: Tab,
+    selected: Option<u32>,
+    error: Option<String>,
+    status: Vec<SourceStatus>,
+    plan: Vec<PlanItem>,
+    groups: Vec<Group>,
+    budget: Option<Budget>,
+    params: Params,
+    zoom: f32,
+    pan: Vec2,
+    room: Option<RoomTool>,
+    points: Vec<[f64; 2]>,
+    wall_height: f64,
+    wall_thickness: f64,
+    wall_material: String,
+    floor_thickness: f64,
+    floor_material: String,
+    snap: bool,
+    entries: Vec<Entry>,
+    lib_search: String,
+    lib_category: String,
+    lib_selected: Option<usize>,
+    lib_categories: String,
+    lib_tags: String,
+    lib_description: String,
+    parts: Vec<Part>,
+    revision: u64,
+    viewport: crate::viewport::Viewport,
+    join_to: Option<u32>,
+    undo: Vec<Assembly>,
+    redo: Vec<Assembly>,
+}
+
+impl State {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let doc = Assembly::load(&text)?;
+        let mut s = State {
+            doc,
+            path: path.to_path_buf(),
+            dirty: false,
+            tab: Tab::Instances,
+            selected: None,
+            error: None,
+            status: Vec::new(),
+            plan: Vec::new(),
+            groups: Vec::new(),
+            budget: None,
+            params: Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 },
+            zoom: 0.12,
+            pan: Vec2::ZERO,
+            room: None,
+            points: Vec::new(),
+            wall_height: 2600.0,
+            wall_thickness: 100.0,
+            wall_material: String::new(),
+            floor_thickness: 80.0,
+            floor_material: String::new(),
+            snap: true,
+            entries: Vec::new(),
+            lib_search: String::new(),
+            lib_category: String::new(),
+            lib_selected: None,
+            lib_categories: String::new(),
+            lib_tags: String::new(),
+            lib_description: String::new(),
+            parts: Vec::new(),
+            revision: 0,
+            viewport: crate::viewport::Viewport::default(),
+            join_to: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        };
+        s.selected = s.doc.instances.first().map(|i| i.id);
+        s.refresh();
+        s.library_load();
+        Ok(s)
+    }
+
+    pub fn save(&mut self) {
+        match cabinetcraft_core::write(&self.path, self.doc.save()) {
+            Ok(()) => {
+                self.dirty = false;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", self.path.display())),
+        }
+    }
+
+    fn exec(&mut self, cmd: &str, args: serde_json::Value) {
+        let before = self.doc.clone();
+        match assembly::execute(&mut self.doc, cmd, &args) {
+            Ok(_) => {
+                if self.doc != before {
+                    self.push_undo(before);
+                }
+                self.dirty = true;
+                self.error = None;
+                self.refresh();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn push_undo(&mut self, before: Assembly) {
+        self.undo.push(before);
+        if self.undo.len() > 50 {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(previous) = self.undo.pop() else { return false };
+        self.redo.push(std::mem::replace(&mut self.doc, previous));
+        self.dirty = true;
+        self.error = None;
+        self.refresh();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
+        self.undo.push(std::mem::replace(&mut self.doc, next));
+        self.dirty = true;
+        self.error = None;
+        self.refresh();
+        true
+    }
+
+    fn refresh(&mut self) {
+        self.status = self.doc.source_status();
+        self.groups = self.doc.cut_groups().unwrap_or_default();
+        self.budget = self.doc.budget().ok();
+        self.parts = self.doc.parts().unwrap_or_default();
+        self.revision += 1;
+        self.plan.clear();
+        for i in &self.doc.instances {
+            let mine: Vec<&Part> = self.parts.iter().filter(|p| p.owner == i.id).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let lo: [f64; 3] = std::array::from_fn(|k| mine.iter().map(|p| p.origin[k]).fold(f64::MAX, f64::min));
+            let hi: [f64; 3] = std::array::from_fn(|k| mine.iter().map(|p| p.origin[k] + p.size[k]).fold(f64::MIN, f64::max));
+            self.plan.push(PlanItem { id: i.id, lo: [lo[0], lo[2]], hi: [hi[0], hi[2]] });
+        }
+        if self.join_to.is_none_or(|id| !self.doc.instances.iter().any(|i| i.id == id)) {
+            self.join_to = self.doc.instances.first().map(|i| i.id);
+        }
+    }
+
+    fn add_part(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter(crate::i18n::t("CabinetCraft part"), &["cabprt", "dcraft"])
+            .pick_file()
+        else {
+            return;
+        };
+        match self.doc.add(&path, None, [0.0, 0.0, 0.0], 0.0) {
+            Ok(id) => {
+                self.selected = Some(id);
+                self.dirty = true;
+                self.error = None;
+                self.refresh();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn shift_plan(&mut self, id: u32, delta: Vec2) {
+        if let Some(p) = self.plan.iter_mut().find(|p| p.id == id) {
+            p.lo[0] += delta.x as f64 / self.zoom as f64;
+            p.hi[0] += delta.x as f64 / self.zoom as f64;
+            p.lo[1] += delta.y as f64 / self.zoom as f64;
+            p.hi[1] += delta.y as f64 / self.zoom as f64;
+        }
+    }
+
+    fn finish_room(&mut self) {
+        let Some(tool) = self.room else { return };
+        let points = std::mem::take(&mut self.points);
+        let (cmd, args) = match tool {
+            RoomTool::Wall if points.len() >= 2 => (
+                "wall.add",
+                serde_json::json!({"points": points, "height": self.wall_height, "thickness": self.wall_thickness, "material": self.wall_material}),
+            ),
+            RoomTool::Floor if points.len() >= 3 => (
+                "floor.add",
+                serde_json::json!({"points": points, "thickness": self.floor_thickness, "material": self.floor_material}),
+            ),
+            _ => {
+                self.error = Some(crate::i18n::t(if tool == RoomTool::Wall { "A wall needs at least two points" } else { "A floor needs at least three points" }));
+                self.points = points;
+                return;
+            }
+        };
+        self.exec(cmd, args);
+    }
+
+    fn instances(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Project"));
+            if ui.text_edit_singleline(&mut self.doc.name).changed() {
+                self.dirty = true;
+            }
+            ui.label(crate::i18n::t("Client"));
+            if ui.text_edit_singleline(&mut self.doc.client).changed() {
+                self.dirty = true;
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::t("Add part…")).clicked() {
+                self.add_part();
+            }
+            if ui.button(crate::i18n::t("Save")).clicked() {
+                self.save();
+            }
+            ui.label(self.path.display().to_string());
+            if self.dirty {
+                ui.colored_label(Color32::from_rgb(220, 160, 60), "*");
+            }
+        });
+        ui.separator();
+
+        let changed: Vec<SourceStatus> = self.status.iter().filter(|s| s.state == SourceState::Changed).cloned().collect();
+        if !changed.is_empty() {
+            egui::CollapsingHeader::new(crate::i18n::t(format!("Source parts changed ({})", changed.len())))
+                .default_open(true)
+                .show(ui, |ui| {
+                    for s in &changed {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} — {}", s.name, s.path));
+                            if ui.button(crate::i18n::t("Update from source")).clicked() {
+                                self.exec("instance.sync", serde_json::json!({"id": s.instance}));
+                            }
+                        });
+                    }
+                });
+        }
+        for s in self.status.iter().filter(|s| matches!(s.state, SourceState::Missing | SourceState::Invalid)) {
+            ui.colored_label(
+                Color32::from_rgb(220, 90, 90),
+                crate::i18n::t(format!("“{}”: source {} — the embedded snapshot is used", s.name, s.state.as_str())),
+            );
+        }
+
+        ui.columns(2, |cols| {
+            let ids: Vec<(u32, String)> = self.doc.instances.iter().map(|i| (i.id, i.name.clone())).collect();
+            egui::ScrollArea::vertical().id_salt("instances").max_height(420.0).show(&mut cols[0], |ui| {
+                for (id, name) in ids {
+                    if ui.selectable_label(self.selected == Some(id), name).clicked() {
+                        self.selected = Some(id);
+                    }
+                }
+            });
+            if let Some(id) = self.selected {
+                self.properties(&mut cols[1], id);
+            } else {
+                cols[1].label(crate::i18n::t("Select a part to see its properties"));
+            }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("3D"));
+            ui.checkbox(&mut self.snap, crate::i18n::t("Snap furniture to a 10 mm grid"));
+        });
+        egui::Frame::new().show(ui, |ui| {
+            ui.set_min_height(260.0);
+            let selected_parts: Vec<usize> = self
+                .selected
+                .map(|id| self.parts.iter().enumerate().filter(|(_, p)| p.owner == id).map(|(i, _)| i).collect())
+                .unwrap_or_default();
+            self.viewport.floor_drag = true;
+            let (click, _) = self.viewport.show(ui, frame, &self.parts, self.revision, &selected_parts, |_| false);
+            match click {
+                crate::viewport::Click::Part(i) => {
+                    if let Some(part) = self.parts.get(i)
+                        && self.doc.instance(part.owner).is_ok()
+                    {
+                        self.selected = Some(part.owner);
+                    }
+                }
+                // The viewport previews the drag and reports the whole offset once, on release:
+                // apply it to the instance exactly once.
+                crate::viewport::Click::Move(d) => {
+                    if let Some(id) = self.selected {
+                        let before = self.doc.clone();
+                        if let Ok(instance) = self.doc.instance_mut(id) {
+                            instance.position = dragged_position(instance.position, d, self.snap);
+                        }
+                        self.push_undo(before);
+                        self.dirty = true;
+                        self.refresh();
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
+
+    fn properties(&mut self, ui: &mut egui::Ui, id: u32) {
+        let Ok(instance) = self.doc.instance(id).cloned() else { return };
+        let resolved = instance.resolved().ok();
+        let cabinet = resolved.as_ref().and_then(|p| p.cabinets.first()).cloned();
+        ui.heading(&instance.name);
+        ui.label(crate::i18n::t(format!("Position: {:.0}, {:.0}, {:.0} mm · rotation {:.0}°", instance.position[0], instance.position[1], instance.position[2], instance.rotation)));
+
+        if let Some(c) = &cabinet {
+            let mut w = instance.overrides.width.unwrap_or(c.width);
+            let mut h = instance.overrides.height.unwrap_or(c.height);
+            let mut d = instance.overrides.depth.unwrap_or(c.depth);
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Width"));
+                ui.add(egui::DragValue::new(&mut w).speed(1.0));
+                ui.label(crate::i18n::t("Height"));
+                ui.add(egui::DragValue::new(&mut h).speed(1.0));
+                ui.label(crate::i18n::t("Depth"));
+                ui.add(egui::DragValue::new(&mut d).speed(1.0));
+            });
+            if ui.button(crate::i18n::t("Apply dimensions")).clicked() {
+                self.exec("instance.set", serde_json::json!({"id": id, "width": w, "height": h, "depth": d}));
+            }
+
+            let materials = instance.materials();
+            for (label, key, current) in [
+                ("Body material", "body", c.material.clone()),
+                ("Door material", "door", c.door_material.clone().unwrap_or_else(|| c.material.clone())),
+                ("Back material", "back", c.back.clone().unwrap_or_default()),
+            ] {
+                if key == "back" && c.back.is_none() {
+                    continue;
+                }
+                let mut chosen = current.clone();
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t(label));
+                    let shown = if chosen.is_empty() { crate::i18n::t("none") } else { chosen.clone() };
+                    egui::ComboBox::from_id_salt((key, id))
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            for m in &materials {
+                                ui.selectable_value(&mut chosen, m.clone(), m);
+                            }
+                        });
+                });
+                if chosen != current && !chosen.is_empty() {
+                    let field = if key == "body" { "material" } else if key == "door" { "door_material" } else { "back_material" };
+                    self.exec("instance.set", serde_json::json!({"id": id, field: chosen}));
+                }
+            }
+        }
+
+        ui.horizontal(|ui| {
+            let mut x = instance.position[0];
+            let mut z = instance.position[2];
+            ui.label("X");
+            ui.add(egui::DragValue::new(&mut x).speed(10.0));
+            ui.label("Z");
+            ui.add(egui::DragValue::new(&mut z).speed(10.0));
+            if ui.button(crate::i18n::t("Move")).clicked() {
+                self.exec("instance.set", serde_json::json!({"id": id, "position": [x, instance.position[1], z]}));
+            }
+            let mut rot = instance.rotation;
+            ui.label(crate::i18n::t("Rotation"));
+            ui.add(egui::DragValue::new(&mut rot).speed(1.0));
+            if ui.button(crate::i18n::t("Rotate")).clicked() {
+                self.exec("instance.set", serde_json::json!({"id": id, "rotation": rot}));
+            }
+        });
+        ui.horizontal(|ui| {
+            let others: Vec<(u32, String)> = self.doc.instances.iter().filter(|i| i.id != id).map(|i| (i.id, i.name.clone())).collect();
+            if self.join_to == Some(id) {
+                self.join_to = others.first().map(|(i, _)| *i);
+            }
+            if !others.is_empty() {
+                ui.label(crate::i18n::t("Join to"));
+                let current = self.join_to.and_then(|j| others.iter().find(|(i, _)| *i == j).map(|(_, n)| n.clone())).unwrap_or_default();
+                egui::ComboBox::from_id_salt(("join_to", id)).selected_text(current).show_ui(ui, |ui| {
+                    for (i, n) in &others {
+                        ui.selectable_value(&mut self.join_to, Some(*i), n);
+                    }
+                });
+                for (side, label) in [("left", "Left"), ("right", "Right"), ("back", "Back"), ("front", "Front")] {
+                    if ui.button(crate::i18n::t(label)).clicked()
+                        && let Some(to) = self.join_to
+                    {
+                        self.exec("instance.join", serde_json::json!({"id": id, "to": to, "side": side, "gap": 0.0}));
+                    }
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            if instance.overrides.is_empty() {
+                ui.label(crate::i18n::t("No overrides: the source snapshot is used as saved"));
+            } else if ui.button(crate::i18n::t("Reset overrides")).clicked() {
+                self.exec("instance.reset", serde_json::json!({"id": id}));
+            }
+            if ui.button(crate::i18n::t("Remove instance")).clicked() {
+                self.selected = None;
+                self.exec("instance.remove", serde_json::json!({"id": id}));
+            }
+        });
+    }
+
+    fn room_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Draw"));
+            ui.selectable_value(&mut self.room, Some(RoomTool::Wall), crate::i18n::t("Wall"));
+            ui.selectable_value(&mut self.room, Some(RoomTool::Floor), crate::i18n::t("Floor"));
+            if ui.button(crate::i18n::t("None")).clicked() {
+                self.room = None;
+                self.points.clear();
+            }
+            if ui.button(crate::i18n::t("Finish")).clicked() {
+                self.finish_room();
+            }
+            if ui.button(crate::i18n::t("Clear points")).clicked() {
+                self.points.clear();
+            }
+            ui.label(crate::i18n::t("Points:"));
+            ui.label(self.points.len().to_string());
+        });
+        ui.horizontal(|ui| {
+            if self.room == Some(RoomTool::Wall) {
+                ui.label(crate::i18n::t("Height"));
+                ui.add(egui::DragValue::new(&mut self.wall_height).speed(10.0));
+                ui.label(crate::i18n::t("Thickness"));
+                ui.add(egui::DragValue::new(&mut self.wall_thickness).speed(1.0));
+                ui.label(crate::i18n::t("Material"));
+                ui.text_edit_singleline(&mut self.wall_material);
+            } else {
+                ui.label(crate::i18n::t("Thickness"));
+                ui.add(egui::DragValue::new(&mut self.floor_thickness).speed(1.0));
+                ui.label(crate::i18n::t("Material"));
+                ui.text_edit_singleline(&mut self.floor_material);
+            }
+        });
+        ui.checkbox(&mut self.snap, crate::i18n::t("Snap furniture to a 10 mm grid"));
+        ui.label(crate::i18n::t("Click in the plan to add points. Walls are line chains; floors are closed polygons. Drag furniture to move it."));
+        self.plan(ui, true);
+    }
+
+    fn plan(&mut self, ui: &mut egui::Ui, editing: bool) {
+        let (resp, painter) = ui.allocate_painter(Vec2::new(ui.available_width(), 340.0), Sense::click_and_drag());
+        painter.rect_filled(resp.rect, 2.0, Color32::from_gray(24));
+        let center = resp.rect.center() + self.pan;
+        let to = |q: [f64; 2]| Pos2::new(center.x + q[0] as f32 * self.zoom, center.y + q[1] as f32 * self.zoom);
+        let from = |p: Pos2| [(p.x - center.x) as f64 / self.zoom as f64, (p.y - center.y) as f64 / self.zoom as f64];
+
+        // 500 mm grid.
+        let step = 500.0 * self.zoom;
+        if step > 8.0 {
+            let mut x = center.x % step;
+            while x < resp.rect.right() {
+                painter.line_segment([Pos2::new(x, resp.rect.top()), Pos2::new(x, resp.rect.bottom())], Stroke::new(0.5, Color32::from_gray(45)));
+                x += step;
+            }
+            let mut y = center.y % step;
+            while y < resp.rect.bottom() {
+                painter.line_segment([Pos2::new(resp.rect.left(), y), Pos2::new(resp.rect.right(), y)], Stroke::new(0.5, Color32::from_gray(45)));
+                y += step;
+            }
+        }
+
+        for f in &self.doc.floors {
+            let pts: Vec<Pos2> = f.points.iter().map(|p| to(*p)).collect();
+            painter.add(egui::Shape::convex_polygon(pts, Color32::from_rgb(50, 55, 60), Stroke::new(1.0, Color32::from_gray(120))));
+        }
+        for w in &self.doc.walls {
+            for pair in w.points.windows(2) {
+                painter.line_segment([to(pair[0]), to(pair[1])], Stroke::new((w.thickness * self.zoom as f64).max(1.0) as f32, Color32::from_rgb(150, 140, 120)));
+            }
+        }
+
+        for item in &self.plan {
+            let a = to(item.lo);
+            let b = to(item.hi);
+            let r = Rect::from_min_max(Pos2::new(a.x.min(b.x), a.y.min(b.y)), Pos2::new(a.x.max(b.x), a.y.max(b.y)));
+            let selected = self.selected == Some(item.id);
+            painter.rect_filled(r, 1.0, if selected { Color32::from_rgb(70, 110, 170) } else { Color32::from_rgb(80, 85, 90) });
+            painter.rect_stroke(r, 1.0, Stroke::new(1.0, Color32::from_gray(200)), egui::StrokeKind::Inside);
+            painter.text(r.center(), Align2::CENTER_CENTER, item.id.to_string(), FontId::proportional(11.0), Color32::WHITE);
+        }
+
+        if !self.points.is_empty() {
+            let pts: Vec<Pos2> = self.points.iter().map(|p| to(*p)).collect();
+            for pair in pts.windows(2) {
+                painter.line_segment([pair[0], pair[1]], Stroke::new(2.0, Color32::from_rgb(240, 190, 80)));
+            }
+            for p in &pts {
+                painter.circle_filled(*p, 3.0, Color32::from_rgb(240, 190, 80));
+            }
+        }
+
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let world = from(pos);
+            if resp.clicked() {
+                if let Some(_tool) = self.room {
+                    self.points.push(world);
+                } else if let Some(item) = self.plan.iter().rev().find(|i| world[0] >= i.lo[0].min(i.hi[0]) && world[0] <= i.lo[0].max(i.hi[0]) && world[1] >= i.lo[1].min(i.hi[1]) && world[1] <= i.lo[1].max(i.hi[1])) {
+                    self.selected = Some(item.id);
+                }
+            }
+            if resp.dragged() && self.room.is_none() {
+                let delta = resp.drag_delta();
+                if let Some(id) = self.selected
+                    && let Ok(i) = self.doc.instance_mut(id)
+                {
+                    i.position[0] += delta.x as f64 / self.zoom as f64;
+                    i.position[2] += delta.y as f64 / self.zoom as f64;
+                    if self.snap {
+                        i.position[0] = (i.position[0] / 10.0).round() * 10.0;
+                        i.position[2] = (i.position[2] / 10.0).round() * 10.0;
+                    }
+                    self.dirty = true;
+                    self.shift_plan(id, delta);
+                }
+            }
+        }
+        if resp.drag_stopped() && self.room.is_none() {
+            self.refresh();
+        }
+        if editing {
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Zoom"));
+                let mut zoom = self.zoom;
+                ui.add(egui::DragValue::new(&mut zoom).speed(0.005));
+                self.zoom = zoom.clamp(0.005, 20.0);
+                if ui.button(crate::i18n::t("Center")).clicked() {
+                    self.pan = Vec2::ZERO;
+                }
+            });
+        }
+    }
+
+    fn library_load(&mut self) {
+        match partlib::Index::open() {
+            Ok(index) => match index.entries() {
+                Ok(list) => self.entries = list,
+                Err(e) => self.error = Some(e),
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn library_reindex(&mut self) {
+        let mut roots = partlib::roots();
+        if roots.is_empty()
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            roots.push(dir);
+            if let Err(e) = partlib::set_roots(&roots) {
+                self.error = Some(e);
+                return;
+            }
+        }
+        match partlib::Index::open() {
+            Ok(mut index) => match index.reindex(&roots) {
+                Ok(stats) => {
+                    self.error = None;
+                    self.library_load();
+                    self.lib_search.clear();
+                    let _ = stats;
+                }
+                Err(e) => self.error = Some(e),
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn library_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Search"));
+            ui.text_edit_singleline(&mut self.lib_search);
+            ui.label(crate::i18n::t("Category"));
+            ui.text_edit_singleline(&mut self.lib_category);
+            if ui.button(crate::i18n::t("Reindex library")).clicked() {
+                self.library_reindex();
+            }
+            if ui.button(crate::i18n::t("Reload")).clicked() {
+                self.library_load();
+            }
+        });
+        let text = self.lib_search.to_lowercase();
+        let category = self.lib_category.trim().to_lowercase();
+        let list: Vec<Entry> = self
+            .entries
+            .iter()
+            .filter(|e| {
+                let hay = format!("{} {} {} {}", e.name, e.categories.join(" "), e.tags.join(" "), e.materials.join(" ")).to_lowercase();
+                text.split_whitespace().all(|w| hay.contains(w))
+                    && (category.is_empty() || e.categories.iter().any(|c| c.to_lowercase() == category))
+            })
+            .take(1000)
+            .cloned()
+            .collect();
+        ui.columns(2, |cols| {
+            egui::ScrollArea::vertical().id_salt("library").max_height(460.0).show(&mut cols[0], |ui| {
+                for (k, e) in list.iter().enumerate() {
+                    let dims = match (e.width, e.height, e.depth) {
+                        (Some(w), Some(h), Some(d)) => format!(" — {w:.0}×{h:.0}×{d:.0}"),
+                        _ => String::new(),
+                    };
+                    let label = format!("{}{}  [{}]", e.name, dims, e.categories.join(", "));
+                    if ui.selectable_label(self.lib_selected == Some(k), label).clicked() {
+                        self.lib_selected = Some(k);
+                        self.lib_categories = e.categories.join(", ");
+                        self.lib_tags = e.tags.join(", ");
+                        self.lib_description = e.description.clone();
+                    }
+                }
+            });
+            if let Some(k) = self.lib_selected
+                && let Some(e) = list.get(k)
+            {
+                cols[1].heading(&e.name);
+                cols[1].label(&e.path);
+                cols[1].label(format!("{} · {}", e.kind, e.client));
+                cols[1].label(format!("materials: {}", e.materials.join(", ")));
+                cols[1].horizontal(|ui| {
+                    if ui.add_enabled(e.kind == "part", egui::Button::new(crate::i18n::t("Add to project"))).clicked() {
+                        match self.doc.add(Path::new(&e.path), None, [0.0, 0.0, 0.0], 0.0) {
+                            Ok(id) => {
+                                self.selected = Some(id);
+                                self.dirty = true;
+                                self.refresh();
+                            }
+                            Err(err) => self.error = Some(err),
+                        }
+                    }
+                });
+                cols[1].separator();
+                cols[1].label(crate::i18n::t("Categories (comma separated)"));
+                cols[1].text_edit_singleline(&mut self.lib_categories);
+                cols[1].label(crate::i18n::t("Tags (comma separated)"));
+                cols[1].text_edit_singleline(&mut self.lib_tags);
+                cols[1].label(crate::i18n::t("Description"));
+                cols[1].text_edit_singleline(&mut self.lib_description);
+                if cols[1].button(crate::i18n::t("Save library metadata")).clicked() {
+                    let cats: Vec<String> = self.lib_categories.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+                    let tags: Vec<String> = self.lib_tags.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect();
+                    match partlib::Index::open().and_then(|mut index| index.set_metadata(Path::new(&e.path), &cats, &tags, &self.lib_description)) {
+                        Ok(entry) => {
+                            self.lib_categories = entry.categories.join(", ");
+                            self.lib_tags = entry.tags.join(", ");
+                            self.library_load();
+                        }
+                        Err(err) => self.error = Some(err),
+                    }
+                }
+            }
+        });
+    }
+
+    fn cut_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Sheet"));
+            let mut l = self.params.sheet.0;
+            let mut w = self.params.sheet.1;
+            ui.add(egui::DragValue::new(&mut l).speed(10.0));
+            ui.label("×");
+            ui.add(egui::DragValue::new(&mut w).speed(10.0));
+            self.params.sheet = (l, w);
+            ui.label(crate::i18n::t("Kerf"));
+            ui.add(egui::DragValue::new(&mut self.params.kerf).speed(0.5));
+            ui.label(crate::i18n::t("Trim"));
+            ui.add(egui::DragValue::new(&mut self.params.trim).speed(1.0));
+            if ui.button(crate::i18n::t("Optimise")).clicked() {
+                let name = format!("Run {}", self.doc.cut.runs.len() + 1);
+                match self.doc.cut_run(&name, self.params) {
+                    Ok(_) => {
+                        self.dirty = true;
+                        self.error = None;
+                    }
+                    Err(e) => self.error = Some(e),
+                }
+            }
+        });
+        ui.label(crate::i18n::t(format!("Consolidated list: {} cut sizes, {} parts", self.groups.len(), self.groups.iter().map(|g| g.qty).sum::<usize>())));
+        egui::ScrollArea::vertical().id_salt("cut_history").max_height(160.0).show(ui, |ui| {
+            let runs: Vec<(u32, String, usize, f64, bool)> = self
+                .doc
+                .cut
+                .runs
+                .iter()
+                .map(|r| (r.id, r.name.clone(), r.sheets(), r.usage(), self.doc.cut.selected == Some(r.id)))
+                .collect();
+            for (id, name, sheets, usage, selected) in runs {
+                ui.horizontal(|ui| {
+                    if ui.selectable_label(selected, format!("{name} — {sheets} sheets, {:.1}% used", usage * 100.0)).clicked() {
+                        self.doc.cut.selected = Some(id);
+                        self.dirty = true;
+                    }
+                    if ui.button(crate::i18n::t("Remove")).clicked() {
+                        self.doc.cut.remove(id);
+                        self.dirty = true;
+                    }
+                });
+            }
+        });
+        if let Some(run) = self.doc.cut.selected_run() {
+            ui.separator();
+            ui.label(crate::i18n::t(format!("Sheets: {} · part area {:.2} m² · sheet area {:.2} m²", run.sheets(), run.part_area(), run.sheet_area())));
+            for board in &run.boards {
+                ui.label(format!("{} · {} mm · {} sheets · {:.1}% used", board.material, board.thickness, board.sheets(), board.usage() * 100.0));
+                for (k, sheet) in board.layout.sheets.iter().enumerate() {
+                    let size = Vec2::new(ui.available_width().min(360.0), ui.available_width().min(360.0) * (board.params.sheet.1 / board.params.sheet.0) as f32);
+                    let (resp, p) = ui.allocate_painter(size, Sense::hover());
+                    p.rect_filled(resp.rect, 1.0, Color32::from_gray(30));
+                    let kx = resp.rect.width() as f64 / board.params.sheet.0;
+                    let ky = resp.rect.height() as f64 / board.params.sheet.1;
+                    let at = |x: f64, y: f64| Pos2::new(resp.rect.left() + (x * kx) as f32, resp.rect.bottom() - (y * ky) as f32);
+                    for part in &sheet.parts {
+                        let r = Rect::from_min_max(at(part.x, part.y + part.h), at(part.x + part.w, part.y));
+                        p.rect_filled(r, 0.5, Color32::from_rgb(150, 140, 110));
+                        p.rect_stroke(r, 0.5, Stroke::new(0.5, Color32::from_gray(220)), egui::StrokeKind::Inside);
+                    }
+                    p.text(resp.rect.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, format!("{}", k + 1), FontId::proportional(11.0), Color32::LIGHT_GRAY);
+                }
+            }
+        }
+    }
+
+    fn budget_ui(&mut self, ui: &mut egui::Ui) {
+        let Some(budget) = self.budget.clone() else {
+            ui.label(crate::i18n::t("The estimate is not available"));
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t(format!("Rows: {} · total {:.2} · weight {:.1} kg", budget.rows.len(), budget.total, budget.weight)));
+            if ui.button(crate::i18n::t("Recalculate")).clicked() {
+                self.refresh();
+            }
+        });
+        egui::ScrollArea::vertical().id_salt("budget").show(ui, |ui| {
+            egui::Grid::new("budget_grid").striped(true).num_columns(5).show(ui, |ui| {
+                for h in ["Kind", "Name", "Quantity", "Price", "Total"] {
+                    ui.strong(crate::i18n::t(h));
+                }
+                ui.end_row();
+                let mut changed: Option<(Kind, String, f64)> = None;
+                for row in &budget.rows {
+                    ui.label(match row.kind {
+                        Kind::Board => crate::i18n::t("Board"),
+                        Kind::Edge => crate::i18n::t("Edge"),
+                        Kind::Hardware => crate::i18n::t("Hardware"),
+                        Kind::Cut => crate::i18n::t("Cutting"),
+                    });
+                    ui.label(&row.name);
+                    ui.label(format!("{:.2} {}", row.qty, row.unit));
+                    let mut price = row.price;
+                    if ui.add(egui::DragValue::new(&mut price).speed(0.01)).changed() {
+                        changed = Some((row.kind, row.name.clone(), price));
+                    }
+                    ui.label(format!("{:.2}", row.total));
+                    ui.end_row();
+                }
+                if let Some((kind, name, price)) = changed {
+                    self.doc.prices.insert(budget::key(kind, &name), price);
+                    self.dirty = true;
+                    self.budget = self.doc.budget().ok();
+                }
+            });
+        });
+    }
+}
+
+/// Shows the project window; returns false when the user closed it.
+/// Content of the project tab.
+pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.tab, Tab::Instances, crate::i18n::t("Instances"));
+        ui.selectable_value(&mut state.tab, Tab::Room, crate::i18n::t("Room"));
+        ui.selectable_value(&mut state.tab, Tab::Cut, crate::i18n::t("Cut"));
+        ui.selectable_value(&mut state.tab, Tab::Budget, crate::i18n::t("Budget"));
+        ui.selectable_value(&mut state.tab, Tab::Library, crate::i18n::t("Library"));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button(crate::i18n::t("Save")).clicked() {
+                state.save();
+            }
+            let statuses: Vec<String> = state.status.iter().filter(|s| s.state != SourceState::Current).map(|s| format!("{}: {}", s.name, s.state.as_str())).collect();
+            if !statuses.is_empty() {
+                ui.colored_label(Color32::from_rgb(220, 170, 70), statuses.join(" · "));
+            }
+        });
+    });
+    ui.separator();
+    if let Some(e) = &state.error {
+        ui.colored_label(Color32::from_rgb(230, 100, 100), e);
+    }
+    match state.tab {
+        Tab::Instances => state.instances(ui, frame),
+        Tab::Room => state.room_ui(ui),
+        Tab::Cut => state.cut_ui(ui),
+        Tab::Budget => state.budget_ui(ui),
+        Tab::Library => state.library_ui(ui),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::dragged_position;
+
+    #[test]
+    fn drag_snaps_the_floor_axes_to_the_ten_mm_grid() {
+        assert_eq!(dragged_position([593.0, 12.5, -407.0], [34.0, 0.0, -13.0], true), [630.0, 12.5, -420.0]);
+    }
+
+    #[test]
+    fn drag_keeps_the_height_unless_the_viewport_moves_it() {
+        assert_eq!(dragged_position([1000.0, 100.0, 200.0], [-20.0, 0.0, 0.0], true), [980.0, 100.0, 200.0]);
+        assert_eq!(dragged_position([1000.0, 100.0, 200.0], [0.0, 37.0, 0.0], true), [1000.0, 137.0, 200.0]);
+        assert_eq!(dragged_position([1003.0, 100.0, 200.0], [4.0, 0.0, 0.0], false), [1007.0, 100.0, 200.0]);
+    }
+
+    #[test]
+    fn snap_rounds_negative_positions_like_the_plan() {
+        assert_eq!(dragged_position([-4.0, 0.0, -16.0], [-6.0, 0.0, 0.0], true), [-10.0, 0.0, -20.0]);
+    }
+}

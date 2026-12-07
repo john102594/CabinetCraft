@@ -1,0 +1,976 @@
+//! Drawing workspace window (`.cabdraw`): sheets with orthographic and isometric views of a part
+//! or a project, dimensions, notes and an editable title block.
+//!
+//! The preview repeats the layout of `drawing_doc::Drawing::svg` — the sheet frame, the title block,
+//! the view projection and the dimension offsets — so what is on screen matches the print. It stays
+//! schematic: the exported SVG is authoritative.
+
+use std::path::{Path, PathBuf};
+
+use cabinetcraft_core::design::Part;
+use cabinetcraft_core::drawing_doc::{self, Drawing, Sheet, View, ViewKind};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+
+/// Validation and file errors.
+const ERROR: Color32 = Color32::from_rgb(230, 100, 100);
+/// Unsaved-changes marker.
+const DIRTY: Color32 = Color32::from_rgb(220, 160, 60);
+/// Ink of the sheet frame and the title block.
+const INK: Color32 = Color32::from_rgb(40, 44, 50);
+/// Line of a view area.
+const VIEW_LINE: Color32 = Color32::from_rgb(130, 140, 155);
+/// Outline of a projected part.
+const PART_LINE: Color32 = Color32::from_rgb(60, 95, 145);
+/// Dimension lines and text.
+const DIM: Color32 = Color32::from_rgb(200, 120, 40);
+/// Zoom limits relative to the fit-to-window scale; 1.0 shows the whole sheet.
+const MIN_ZOOM: f32 = 0.2;
+const MAX_ZOOM: f32 = 12.0;
+/// Pointer distance, in screen points, within which a key point snaps.
+const SNAP_PX: f32 = 8.0;
+/// Pointer distance, in screen points, within which an edge highlights.
+const EDGE_HOVER_PX: f32 = 6.0;
+
+/// How a quick dimension projects the two picked points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DimKind {
+    /// Straight between the points, as before.
+    Aligned,
+    /// Along X: the second point keeps the first one's Y.
+    Horizontal,
+    /// Along Y: the second point keeps the first one's X.
+    Vertical,
+}
+
+impl DimKind {
+    fn label(self) -> &'static str {
+        match self {
+            DimKind::Aligned => "Aligned",
+            DimKind::Horizontal => "Horizontal",
+            DimKind::Vertical => "Vertical",
+        }
+    }
+}
+
+/// One projected edge of a part box on the sheet, in sheet millimetres.
+#[derive(Clone, Copy)]
+struct Edge {
+    a: [f64; 2],
+    b: [f64; 2],
+}
+
+/// A key point under the pointer and the edge that gets highlighted for it.
+#[derive(Clone, Copy)]
+struct Snap {
+    point: [f64; 2],
+    edge: Edge,
+}
+
+/// An offset dimension line: the measured points, the offset line and its feet.
+struct DimLine {
+    from: [f64; 2],
+    to: [f64; 2],
+    a: [f64; 2],
+    b: [f64; 2],
+    measured: f64,
+}
+
+pub struct State {
+    pub doc: Drawing,
+    pub path: PathBuf,
+    pub dirty: bool,
+    sheet: Option<u32>,
+    error: Option<String>,
+    parts: Vec<Part>,
+    parts_error: Option<String>,
+    view_pos: [f64; 2],
+    view_width: f64,
+    /// Zoom relative to the fit-to-window scale, and pan in screen points from the centred sheet.
+    /// Window state only: never part of the `.cabdraw`.
+    zoom: f32,
+    pan: Vec2,
+    dimension_mode: bool,
+    dimension_kind: DimKind,
+    pending: Option<[f64; 2]>,
+    dimension_offset: f64,
+    dimension_text: String,
+    note: String,
+}
+
+impl State {
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let doc = Drawing::load(&text)?;
+        let mut state = State {
+            doc,
+            path: path.to_path_buf(),
+            dirty: false,
+            sheet: None,
+            error: None,
+            parts: Vec::new(),
+            parts_error: None,
+            view_pos: [26.0, 24.0],
+            view_width: 100.0,
+            zoom: 1.0,
+            pan: Vec2::ZERO,
+            dimension_mode: false,
+            dimension_kind: DimKind::Aligned,
+            pending: None,
+            dimension_offset: 6.0,
+            dimension_text: String::new(),
+            note: String::new(),
+        };
+        state.sheet = state.doc.sheets.first().map(|s| s.id);
+        state.reload_parts();
+        Ok(state)
+    }
+
+    pub fn save(&mut self) {
+        match cabinetcraft_core::write(&self.path, self.doc.save()) {
+            Ok(()) => {
+                self.dirty = false;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", self.path.display())),
+        }
+    }
+
+    fn export_svg(&mut self) {
+        let Some(id) = self.selected() else {
+            self.error = Some(crate::i18n::t("The drawing has no sheets"));
+            return;
+        };
+        let Some(path) = rfd::FileDialog::new().add_filter("SVG", &["svg"]).set_file_name(self.export_name(id, "svg")).save_file() else {
+            return;
+        };
+        let result = self
+            .doc
+            .svg(id)
+            .and_then(|svg| cabinetcraft_core::write(&path, svg).map_err(|e| format!("{}: {e}", path.display())));
+        match result {
+            Ok(()) => self.error = None,
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn export_html(&mut self) {
+        let id = self.selected().unwrap_or(0);
+        let Some(path) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(self.export_name(id, "html")).save_file() else {
+            return;
+        };
+        let result = self
+            .doc
+            .html()
+            .and_then(|html| cabinetcraft_core::write(&path, html).map_err(|e| format!("{}: {e}", path.display())));
+        match result {
+            Ok(()) => self.error = None,
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn export_name(&self, id: u32, ext: &str) -> String {
+        let mut base = self
+            .doc
+            .sheet(id)
+            .map(|s| if s.name.is_empty() { s.title.clone() } else { s.name.clone() })
+            .unwrap_or_default();
+        if base.trim().is_empty() {
+            base = self.doc.name.clone();
+        }
+        let base: String = base
+            .chars()
+            .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+            .collect();
+        let base = base.trim_matches('_');
+        let base = if base.is_empty() { "drawing" } else { base };
+        format!("{base}.{ext}")
+    }
+
+    fn reload_parts(&mut self) {
+        match self.doc.source_parts() {
+            Ok(parts) => {
+                self.parts = parts;
+                self.parts_error = None;
+            }
+            Err(e) => {
+                self.parts.clear();
+                self.parts_error = Some(e);
+            }
+        }
+    }
+
+    fn exec(&mut self, command: &str, args: serde_json::Value) -> Option<serde_json::Value> {
+        match drawing_doc::execute(&mut self.doc, command, &args) {
+            Ok(value) => {
+                self.dirty = true;
+                self.error = None;
+                Some(value)
+            }
+            Err(e) => {
+                self.error = Some(e);
+                None
+            }
+        }
+    }
+
+    fn selected(&self) -> Option<u32> {
+        self.sheet
+            .filter(|id| self.doc.sheets.iter().any(|s| s.id == *id))
+            .or_else(|| self.doc.sheets.first().map(|s| s.id))
+    }
+
+    fn add_sheet(&mut self) {
+        let name = format!("Sheet {}", self.doc.sheets.len() + 1);
+        if let Some(value) = self.exec("sheet.add", serde_json::json!({"name": name}))
+            && let Some(id) = value.get("id").and_then(serde_json::Value::as_u64)
+        {
+            self.sheet = Some(id as u32);
+            self.pending = None;
+        }
+    }
+
+    fn remove_sheet(&mut self) {
+        let Some(id) = self.selected() else { return };
+        if self.exec("sheet.remove", serde_json::json!({"id": id})).is_some() {
+            self.sheet = self.doc.sheets.first().map(|s| s.id);
+            self.pending = None;
+        }
+    }
+
+    fn advance_view(&mut self, sheet: &Sheet) {
+        self.view_pos[0] += self.view_width + 8.0;
+        if self.view_pos[0] + self.view_width > sheet.size.0 - 15.0 {
+            self.view_pos = [26.0, self.view_pos[1] + 74.0];
+            if self.view_pos[1] + 60.0 > sheet.size.1 - 20.0 {
+                self.view_pos[1] = 24.0;
+            }
+        }
+    }
+
+    /// Back to the whole sheet: zoom 1.0 is the fit-to-window scale, pan 0 centres it.
+    fn fit_view(&mut self) {
+        self.zoom = 1.0;
+        self.pan = Vec2::ZERO;
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::t("Save")).clicked() {
+                self.save();
+            }
+            if ui.button(crate::i18n::t("Export SVG…")).clicked() {
+                self.export_svg();
+            }
+            if ui.button(crate::i18n::t("Export HTML…")).clicked() {
+                self.export_html();
+            }
+            ui.separator();
+            if ui.button(crate::i18n::t("Reload source")).clicked() {
+                self.reload_parts();
+            }
+            ui.weak(crate::i18n::t(format!("{0} parts", self.parts.len())));
+            if self.dirty {
+                ui.colored_label(DIRTY, "*");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(self.path.display().to_string());
+            });
+        });
+    }
+
+    fn sheet_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let sheets: Vec<(u32, String)> = self
+                .doc
+                .sheets
+                .iter()
+                .map(|s| (s.id, if s.name.is_empty() { format!("Sheet {}", s.id) } else { s.name.clone() }))
+                .collect();
+            let width = (ui.available_width() - 220.0).max(140.0);
+            egui::ScrollArea::horizontal().id_salt("drawing_sheets").max_width(width).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (id, name) in sheets {
+                        if ui.selectable_label(self.sheet == Some(id), name).clicked() {
+                            self.sheet = Some(id);
+                            self.pending = None;
+                        }
+                    }
+                });
+            });
+            if ui.button(crate::i18n::t("Add sheet")).clicked() {
+                self.add_sheet();
+            }
+            if ui.button(crate::i18n::t("Remove sheet")).clicked() {
+                self.remove_sheet();
+            }
+        });
+    }
+
+    fn properties(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        ui.heading(crate::i18n::t("Drawing"));
+        egui::Grid::new("drawing_fields").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.label(crate::i18n::t("Name"));
+            if let Some(v) = crate::editors::text_field(ui, "drawing_name", &self.doc.name) {
+                self.exec("drawing.set", serde_json::json!({"name": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Client"));
+            if let Some(v) = crate::editors::text_field(ui, "drawing_client", &self.doc.client) {
+                self.exec("drawing.set", serde_json::json!({"client": v}));
+            }
+            ui.end_row();
+        });
+        ui.label(crate::i18n::t("Source (.cabprt or .cabprj)"));
+        ui.horizontal(|ui| {
+            if ui.small_button("…").on_hover_text(crate::i18n::t("Choose the source file")).clicked()
+                && let Some(path) = rfd::FileDialog::new()
+                    .add_filter(crate::i18n::t("CabinetCraft part or project"), &["cabprt", "cabprj"])
+                    .pick_file()
+                && self.exec("drawing.set", serde_json::json!({"source": path.display().to_string()})).is_some()
+            {
+                self.reload_parts();
+            }
+            if let Some(v) = crate::editors::text_field(ui, "drawing_source", &self.doc.source)
+                && self.exec("drawing.set", serde_json::json!({"source": v})).is_some()
+            {
+                self.reload_parts();
+            }
+        });
+        if let Some(e) = &self.parts_error {
+            ui.colored_label(DIRTY, crate::i18n::t(format!("Source parts: {e}")));
+        }
+
+        ui.separator();
+        ui.heading(crate::i18n::t("Sheet"));
+        egui::Grid::new(("sheet_fields", sheet.id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
+            ui.label(crate::i18n::t("Name"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_name", sheet.id), &sheet.name) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "name": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Title"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_title", sheet.id), &sheet.title) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "title": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Designation"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_designation", sheet.id), &sheet.designation) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "designation": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Material"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_material", sheet.id), &sheet.material) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "material": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Order"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_order", sheet.id), &sheet.order) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "order": v}));
+            }
+            ui.end_row();
+            ui.label(crate::i18n::t("Scale"));
+            if let Some(v) = crate::editors::text_field(ui, ("sheet_scale", sheet.id), &sheet.scale) {
+                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "scale": v}));
+            }
+            ui.end_row();
+        });
+        ui.weak(crate::i18n::t(format!(
+            "{:.0} × {:.0} mm · {} views · {} dimensions",
+            sheet.size.0,
+            sheet.size.1,
+            sheet.views.len(),
+            sheet.dimensions.len()
+        )));
+    }
+
+    fn views_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        ui.heading(crate::i18n::t("Views"));
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Position"));
+            ui.add(egui::DragValue::new(&mut self.view_pos[0]).speed(1.0).prefix("x "));
+            ui.add(egui::DragValue::new(&mut self.view_pos[1]).speed(1.0).prefix("y "));
+            ui.label(crate::i18n::t("Width"));
+            ui.add(egui::DragValue::new(&mut self.view_width).speed(1.0).range(20.0..=260.0));
+        });
+        ui.horizontal_wrapped(|ui| {
+            for kind in [ViewKind::Front, ViewKind::Top, ViewKind::Side, ViewKind::Isometric] {
+                if ui.button(crate::i18n::t(kind_name(kind))).clicked() {
+                    let args = serde_json::json!({
+                        "sheet": sheet.id,
+                        "kind": kind_arg(kind),
+                        "position": self.view_pos,
+                        "width": self.view_width,
+                    });
+                    if self.exec("view.add", args).is_some() {
+                        self.advance_view(sheet);
+                    }
+                }
+            }
+        });
+        let rows: Vec<(u32, String, [f64; 2], f64)> = sheet
+            .views
+            .iter()
+            .map(|v| (v.id, view_title(v), v.position, v.width))
+            .collect();
+        egui::ScrollArea::vertical().id_salt("drawing_views").max_height(132.0).show(ui, |ui| {
+            for (id, title, position, width) in rows {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(format!("{title} · {:.0}, {:.0} · {width:.0} mm", position[0], position[1])).truncate());
+                    if ui.small_button(crate::i18n::t("Remove")).clicked() {
+                        self.exec("view.remove", serde_json::json!({"sheet": sheet.id, "id": id}));
+                    }
+                });
+            }
+        });
+    }
+
+    fn dimensions_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        ui.heading(crate::i18n::t("Dimensions"));
+        if ui.checkbox(&mut self.dimension_mode, crate::i18n::t("Dimension mode: click two points in the preview")).changed()
+            && !self.dimension_mode
+        {
+            self.pending = None;
+        }
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Kind"));
+            for kind in [DimKind::Aligned, DimKind::Horizontal, DimKind::Vertical] {
+                ui.selectable_value(&mut self.dimension_kind, kind, crate::i18n::t(kind.label()));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Offset"));
+            ui.add(egui::DragValue::new(&mut self.dimension_offset).speed(0.5).range(-80.0..=80.0));
+            ui.label(crate::i18n::t("Text"));
+            ui.add(
+                egui::TextEdit::singleline(&mut self.dimension_text)
+                    .desired_width(76.0)
+                    .hint_text(crate::i18n::t("measured")),
+            );
+        });
+        if let Some(p) = self.pending {
+            ui.horizontal(|ui| {
+                ui.weak(crate::i18n::t(format!("First point: {:.0}, {:.0} mm", p[0], p[1])));
+                if ui.small_button(crate::i18n::t("Cancel point")).clicked() {
+                    self.pending = None;
+                }
+            });
+            ui.weak(crate::i18n::t("Click the second point; Esc cancels"));
+        }
+        let rows: Vec<(u32, String)> = sheet
+            .dimensions
+            .iter()
+            .map(|d| {
+                let measured = (d.to[0] - d.from[0]).hypot(d.to[1] - d.from[1]);
+                let label = if d.text.is_empty() { format!("{} mm", mm_text(measured)) } else { d.text.clone() };
+                (d.id, format!("{label} · {:.0},{:.0} → {:.0},{:.0}", d.from[0], d.from[1], d.to[0], d.to[1]))
+            })
+            .collect();
+        egui::ScrollArea::vertical().id_salt("drawing_dimensions").max_height(132.0).show(ui, |ui| {
+            for (id, label) in rows {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Label::new(label).truncate());
+                    if ui.small_button(crate::i18n::t("Remove")).clicked() {
+                        self.exec("dimension.remove", serde_json::json!({"sheet": sheet.id, "id": id}));
+                    }
+                });
+            }
+        });
+    }
+
+    fn notes_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        ui.heading(crate::i18n::t("Notes"));
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.note)
+                    .desired_width(230.0)
+                    .hint_text(crate::i18n::t("Note")),
+            );
+            if ui.button(crate::i18n::t("Add note")).clicked() && !self.note.trim().is_empty() {
+                let text = self.note.trim().to_string();
+                if self.exec("note.add", serde_json::json!({"sheet": sheet.id, "text": text})).is_some() {
+                    self.note.clear();
+                }
+            }
+        });
+        // The command table has `note.add` only; removal edits the sheet directly.
+        for (k, note) in sheet.notes.iter().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::Label::new(note.as_str()).truncate()).on_hover_text(note.as_str());
+                if ui.small_button(crate::i18n::t("Remove")).clicked()
+                    && let Ok(s) = self.doc.sheet_mut(sheet.id)
+                    && k < s.notes.len()
+                {
+                    s.notes.remove(k);
+                    self.dirty = true;
+                }
+            });
+        }
+    }
+
+    fn view_boxes(&self, view: &View) -> Vec<(f64, f64, f64, f64)> {
+        self.parts
+            .iter()
+            .filter(|p| view.instance.is_none_or(|id| p.owner == id))
+            .map(|p| project(view.kind, p))
+            .collect()
+    }
+
+    fn preview(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
+        let (sw, sh) = sheet.size;
+        ui.horizontal(|ui| {
+            if ui
+                .button(crate::i18n::t("Fit"))
+                .on_hover_text(crate::i18n::t("Show the whole sheet"))
+                .clicked()
+            {
+                self.fit_view();
+            }
+            ui.weak(format!("{:.0}%", self.zoom * 100.0));
+            ui.weak(crate::i18n::t("Wheel zooms · middle drag or Space+drag pans"));
+        });
+        let size = Vec2::new(ui.available_width().max(320.0), ui.available_height().max(260.0));
+        let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
+        painter.rect_filled(resp.rect, 3.0, Color32::from_gray(26));
+
+        let margin = 14.0;
+        // Scale at which the sheet fills the canvas: zoom 1.0 is exactly this fit.
+        let fit = ((resp.rect.width() - margin * 2.0) / sw as f32)
+            .min((resp.rect.height() - margin * 2.0) / sh as f32)
+            .max(0.05);
+        let sheet_size = Vec2::new(sw as f32, sh as f32);
+
+        // Wheel: zoom about the cursor, so the sheet point under it stays put.
+        if let Some(cursor) = resp.hover_pos() {
+            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll != 0.0 {
+                let before = fit * self.zoom;
+                let zoom = (self.zoom * (scroll * 0.002).exp()).clamp(MIN_ZOOM, MAX_ZOOM);
+                let after = fit * zoom;
+                let origin = resp.rect.center() - sheet_size * before * 0.5 + self.pan;
+                let at = (cursor - origin) / before;
+                let new_origin = cursor - at * after;
+                self.pan = new_origin - (resp.rect.center() - sheet_size * after * 0.5);
+                self.zoom = zoom;
+            }
+        }
+
+        // Middle drag, or Space + primary drag, pans the view.
+        let space = ui.input(|i| i.key_down(egui::Key::Space));
+        let panning = resp.dragged_by(egui::PointerButton::Middle)
+            || (space && resp.dragged_by(egui::PointerButton::Primary));
+        if panning {
+            self.pan += resp.drag_delta();
+        }
+
+        let scale = fit * self.zoom;
+        let paper_size = sheet_size * scale;
+        // Never let the sheet be dragged completely out of sight.
+        self.pan = clamp_pan(resp.rect, paper_size, self.pan);
+        let origin = resp.rect.center() - paper_size * 0.5 + self.pan;
+        let paper = Rect::from_min_size(origin, paper_size);
+        let canvas = painter.with_clip_rect(resp.rect);
+        canvas.rect_filled(paper, 1.0, Color32::WHITE);
+        let p = painter.with_clip_rect(paper.intersect(resp.rect));
+        let to = |q: [f64; 2]| Pos2::new(origin.x + q[0] as f32 * scale, origin.y + q[1] as f32 * scale);
+        let from = |at: Pos2| [((at.x - origin.x) / scale) as f64, ((at.y - origin.y) / scale) as f64];
+        // SVG coordinates: text is placed by its baseline; egui has no baseline, LEFT_BOTTOM is the closest.
+        let text = |at: [f64; 2], size_mm: f64, value: &str, color: Color32| {
+            p.text(to(at), Align2::LEFT_BOTTOM, value, FontId::proportional((size_mm as f32 * scale).max(6.0)), color);
+        };
+
+        // Sheet frame and title block, the geometry of `drawing_doc::sheet_svg`.
+        let frame = Rect::from_min_max(to([20.0, 5.0]), to([292.0, 205.0]));
+        p.rect_stroke(frame, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
+        let (x0, y0) = (107.0, 150.0);
+        let block = Rect::from_min_max(to([x0, y0]), to([x0 + 185.0, y0 + 55.0]));
+        p.rect_stroke(block, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
+        for (a, b) in [
+            ([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]),
+            ([x0, y0 + 35.0], [x0 + 185.0, y0 + 35.0]),
+            ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0]),
+        ] {
+            p.line_segment([to(a), to(b)], Stroke::new(0.5, INK));
+        }
+        text(
+            [x0 + 3.0, y0 + 10.0],
+            5.0,
+            if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation },
+            INK,
+        );
+        text([x0 + 3.0, y0 + 26.0], 4.0, &sheet.title, INK);
+        text([x0 + 3.0, y0 + 46.0], 3.2, &format!("{} · {}", self.doc.name, self.doc.client), INK);
+        text([x0 + 122.0, y0 + 10.0], 3.0, &format!("Scale {}", sheet.scale), INK);
+        text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {}", sheet.id), INK);
+
+        // View areas and the part bounding boxes, projected as in `drawing_doc::project`.
+        // In dimension mode the same boxes give the edges to snap to and to highlight.
+        let mut edges: Vec<Edge> = Vec::new();
+        for view in &sheet.views {
+            let area = Rect::from_min_size(to(view.position), Vec2::new(view.width as f32 * scale, 60.0 * scale));
+            p.rect_stroke(area, 0.0, Stroke::new(0.7, VIEW_LINE), egui::StrokeKind::Inside);
+
+            let boxes = self.view_boxes(view);
+            let mut factor = 0.0;
+            if !boxes.is_empty() {
+                let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
+                let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
+                let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
+                let maxy = boxes.iter().map(|b| b.1 + b.3).fold(f64::MIN, f64::max);
+                let bw = (maxx - minx).max(1.0);
+                let bh = (maxy - miny).max(1.0);
+                let k = (view.width / bw).min(60.0 / bh).min(10.0);
+                factor = k;
+                let ox = view.position[0] + (view.width - bw * k) / 2.0 - minx * k;
+                let oy = view.position[1] + 60.0 + (60.0 - bh * k) / 2.0 + miny * k;
+                for (x, y, w, h) in boxes {
+                    let low = [ox + x * k, oy - (y + h) * k];
+                    let r = Rect::from_min_size(
+                        to(low),
+                        Vec2::new((w * k) as f32 * scale, (h * k) as f32 * scale),
+                    );
+                    p.rect_stroke(r, 0.0, Stroke::new(0.8, PART_LINE), egui::StrokeKind::Inside);
+                    if self.dimension_mode {
+                        let high = [low[0] + w * k, low[1] + h * k];
+                        edges.push(Edge { a: low, b: [high[0], low[1]] });
+                        edges.push(Edge { a: [high[0], low[1]], b: high });
+                        edges.push(Edge { a: high, b: [low[0], high[1]] });
+                        edges.push(Edge { a: [low[0], high[1]], b: low });
+                    }
+                }
+            }
+            let mut label = view_title(view);
+            if factor > 0.0 {
+                label.push_str(&format!("  1:{:.1}", 1.0 / factor));
+            }
+            p.text(
+                to([view.position[0], view.position[1] + 66.0]),
+                Align2::LEFT_BOTTOM,
+                label,
+                FontId::proportional((3.5 * scale).max(7.0)),
+                VIEW_LINE,
+            );
+        }
+
+        // Dimensions: the measured line offset along its normal, with the extension lines.
+        for d in &sheet.dimensions {
+            let line = dim_line(d.from, d.to, d.offset);
+            let label = if d.text.is_empty() { mm_text(line.measured) } else { d.text.clone() };
+            draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(7.0), DIM);
+        }
+
+        // Notes start at the bottom left and go up, as in the SVG.
+        let mut y = 180.0;
+        for note in &sheet.notes {
+            text([24.0, y], 3.2, note, INK);
+            y -= 4.0;
+        }
+
+        let pointer = resp.hover_pos();
+        let cursor = pointer.map(from);
+        let mut snap = None;
+        let mut hover_edge = None;
+        if self.dimension_mode && let Some(at) = pointer {
+            snap = nearest_snap(&edges, at, &to);
+            hover_edge = nearest_edge(&edges, at, &to);
+        }
+        let picked = snap
+            .map(|s| s.point)
+            .or_else(|| cursor.map(|q| [q[0].clamp(0.0, sw), q[1].clamp(0.0, sh)]));
+
+        if self.dimension_mode {
+            let accent = crate::theme::current().accent();
+            // The edge under the pointer, or the one the snapped point belongs to.
+            if let Some(edge) = snap.map(|s| s.edge).or(hover_edge) {
+                p.line_segment([to(edge.a), to(edge.b)], Stroke::new(2.6, accent));
+            }
+            // Before the second click: the projected measurement follows the pointer.
+            if let (Some(a), Some(b)) = (self.pending, picked) {
+                let end = projected(a, b, self.dimension_kind);
+                let line = dim_line(a, end, self.dimension_offset);
+                // The live preview always shows the distance it would measure; a text override
+                // is applied when the dimension is placed.
+                let label = mm_text(line.measured);
+                draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(9.0), DIM);
+                if self.dimension_kind != DimKind::Aligned {
+                    // The raw pointer direction shows what is being projected.
+                    p.line_segment([to(a), to(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                }
+            }
+            if let Some(a) = self.pending {
+                p.circle_filled(to(a), 3.5, DIM);
+            }
+            // Free pointer feedback when no key point is under the pointer.
+            if snap.is_none() && let Some(b) = picked {
+                p.circle_stroke(to(b), 4.0, Stroke::new(1.0, DIM));
+            }
+            if let Some(s) = snap {
+                let at = to(s.point);
+                p.line_segment([at + Vec2::new(-5.0, 0.0), at + Vec2::new(5.0, 0.0)], Stroke::new(1.6, accent));
+                p.line_segment([at + Vec2::new(0.0, -5.0), at + Vec2::new(0.0, 5.0)], Stroke::new(1.6, accent));
+                p.rect_stroke(
+                    Rect::from_center_size(at, Vec2::splat(7.0)),
+                    0.0,
+                    Stroke::new(1.4, accent),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            let hint = if self.pending.is_some() {
+                "Click the second point; Esc cancels"
+            } else {
+                "Click the first point"
+            };
+            canvas.text(
+                resp.rect.left_top() + Vec2::new(8.0, 8.0),
+                Align2::LEFT_TOP,
+                crate::i18n::t(hint),
+                FontId::proportional(11.0),
+                DIM,
+            );
+        }
+        canvas.rect_stroke(paper, 1.0, Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Outside);
+
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.pending = None;
+        }
+        if self.dimension_mode
+            && resp.clicked_by(egui::PointerButton::Primary)
+            && !resp.double_clicked()
+            && !space
+            && !panning
+            && let Some(q) = picked
+        {
+            match self.pending {
+                None => self.pending = Some(q),
+                Some(a) => {
+                    let end = projected(a, q, self.dimension_kind);
+                    // A click on the origin itself is not a dimension: the origin stays.
+                    if (end[0] - a[0]).hypot(end[1] - a[1]) >= 0.5 {
+                        self.pending = None;
+                        let offset = self.dimension_offset;
+                        let text = std::mem::take(&mut self.dimension_text);
+                        self.exec(
+                            "dimension.add",
+                            serde_json::json!({"sheet": sheet.id, "from": a, "to": end, "offset": offset, "text": text}),
+                        );
+                    }
+                }
+            }
+        }
+        // A double click anywhere restores the full sheet; it also drops a pending origin.
+        if resp.double_clicked() {
+            self.pending = None;
+            self.fit_view();
+        }
+    }
+}
+
+fn kind_name(kind: ViewKind) -> &'static str {
+    match kind {
+        ViewKind::Front => "Front",
+        ViewKind::Top => "Top",
+        ViewKind::Side => "Side",
+        ViewKind::Isometric => "Isometric",
+    }
+}
+
+fn kind_arg(kind: ViewKind) -> &'static str {
+    match kind {
+        ViewKind::Front => "front",
+        ViewKind::Top => "top",
+        ViewKind::Side => "side",
+        ViewKind::Isometric => "isometric",
+    }
+}
+
+fn view_title(view: &View) -> String {
+    if view.label.is_empty() { kind_name(view.kind).to_string() } else { view.label.clone() }
+}
+
+/// Same number formatting as the SVG: whole millimetres, one decimal otherwise.
+fn mm_text(value: f64) -> String {
+    let r = (value * 10.0).round() / 10.0;
+    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+}
+
+/// Projected box of one part in the view plane: (x, y, width, height), as in `drawing_doc`.
+fn project(kind: ViewKind, part: &Part) -> (f64, f64, f64, f64) {
+    let [x, y, z] = part.origin;
+    let [w, h, d] = part.size;
+    match kind {
+        ViewKind::Front => (x, y, w, h),
+        ViewKind::Top => (x, z, w, d),
+        // Seen from the right: depth to the left, height up.
+        ViewKind::Side => (z, y, d, h),
+        ViewKind::Isometric => {
+            let c = 0.866;
+            let (px, py) = (x * c - z * c, y + (x + z) * 0.5);
+            (px, py, (w + d) * c, h + (w + d) * 0.5)
+        }
+    }
+}
+
+/// The offset line and the extension feet of a dimension, in sheet millimetres.
+fn dim_line(from: [f64; 2], to: [f64; 2], offset: f64) -> DimLine {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let len = dx.hypot(dy).max(1e-9);
+    let (nx, ny) = (-dy / len, dx / len);
+    DimLine {
+        from,
+        to,
+        a: [from[0] + nx * offset, from[1] + ny * offset],
+        b: [to[0] + nx * offset, to[1] + ny * offset],
+        measured: len,
+    }
+}
+
+/// Paints one dimension: measured line, extension feet and the text above the middle.
+fn draw_dim_line(
+    p: &egui::Painter,
+    map: &dyn Fn([f64; 2]) -> Pos2,
+    line: &DimLine,
+    label: &str,
+    font: f32,
+    color: Color32,
+) {
+    p.line_segment([map(line.a), map(line.b)], Stroke::new(1.4, color));
+    p.line_segment([map(line.from), map(line.a)], Stroke::new(0.7, color));
+    p.line_segment([map(line.to), map(line.b)], Stroke::new(0.7, color));
+    p.text(
+        map([(line.a[0] + line.b[0]) / 2.0, (line.a[1] + line.b[1]) / 2.0]),
+        Align2::CENTER_BOTTOM,
+        label,
+        FontId::proportional(font),
+        color,
+    );
+}
+
+/// Projects the second picked point along the axis the dimension measures.
+fn projected(a: [f64; 2], b: [f64; 2], kind: DimKind) -> [f64; 2] {
+    match kind {
+        DimKind::Aligned => b,
+        DimKind::Horizontal => [b[0], a[1]],
+        DimKind::Vertical => [a[0], b[1]],
+    }
+}
+
+/// Keeps at least a 48 px sliver of the sheet inside the canvas while panning.
+fn clamp_pan(rect: Rect, paper: Vec2, mut pan: Vec2) -> Vec2 {
+    let half = paper * 0.5;
+    let keep = 48.0_f32.min(half.x).min(half.y);
+    let center = rect.center();
+    pan.x = pan.x.clamp(rect.left() + keep - center.x - half.x, rect.right() - keep - center.x + half.x);
+    pan.y = pan.y.clamp(rect.top() + keep - center.y - half.y, rect.bottom() - keep - center.y + half.y);
+    pan
+}
+
+/// Distance from a point to a segment, in screen points (for the edge hover).
+fn point_segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let ab = b - a;
+    let len2 = ab.length_sq();
+    if len2 <= f32::EPSILON {
+        return p.distance(a);
+    }
+    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
+    p.distance(a + ab * t)
+}
+
+/// Nearest corner, edge midpoint or endpoint of the projected boxes within `SNAP_PX`.
+fn nearest_snap(edges: &[Edge], cursor: Pos2, map: &dyn Fn([f64; 2]) -> Pos2) -> Option<Snap> {
+    let mut best: Option<(f32, Snap)> = None;
+    for edge in edges {
+        let mid = [(edge.a[0] + edge.b[0]) * 0.5, (edge.a[1] + edge.b[1]) * 0.5];
+        for point in [edge.a, edge.b, mid] {
+            let d = cursor.distance(map(point));
+            if d <= SNAP_PX && best.is_none_or(|(best, _)| d < best) {
+                best = Some((d, Snap { point, edge: *edge }));
+            }
+        }
+    }
+    best.map(|(_, snap)| snap)
+}
+
+/// Nearest projected box edge within `EDGE_HOVER_PX`, highlighted under the pointer.
+fn nearest_edge(edges: &[Edge], cursor: Pos2, map: &dyn Fn([f64; 2]) -> Pos2) -> Option<Edge> {
+    edges
+        .iter()
+        .map(|edge| (point_segment_distance(cursor, map(edge.a), map(edge.b)), *edge))
+        .filter(|(d, _)| *d <= EDGE_HOVER_PX)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, edge)| edge)
+}
+
+/// Shows the drawing window.
+/// Content of the drawing tab.
+pub fn panel(ui: &mut egui::Ui, state: &mut State) {
+    state.toolbar(ui);
+    ui.separator();
+    state.sheet_bar(ui);
+    ui.separator();
+    if let Some(e) = &state.error {
+        ui.colored_label(ERROR, e);
+    }
+    let Some(sheet) = state.selected().and_then(|id| state.doc.sheet(id).ok().cloned()) else {
+        ui.label(crate::i18n::t("Add a sheet to start drawing."));
+        return;
+    };
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            ui.set_width(340.0);
+            egui::ScrollArea::vertical().id_salt("drawing_panel").show(ui, |ui| {
+                state.properties(ui, &sheet);
+                ui.separator();
+                state.views_ui(ui, &sheet);
+                ui.separator();
+                state.dimensions_ui(ui, &sheet);
+                ui.separator();
+                state.notes_ui(ui, &sheet);
+            });
+        });
+        ui.separator();
+        ui.vertical(|ui| state.preview(ui, &sheet));
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimension_kinds_project_one_axis() {
+        let (a, b) = ([10.0, 20.0], [50.0, 70.0]);
+        assert_eq!(projected(a, b, DimKind::Aligned), b);
+        assert_eq!(projected(a, b, DimKind::Horizontal), [50.0, 20.0]);
+        assert_eq!(projected(a, b, DimKind::Vertical), [10.0, 70.0]);
+        let horizontal = dim_line(a, projected(a, b, DimKind::Horizontal), 6.0);
+        assert_eq!(horizontal.measured, 40.0);
+        assert_eq!((horizontal.a, horizontal.b), ([10.0, 26.0], [50.0, 26.0]));
+        let vertical = dim_line(a, projected(a, b, DimKind::Vertical), 6.0);
+        assert_eq!(vertical.measured, 50.0);
+        assert_eq!((vertical.a, vertical.b), ([4.0, 20.0], [4.0, 70.0]));
+    }
+
+    #[test]
+    fn snaps_to_corners_and_midpoints() {
+        let edges = [Edge { a: [10.0, 10.0], b: [110.0, 10.0] }];
+        let map = |q: [f64; 2]| Pos2::new(q[0] as f32, q[1] as f32);
+        assert_eq!(nearest_snap(&edges, Pos2::new(14.0, 13.0), &map).unwrap().point, [10.0, 10.0]);
+        assert_eq!(nearest_snap(&edges, Pos2::new(58.0, 13.0), &map).unwrap().point, [60.0, 10.0]);
+        assert!(nearest_snap(&edges, Pos2::new(58.0, 30.0), &map).is_none());
+        assert_eq!(nearest_edge(&edges, Pos2::new(50.0, 12.0), &map).unwrap().a, [10.0, 10.0]);
+        assert!(nearest_edge(&edges, Pos2::new(50.0, 20.0), &map).is_none());
+    }
+
+    #[test]
+    fn pan_keeps_part_of_the_sheet_in_view() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0));
+        let paper = Vec2::new(1200.0, 800.0);
+        let pan = clamp_pan(rect, paper, Vec2::new(10_000.0, -10_000.0));
+        let origin = rect.center() - paper * 0.5 + pan;
+        let sheet = Rect::from_min_size(origin, paper);
+        assert!(sheet.max.x >= rect.left() + 48.0);
+        assert!(sheet.min.x <= rect.right() - 48.0);
+        assert!(sheet.max.y >= rect.top() + 48.0);
+        assert!(sheet.min.y <= rect.bottom() - 48.0);
+    }
+}
+

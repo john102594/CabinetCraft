@@ -567,6 +567,8 @@ pub struct Viewport {
     pub guides: Vec<Guide>,
     /// Fronts opening: each part's motion, how far open (0…1) and the parts that hit something.
     pub opening: Option<Opening>,
+    /// Drag a selected part on the floor plane (X/Z) instead of the dominant screen axis.
+    pub floor_drag: bool,
     opening_built: Option<Opening>,
     /// Shift+drag selection frame: where it started (screen point) and whether Ctrl was held then.
     framing: Option<(egui::Pos2, bool)>,
@@ -627,6 +629,7 @@ impl Default for Viewport {
             guides: Vec::new(),
             opening: None,
             opening_built: None,
+            floor_drag: false,
             offset_built: [0.0; 3],
         }
     }
@@ -903,7 +906,18 @@ impl Scene {
             Look::Plain => (None, false),
         };
         // While the selection is being dragged it is drawn shifted by `offset`; open doors turn, drawers slide out.
-        let motion = |part: usize| opening.and_then(|o| o.motions.get(part).copied().flatten().map(|m| (m, f64::from(o.f))));
+        let motion = |part: usize| {
+            opening.and_then(|o| {
+                o.motions.get(part).copied().flatten().map(|m| {
+                    use cabinetcraft_core::design::motion::Motion;
+                    let f = match m {
+                        Motion::Swing { .. } => o.f_doors.unwrap_or(o.f),
+                        Motion::Slide { .. } => o.f_drawers.unwrap_or(o.f),
+                    };
+                    (m, f64::from(f))
+                })
+            })
+        };
         let moved = |part: usize, p: [f32; 3]| {
             let p = if selected.contains(&part) { std::array::from_fn(|k| p[k] + offset[k]) } else { p };
             match motion(part) {
@@ -915,7 +929,12 @@ impl Scene {
             Some((m, f)) => cabinetcraft_core::design::motion::turned(m, f, n.map(f64::from)).map(|v| v as f32),
             None => n,
         };
-        let clash = |part: usize| opening.is_some_and(|o| o.f > 0.5 && o.clash.get(part).copied().unwrap_or(false));
+        let clash = |part: usize| {
+            opening.is_some_and(|o| {
+                let open = o.f_doors.unwrap_or(o.f).max(o.f_drawers.unwrap_or(o.f));
+                open > 0.5 && o.clash.get(part).copied().unwrap_or(false)
+            })
+        };
         let mut tris = Vec::with_capacity(m.vertices.len() * STRIDE as usize);
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
         let tex_of = |part: usize| textures.and_then(|t| t.iter().position(|(mat, _, _)| *mat == parts[part].panel.material));
@@ -1312,6 +1331,17 @@ impl Viewport {
             c(a).total_cmp(&c(b))
         });
         let mut out = [0.0; 3];
+        if self.floor_drag {
+            // Solve d = a·screen(X) + b·screen(Z): both floor axes under the mouse.
+            let (sx, sz) = (screen(0), screen(2));
+            let det = f64::from(sx.x * sz.y - sx.y * sz.x);
+            if det.abs() > 1e-6 {
+                let (dx, dy) = (f64::from(d.x), f64::from(d.y));
+                out[0] = ((dx * f64::from(sz.y) - dy * f64::from(sz.x)) / det).round();
+                out[2] = ((f64::from(sx.x) * dy - f64::from(sx.y) * dx) / det).round();
+                return out;
+            }
+        }
         if let Some(k) = best {
             let s = screen(k);
             out[k] = f64::from(d.dot(s) / s.length_sq()).round();
@@ -1653,7 +1683,8 @@ impl Viewport {
             let minor = adaptive(f64::from(self.grid.step), f64::from(1.0 / self.camera.mm_per_px), 8.0) as f32;
             let major = minor * self.grid.major.max(1) as f32;
             let c = |rgb: [u8; 3]| rgb.map(|v| f32::from(v) / 255.0);
-            let (cmin, cmaj) = (c([0x31, 0x39, 0x46]), c([0x45, 0x50, 0x60]));
+            let t = crate::theme::current();
+            let (cmin, cmaj) = (c(t.grid), c(t.grid_major));
             let t = cam.target;
             let vals: [f32; 32] = [
                 t[0], t[1], t[2], 0.0, r[0], r[1], r[2], 0.0, up[0], up[1], up[2], 0.0, f[0], f[1], f[2], 0.0,
@@ -1673,7 +1704,13 @@ impl Viewport {
                     view: &target.msaa,
                     depth_slice: None,
                     resolve_target: Some(&target.resolve),
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.1333, g: 0.1569, b: 0.1843, a: 1.0 }), store: wgpu::StoreOp::Discard },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear({
+                            let bg = crate::theme::current().viewport;
+                            wgpu::Color { r: bg[0] as f64 / 255.0, g: bg[1] as f64 / 255.0, b: bg[2] as f64 / 255.0, a: 1.0 }
+                        }),
+                        store: wgpu::StoreOp::Discard,
+                    },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &target.depth,
@@ -1799,15 +1836,19 @@ pub struct Opening {
     /// Parts revision the motions were made for (with `f`, all a rebuild needs to compare).
     pub revision: u64,
     pub motions: std::sync::Arc<Vec<Option<cabinetcraft_core::design::motion::Motion>>>,
-    /// 0 — closed, 1 — fully open.
+    /// 0 — closed, 1 — fully open, used when a per-kind factor is not set.
     pub f: f32,
+    /// Door opening, 0…1; none — use `f`.
+    pub f_doors: Option<f32>,
+    /// Drawer opening, 0…1; none — use `f`.
+    pub f_drawers: Option<f32>,
     /// Parts that hit something when open (drawn red), by part index.
     pub clash: std::sync::Arc<Vec<bool>>,
 }
 
 impl PartialEq for Opening {
     fn eq(&self, o: &Self) -> bool {
-        self.revision == o.revision && self.f == o.f
+        self.revision == o.revision && self.f == o.f && self.f_doors == o.f_doors && self.f_drawers == o.f_drawers
     }
 }
 
@@ -1815,7 +1856,14 @@ impl Opening {
     /// Where a part's point is shown at this opening.
     fn moved(&self, part: usize, p: [f64; 3]) -> [f64; 3] {
         match self.motions.get(part).copied().flatten() {
-            Some(m) => cabinetcraft_core::design::motion::moved(m, f64::from(self.f), p),
+            Some(m) => {
+                use cabinetcraft_core::design::motion::Motion;
+                let f = match m {
+                    Motion::Swing { .. } => self.f_doors.unwrap_or(self.f),
+                    Motion::Slide { .. } => self.f_drawers.unwrap_or(self.f),
+                };
+                cabinetcraft_core::design::motion::moved(m, f64::from(f), p)
+            }
             None => p,
         }
     }

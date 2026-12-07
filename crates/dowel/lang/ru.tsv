@@ -946,3 +946,217 @@ planned for the next stage	запланировано на следующий э
 the general setting	общая настройка
 Saved to the library: “{}”	Сохранено в библиотеку: «{}»
 How to use CabinetCraft	Как пользоваться CabinetCraft
+CabinetCraft {}	CabinetCraft {}
+Render	Рендер
+New document	Новый документ
+What do you want to create?	Что вы хотите создать?
+Next	Далее
+Parameters	Параметры
+with back	с задней стенкой
+Choose a document type first	Сначала выберите тип документа
+Parametric cabinet: dimensions, doors, drawers and hardware in one file.	Параметрический шкаф: размеры, двери, ящики и фурнитура в одном файле.
+A kitchen or wardrobe run: place saved modules in the room and cut them together.	Кухня или гардероб: расставьте сохранённые модули в помещении и раскроите их вместе.
+Technical sheet with views, dimensions and a printable title block.	Технический лист с видами, размерами и печатным штампом.
+Reproducible render: camera, lights, materials and output size.	Воспроизводимый рендер: камера, освещение, материалы и размер вывода.
+New…	Создать…
+Open project (.cabprj)…	Открыть проект (.cabprj)…
+Client	Заказчик
+Door type	Тип дверей
+Hinged	Распашные
+Sliding	Раздвижные
+None	Нет
+New material…	Новый материал…
+New material name	Название нового материала
+No materials in the library	В библиотеке нет материалов
+CabinetCraft part	Деталь CabinetCraft
+CabinetCraft project	Проект CabinetCraft
+CabinetCraft part or project	Деталь или проект CabinetCraft
+Instances	Экземпляры
+Room	Помещение
+Cut	Раскрой
+Budget	Смета
+Add part…	Добавить деталь…
+Source parts changed ({})	Детали источника изменены ({})
+Update from source	Обновить из источника
+“{}”: source {} — the embedded snapshot is used	«{}»: источник {} — используется встроенная копия
+Select a part to see its properties	Выберите деталь, чтобы увидеть её свойства
+Apply dimensions	Применить размеры
+Body material	Материал корпуса
+Back material	Материал задней стенки
+Rotation	Поворот
+No overrides: the source snapshot is used as saved	Без переопределений: используется сохранённая копия источника
+Reset overrides	Сбросить переопределения
+Remove instance	Удалить экземпляр
+Draw	Чертить
+Floor	Пол
+Finish	Завершить
+Clear points	Очистить точки
+Points:	Точки:
+Click in the plan to add points. Walls are line chains; floors are closed polygons. Drag furniture to move it.	Щёлкайте на плане, чтобы добавить точки. Стены — цепочки линий, полы — замкнутые многоугольники. Перетаскивайте мебель, чтобы её двигать.
+Snap furniture to a 10 mm grid	Привязывать мебель к сетке 10 мм
+A wall needs at least two points	Для стены нужно хотя бы две точки
+A floor needs at least three points	Для пола нужно хотя бы три точки
+Zoom	Масштаб
+Center	Центрировать
+Position	Положение
+Position: {}, {}, {} mm · rotation {}°	Положение: {}, {}, {} мм · поворот {}°
+Sheets: {} · part area {} m² · sheet area {} m²	Листов: {} · площадь деталей {} м² · площадь листов {} м²
+Rows: {} · total {} · weight {} kg	Строк: {} · итого {} · вес {} кг
+Join to	Соединить с
+Right	Справа
+Back	Сзади
+Optimise	Оптимизировать
+Consolidated list: {} cut sizes, {} parts	Сводный список: {} типоразмеров, {} деталей
+Remove	Убрать
+Recalculate	Пересчитать
+The estimate is not available	Смета недоступна
+Kind	Тип
+Quantity	Количество
+Board	Плита
+Edge	Кромка
+Category	Категория
+Reindex library	Переиндексировать библиотеку
+Reload	Обновить
+Add to project	Добавить в проект
+Categories (comma separated)	Категории (через запятую)
+Tags (comma separated)	Теги (через запятую)
+Save library metadata	Сохранить метаданные библиотеки
+Add sheet	Добавить лист
+Remove sheet	Убрать лист
+Add a sheet to start drawing.	Добавьте лист, чтобы начать чертёж.
+Drawing	Чертёж
+Views	Виды
+Notes	Примечания
+Note	Примечание
+Add note	Добавить примечание
+Click two points to add a dimension	Щёлкните две точки, чтобы поставить размер
+Cancel point	Отменить точку
+Dimension mode: click two points in the preview	Режим размеров: щёлкните две точки на предпросмотре
+Offset	Смещение
+Text	Текст
+measured	измерено
+Designation	Обозначение
+Title	Название
+Order	Заказ
+Source (.cabprt or .cabprj)	Источник (.cabprt или .cabprj)
+Reload source	Перезагрузить источник
+Choose the source file	Выберите файл-источник
+Export SVG…	Экспорт SVG…
+Export HTML…	Экспорт HTML…
+The drawing has no sheets	В чертеже нет листов
+Unsaved drawing changes	Несохранённые изменения чертежа
+The drawing has unsaved changes.	В чертеже есть несохранённые изменения.
+Source parts: {}	Детали источника: {}
+First point: {}, {} mm	Первая точка: {}, {} мм
+{} × {} mm · {} views · {} dimensions	{} × {} мм · {} видов · {} размеров
+{} parts	{} деталей
+Side	Сбоку
+Isometric	Изометрия
+Aligned	Параллельный
+Horizontal	Горизонтальный
+Vertical	Вертикальный
+Render PNG…	Рендер PNG…
+Source	Источник
+Output	Вывод
+Path	Путь
+Preset	Пресет
+Preset and background are kept for the native renderer; the PNG helper renders the three-quarter studio view.	Пресет и фон сохраняются для встроенного рендерера; помощник PNG рисует студийный вид в три четверти.
+Background	Фон
+Camera	Камера
+Target	Цель
+Origin	Начало координат
+Reset the camera target to the origin	Вернуть цель камеры в начало координат
+Millimetres per pixel; smaller is closer	Миллиметров на пиксель; чем меньше, тем ближе
+The camera fits the part	Камера вписывает деталь
+Lights	Освещение
+Add sun	Добавить солнце
+Add point	Добавить точечный свет
+A sun's position is its direction; a new point light sits two metres above the floor.	Положение солнца — это его направление; новая точечная лампа ставится в двух метрах над полом.
+Intensity	Интенсивность
+Color	Цвет
+Sun	Солнце
+Point	Точечный свет
+Remove light	Убрать свет
+Material overrides	Замены материалов
+No overrides: source materials render as saved	Без замен: материалы источника рендерятся как сохранены
+Source material name -> texture path or colour	Имя материала источника -> путь к текстуре или цвет
+oak.png or #a0703c	дуб.png или #a0703c
+Add override	Добавить замену
+Remove override	Убрать замену
+Last render	Последний рендер
+PNG image	Изображение PNG
+Rendered: {}	Отрисовано: {}
+The render document has no source: choose a .cabprt part first	У документа рендера нет источника: сначала выберите деталь .cabprt
+The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}	Источник должен быть деталью (.cabprt) или проектом (.cabprj) CabinetCraft: {}
+Source not found: {}	Источник не найден: {}
+Studio	Студия
+Wall and floor	Стена и пол
+Transparent	Прозрачный
+Detail	Крупный план
+Shadows	Тени
+Ceiling	Потолок
+Value	Значение
+Downloaded “{}”	Загружено «{}»
+3 views writes <project>-34.png, <project>-front.png and <project>-detail.png next to the project.	3 вида сохраняют <project>-34.png, <project>-front.png и <project>-detail.png рядом с проектом.
+3/4 view	Вид 3/4
+Detail view	Вид крупным планом
+The 2 mm gap between doors is the project geometry; the render only improves its readability.	Зазор 2 мм между дверями — это геометрия проекта; рендер лишь повышает его читаемость.
+Unsaved changes	Несохранённые изменения
+Appearance	Внешний вид
+Theme	Тема
+Edit colours	Изменить цвета
+Bars	Панели окон
+Deep bars	Тёмные панели окон
+Panels	Панели
+Active tab	Активная вкладка
+Controls	Элементы управления
+Hover	Наведение
+Borders	Границы
+Dim text	Приглушённый текст
+Faint text	Бледный текст
+Accent	Акцент
+Fields	Поля ввода
+Dark theme	Тёмная тема
+Custom	Пользовательская
+Viewport	Область просмотра
+Grid major	Основные линии сетки
+Theme store	Магазин тем
+Install	Установить
+Installing…	Установка…
+The selected theme is saved automatically.	Выбранная тема сохраняется автоматически.
+Remove theme	Удалить тему
+Reset to CabinetCraft Dark	Сбросить к CabinetCraft Dark
+Themes come from Open VSX, the open marketplace for VS Code extensions.	Темы берутся из Open VSX — открытого магазина расширений VS Code.
+No colour themes found for that search	По этому запросу темы оформления не найдены
+The store returned no colour themes	Магазин не вернул темы оформления
+Choose a theme from the package	Выберите тему из пакета
+Render settings	Настройки рендера
+Resolution	Разрешение
+Scene	Сцена
+Custom yaw / pitch	Свои поворот и наклон
+Yaw	Поворот
+Pitch	Наклон
+Render image	Рендер изображения
+Render 3 views	Рендер 3 видов
+Render image (PNG) beside the project	Рендер-изображение (PNG) рядом с проектом
+Render 3 views: 3/4, front, detail	Рендер 3 видов: 3/4, спереди, крупный план
+Render settings…	Настройки рендера…
+Material styles	Стили материала
+Edge styles	Стили кромки
+Division	Деление
+Rack	Решётка
+Groove and oversize	Паз и обгон
+Composite parts	Составные детали
+Applied to every door and drawer; saved in the .cabredr file so the picture stays reproducible.	Применяется ко всем дверям и ящикам; сохраняется в файле .cabredr, чтобы изображение оставалось воспроизводимым.
+Click the second point; Esc cancels	Щёлкните вторую точку; Esc отменяет
+Fit	Вписать
+Show the whole sheet (or double-click the preview)	Показать лист целиком (или двойной щелчок на предпросмотре)
+Wheel zooms · middle drag or Space+drag pans	Колесо — масштаб · средняя кнопка или Space+перетаскивание — панорама
+A part already has its cabinet; add shelves, partitions, panels or fronts instead.	В детали уже есть корпус; добавляйте полки, перегородки, панели или фасады.
+A part already has its countertop.	В детали уже есть столешница.
+Click the first point	Щёлкните первую точку
+Show the whole sheet	Показать лист целиком
+3D preview	Предпросмотр 3D
+Fit the model in the preview	Вписать модель в предпросмотр
+Read the source again from disk	Перечитать источник с диска
+No source: choose a CabinetCraft part or project	Нет источника: выберите деталь или проект CabinetCraft

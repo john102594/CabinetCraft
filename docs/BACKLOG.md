@@ -30,15 +30,30 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | MET-001 | Sub-methods and their assembly editor | P2 | todo | "Sub-methods ▸" stays a disabled placeholder until the editor exists |
 | MET-002 | Methods bound to materials | P2 | todo | A board names the manufacturing method; cabinets built from it use that method |
 
+## Documents, workspaces and the part library
+
+| ID | Feature | Priority | Status | Notes |
+|---|---|---|---|---|
+| DOC-002 | Rename part documents to `.cabprt` | P0 | ongoing | Core extension constant and `is_part_file`; GUI opens and saves `.cabprt`; CLI, MCP and docs use `.cabprt` and still read legacy `.dcraft` |
+| DOC-003 | Project document `.cabprj` | P0 | ongoing | Core: name/client/notes, instances with embedded snapshots, overrides, room surfaces, source sync, overlaps; GUI project window, MCP `assembly_*` and CLI project commands |
+| DOC-004 | GUI project pane | P0 | ongoing | `apps/gui/src/project.rs` is wired: Instances, Room, Cut, Budget and Library tabs; UI tests and polish pending |
+| DOC-005 | Drawing document `.cabdraw` | P1 | ongoing | Core done: `drawing_doc.rs` sheets, views, dimensions, notes and title block, SVG/HTML output; CLI `drawing`, MCP `drawing_*` and a GUI sheet editor with preview |
+| DOC-006 | Render document `.cabredr` | P2 | ongoing | Core done: `render_doc.rs` camera, lights, material overrides, size/preset and validation; CLI `renderdoc` and MCP `renderdoc_*`; GUI pane with PNG preview; parts and projects render through a temporary free-panel project |
+| DOC-007 | Drawing and render document tests | P1 | ongoing | `crates/dowel/tests/drawing_render.rs`: SVG/HTML output, save/load round trips, foreign format tags and a project source; CLI/MCP/UI adapter tests pending |
+| DOC-008 | Render backend from `.cabredr` settings | P2 | todo | Part and project PNG render works; presets, background and light/material overrides still need native-backend support |
+| LIB-006 | Part library index | P1 | ongoing | `partlib.rs`: `library.sqlite` in the config dir, reindex, roots and facets; metadata lives in the part; MCP `library_*`, a Library tab and CLI `library` commands |
+| CUT-001 | Cut workspace | P1 | ongoing | `cut.rs`: consolidated list, runs with params/groups/layout, selected run, refresh; MCP `cut_*`, a Cut tab and CLI project commands |
+| BUD-001 | Budget workspace | P1 | ongoing | `budget.rs`: boards m², edge m, hardware pcs and cutting sheets; prices keyed `board:`, `edge:`, `hardware:`, `cut:`; MCP `budget`, a Budget tab and CLI project commands |
+
 ## Milestone M2 — Kitchen hardware + assemblies
 
 | ID | Feature | Priority | Status | Notes |
 |---|---|---|---|---|
 | HW-001 | Hardware catalog: hinges, runners, lift systems, handles | P1 | todo | Native catalog plus `.fr3d` |
 | HW-002 | Drilling rules and BOM for kitchen hardware | P1 | todo | Hinge cup/plate, runner screws, handle holes |
-| AS-001 | Assembly and product instances | P1 | todo | Transforms, ids, BOM roll-up |
-| AS-002 | Collision checks and validation | P1 | todo | Product-vs-product and door travel |
-| AS-003 | Assembly cut list and render | P1 | todo | One consolidated output |
+| AS-001 | Assembly and product instances | P1 | ongoing | `.cabprj` with embedded snapshots, overrides, transforms and source sync; GUI project window, MCP `assembly_*` and CLI project commands |
+| AS-002 | Collision checks and validation | P1 | ongoing | Axis-aligned overlap check in core; clearance and door-travel checks pending |
+| AS-003 | Assembly cut list and render | P1 | ongoing | Consolidated cut list, estimate and project PNG render; exporting the selected run as a document is pending |
 | SD-005 | Three-track and corner sliding systems | P2 | todo | After the two-track MVP |
 | HW-003 | Appliance/filler/countertop rules | P2 | todo | Kitchen runs |
 
@@ -50,6 +65,7 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | RD-004 | Native `wgpu` PBR viewport | P2 | todo | IBL, shadows, SSAO, TAA; same render interface |
 | RD-005 | Render presets and batch rendering | P1 | todo | Studio, wall/floor, transparent, detail |
 | UI-001 | UI polish and onboarding | P2 | todo | Keep egui or evaluate a new shell |
+| UI-002 | Theme configurator and VS Code themes | P1 | done | Runtime palette, built-in dark/light, colour editor, viewport/grid tokens and JSON/JSONC/VSIX import; see `docs/THEMES.md` |
 | PKG-001 | Linux packaging (deb/AppImage/Flatpak) | P2 | todo | Windows/macOS later |
 | DOC-001 | User guide, examples and video scripts | P1 | ongoing | Every feature gets a short guide |
 
@@ -69,3 +85,18 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 4. Add a fixture wardrobe and tests.
 5. Export the parts and a Blender render.
 6. Wire the MCP tool.
+
+## UI feedback pass (2026-12-06)
+
+| ID | Item | Status | Notes |
+|---|---|---|---|
+| UI-003 | Wizard: door type | done | None/Hinged/Sliding; sliding through `cabinet.add` in GUI, CLI and MCP |
+| UI-004 | Wizard: door/drawer steppers | done | Limits 0–4, 0–6, leaves 2–3 |
+| UI-005 | Documents as tabs | done | Project/drawing/render tabs, dirty close prompts, quit coverage |
+| UI-006 | Assembly drag in 3D | done | Floor-plane drag, 10 mm toggle, one undo step |
+| UI-007 | No whole cabinets in a part | done | Insert has six geometry entries; second cabinet refused |
+| UI-008 | Drawing zoom/pan | done | Wheel, middle/Space+drag, Fit, double-click |
+| UI-009 | Quick dimensions | done | Aligned/horizontal/vertical, box-level snapping and highlight |
+| UI-010 | Render camera by hand | done | Interactive 3D preview written to `.cabredr` |
+| UI-011 | Render openings | done | Door/drawer opening in document, preview and PNG |
+

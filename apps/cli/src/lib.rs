@@ -3,12 +3,16 @@ pub mod render;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cabinetcraft_core::assembly;
 use cabinetcraft_core::b3d::{self, Node};
 use cabinetcraft_core::design::{self, Project, Session};
+use cabinetcraft_core::drawing_doc;
 use cabinetcraft_core::job::{self, Job};
 use cabinetcraft_core::nest::Params;
 use cabinetcraft_core::panel;
+use cabinetcraft_core::partlib::{self, Search};
 use cabinetcraft_core::i18n::t;
+use cabinetcraft_core::render_doc;
 use cabinetcraft_core::report;
 
 const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
@@ -18,7 +22,7 @@ const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting
   cabinetcraft --version                                version
   --lang ru (or CABINETCRAFT_LANG=ru)                   Russian messages and documents
 
-A model is a Bazis .b3d file or your own .dcraft project:
+A model is a Bazis .b3d file or your own .cabprt part (legacy .dcraft parts are read):
   cabinetcraft spec    <model> [-o out.csv]             parts list
   cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
                                                         sheet cutting: maps and “Panels for production” (HTML to print)
@@ -28,21 +32,51 @@ A model is a Bazis .b3d file or your own .dcraft project:
                                                         a BAZIS-Raskroy project (XML)
   cabinetcraft dump    <file.b3d> [depth]               the Bazis model tree
 
-Your own project:
-  cabinetcraft import <file.b3d> [-o project.dcraft]    Bazis model → your project (parts become editable)
-  cabinetcraft b3d <project.dcraft> [-o model.b3d]      your project → a Bazis-Mebelshchik model
-  cabinetcraft obj <model> [-o model.obj]              3D model for visualisation (OBJ + MTL, mm)
-  cabinetcraft render <project.dcraft> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
+Your own parts:
+  cabinetcraft import <file.b3d> [-o part.cabprt]       Bazis model → your part (parts become editable)
+  cabinetcraft b3d <part.cabprt> [-o model.b3d]         your part → a Bazis-Mebelshchik model
+  cabinetcraft obj <model> [-o model.obj]               3D model for visualisation (OBJ + MTL, mm)
+  cabinetcraft render <part.cabprt> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
                                                         PNG render (three-d); the cabinetcraft-render helper sits next to the program
-  cabinetcraft script <project.dcraft> <script.js>      run a Bazis script on the project and save it
+  cabinetcraft script <part.cabprt> <script.js>         run a Bazis script on the part and save it
   cabinetcraft check <model>                            model check: overlaps, fasteners, sizes
   cabinetcraft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)
-  cabinetcraft design <project.dcraft> <command> ['{json parameters}']
+  cabinetcraft design <part.cabprt> <command> ['{json parameters}']
                                                         run a command; the file is created if missing
   cabinetcraft design --help                            the list of commands
 
-Sheet size and factor come from a .dcraft project unless --sheet and --coef are given.";
+Projects and the part library:
+  cabinetcraft project new <file.cabprj> --name <project> --client <client>
+                                                        a new project: placed parts, the room, cutting and prices
+  cabinetcraft project <file.cabprj> <command> ['{json}']
+                                                        run a project command; saved when it changed
+  cabinetcraft project --help                           the list of project commands
+  cabinetcraft library reindex [dir ...]                index parts and projects for search (default: saved roots)
+  cabinetcraft library search <text> [--category C] [--tag T] [--material M]
+                                                        [--kind part|project] [--limit N] — find parts and projects
+  cabinetcraft library tag <file.cabprt> [--categories a,b] [--tags x,y] [--description text]
+                                                        write the library facets into the part file
+  cabinetcraft library roots [dir ...]                  list the indexed directories, or set them
+
+Drawings and renders:
+  cabinetcraft drawing new <file.cabdraw> --source <part.cabprt|project.cabprj> [--name <name>]
+                                                        a new drawing: sheets, views, dimensions, notes
+  cabinetcraft drawing <file.cabdraw> <command> ['{json}']
+                                                        run a drawing command; saved when it changed
+  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html> [--sheet <id>]
+                                                        SVG of one sheet (the first by default) or HTML of all
+  cabinetcraft drawing --help                           the list of drawing commands
+  cabinetcraft renderdoc new <file.cabredr> --source <part.cabprt|project.cabprj> [--name <name>]
+                                                        a new render: camera, lights, materials, output size
+  cabinetcraft renderdoc <file.cabredr> <command> ['{json}']
+                                                        run a render command; saved when it changed
+  cabinetcraft renderdoc settings <file.cabredr>        the settings a render backend receives
+  cabinetcraft renderdoc render <file.cabredr> [-o out.png]
+                                                        render the part the document points at
+  cabinetcraft renderdoc --help                         the list of render commands
+
+Sheet size and factor come from a .cabprt part unless --sheet and --coef are given.";
 
 /// The usage text in the current language, line by line (`lang/ru.tsv` has each line).
 fn usage() -> String {
@@ -51,7 +85,7 @@ fn usage() -> String {
 
 /// Commands handled here (the first argument of `cabinetcraft`); anything else opens the window.
 pub fn is_command(name: &str) -> bool {
-    matches!(name, "spec" | "cut" | "smeta" | "raskroy" | "dump" | "import" | "b3d" | "obj" | "render" | "script" | "check" | "drawings" | "design" | "help" | "--help" | "-h")
+    matches!(name, "spec" | "cut" | "smeta" | "raskroy" | "dump" | "import" | "b3d" | "obj" | "render" | "script" | "check" | "drawings" | "design" | "project" | "library" | "drawing" | "renderdoc" | "help" | "--help" | "-h")
 }
 
 /// Run a command: `args` without the program name.
@@ -98,6 +132,13 @@ fn write_or_print(args: &[String], text: &str) -> Result<(), String> {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        Some("project") => return project_cmd(&args[1..]),
+        Some("library") => return library_cmd(&args[1..]),
+        Some("drawing") => return drawing_cmd(&args[1..]),
+        Some("renderdoc") => return render_doc_cmd(&args[1..]),
+        _ => {}
+    }
     let (Some(cmd), Some(path)) = (args.first(), args.get(1)) else {
         return Err(USAGE.into());
     };
@@ -105,8 +146,9 @@ fn run(args: &[String]) -> Result<(), String> {
         "design" => return design_cmd(path, &args[2..]),
         "import" => {
             let job = Job::open(Path::new(path))?;
-            let p = job.import();
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("dcraft"));
+            let mut p = job.import();
+            p.ensure_uid();
+            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension(design::PART_EXT));
             cabinetcraft_core::write(&out, p.save()).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("{}", t(format!("parts {}, materials {} → {}", p.panels().len(), p.materials.len(), out.display())));
             return Ok(());
@@ -216,6 +258,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 target,
                 zoom,
                 supersample,
+                // The plain render command has no document to carry the opening.
+                open_doors: 0.0,
+                open_drawers: 0.0,
             };
             render::run(Path::new(path), &out, &options)?;
             println!("→ {}", out.display());
@@ -333,12 +378,387 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
     let before = s.project.clone();
     let out = s.execute(cmd, &params)?;
     if s.project != before {
+        s.project.ensure_uid();
         cabinetcraft_core::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
     }
     if !out.is_null() {
         println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
     }
     Ok(())
+}
+
+/// Project document `.cabprj`: several placed parts, the room and the manufacturing workspace.
+fn project_cmd(rest: &[String]) -> Result<(), String> {
+    let Some(first) = rest.first() else {
+        return Err(t("project: a file is required, see cabinetcraft project --help"));
+    };
+    if matches!(first.as_str(), "--help" | "-h") {
+        println!("{}", t("Project commands:"));
+        for (name, help) in assembly::COMMANDS {
+            println!("  {name:18} {}", t(help));
+        }
+        return Ok(());
+    }
+    if first == "new" {
+        return project_new(&rest[1..]);
+    }
+    if design::is_part_file(Path::new(first)) {
+        return Err(t(format!("{first}: this is a part file, use cabinetcraft design")));
+    }
+    let cmd = rest.get(1).ok_or_else(|| t("a command is required, see cabinetcraft project --help"))?;
+    let params: serde_json::Value = match rest.get(2) {
+        Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
+        None => serde_json::json!({}),
+    };
+    let text = match std::fs::read_to_string(first) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(t(format!("{first}: no such project; create it with cabinetcraft project new {first} --name <project>")));
+        }
+        Err(e) => return Err(format!("{first}: {e}")),
+    };
+    let mut doc = assembly::Assembly::load(&text)?;
+    let before = doc.clone();
+    let out = assembly::execute(&mut doc, cmd, &params)?;
+    if doc != before {
+        cabinetcraft_core::write(first, doc.save()).map_err(|e| format!("{first}: {e}"))?;
+    }
+    if !out.is_null() {
+        println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// A new empty project document; the extension is always `.cabprj`.
+fn project_new(rest: &[String]) -> Result<(), String> {
+    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("project new: a file name is required"))?;
+    let mut out = PathBuf::from(file);
+    out.set_extension(design::PROJECT_EXT);
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    if name.is_empty() {
+        return Err(t("project new: --name is required"));
+    }
+    let client = opt(rest, "--client").unwrap_or_default();
+    let doc = assembly::Assembly::new(&name, client);
+    cabinetcraft_core::write(&out, doc.save()).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{}", t(format!("project “{name}” → {}", out.display())));
+    Ok(())
+}
+
+/// Drawing document `.cabdraw`: sheets with orthographic views, dimensions and a title block.
+fn drawing_cmd(rest: &[String]) -> Result<(), String> {
+    let Some(first) = rest.first() else {
+        return Err(t("drawing: a file is required, see cabinetcraft drawing --help"));
+    };
+    match first.as_str() {
+        "help" | "--help" | "-h" => {
+            println!("{}", t("Drawing commands:"));
+            for (name, help) in drawing_doc::COMMANDS {
+                println!("  {name:18} {}", t(help));
+            }
+            Ok(())
+        }
+        "new" => drawing_new(&rest[1..]),
+        "export" => drawing_export(&rest[1..]),
+        file => {
+            let cmd = rest.get(1).ok_or_else(|| t("a command is required, see cabinetcraft drawing --help"))?;
+            let params: serde_json::Value = match rest.get(2) {
+                Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
+                None => serde_json::json!({}),
+            };
+            let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+            let mut doc = drawing_doc::Drawing::load(&text)?;
+            let before = doc.clone();
+            let out = drawing_doc::execute(&mut doc, cmd, &params)?;
+            if doc != before {
+                cabinetcraft_core::write(file, doc.save()).map_err(|e| format!("{file}: {e}"))?;
+            }
+            if !out.is_null() {
+                println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+            }
+            Ok(())
+        }
+    }
+}
+
+/// A new empty drawing; the extension is always `.cabdraw`.
+fn drawing_new(rest: &[String]) -> Result<(), String> {
+    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("drawing new: a file name is required"))?;
+    let source = opt(rest, "--source").ok_or_else(|| t("drawing new: --source <part.cabprt|project.cabprj> is required"))?;
+    let mut out = PathBuf::from(file);
+    out.set_extension(design::DRAWING_EXT);
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    if name.is_empty() {
+        return Err(t("drawing new: --name is required"));
+    }
+    let doc = drawing_doc::Drawing::new(&name, source);
+    cabinetcraft_core::write(&out, doc.save()).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{}", t(format!("drawing “{name}” → {}", out.display())));
+    Ok(())
+}
+
+/// SVG of one sheet or HTML of all of them.
+fn drawing_export(rest: &[String]) -> Result<(), String> {
+    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("drawing export: a file name is required"))?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let doc = drawing_doc::Drawing::load(&text)?;
+    let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("svg"));
+    let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
+        doc.html()?
+    } else {
+        let sheet = match opt(rest, "--sheet") {
+            Some(v) => v.parse::<u32>().map_err(|_| t(format!("--sheet: not a number “{v}”")))?,
+            None => doc
+                .sheets
+                .first()
+                .map(|s| s.id)
+                .ok_or_else(|| t(format!("{file}: the drawing has no sheets; add one with cabinetcraft drawing {file} sheet.add")))?,
+        };
+        doc.svg(sheet)?
+    };
+    cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("→ {}", out.display());
+    Ok(())
+}
+
+/// Render document `.cabredr`: the camera, lights and output settings behind a render.
+fn render_doc_cmd(rest: &[String]) -> Result<(), String> {
+    let Some(first) = rest.first() else {
+        return Err(t("renderdoc: a file is required, see cabinetcraft renderdoc --help"));
+    };
+    match first.as_str() {
+        "help" | "--help" | "-h" => {
+            println!("{}", t("Render commands:"));
+            for (name, help) in render_doc::COMMANDS {
+                println!("  {name:18} {}", t(help));
+            }
+            Ok(())
+        }
+        "new" => render_doc_new(&rest[1..]),
+        "settings" => render_doc_settings(rest.get(1).ok_or_else(|| t("renderdoc settings: a file is required"))?),
+        "render" => render_doc_render(rest.get(1).ok_or_else(|| t("renderdoc render: a file is required"))?, &rest[2..]),
+        file => match rest.get(1).map(String::as_str) {
+            Some("settings") => render_doc_settings(file),
+            Some("render") => render_doc_render(file, &rest[2..]),
+            Some(cmd) => {
+                let params: serde_json::Value = match rest.get(2) {
+                    Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
+                    None => serde_json::json!({}),
+                };
+                let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+                let mut doc = render_doc::RenderDoc::load(&text)?;
+                let before = doc.clone();
+                let out = render_doc::execute(&mut doc, cmd, &params)?;
+                if doc != before {
+                    cabinetcraft_core::write(file, doc.save()).map_err(|e| format!("{file}: {e}"))?;
+                }
+                if !out.is_null() {
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
+                }
+                Ok(())
+            }
+            None => Err(t("a command is required, see cabinetcraft renderdoc --help")),
+        },
+    }
+}
+
+/// A new render document for the given source; the extension is always `.cabredr`.
+fn render_doc_new(rest: &[String]) -> Result<(), String> {
+    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("renderdoc new: a file name is required"))?;
+    let source = opt(rest, "--source").ok_or_else(|| t("renderdoc new: --source <part.cabprt|project.cabprj> is required"))?;
+    let mut out = PathBuf::from(file);
+    out.set_extension(design::RENDER_EXT);
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    if name.is_empty() {
+        return Err(t("renderdoc new: --name is required"));
+    }
+    let doc = render_doc::RenderDoc::new(&name, source);
+    cabinetcraft_core::write(&out, doc.save()).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("{}", t(format!("render “{name}” → {}", out.display())));
+    Ok(())
+}
+
+/// The compact settings a render backend receives.
+fn render_doc_settings(file: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let doc = render_doc::RenderDoc::load(&text)?;
+    println!("{}", serde_json::to_string_pretty(&doc.settings()).unwrap_or_default());
+    Ok(())
+}
+
+/// Renders the part the document points at; the file is the source of truth for the options.
+fn render_doc_render(file: &str, rest: &[String]) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let doc = render_doc::RenderDoc::load(&text)?;
+    let target = doc.camera.target;
+    let options = render::RenderOptions {
+        width: doc.width,
+        height: doc.height,
+        view: Some((doc.camera.yaw as f32, doc.camera.pitch as f32)),
+        shadows: doc.shadows,
+        ceiling: doc.ceiling,
+        front: false,
+        detail: false,
+        target: target.iter().any(|v| *v != 0.0).then(|| target.map(|v| v as f32)),
+        zoom: doc.camera.zoom.map(|z| z as f32),
+        supersample: None,
+        // The document is the source of truth: the same fraction the GUI tab shows.
+        open_doors: doc.open_doors as f32,
+        open_drawers: doc.open_drawers as f32,
+    };
+    let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("png"));
+    render::run_source(Path::new(&doc.source), &out, &options)?;
+    println!("→ {}", out.display());
+    Ok(())
+}
+
+/// Part library: the searchable index of `.cabprt` parts and `.cabprj` projects.
+fn library_cmd(rest: &[String]) -> Result<(), String> {
+    let Some(sub) = rest.first() else {
+        return Err(t("library: reindex, search, tag or roots is required"));
+    };
+    let args = &rest[1..];
+    match sub.as_str() {
+        "reindex" => library_reindex(args),
+        "search" => library_search(args),
+        "tag" => library_tag(args),
+        "roots" => library_roots(args),
+        "help" | "--help" | "-h" => {
+            println!("{}", t("Part library commands:"));
+            for (name, help) in [
+                ("reindex [dir ...]", "index parts and projects for search (default: the saved roots)"),
+                ("search <text> [--category C] [--tag T] [--material M] [--kind part|project] [--limit N]", "find parts and projects"),
+                ("tag <file.cabprt> [--categories a,b] [--tags x,y] [--description text]", "write the library facets into the part file"),
+                ("roots [dir ...]", "list the indexed directories, or set them"),
+            ] {
+                println!("  {name}\n      {}", t(help));
+            }
+            Ok(())
+        }
+        other => Err(t(format!("library: unknown command “{other}”: reindex, search, tag or roots"))),
+    }
+}
+
+/// Indexes the given directories (and remembers them), or the saved roots when none are given.
+fn library_reindex(dirs: &[String]) -> Result<(), String> {
+    let roots = if dirs.is_empty() {
+        let saved = partlib::roots();
+        if saved.is_empty() {
+            return Err(t("library reindex: no roots saved yet — give a directory: cabinetcraft library reindex <dir>"));
+        }
+        saved
+    } else {
+        let list = dirs.iter().map(|d| library_dir(d)).collect::<Result<Vec<_>, _>>()?;
+        partlib::set_roots(&list)?;
+        list
+    };
+    let mut index = partlib::Index::open()?;
+    let stats = index.reindex(&roots)?;
+    println!("{}", t(format!("indexed: parts {}, projects {}, skipped {}, removed {}", stats.parts, stats.projects, stats.skipped, stats.removed)));
+    Ok(())
+}
+
+fn library_search(args: &[String]) -> Result<(), String> {
+    let text = args.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("library search: a search text is required"))?;
+    let kind = match opt(args, "--kind") {
+        Some(k @ ("part" | "project")) => Some(k.to_string()),
+        Some(k) => return Err(t(format!("--kind: part or project is required, not “{k}”"))),
+        None => None,
+    };
+    let limit = match opt(args, "--limit") {
+        Some(v) => v.parse::<usize>().map_err(|_| t(format!("--limit: not a number “{v}”")))?,
+        None => 200,
+    };
+    let query = Search {
+        text: text.clone(),
+        category: opt(args, "--category").map(str::to_string),
+        tag: opt(args, "--tag").map(str::to_string),
+        material: opt(args, "--material").map(str::to_string),
+        kind,
+        limit,
+    };
+    let index = partlib::Index::open()?;
+    let found = index.search(&query)?;
+    for e in &found {
+        println!("{}", entry_line(e));
+    }
+    if found.is_empty() {
+        println!("{}", t("nothing found"));
+    }
+    Ok(())
+}
+
+/// Writes the library facets into a part file; facets without a flag keep their current value.
+fn library_tag(args: &[String]) -> Result<(), String> {
+    let file = args.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("library tag: a part file is required"))?;
+    let path = Path::new(file);
+    if !design::is_part_file(path) {
+        return Err(t(format!("{file}: a part file (.cabprt) is required")));
+    }
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{file}: {e}"))?;
+    let part = Project::load(&text)?;
+    let categories = match opt(args, "--categories") {
+        Some(v) => split_list(v),
+        None => part.categories.clone(),
+    };
+    let tags = match opt(args, "--tags") {
+        Some(v) => split_list(v),
+        None => part.tags.clone(),
+    };
+    let description = opt(args, "--description").map(str::to_string).unwrap_or_else(|| part.description.clone());
+    let mut index = partlib::Index::open()?;
+    let entry = index.set_metadata(path, &categories, &tags, &description)?;
+    println!("{}", entry_line(&entry));
+    Ok(())
+}
+
+/// Shows the saved library roots, or replaces them with the given directories.
+fn library_roots(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        let roots = partlib::roots();
+        if roots.is_empty() {
+            println!("{}", t("no library roots: add one with cabinetcraft library roots <dir>"));
+        }
+        for r in roots {
+            println!("{}", r.display());
+        }
+        return Ok(());
+    }
+    let list = args.iter().map(|d| library_dir(d)).collect::<Result<Vec<_>, _>>()?;
+    partlib::set_roots(&list)?;
+    for r in &list {
+        println!("{}", r.display());
+    }
+    Ok(())
+}
+
+fn library_dir(dir: &str) -> Result<PathBuf, String> {
+    let path = Path::new(dir);
+    if !path.is_dir() {
+        return Err(t(format!("{dir}: not a directory")));
+    }
+    Ok(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// One search result line: kind, name, size, categories and tags, path.
+fn entry_line(e: &partlib::Entry) -> String {
+    let size = match (e.width, e.height, e.depth) {
+        (Some(w), Some(h), Some(d)) => format!(" {w:.0}×{h:.0}×{d:.0}"),
+        _ => String::new(),
+    };
+    let mut facets = String::new();
+    if !e.categories.is_empty() {
+        facets.push_str(&format!(" [{}]", e.categories.join(", ")));
+    }
+    if !e.tags.is_empty() {
+        facets.push_str(&format!(" #{}", e.tags.join(" #")));
+    }
+    format!("{:<7} {}{}{}  {}", e.kind, e.name, size, facets, e.path)
+}
+
+/// Comma-separated list: trimmed, empty items dropped.
+fn split_list(text: &str) -> Vec<String> {
+    text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
 }
 
 fn dump(n: &Node, depth: usize, max: usize) {

@@ -1,0 +1,537 @@
+//! Render workspace window (`.cabredr`): output, camera, lights and material overrides.
+//!
+//! The document is the reproducible description of a picture; the PNG itself is produced by the
+//! external `cabinetcraft-render` helper through [`cabinetcraft_cli::render::run_source`], the same
+//! adapter the CLI and File -> Export use. Changes go through
+//! [`cabinetcraft_core::render_doc::execute`], like every other document, so the window stays a
+//! thin adapter over the core commands.
+
+use std::path::{Path, PathBuf};
+
+use cabinetcraft_core::design;
+use cabinetcraft_core::render_doc::{LightKind, RenderDoc};
+use eframe::egui::{self, Color32};
+use serde_json::json;
+
+/// Presets offered by the window: the value kept in the document and its label.
+const PRESETS: [(&str, &str); 4] = [
+    ("studio", "Studio"),
+    ("wall-floor", "Wall and floor"),
+    ("transparent", "Transparent"),
+    ("detail", "Detail"),
+];
+
+/// Zoom written when the box is switched on: 1 fits the model, like the helper's detail factor.
+const DEFAULT_ZOOM: f64 = 1.0;
+
+/// The last rendered PNG, kept as a texture for the preview.
+struct Preview {
+    path: PathBuf,
+    texture: egui::TextureHandle,
+    size: egui::Vec2,
+}
+
+pub struct State {
+    pub doc: RenderDoc,
+    pub path: PathBuf,
+    pub dirty: bool,
+    error: Option<String>,
+    status: String,
+    preview: Option<Preview>,
+    preview3d: crate::render_preview::State,
+    /// Draft for a new material override; the table itself is the document map.
+    material_name: String,
+    material_value: String,
+}
+
+impl State {
+    /// Opens an existing render document; a corrupt or foreign file is an error with the reason.
+    pub fn open(path: &Path) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let doc = RenderDoc::load(&text)?;
+        let source = resolve_source(path, &doc.source);
+        Ok(State {
+            doc,
+            path: path.to_path_buf(),
+            dirty: false,
+            error: None,
+            status: String::new(),
+            preview: None,
+            preview3d: crate::render_preview::State::load(&source.display().to_string()),
+            material_name: String::new(),
+            material_value: String::new(),
+        })
+    }
+
+    pub fn save(&mut self) {
+        if let Err(e) = self.doc.validate() {
+            self.error = Some(e);
+            return;
+        }
+        match cabinetcraft_core::write(&self.path, self.doc.save()) {
+            Ok(()) => {
+                self.dirty = false;
+                self.error = None;
+                self.status = crate::i18n::t(format!("Saved: {}", self.path.display()));
+            }
+            Err(e) => self.error = Some(format!("{}: {e}", self.path.display())),
+        }
+    }
+
+    /// A core command: success marks the document dirty and clears the previous error.
+    fn exec(&mut self, command: &str, args: serde_json::Value) {
+        match cabinetcraft_core::render_doc::execute(&mut self.doc, command, &args) {
+            Ok(_) => {
+                self.dirty = true;
+                self.error = None;
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// For edits the commands do not cover (a light's kind): write the value, then validate.
+    fn touch(&mut self) {
+        self.dirty = true;
+        self.error = self.doc.validate().err();
+    }
+
+    /// The source resolved next to the render document when it is stored as a relative path.
+    fn source_path(&self) -> PathBuf {
+        resolve_source(&self.path, &self.doc.source)
+    }
+
+    /// Copies the interactive preview camera into the document. Zoom is the helper's relative
+    /// factor (1 fits), so the PNG and the preview share the same view.
+    fn sync_camera(&mut self, camera: crate::render_preview::Camera) {
+        let c = &mut self.doc.camera;
+        // A newly opened document has no zoom; the preview is fitted (factor 1), which is the same
+        // picture. Do not mark the file dirty until the user actually changes the view.
+        let zoom = camera.zoom.filter(|z| (z - 1.0).abs() > 0.01 || c.zoom.is_some());
+        let changed = (c.yaw - camera.yaw).abs() > 0.05
+            || (c.pitch - camera.pitch).abs() > 0.05
+            || (0..3).any(|k| (c.target[k] - camera.target[k]).abs() > 0.5)
+            || c.zoom != zoom;
+        if changed {
+            c.yaw = camera.yaw;
+            c.pitch = camera.pitch;
+            c.target = camera.target;
+            c.zoom = zoom;
+            self.dirty = true;
+        }
+    }
+
+    fn browse_source(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(crate::i18n::t("CabinetCraft part"), &["cabprt", "dcraft"])
+            .add_filter(crate::i18n::t("CabinetCraft project"), &["cabprj"]);
+        if let Some(dir) = self.source_path().parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(p) = dialog.pick_file() {
+            self.doc.source = p.display().to_string();
+            self.dirty = true;
+            self.error = None;
+        }
+    }
+
+    /// Dialog choices to helper arguments. The helper has no preset or background switch: those
+    /// stay in the document for the native renderer, while the PNG is the three-quarter view.
+    fn options(&self) -> cabinetcraft_cli::render::RenderOptions {
+        let camera = &self.doc.camera;
+        cabinetcraft_cli::render::RenderOptions {
+            width: self.doc.width,
+            height: self.doc.height,
+            view: Some((camera.yaw as f32, camera.pitch as f32)),
+            shadows: self.doc.shadows,
+            ceiling: self.doc.ceiling,
+            front: false,
+            detail: false,
+            target: (camera.target != [0.0; 3]).then(|| camera.target.map(|v| v as f32)),
+            // Same pass-through as the CLI's `renderdoc render`: one document, one picture.
+            zoom: camera.zoom.map(|zoom| zoom as f32),
+            supersample: None,
+            open_doors: self.doc.open_doors as f32,
+            open_drawers: self.doc.open_drawers as f32,
+        }
+    }
+
+    fn render(&mut self, ctx: &egui::Context) {
+        if let Err(e) = self.doc.validate() {
+            self.error = Some(e);
+            return;
+        }
+        if self.doc.source.trim().is_empty() {
+            self.error = Some(crate::i18n::t("The render document has no source: choose a .cabprt part first"));
+            return;
+        }
+        let source = self.source_path();
+        if !design::is_part_file(&source) && !source.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT)) {
+            self.error = Some(crate::i18n::t(format!("The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}", source.display())));
+            return;
+        }
+        if !source.is_file() {
+            self.error = Some(crate::i18n::t(format!("Source not found: {}", source.display())));
+            return;
+        }
+        let name = self.doc.name.trim();
+        let name = if name.is_empty() {
+            source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "render".into())
+        } else {
+            name.to_string()
+        };
+        let mut dialog = rfd::FileDialog::new().add_filter(crate::i18n::t("PNG image"), &["png"]).set_file_name(format!("{name}.png"));
+        if let Some(dir) = source.parent().filter(|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut output) = dialog.save_file() else { return };
+        if output.extension().is_none() {
+            output.set_extension("png");
+        }
+        match cabinetcraft_cli::render::run_source(&source, &output, &self.options()) {
+            Ok(()) => {
+                self.error = None;
+                self.status = crate::i18n::t(format!("Rendered: {}", output.display()));
+                self.load_preview(ctx, &output);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Downscaled preview of the rendered PNG; a decode failure only drops the preview.
+    fn load_preview(&mut self, ctx: &egui::Context, path: &Path) {
+        let Ok(image) = image::open(path) else {
+            self.preview = None;
+            return;
+        };
+        let image = image.thumbnail(1280, 960).to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
+        let texture = ctx.load_texture(format!("render-preview {}", path.display()), color, egui::TextureOptions::LINEAR);
+        self.preview = Some(Preview { path: path.to_path_buf(), size: egui::vec2(size[0] as f32, size[1] as f32), texture });
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::t("Save")).clicked() {
+                self.save();
+            }
+            if ui.button(crate::i18n::t("Render PNG…")).clicked() {
+                self.render(ui.ctx());
+            }
+            if self.dirty {
+                ui.colored_label(Color32::from_rgb(220, 160, 60), "*");
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(self.path.display().to_string());
+            });
+        });
+    }
+
+    fn source_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Source"));
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Path"));
+            let width = (ui.available_width() - 100.0).max(160.0);
+            if ui.add(egui::TextEdit::singleline(&mut self.doc.source).desired_width(width)).changed() {
+                self.dirty = true;
+            }
+            if ui.button(crate::i18n::t("Browse…")).clicked() {
+                self.browse_source();
+            }
+        });
+    }
+
+    fn output_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Output"));
+        let (mut width, mut height) = (self.doc.width, self.doc.height);
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Width"));
+            ui.add(egui::DragValue::new(&mut width).range(320..=16384).speed(10.0).suffix(" px"));
+            ui.label(crate::i18n::t("Height"));
+            ui.add(egui::DragValue::new(&mut height).range(200..=16384).speed(10.0).suffix(" px"));
+        });
+        if width != self.doc.width || height != self.doc.height {
+            self.exec("render.set", json!({"width": width, "height": height}));
+        }
+
+        let mut preset = self.doc.preset.clone();
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Preset"));
+            egui::ComboBox::from_id_salt("render_doc_preset")
+                .selected_text(preset_label(&self.doc.preset))
+                .width(170.0)
+                .show_ui(ui, |ui| {
+                    for (value, label) in PRESETS {
+                        ui.selectable_value(&mut preset, value.to_string(), crate::i18n::t(label));
+                    }
+                });
+            let mut shadows = self.doc.shadows;
+            if ui.checkbox(&mut shadows, crate::i18n::t("Shadows")).changed() {
+                self.exec("render.set", json!({"shadows": shadows}));
+            }
+            let mut ceiling = self.doc.ceiling;
+            if ui.checkbox(&mut ceiling, crate::i18n::t("Ceiling")).changed() {
+                self.exec("render.set", json!({"ceiling": ceiling}));
+            }
+        });
+        if preset != self.doc.preset {
+            self.exec("render.set", json!({"preset": preset}));
+        }
+
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Background"));
+            let mut background = self.doc.background;
+            if ui.color_edit_button_srgb(&mut background).changed() {
+                self.exec("render.set", json!({"background": background}));
+            }
+            ui.weak(crate::i18n::t("Preset and background are kept for the native renderer; the PNG helper renders the three-quarter studio view."));
+        });
+    }
+
+    fn camera_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Camera"));
+        let (mut yaw, mut pitch) = (self.doc.camera.yaw, self.doc.camera.pitch);
+        let mut angles_changed = false;
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Yaw"));
+            angles_changed |= ui.add(egui::DragValue::new(&mut yaw).range(-180.0..=180.0).speed(1.0).suffix("°")).changed();
+            ui.label(crate::i18n::t("Pitch"));
+            angles_changed |= ui.add(egui::DragValue::new(&mut pitch).range(-89.9..=89.9).speed(1.0).suffix("°")).changed();
+        });
+        if angles_changed {
+            self.exec("camera.set", json!({"yaw": yaw, "pitch": pitch}));
+        }
+
+        let mut target = self.doc.camera.target;
+        let mut target_changed = false;
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Target"));
+            for (axis, value) in ["X", "Y", "Z"].into_iter().zip(target.iter_mut()) {
+                ui.label(axis);
+                target_changed |= ui.add(egui::DragValue::new(value).speed(10.0).suffix(" mm")).changed();
+            }
+            if ui.button(crate::i18n::t("Origin")).on_hover_text(crate::i18n::t("Reset the camera target to the origin")).clicked() {
+                target = [0.0; 3];
+                target_changed = true;
+            }
+        });
+        if target_changed {
+            self.exec("camera.set", json!({"target": target}));
+        }
+
+        let mut zoom_on = self.doc.camera.zoom.is_some();
+        let mut zoom = self.doc.camera.zoom.unwrap_or(DEFAULT_ZOOM);
+        // Some(None) clears the zoom, Some(Some(v)) sets it: the command treats null as "fit the part".
+        let mut set_zoom: Option<Option<f64>> = None;
+        ui.horizontal(|ui| {
+            if ui.checkbox(&mut zoom_on, crate::i18n::t("Zoom")).changed() {
+                set_zoom = Some(zoom_on.then_some(zoom));
+            }
+            if zoom_on {
+                if ui.add(egui::DragValue::new(&mut zoom).range(0.01..=100.0).speed(0.05).suffix(" mm/px")).changed() {
+                    set_zoom = Some(Some(zoom));
+                }
+                ui.weak(crate::i18n::t("Millimetres per pixel; smaller is closer"));
+            } else {
+                ui.weak(crate::i18n::t("The camera fits the part"));
+            }
+        });
+        if let Some(zoom) = set_zoom {
+            self.exec("camera.set", json!({"zoom": zoom}));
+        }
+    }
+
+    /// Global opening of every door and drawer; the fraction is saved in the document, unlike the
+    /// viewport's animation, so the PNG can be reproduced.
+    fn opening_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Open doors and drawers"));
+        ui.weak(crate::i18n::t("Applied to every door and drawer; saved in the .cabredr file so the picture stays reproducible."));
+        if let Some(doors) = opening_row(ui, "Doors", self.doc.open_doors) {
+            self.exec("render.set", json!({"open_doors": doors}));
+        }
+        if let Some(drawers) = opening_row(ui, "Drawers", self.doc.open_drawers) {
+            self.exec("render.set", json!({"open_drawers": drawers}));
+        }
+    }
+
+    fn lights_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Lights"));
+        ui.horizontal(|ui| {
+            if ui.button(crate::i18n::t("Add sun")).clicked() {
+                self.exec("light.add", json!({"name": "Sun", "kind": "sun", "at": [-0.4, -0.8, -0.35], "intensity": 1.0, "shadows": true}));
+            }
+            if ui.button(crate::i18n::t("Add point")).clicked() {
+                self.exec("light.add", json!({"name": "Point", "kind": "point", "at": [0.0, 2000.0, 0.0], "intensity": 0.6, "shadows": true}));
+            }
+            ui.weak(crate::i18n::t("A sun's position is its direction; a new point light sits two metres above the floor."));
+        });
+        egui::Grid::new("render_doc_lights").striped(true).num_columns(9).show(ui, |ui| {
+            for header in ["Name", "Kind", "Intensity", "Color", "Shadows", "X", "Y", "Z", ""] {
+                ui.strong(crate::i18n::t(header));
+            }
+            ui.end_row();
+            let ids: Vec<u32> = self.doc.lights.iter().map(|l| l.id).collect();
+            for id in ids {
+                let Some(index) = self.doc.lights.iter().position(|l| l.id == id) else { continue };
+                let mut light = self.doc.lights[index].clone();
+                let mut changed = false;
+                let mut remove = false;
+
+                changed |= ui.add(egui::TextEdit::singleline(&mut light.name).desired_width(110.0)).changed();
+                let mut kind = light.kind;
+                egui::ComboBox::from_id_salt(("render_doc_light_kind", id))
+                    .selected_text(kind_label(kind))
+                    .width(80.0)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut kind, LightKind::Sun, crate::i18n::t("Sun"));
+                        ui.selectable_value(&mut kind, LightKind::Point, crate::i18n::t("Point"));
+                    });
+                if kind != light.kind {
+                    light.kind = kind;
+                    changed = true;
+                }
+                changed |= ui.add(egui::DragValue::new(&mut light.intensity).range(0.0..=10.0).speed(0.05)).changed();
+                changed |= ui.color_edit_button_srgb(&mut light.color).changed();
+                changed |= ui.checkbox(&mut light.shadows, "").changed();
+                for value in &mut light.at {
+                    changed |= ui.add(egui::DragValue::new(value).speed(10.0)).changed();
+                }
+                if ui.button("✕").on_hover_text(crate::i18n::t("Remove light")).clicked() {
+                    remove = true;
+                }
+                ui.end_row();
+
+                if remove {
+                    self.exec("light.remove", json!({"id": id}));
+                } else if changed {
+                    // light.set has no kind: write the whole light and validate as the command would.
+                    self.doc.lights[index] = light;
+                    self.touch();
+                }
+            }
+        });
+    }
+
+    fn materials_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Material overrides"));
+        ui.weak(crate::i18n::t("Source material name -> texture path or colour"));
+        let keys: Vec<String> = self.doc.materials.keys().cloned().collect();
+        if keys.is_empty() {
+            ui.label(crate::i18n::t("No overrides: source materials render as saved"));
+        } else {
+            egui::Grid::new("render_doc_materials").striped(true).num_columns(3).show(ui, |ui| {
+                ui.strong(crate::i18n::t("Material"));
+                ui.strong(crate::i18n::t("Value"));
+                ui.strong("");
+                ui.end_row();
+                for key in keys {
+                    ui.label(&key);
+                    let mut value = self.doc.materials.get(&key).cloned().unwrap_or_default();
+                    if ui.add(egui::TextEdit::singleline(&mut value).desired_width(320.0)).changed() {
+                        self.exec("material.set", json!({"name": key.as_str(), "value": value}));
+                    }
+                    if ui.button("✕").on_hover_text(crate::i18n::t("Remove override")).clicked() {
+                        self.exec("material.remove", json!({"name": key.as_str()}));
+                    }
+                    ui.end_row();
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.material_name).hint_text(crate::i18n::t("Material")).desired_width(180.0));
+            ui.add(egui::TextEdit::singleline(&mut self.material_value).hint_text(crate::i18n::t("oak.png or #a0703c")).desired_width(240.0));
+            let ready = !self.material_name.trim().is_empty() && !self.material_value.trim().is_empty();
+            if ui.add_enabled(ready, egui::Button::new(crate::i18n::t("Add override"))).clicked() {
+                let name = self.material_name.trim().to_string();
+                let value = self.material_value.trim().to_string();
+                self.exec("material.set", json!({"name": name, "value": value}));
+                self.material_name.clear();
+                self.material_value.clear();
+            }
+        });
+    }
+
+    fn preview_ui(&self, ui: &mut egui::Ui) {
+        let Some(preview) = &self.preview else { return };
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.label(crate::i18n::t("Last render"));
+            ui.label(preview.path.display().to_string());
+        });
+        let max = egui::vec2(ui.available_width().min(720.0), 480.0);
+        let scale = (max.x / preview.size.x).min(max.y / preview.size.y).min(1.0);
+        ui.image(egui::load::SizedTexture::new(preview.texture.id(), preview.size * scale));
+    }
+}
+
+/// Resolves a source stored relative to the `.cabredr` file.
+fn resolve_source(project: &Path, source: &str) -> PathBuf {
+    let source = Path::new(source.trim());
+    if source.is_absolute() {
+        source.to_path_buf()
+    } else {
+        project.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| source.to_path_buf(), |dir| dir.join(source))
+    }
+}
+
+/// One opening row: a toggle and a 0–100 % slider. Returns the new fraction when it changed.
+fn opening_row(ui: &mut egui::Ui, label: &str, value: f64) -> Option<f64> {
+    let mut fraction = value;
+    let mut percent = value * 100.0;
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        let mut open = value > 0.0;
+        if ui.checkbox(&mut open, crate::i18n::t(label)).changed() {
+            fraction = if open { 1.0 } else { 0.0 };
+            percent = fraction * 100.0;
+            changed = true;
+        }
+        if ui.add_enabled(open, egui::Slider::new(&mut percent, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
+            fraction = (percent / 100.0).clamp(0.0, 1.0);
+            changed = true;
+        }
+    });
+    changed.then_some(fraction)
+}
+
+fn preset_label(preset: &str) -> String {
+    PRESETS.iter().find(|(value, _)| *value == preset).map_or_else(|| preset.to_string(), |(_, label)| crate::i18n::t(label))
+}
+
+fn kind_label(kind: LightKind) -> String {
+    crate::i18n::t(match kind {
+        LightKind::Sun => "Sun",
+        LightKind::Point => "Point",
+    })
+}
+
+/// Shows the render window; `open` goes false when the user closes it.
+/// Content of the render tab.
+pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
+    state.toolbar(ui);
+    if let Some(e) = &state.error {
+        ui.colored_label(Color32::from_rgb(230, 100, 100), e.as_str());
+    } else if !state.status.is_empty() {
+        ui.label(state.status.as_str());
+    }
+    ui.separator();
+    egui::ScrollArea::vertical().id_salt("render_doc_body").auto_shrink([false, false]).show(ui, |ui| {
+        state.preview3d.source = state.source_path().display().to_string();
+        ui.heading(crate::i18n::t("3D preview"));
+        let camera = state.preview3d.show(ui, frame, state.doc.open_doors, state.doc.open_drawers);
+        state.sync_camera(camera);
+        ui.separator();
+        state.source_ui(ui);
+        ui.separator();
+        state.output_ui(ui);
+        ui.separator();
+        state.camera_ui(ui);
+        ui.separator();
+        state.opening_ui(ui);
+        ui.separator();
+        state.lights_ui(ui);
+        ui.separator();
+        state.materials_ui(ui);
+        state.preview_ui(ui);
+    });
+}

@@ -7,9 +7,9 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | Tool | Purpose |
 |---|---|
 | `project_new` | Create an empty project. |
-| `project_open` | Open a `.dcraft` project or a BAZIS model. |
+| `project_open` | Open a `.cabprt` part or a BAZIS model; a `.cabprj` opens with `assembly_open`. |
 | `project_import` | Import a BAZIS model as an editable project. |
-| `project_save` | Save the project. |
+| `project_save` | Save the part to `.cabprt`. |
 | `command` | Run any design command with JSON parameters. |
 | `parts` | Parts list with material, cut size and thickness. |
 | `smeta` | Material and hardware estimate. |
@@ -77,6 +77,54 @@ The goal is to make the LLM-facing surface intentional instead of exposing only 
 | `undo` / `redo` | — | state summary |
 
 Keep the generic `command` tool for advanced use, but document the high-level tools as the supported LLM path.
+
+## Project and library tools
+
+The core also has project documents (`.cabprj`), the cut and budget workspaces and a part library index;
+see `docs/DOCUMENTS.md`. These tools are implemented in `apps/mcp` as thin adapters over
+`assembly::execute` (project, cut and budget) and `partlib::Index` (library). One document is open at a
+time: with a project document open, the part tools are off and the `assembly_*` tools work.
+
+| Tool | Purpose |
+|---|---|
+| `assembly_new` | Create an empty project document (name, client). |
+| `assembly_open` | Open a `.cabprj`. |
+| `assembly_save` | Save the open project document. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `wall.add`, `cut.run`, …), mirroring the core command list. |
+| `assembly_parts` | Parts of every instance, wall and floor in project coordinates. |
+| `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
+| `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
+| `cut_run` | Nest the consolidated list and save a run. |
+| `cut_history` | Saved runs and the selected one. |
+| `cut_select` | Choose the run to export. |
+| `budget` | Boards (m²), edge banding (m) and hardware (pcs) with prices. |
+| `library_reindex` | Rebuild the part library index from its roots. |
+| `library_search` | Free text plus category, tag, material and kind facets. |
+| `library_tag` | Write categories, tags and description into a part file. |
+
+The `assembly_create`, `assembly_place` and `cut_list` rows in the table above are covered by
+`assembly_new`, `assembly_command` and `cut_run`.
+
+The model rules carry over to the tools: instance overrides never write the source part, `assembly_save` is
+the only write to the project document, and `cut_select` only changes the export target.
+`library_reindex` and `library_tag` work on files outside the open document, so the caller should confirm
+them with the user first.
+
+## Drawing and render documents
+
+These tools are stateless: the file path is part of every call, so they work while a part or project is
+open. See `docs/DOCUMENTS.md` for the `.cabdraw` and `.cabredr` models.
+
+| Tool | Purpose |
+|---|---|
+| `drawing_new` | Create a `.cabdraw` from a `.cabprt` or `.cabprj` source. |
+| `drawing_open` | Read the drawing header and the sheet count. |
+| `drawing_command` | Run a drawing command (`sheet.add`, `view.add`, `dimension.add`, `note.add`, …). |
+| `drawing_export` | SVG of one sheet or printable HTML of all sheets; writes `path_out` or returns the text. |
+| `renderdoc_new` | Create a `.cabredr` for a part or project source. |
+| `renderdoc_open` | Read the render settings. |
+| `renderdoc_command` | Change the camera, lights, materials or output settings. |
+| `renderdoc_settings` | Compact settings for a render backend. |
 
 ## Principles
 

@@ -145,7 +145,7 @@ impl App {
             "save" => {
                 let path = match params.get("path").and_then(Value::as_str) {
                     Some(p) if cabinetcraft_core::design::is_project_file(Path::new(p)) => PathBuf::from(p),
-                    Some(_) => return Err(t("a project is saved to a .dcraft file")),
+                    Some(_) => return Err(t("a part is saved to a .cabprt file")),
                     None => self.path.clone().filter(|p| cabinetcraft_core::design::is_project_file(p)).ok_or_else(|| t("the project has no file yet: give a path or save it in the window (Ctrl+S)"))?,
                 };
                 self.save_to(path.clone())?;

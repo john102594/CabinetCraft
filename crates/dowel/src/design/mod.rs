@@ -29,9 +29,23 @@ pub use commands::{COMMANDS, Session};
 pub use sliding::SlidingSystem;
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 
-/// Native project file `.dcraft`.
+/// Part document extension: one parametric product (cabinet, corner unit, countertop).
+pub const PART_EXT: &str = "cabprt";
+/// Project (assembly) document extension: several part instances and the room.
+pub const PROJECT_EXT: &str = "cabprj";
+/// Drawing document extension.
+pub const DRAWING_EXT: &str = "cabdraw";
+/// Render document extension.
+pub const RENDER_EXT: &str = "cabredr";
+
+/// A part document. Files saved before the rename (`.dcraft`) are read as parts too.
+pub fn is_part_file(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(PART_EXT) || e.eq_ignore_ascii_case("dcraft"))
+}
+
+/// Former name of [`is_part_file`], kept for adapters that still call it a project.
 pub fn is_project_file(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dcraft"))
+    is_part_file(path)
 }
 
 /// Format tag in a `.dcraft` project file.
@@ -448,6 +462,18 @@ fn max_id(objects: &[Object]) -> u32 {
 pub struct Project {
     pub format: String,
     pub name: String,
+    /// Stable id of the part across saves and moves; used by projects (`.cabprj`) to track their source.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uid: String,
+    /// Library categories ("Kitchen base", "Closet"): free text, saved with the part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub categories: Vec<String>,
+    /// Library tags: free text, saved with the part.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    /// Library description: free text, not used by the builder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     #[serde(default)]
     pub materials: Vec<Material>,
     #[serde(default)]
@@ -476,6 +502,12 @@ pub struct Project {
     /// Sliding-door systems in front of an opening.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sliding: Vec<SlidingSystem>,
+    /// Cut workspace: optimisation runs and the selected one.
+    #[serde(default, skip_serializing_if = "crate::cut::History::is_empty")]
+    pub cut: crate::cut::History,
+    /// Estimate price overrides: `board:Name`, `edge:Name`, `hardware:Name`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub prices: std::collections::BTreeMap<String, f64>,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -525,6 +557,10 @@ impl Project {
         Project {
             format: FORMAT.into(),
             name: name.into(),
+            uid: String::new(),
+            categories: Vec::new(),
+            tags: Vec::new(),
+            description: String::new(),
             materials: Vec::new(),
             edges: Vec::new(),
             cabinets: Vec::new(),
@@ -536,6 +572,8 @@ impl Project {
             guides: Vec::new(),
             methods: Vec::new(),
             sliding: Vec::new(),
+            cut: crate::cut::History::default(),
+            prices: std::collections::BTreeMap::new(),
         }
     }
 
@@ -610,6 +648,26 @@ impl Project {
         serde_json::to_string_pretty(self).expect("the project serialises")
     }
 
+    /// Gives the part a stable id if it has none. Called before saving a part.
+    pub fn ensure_uid(&mut self) {
+        if self.uid.is_empty() {
+            self.uid = new_uid();
+        }
+    }
+
+    /// Stable content hash, used by projects to notice that a source part changed.
+    /// Formatting and field order do not matter, and neither do the library metadata, the
+    /// price overrides or the cut history: only the part itself is hashed.
+    pub fn content_hash(&self) -> String {
+        let mut v = serde_json::to_value(self).unwrap_or(Value::Null);
+        if let Some(o) = v.as_object_mut() {
+            for k in ["uid", "categories", "tags", "description", "prices", "cut"] {
+                o.remove(k);
+            }
+        }
+        format!("{:016x}", fnv1a(v.to_string().as_bytes()))
+    }
+
     pub fn material(&self, name: &str) -> Result<&Material, String> {
         self.materials.iter().find(|m| m.name == name).ok_or_else(|| format!("no material “{name}”"))
     }
@@ -619,6 +677,24 @@ impl Project {
             .map(|n| self.edges.iter().find(|e| &e.name == n).ok_or_else(|| format!("no edge banding “{n}”")))
             .transpose()
     }
+}
+
+/// A stable id for a part: time, process and a counter, without a random-number dependency.
+fn new_uid() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    format!("{nanos:032x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+}
+
+/// FNV-1a 64: a small, stable content hash without a dependency.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
 }
 
 /// Name and article number in Bazis format `Name\rArticle`.
@@ -775,9 +851,17 @@ pub struct Part {
 
 impl Part {
     /// Positioned part: the bounding box is computed from the position, contour and thickness.
-    fn new(owner: u32, kind: Kind, panel: Panel) -> Result<Part, String> {
+    pub(crate) fn new(owner: u32, kind: Kind, panel: Panel) -> Result<Part, String> {
         let (lo, hi) = panel.bounds().ok_or_else(|| format!("part “{}” has no position", panel.name))?;
         Ok(Part { owner, id: 0, kind, panel, origin: lo, size: std::array::from_fn(|k| hi[k] - lo[k]) })
+    }
+
+    /// Recomputes the bounding box from the panel frame; used after moving or rotating a part.
+    pub(crate) fn reposition(&mut self) {
+        if let Some((lo, hi)) = self.panel.bounds() {
+            self.origin = lo;
+            self.size = std::array::from_fn(|k| hi[k] - lo[k]);
+        }
     }
 
     /// Generator part given by a bounding box: the plane is determined by the axis along which the thickness runs.

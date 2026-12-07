@@ -29,6 +29,29 @@ impl Doc {
     pub fn title(&self) -> String {
         self.session.as_ref().map_or_else(|| self.job.name.clone(), |s| s.project.name.clone())
     }
+
+    /// Nothing was added and nothing was saved: there is no document to show in the tab strip yet.
+    pub fn is_blank(&self) -> bool {
+        !self.dirty && self.path.is_none() && self.session.as_ref().is_some_and(|s| no_content(&s.project))
+    }
+}
+
+/// A project with nothing built yet. The tab strip checks this every frame, so it reads no files:
+/// the materials and edge bandings copied from the library on creation don't count as a document.
+fn no_content(p: &Project) -> bool {
+    p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty() && p.sliding.is_empty()
+}
+
+/// A project with no work in it: nothing built and no material added by hand either.
+fn blank_project(p: &Project) -> bool {
+    if !no_content(p) {
+        return false;
+    }
+    if p.materials.is_empty() && p.edges.is_empty() {
+        return true;
+    }
+    let (materials, edges) = (cabinetcraft_core::design::catalog::load_materials(), cabinetcraft_core::design::catalog::load_edges());
+    p.materials.iter().all(|m| materials.contains(m)) && p.edges.iter().all(|e| edges.contains(e))
 }
 
 /// What to ask before closing a tab with unsaved changes.
@@ -81,16 +104,16 @@ impl App {
     /// Materials and edge bandings that only came from the library (a project seeded on creation)
     /// don't count as work.
     pub(crate) fn current_is_blank(&self) -> bool {
-        !self.dirty
-            && self.path.is_none()
-            && self.session.as_ref().is_some_and(|s| {
-                let p = &s.project;
-                let only_library = {
-                    let (materials, edges) = (cabinetcraft_core::design::catalog::load_materials(), cabinetcraft_core::design::catalog::load_edges());
-                    p.materials.iter().all(|m| materials.contains(m)) && p.edges.iter().all(|e| edges.contains(e))
-                };
-                only_library && p.objects.is_empty() && p.cabinets.is_empty() && p.corners.is_empty() && p.countertops.is_empty() && p.sliding.is_empty()
-            })
+        !self.dirty && self.path.is_none() && self.session.as_ref().is_some_and(|s| blank_project(&s.project))
+    }
+
+    /// Document `i` is an empty unsaved project: the tab strip does not show it as an open document.
+    pub(crate) fn doc_is_blank(&self, i: usize) -> bool {
+        if i == self.active {
+            !self.dirty && self.path.is_none() && self.session.as_ref().is_some_and(|s| no_content(&s.project))
+        } else {
+            self.docs.get(i).is_some_and(Doc::is_blank)
+        }
     }
 
     /// Close tab `i` (without asking); closing the last one leaves an empty project.
@@ -102,7 +125,8 @@ impl App {
             let mut blank = Doc::empty();
             self.swap_doc(&mut blank);
             self.after_switch();
-            self.start = true;
+            // An open project, drawing or render stays in front: only with nothing else to show does the start page come back.
+            self.start = self.aux_tab.is_none();
             return;
         }
         if i == self.active {
@@ -144,7 +168,7 @@ impl App {
         }
     }
 
-    /// Closing the window with unsaved projects: the close is held back and each one is asked about in turn
+    /// Closing the window with unsaved documents: the close is held back and each one is asked about in turn
     /// (Save / Don't save / Cancel); once none is left the window closes. Cancel keeps the program open.
     pub(crate) fn quit_check(&mut self, ctx: &eframe::egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && self.screenshot.is_none() {
@@ -154,7 +178,7 @@ impl App {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
             self.quitting = true;
         }
-        if !self.quitting || self.close_ask.is_some() {
+        if !self.quitting || self.close_ask.is_some() || self.aux_close.is_some() {
             return;
         }
         let next = (0..self.docs.len()).find(|&i| if i == self.active { self.dirty } else { self.docs[i].dirty });
@@ -164,12 +188,30 @@ impl App {
                 self.request_close(i);
                 ctx.request_repaint();
             }
-            None => ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close),
+            // No part is left: the project, drawing and render documents are asked about in turn.
+            None => match [crate::AuxKind::Project, crate::AuxKind::Drawing, crate::AuxKind::Render].into_iter().find(|&kind| self.aux_dirty(kind)) {
+                Some(kind) => {
+                    self.aux_close = Some(kind);
+                    ctx.request_repaint();
+                }
+                None => ctx.send_viewport_cmd(eframe::egui::ViewportCommand::Close),
+            },
+        }
+    }
+
+    /// The project, drawing or render document of this kind has unsaved changes.
+    pub(crate) fn aux_dirty(&self, kind: crate::AuxKind) -> bool {
+        match kind {
+            crate::AuxKind::Project => self.project.as_ref().is_some_and(|s| s.dirty),
+            crate::AuxKind::Drawing => self.drawing_doc.as_ref().is_some_and(|s| s.dirty),
+            crate::AuxKind::Render => self.render_doc.as_ref().is_some_and(|s| s.dirty),
         }
     }
 
     fn any_dirty(&self) -> bool {
-        self.dirty || self.docs.iter().enumerate().any(|(i, d)| i != self.active && d.dirty)
+        self.dirty
+            || self.docs.iter().enumerate().any(|(i, d)| i != self.active && d.dirty)
+            || [crate::AuxKind::Project, crate::AuxKind::Drawing, crate::AuxKind::Render].into_iter().any(|kind| self.aux_dirty(kind))
     }
 
     /// The "Save changes?" window before closing a tab.
@@ -325,6 +367,67 @@ mod tests {
         let cmds = run(&mut app, true);
         assert!(!cmds.contains(&egui::ViewportCommand::CancelClose));
     }
+
+    /// A brand-new empty project is not an open document: no tab until something is added.
+    #[test]
+    fn empty_project_is_not_a_document() {
+        let mut app = App::default();
+        assert!(app.doc_is_blank(0));
+        app.exec("project.rename", json!({ "name": "Kitchen" }));
+        assert!(!app.doc_is_blank(0));
+    }
+
+    /// A part view (3D, Parts, Cutting) comes in front of the Start page and of a project, drawing or render tab.
+    #[test]
+    fn part_view_leaves_a_document_tab() {
+        let mut app = App { start: true, aux_tab: Some(crate::AuxKind::Render), ..App::default() };
+        app.show_pane(crate::Pane::Parts);
+        assert!(!app.start);
+        assert_eq!(app.aux_tab, None);
+        assert_eq!(app.view, crate::Pane::Parts);
+    }
+
+    /// Closing the window asks about an unsaved project document too, before anything is lost.
+    #[test]
+    fn closing_window_asks_about_an_unsaved_document() {
+        use eframe::egui;
+        let path = std::env::temp_dir().join(format!("cabinetcraft-doc-quit-{}.cabprj", std::process::id()));
+        std::fs::write(&path, cabinetcraft_core::assembly::Assembly::new("Kitchen", "").save()).unwrap();
+        let state = crate::project::State::open(&path).unwrap();
+        let mut app = App { project: Some(state), aux_tab: Some(crate::AuxKind::Project), ..App::default() };
+        app.project.as_mut().unwrap().dirty = true;
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 900.0))), ..Default::default() };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().events = vec![egui::ViewportEvent::Close];
+        let mut out = ctx.run_ui(input, |ui| {
+            eframe::App::logic(&mut app, ui.ctx(), &mut frame);
+            eframe::App::ui(&mut app, ui, &mut frame);
+        });
+        out.textures_delta.clear();
+        let cmds = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default();
+        assert!(cmds.contains(&egui::ViewportCommand::CancelClose));
+        assert_eq!(app.aux_close, Some(crate::AuxKind::Project));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Save on a project tab writes that document, not the part behind it.
+    #[test]
+    fn save_writes_the_active_document() {
+        let path = std::env::temp_dir().join(format!("cabinetcraft-doc-save-{}.cabprj", std::process::id()));
+        std::fs::write(&path, cabinetcraft_core::assembly::Assembly::new("Kitchen", "").save()).unwrap();
+        let state = crate::project::State::open(&path).unwrap();
+        let mut app = App { project: Some(state), aux_tab: Some(crate::AuxKind::Project), ..App::default() };
+        if let Some(s) = &mut app.project {
+            s.doc.name = "Saved kitchen".into();
+            s.dirty = true;
+        }
+        app.save(false);
+        assert!(!app.project.as_ref().unwrap().dirty);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("Saved kitchen"));
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 #[cfg(test)]
@@ -381,14 +484,14 @@ mod window_tests {
         for _ in 0..3 {
             run(&mut app, vec![], time);
         }
-        // The "Floor cabinet" icon is the first in the left palette: find the point where the mouse gets its description.
+        // The "Free panel" icon is the first in the left palette: find the point where the mouse gets its description.
         let mut found = None;
         'scan: for y in (60..400).step_by(6) {
             for x in (10..280).step_by(6) {
                 let p = egui::pos2(x as f32, y as f32);
                 run(&mut app, vec![egui::Event::PointerMoved(p)], time);
                 run(&mut app, vec![], time);
-                if crate::icons::take_hover(&ctx).is_some_and(|t| t.starts_with("Floor cabinet")) {
+                if crate::icons::take_hover(&ctx).is_some_and(|t| t.starts_with("Free panel")) {
                     found = Some(p);
                     break 'scan;
                 }

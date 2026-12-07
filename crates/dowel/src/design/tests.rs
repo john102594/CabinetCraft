@@ -22,6 +22,78 @@ fn by_name<'a>(parts: &'a [Part], name: &str) -> Vec<&'a Part> {
     parts.iter().filter(|p| p.panel.name == name).collect()
 }
 
+/// A project with the board the door-type tests use.
+fn door_type_session() -> Session {
+    let mut s = Session::new(Project::new("Door types"));
+    s.execute("material.add", &json!({"name": "Board 18", "thickness": 18})).unwrap();
+    s
+}
+
+#[test]
+fn cabinet_door_type_hinged_uses_the_door_count() {
+    let mut s = door_type_session();
+    let out = s
+        .execute("cabinet.add", &json!({"width": 800, "height": 2000, "depth": 600, "material": "Board 18", "doors": 2}))
+        .unwrap();
+    assert_eq!(out["door_type"], "hinged");
+    assert_eq!(s.project.cabinets[0].doors, 2);
+    assert!(s.project.sliding.is_empty());
+    assert_eq!(by_name(&build(&s.project).unwrap(), "Door").len(), 2);
+}
+
+#[test]
+fn cabinet_door_type_none_drops_the_doors() {
+    let mut s = door_type_session();
+    let out = s
+        .execute("cabinet.add", &json!({"width": 800, "height": 2000, "depth": 600, "material": "Board 18", "door_type": "none", "doors": 3}))
+        .unwrap();
+    assert_eq!(out["door_type"], "none");
+    assert_eq!(s.project.cabinets[0].doors, 0);
+    assert!(s.project.sliding.is_empty());
+    assert!(by_name(&build(&s.project).unwrap(), "Door").is_empty());
+}
+
+#[test]
+fn cabinet_door_type_sliding_creates_the_system() {
+    let mut s = door_type_session();
+    let out = s
+        .execute("cabinet.add", &json!({"width": 1200, "height": 2200, "depth": 600, "material": "Board 18", "door_type": "sliding", "leaves": 2}))
+        .unwrap();
+    assert_eq!(out["door_type"], "sliding");
+    assert_eq!(out["sliding"]["leaves"], 2);
+    assert_eq!(out["sliding"]["tracks"], 2);
+    assert_eq!(s.project.cabinets[0].doors, 0);
+    assert_eq!(s.project.sliding.len(), 1);
+    assert_eq!(s.project.sliding[0].n, 2);
+    let parts = build(&s.project).unwrap();
+    assert!(by_name(&parts, "Door").is_empty(), "a sliding cabinet has no hinged fronts");
+    assert_eq!(parts.iter().filter(|p| p.kind == Kind::Sliding).count(), 2);
+    let hardware = sliding::models(&s.project);
+    assert!(hardware.iter().any(|(f, _)| f.name == crate::i18n::t("Sliding top track")));
+    assert!(hardware.iter().any(|(f, _)| f.name == crate::i18n::t("Sliding bottom guide")));
+}
+
+#[test]
+fn cabinet_door_type_sliding_three_leaves() {
+    let mut s = door_type_session();
+    let out = s
+        .execute("cabinet.add", &json!({"width": 1200, "height": 2200, "depth": 600, "material": "Board 18", "door_type": "sliding", "leaves": 3}))
+        .unwrap();
+    assert_eq!(out["sliding"]["leaves"], 3);
+    assert_eq!(s.project.sliding[0].n, 3);
+    assert_eq!(build(&s.project).unwrap().iter().filter(|p| p.kind == Kind::Sliding).count(), 3);
+}
+
+#[test]
+fn cabinet_door_type_rejects_other_values() {
+    let mut s = door_type_session();
+    let before = s.project.clone();
+    assert!(s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board 18", "door_type": "folding"})).is_err());
+    assert!(s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board 18", "door_type": "sliding", "leaves": 1})).is_err());
+    assert!(s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board 18", "door_type": "sliding", "leaves": 4})).is_err());
+    assert_eq!(s.project, before);
+}
+
 #[test]
 fn wardrobe_parts_and_sizes() {
     let s = wardrobe();

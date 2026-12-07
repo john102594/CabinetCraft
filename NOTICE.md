@@ -10,3 +10,5 @@
   - `packaging/windows/dowel-craft.wxs` — MSI installer (WiX), modelled on `assets/platforms/windows/solidcraft.wxs`.
   - `apps/gui/src/viewport.rs` — 3D grid plane choice (`grid_axis`: floor first, the facing wall for an edge-on view, with hysteresis) and the 1-2-5 grid step, after `grid_plane` and `grid_step` in `crates/engine/src/view.rs`.
   - `apps/gui/build.rs` — icon in the `.exe`; the `.dmg` step in `.github/workflows/release.yml` — modelled on `packaging/macos/package.sh`.
+- **Fluent Emoji** (github.com/microsoft/fluentui-emoji) — MIT, Copyright (c) Microsoft Corporation.
+  - `apps/gui/assets/icons/part.png` (Package), `project.png` (Houses), `drawing.png` (Triangular ruler) and `render.png` (Camera with flash); the full license is in `apps/gui/assets/icons/LICENSE`.
