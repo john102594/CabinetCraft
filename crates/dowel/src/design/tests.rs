@@ -1621,3 +1621,98 @@ fn removing_a_partition_keeps_the_other_key() {
         "the surviving partition keeps its key"
     );
 }
+
+/// A joint override flips who runs outside: the top extends over the left side and that side shortens.
+#[test]
+fn joint_priority_flip_changes_both_parts() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    let part = |s: &Session, k: &str| build(&s.project).unwrap().into_iter().find(|p| p.key == k).expect("the part");
+    // Method default: the sides run the full height, the top sits between them.
+    assert_eq!(part(&s, &key("top")).size[0], 768.0);
+    assert_eq!(part(&s, &key("left-side")).size[1], 2000.0);
+    s.execute("joint.set", &json!({"part": key("top"), "over": key("left-side")})).unwrap();
+    let top = part(&s, &key("top"));
+    let side = part(&s, &key("left-side"));
+    assert_eq!(top.origin[0], 0.0, "the top now covers the left side");
+    assert_eq!(top.size[0], 784.0, "the top grew by the side thickness");
+    assert_eq!(side.size[1], 1984.0, "the left side stops under the top");
+    assert_eq!(part(&s, &key("right-side")).size[1], 2000.0, "the right joint is untouched");
+}
+
+/// Reversing the override restores the exact geometry of every part.
+#[test]
+fn joint_priority_reversal_restores_every_size() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    let sizes = |s: &Session| -> std::collections::BTreeMap<String, ([f64; 3], [f64; 3])> {
+        build(&s.project).unwrap().into_iter().map(|p| (p.key.clone(), (p.origin, p.size))).collect()
+    };
+    let before = sizes(&s);
+    s.execute("joint.set", &json!({"part": key("top"), "over": key("left-side")})).unwrap();
+    assert_ne!(sizes(&s), before, "the flip changed the geometry");
+    s.execute("joint.set", &json!({"part": key("left-side"), "over": key("top")})).unwrap();
+    assert_eq!(sizes(&s), before, "reversing restores every part exactly");
+}
+
+/// Without overrides the method-level rule decides, unchanged.
+#[test]
+fn joint_priority_without_overrides_follows_the_method() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    s.project.methods.push(Method { name: "Top bottom".into(), priority: Priority::TopBottom, ..Method::default() });
+    s.execute("cabinet.set", &json!({"id": id, "method": "Top bottom"})).unwrap();
+    let parts = build(&s.project).unwrap();
+    let top = parts.iter().find(|p| p.key == format!("{id}:top")).unwrap();
+    let side = parts.iter().find(|p| p.key == format!("{id}:left-side")).unwrap();
+    assert_eq!(top.size[0], 800.0, "top and bottom run the full width");
+    assert_eq!(side.size[1], 2000.0 - 80.0 - 32.0, "the sides sit between them");
+}
+
+/// A priority cycle is refused by the build with a structured error.
+#[test]
+fn joint_priority_cycle_is_rejected() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let top = format!("{id}:top");
+    let side = format!("{id}:left-side");
+    s.project.part_edits.push(PartEdit { key: top.clone(), priority_over: vec![side.clone()] });
+    s.project.part_edits.push(PartEdit { key: side.clone(), priority_over: vec![top.clone()] });
+    let err = build(&s.project).unwrap_err();
+    assert!(err.contains("priority cycle"), "structured error: {err}");
+}
+
+/// The override survives save and load, and joint.set refuses parts that do not exist.
+#[test]
+fn joint_priority_round_trips_and_validates() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    s.execute("joint.set", &json!({"part": key("top"), "over": key("left-side")})).unwrap();
+    let file = s.project.save();
+    let back = Project::load(&file).unwrap();
+    assert_eq!(back, s.project);
+    assert_eq!(build(&back).unwrap(), build(&s.project).unwrap());
+    let err = s.execute("joint.set", &json!({"part": key("top"), "over": "nope"})).unwrap_err();
+    assert!(err.contains("nope"), "unknown parts are listed in the error: {err}");
+}
+
+/// joint.list reports the carcass joints of a part and the current winner.
+#[test]
+fn joint_list_reports_the_carcass_joints() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let top = format!("{id}:top");
+    let left = format!("{id}:left-side");
+    let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(rows.len(), 2, "the top meets both sides: {rows:?}");
+    assert_eq!(rows[0]["winner"], json!(left), "the sides win by default");
+    assert_eq!(rows[0]["explicit"], json!(false));
+    s.execute("joint.set", &json!({"part": top, "over": left})).unwrap();
+    let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
+    assert_eq!(rows.as_array().unwrap()[0]["winner"], json!(top));
+    assert_eq!(rows.as_array().unwrap()[0]["explicit"], json!(true));
+}

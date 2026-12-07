@@ -22,6 +22,11 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 
 The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
 
+Part joints use the stable part keys returned by `parts`: `joint.set {part, over}` makes one part run
+outside the other at their joint and resizes both, `joint.clear {part, other}` returns to the method rule,
+and `joint.list {part}` reports the carcass joints of a part with the current winner and whether the choice
+is explicit.
+
 ## Library commands
 
 Board materials and edge bandings have a machine-global library in the core (`design::catalog`). It lives next

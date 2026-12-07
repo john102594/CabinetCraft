@@ -45,6 +45,12 @@ time and is not stored; what is stored is the identity it derives from:
 All four fields are optional on read: a file saved before they existed loads unchanged and gains ids on
 load. The `parts` command returns the key of every row.
 
+Per-part edits live in `Project.part_edits`, a list keyed by that same key. Priority overrides
+(`priority_over`) are the first kind: `joint.set` stores who runs outside at a joint and removes the
+opposite relation, `joint.clear` drops it, and build rejects cycles with `priority cycle: …`. Entries for
+parts that no longer exist, and references to them, are pruned after every successful build, so deleting a
+part also deletes its edits.
+
 ## Project document (`.cabprj`)
 
 A project stores:

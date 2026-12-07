@@ -520,6 +520,27 @@ pub struct Project {
     /// Estimate price overrides: `board:Name`, `edge:Name`, `hardware:Name`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub prices: std::collections::BTreeMap<String, f64>,
+    /// Per-part edits keyed by [`Part::key`]. Stale entries are pruned after every successful build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_edits: Vec<PartEdit>,
+}
+
+/// A per-part edit keyed by [`Part::key`]. Every field is optional: an edit carries only what changed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PartEdit {
+    /// The part this edit applies to.
+    pub key: String,
+    /// Parts this one runs over at their joint, overriding the manufacturing method.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority_over: Vec<String>,
+}
+
+impl PartEdit {
+    /// Nothing left to apply: the entry can be dropped.
+    pub fn is_empty(&self) -> bool {
+        self.priority_over.is_empty()
+    }
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -586,6 +607,7 @@ impl Project {
             sliding: Vec::new(),
             cut: crate::cut::History::default(),
             prices: std::collections::BTreeMap::new(),
+            part_edits: Vec::new(),
         }
     }
 
@@ -615,7 +637,8 @@ impl Project {
         p.format = FORMAT.into();
         p.rename_legacy_fasteners();
         p.normalize_part_ids();
-        build(&p)?;
+        let parts = build(&p)?;
+        p.prune_part_edits(&parts);
         Ok(p)
     }
 
@@ -683,6 +706,28 @@ impl Project {
             let mut next = 1 + c.shelf_ids.iter().copied().max().unwrap_or(0);
             sync_ids(&mut c.shelf_ids, c.shelves.len(), &mut next);
         }
+    }
+
+    /// Whether `a` runs over `b` at their joint: an explicit per-part override wins over the method rule.
+    /// `None` — no explicit relation between the pair, so the caller applies the method default.
+    pub fn priority_over(&self, a: &str, b: &str) -> Option<bool> {
+        let over = self.part_edits.iter().any(|e| e.key == a && e.priority_over.iter().any(|k| k == b));
+        let under = self.part_edits.iter().any(|e| e.key == b && e.priority_over.iter().any(|k| k == a));
+        match (over, under) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// Drops edits whose part no longer exists, and priority references to missing parts.
+    pub fn prune_part_edits(&mut self, parts: &[Part]) {
+        let keys: std::collections::BTreeSet<&str> = parts.iter().map(|p| p.key.as_str()).collect();
+        self.part_edits.retain(|e| keys.contains(e.key.as_str()));
+        for e in &mut self.part_edits {
+            e.priority_over.retain(|k| keys.contains(k.as_str()));
+        }
+        self.part_edits.retain(|e| !e.is_empty());
     }
 
     /// Stable content hash, used by projects to notice that a source part changed.
@@ -1017,8 +1062,56 @@ fn sync_ids(ids: &mut Vec<u32>, len: usize, next: &mut u32) {
     }
 }
 
+/// Rejects contradictory priority overrides: a cycle leaves the joint order undefined.
+fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        Open,
+        Done,
+    }
+    fn visit<'a>(
+        node: &'a str,
+        graph: &BTreeMap<&'a str, Vec<&'a str>>,
+        marks: &mut BTreeMap<&'a str, Mark>,
+        path: &mut Vec<&'a str>,
+    ) -> Result<(), String> {
+        match marks.get(node) {
+            Some(Mark::Done) => return Ok(()),
+            Some(Mark::Open) => {
+                let at = path.iter().position(|n| *n == node).unwrap_or(0);
+                let mut chain: Vec<&str> = path[at..].to_vec();
+                chain.push(node);
+                return Err(format!("priority cycle: {}", chain.join(" → ")));
+            }
+            None => {}
+        }
+        marks.insert(node, Mark::Open);
+        path.push(node);
+        if let Some(next) = graph.get(node) {
+            for &n in next {
+                visit(n, graph, marks, path)?;
+            }
+        }
+        path.pop();
+        marks.insert(node, Mark::Done);
+        Ok(())
+    }
+    let mut graph: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for e in edits {
+        graph.entry(e.key.as_str()).or_default().extend(e.priority_over.iter().map(String::as_str));
+    }
+    let mut marks = BTreeMap::new();
+    let mut path = Vec::new();
+    for &node in graph.keys() {
+        visit(node, &graph, &mut marks, &mut path)?;
+    }
+    Ok(())
+}
+
 /// Builds the parts of all cabinets. Error if the parameters don't yield a valid product.
 pub fn build(p: &Project) -> Result<Vec<Part>, String> {
+    check_priority_cycles(&p.part_edits)?;
     let mut parts = Vec::new();
     for c in &p.cabinets {
         cabinet(p, c, &mut parts).map_err(|e| format!("cabinet {} “{}”: {e}", c.id, c.name))?;
@@ -1329,19 +1422,32 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     // Sides: the frame puts a vertical part's back face (Z = 0) towards +X — inside for the left one.
     // Priority decides who runs the full height: the sides, or the top and the bottom.
     let (sy, sh) = if c.legs { (c.plinth, h - c.plinth) } else { (0.0, h) };
-    let (bw2, bh2, bx2, by2) = match priority {
-        Priority::Sides => (inner_w, t, t, c.plinth),
-        Priority::TopBottom => (w, t, 0.0, c.plinth),
+    // Per-joint priority: an explicit override on either part wins over the method rule.
+    let joint = |a: &str, b: &str| {
+        p.priority_over(&format!("{}:{a}", c.id), &format!("{}:{b}", c.id))
+            .unwrap_or(priority == Priority::TopBottom)
     };
-    let (sh2, sy2) = match priority {
-        Priority::Sides => (sh, sy),
-        Priority::TopBottom => (h - c.plinth - 2.0 * t, c.plinth + t),
-    };
-    add(Kind::Body, "left-side", grooved(vertical("Left side", sh2), true, true), [0.0, sy2, 0.0], [t, sh2, d])?;
-    add(Kind::Body, "right-side", grooved(vertical("Right side", sh2), true, false), [w - t, sy2, 0.0], [t, sh2, d])?;
+    let (top_left, top_right) = (joint("top", "left-side"), joint("top", "right-side"));
+    let (bottom_left, bottom_right) = (joint("bottom", "left-side"), joint("bottom", "right-side"));
+    // The top and the bottom cover the sides they win over; each side stops at the panel above and below.
+    let bottom = (if bottom_left { 0.0 } else { t }, if bottom_right { w } else { w - t });
+    let top = (if top_left { 0.0 } else { t }, if top_right { w } else { w - t });
+    let (left_y, left_h) = (
+        if bottom_left { c.plinth + t } else { sy },
+        (if top_left { h - t } else { sy + sh }) - (if bottom_left { c.plinth + t } else { sy }),
+    );
+    let (right_y, right_h) = (
+        if bottom_right { c.plinth + t } else { sy },
+        (if top_right { h - t } else { sy + sh }) - (if bottom_right { c.plinth + t } else { sy }),
+    );
+    if left_h <= 1e-6 || right_h <= 1e-6 {
+        return Err("the joint priority leaves a side with no height".into());
+    }
+    add(Kind::Body, "left-side", grooved(vertical("Left side", left_h), true, true), [0.0, left_y, 0.0], [t, left_h, d])?;
+    add(Kind::Body, "right-side", grooved(vertical("Right side", right_h), true, false), [w - t, right_y, 0.0], [t, right_h, d])?;
     // Horizontal parts have their back face up — inside for the bottom.
-    add(Kind::Body, "bottom", grooved(horizontal("Bottom", bw2), false, true), [bx2, by2, 0.0], [bw2, bh2, d])?;
-    add(Kind::Body, "top", grooved(horizontal("Top panel", bw2), false, false), [bx2, h - t, 0.0], [bw2, bh2, d])?;
+    add(Kind::Body, "bottom", grooved(horizontal("Bottom", bottom.1 - bottom.0), false, true), [bottom.0, c.plinth, 0.0], [bottom.1 - bottom.0, t, d])?;
+    add(Kind::Body, "top", grooved(horizontal("Top panel", top.1 - top.0), false, false), [top.0, h - t, 0.0], [top.1 - top.0, t, d])?;
     // Partitions and shelves stop at a grooved back panel.
     let inner_d = d - back_z;
     let vertical = |name: &str, height: f64| rect(name, m, inner_d, height, Texture::Vertical, &[RIGHT], edge);

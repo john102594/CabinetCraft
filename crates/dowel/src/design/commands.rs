@@ -55,6 +55,9 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("shelf.remove", "{cabinet, index}"),
     ("partition.add", "{cabinet, x}"),
     ("partition.remove", "{cabinet, index}"),
+    ("joint.set", "{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation"),
+    ("joint.clear", "{part, other} — drop an explicit priority between two parts and use the method rule again"),
+    ("joint.list", "{part} — the carcass joints of a part: a, b, winner, explicit"),
     ("countertop.add", "{material, length, depth, position?: [x,y,z] of the left bottom back corner, edge?, name?} → {id}"),
     ("countertop.set", "{id, ...fields}"),
     ("countertop.remove", "{id}"),
@@ -146,7 +149,8 @@ impl Session {
     /// Replaces the whole project (script result): one undo entry; the project must build.
     pub fn apply_project(&mut self, mut next: Project) -> Result<(), String> {
         next.normalize_part_ids();
-        build(&next)?;
+        let parts = build(&next)?;
+        next.prune_part_edits(&parts);
         self.undo.push(std::mem::replace(&mut self.project, next));
         self.redo.clear();
         Ok(())
@@ -191,7 +195,8 @@ impl Session {
         let mut next = self.project.clone();
         let out = apply(&mut next, cmd, p)?;
         next.normalize_part_ids();
-        build(&next)?;
+        let parts = build(&next)?;
+        next.prune_part_edits(&parts);
         // Nothing changed (a guide line where one already is): no empty undo step.
         if next != self.project {
             self.undo.push(std::mem::replace(&mut self.project, next));
@@ -670,6 +675,77 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if i < c.partition_ids.len() {
                 c.partition_ids.remove(i);
             }
+        }
+        "joint.set" => {
+            let part = s(p, "part")?.to_string();
+            let over = s(p, "over")?.to_string();
+            if part == over {
+                return Err(format!("a part cannot run over itself ({part})"));
+            }
+            let keys: std::collections::BTreeSet<String> = build(pr)?.into_iter().map(|p| p.key).collect();
+            for k in [&part, &over] {
+                if !keys.contains(k) {
+                    return Err(format!("no part “{k}”"));
+                }
+            }
+            // One relation per pair: setting it also removes the opposite direction.
+            for e in &mut pr.part_edits {
+                if e.key == over || e.key == part {
+                    e.priority_over.retain(|k| k != &part && k != &over);
+                }
+            }
+            match pr.part_edits.iter_mut().find(|e| e.key == part) {
+                Some(e) => e.priority_over.push(over),
+                None => pr.part_edits.push(PartEdit { key: part, priority_over: vec![over] }),
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+            check_priority_cycles(&pr.part_edits)?;
+        }
+        "joint.clear" => {
+            let part = s(p, "part")?.to_string();
+            let other = s(p, "other")?.to_string();
+            for e in &mut pr.part_edits {
+                if e.key == part || e.key == other {
+                    e.priority_over.retain(|k| k != &part && k != &other);
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "joint.list" => {
+            let part = s(p, "part")?;
+            let (owner, role) = part.split_once(':').ok_or_else(|| format!("not a part key: “{part}”"))?;
+            let id: u32 = owner.parse().map_err(|_| format!("not a part key: “{part}”"))?;
+            let Some(c) = pr.cabinets.iter().find(|c| c.id == id) else {
+                return Ok(Value::Array(Vec::new()));
+            };
+            let priority = c
+                .method
+                .as_ref()
+                .and_then(|name| pr.methods.iter().find(|m| &m.name == name))
+                .map_or(Priority::Sides, |m| m.priority);
+            let part_is_side = matches!(role, "left-side" | "right-side");
+            let others: &[&str] = if part_is_side {
+                &["top", "bottom"]
+            } else if matches!(role, "top" | "bottom") {
+                &["left-side", "right-side"]
+            } else {
+                &[]
+            };
+            let rows: Vec<Value> = others
+                .iter()
+                .map(|other_role| {
+                    let other = format!("{owner}:{other_role}");
+                    let explicit = pr.priority_over(part, &other);
+                    let sides_win = priority == Priority::Sides;
+                    let part_wins = explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
+                    json!({
+                        "a": part, "b": other,
+                        "winner": if part_wins { part } else { other.as_str() },
+                        "explicit": explicit.is_some(),
+                    })
+                })
+                .collect();
+            return Ok(Value::Array(rows));
         }
         "countertop.add" | "countertop.set" | "countertop.remove" => {
             let id = pr.next_id();
