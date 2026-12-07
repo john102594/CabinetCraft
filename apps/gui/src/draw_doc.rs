@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design::Part;
-use cabinetcraft_core::drawing_doc::{self, Drawing, Sheet, View, ViewKind};
+use cabinetcraft_core::drawing_doc::{self, Dimension, DimensionKind, Drawing, Sheet, View, ViewKind};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// Validation and file errors.
@@ -31,25 +31,31 @@ const SNAP_PX: f32 = 8.0;
 /// Pointer distance, in screen points, within which an edge highlights.
 const EDGE_HOVER_PX: f32 = 6.0;
 
-/// How a quick dimension projects the two picked points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DimKind {
-    /// Straight between the points, as before.
-    Aligned,
-    /// Along X: the second point keeps the first one's Y.
-    Horizontal,
-    /// Along Y: the second point keeps the first one's X.
-    Vertical,
+/// Interface name of a dimension kind.
+fn dim_kind_name(kind: DimensionKind) -> &'static str {
+    match kind {
+        DimensionKind::Aligned => "Aligned",
+        DimensionKind::Horizontal => "Horizontal",
+        DimensionKind::Vertical => "Vertical",
+        DimensionKind::Radial => "Radial",
+        DimensionKind::Diametral => "Diametral",
+    }
 }
 
-impl DimKind {
-    fn label(self) -> &'static str {
-        match self {
-            DimKind::Aligned => "Aligned",
-            DimKind::Horizontal => "Horizontal",
-            DimKind::Vertical => "Vertical",
-        }
+/// The `kind` value of `dimension.add`.
+fn dim_kind_arg(kind: DimensionKind) -> &'static str {
+    match kind {
+        DimensionKind::Aligned => "aligned",
+        DimensionKind::Horizontal => "horizontal",
+        DimensionKind::Vertical => "vertical",
+        DimensionKind::Radial => "radial",
+        DimensionKind::Diametral => "diametral",
     }
+}
+
+/// Radial and diametral dimensions pick the centre first, then a point on the circle.
+fn circle_dimension(kind: DimensionKind) -> bool {
+    matches!(kind, DimensionKind::Radial | DimensionKind::Diametral)
 }
 
 /// One projected edge of a part box on the sheet, in sheet millimetres.
@@ -90,7 +96,7 @@ pub struct State {
     zoom: f32,
     pan: Vec2,
     dimension_mode: bool,
-    dimension_kind: DimKind,
+    dimension_kind: DimensionKind,
     pending: Option<[f64; 2]>,
     dimension_offset: f64,
     dimension_text: String,
@@ -114,7 +120,7 @@ impl State {
             zoom: 1.0,
             pan: Vec2::ZERO,
             dimension_mode: false,
-            dimension_kind: DimKind::Aligned,
+            dimension_kind: DimensionKind::Aligned,
             pending: None,
             dimension_offset: 6.0,
             dimension_text: String::new(),
@@ -437,10 +443,16 @@ impl State {
         {
             self.pending = None;
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::t("Kind"));
-            for kind in [DimKind::Aligned, DimKind::Horizontal, DimKind::Vertical] {
-                ui.selectable_value(&mut self.dimension_kind, kind, crate::i18n::t(kind.label()));
+            for kind in [
+                DimensionKind::Aligned,
+                DimensionKind::Horizontal,
+                DimensionKind::Vertical,
+                DimensionKind::Radial,
+                DimensionKind::Diametral,
+            ] {
+                ui.selectable_value(&mut self.dimension_kind, kind, crate::i18n::t(dim_kind_name(kind)));
             }
         });
         ui.horizontal(|ui| {
@@ -455,21 +467,26 @@ impl State {
         });
         if let Some(p) = self.pending {
             ui.horizontal(|ui| {
-                ui.weak(crate::i18n::t(format!("First point: {:.0}, {:.0} mm", p[0], p[1])));
+                let first = if circle_dimension(self.dimension_kind) {
+                    crate::i18n::t(format!("Centre: {:.0}, {:.0} mm", p[0], p[1]))
+                } else {
+                    crate::i18n::t(format!("First point: {:.0}, {:.0} mm", p[0], p[1]))
+                };
+                ui.weak(first);
                 if ui.small_button(crate::i18n::t("Cancel point")).clicked() {
                     self.pending = None;
                 }
             });
-            ui.weak(crate::i18n::t("Click the second point; Esc cancels"));
+            ui.weak(crate::i18n::t(if circle_dimension(self.dimension_kind) {
+                "Click a point on the circle; Esc cancels"
+            } else {
+                "Click the second point; Esc cancels"
+            }));
         }
         let rows: Vec<(u32, String)> = sheet
             .dimensions
             .iter()
-            .map(|d| {
-                let measured = (d.to[0] - d.from[0]).hypot(d.to[1] - d.from[1]);
-                let label = if d.text.is_empty() { format!("{} mm", mm_text(measured)) } else { d.text.clone() };
-                (d.id, format!("{label} · {:.0},{:.0} → {:.0},{:.0}", d.from[0], d.from[1], d.to[0], d.to[1]))
-            })
+            .map(|d| (d.id, format!("{} · {:.0},{:.0} → {:.0},{:.0}", dimension_label(d), d.from[0], d.from[1], d.to[0], d.to[1])))
             .collect();
         egui::ScrollArea::vertical().id_salt("drawing_dimensions").max_height(132.0).show(ui, |ui| {
             for (id, label) in rows {
@@ -657,11 +674,15 @@ impl State {
             );
         }
 
-        // Dimensions: the measured line offset along its normal, with the extension lines.
+        // Dimensions: the measured line offset along its normal, or a leader for a circle.
         for d in &sheet.dimensions {
-            let line = dim_line(d.from, d.to, d.offset);
-            let label = if d.text.is_empty() { mm_text(line.measured) } else { d.text.clone() };
-            draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(7.0), DIM);
+            let label = dimension_label(d);
+            if circle_dimension(d.kind) {
+                draw_radial_dim(&p, &to, d.from, d.to, d.kind, &label, (3.0 * scale).max(7.0));
+            } else {
+                let line = dim_line(d.from, d.to, d.offset);
+                draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(7.0), DIM);
+            }
         }
 
         // Notes start at the bottom left and go up, as in the SVG.
@@ -692,12 +713,22 @@ impl State {
             // Before the second click: the projected measurement follows the pointer.
             if let (Some(a), Some(b)) = (self.pending, picked) {
                 let end = projected(a, b, self.dimension_kind);
-                let line = dim_line(a, end, self.dimension_offset);
-                // The live preview always shows the distance it would measure; a text override
+                // The live preview always shows the value it would measure; a text override
                 // is applied when the dimension is placed.
-                let label = mm_text(line.measured);
-                draw_dim_line(&p, &to, &line, &label, (3.0 * scale).max(9.0), DIM);
-                if self.dimension_kind != DimKind::Aligned {
+                let font = (3.0 * scale).max(9.0);
+                if circle_dimension(self.dimension_kind) {
+                    let measured = (end[0] - a[0]).hypot(end[1] - a[1]);
+                    let label = if self.dimension_kind == DimensionKind::Radial {
+                        format!("R{}", mm_text(measured))
+                    } else {
+                        format!("Ø{}", mm_text(measured * 2.0))
+                    };
+                    draw_radial_dim(&p, &to, a, end, self.dimension_kind, &label, font);
+                } else {
+                    let line = dim_line(a, end, self.dimension_offset);
+                    draw_dim_line(&p, &to, &line, &mm_text(line.measured), font, DIM);
+                }
+                if matches!(self.dimension_kind, DimensionKind::Horizontal | DimensionKind::Vertical) {
                     // The raw pointer direction shows what is being projected.
                     p.line_segment([to(a), to(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
                 }
@@ -722,6 +753,8 @@ impl State {
             }
             let hint = if self.pending.is_some() {
                 "Click the second point; Esc cancels"
+            } else if circle_dimension(self.dimension_kind) {
+                "Click the centre of the circle"
             } else {
                 "Click the first point"
             };
@@ -756,7 +789,14 @@ impl State {
                         let text = std::mem::take(&mut self.dimension_text);
                         self.exec(
                             "dimension.add",
-                            serde_json::json!({"sheet": sheet.id, "from": a, "to": end, "offset": offset, "text": text}),
+                            serde_json::json!({
+                                "sheet": sheet.id,
+                                "kind": dim_kind_arg(self.dimension_kind),
+                                "from": a,
+                                "to": end,
+                                "offset": offset,
+                                "text": text
+                            }),
                         );
                     }
                 }
@@ -850,12 +890,73 @@ fn draw_dim_line(
     );
 }
 
-/// Projects the second picked point along the axis the dimension measures.
-fn projected(a: [f64; 2], b: [f64; 2], kind: DimKind) -> [f64; 2] {
+/// The printed label of a dimension: the measured value, `R…`/`Ø…`, or the override text.
+fn dimension_label(d: &Dimension) -> String {
+    let measured = (d.to[0] - d.from[0]).hypot(d.to[1] - d.from[1]);
+    let value = match d.kind {
+        DimensionKind::Radial => format!("R{}", mm_text(measured)),
+        DimensionKind::Diametral => format!("Ø{}", mm_text(measured * 2.0)),
+        DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => mm_text(measured),
+    };
+    if d.text.is_empty() { value } else { d.text.clone() }
+}
+
+/// Paints a radial or diametral dimension: a leader through the centre, arrowheads and the label.
+fn draw_radial_dim(
+    p: &egui::Painter,
+    map: &dyn Fn([f64; 2]) -> Pos2,
+    from: [f64; 2],
+    to: [f64; 2],
+    kind: DimensionKind,
+    label: &str,
+    font: f32,
+) {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let radius = dx.hypot(dy).max(1e-9);
+    let (ux, uy) = (dx / radius, dy / radius);
+    let radial = kind == DimensionKind::Radial;
+    // A diameter spans the circle: the leader starts opposite the rim point, through the centre.
+    let tail = if radial { from } else { [from[0] - ux * radius, from[1] - uy * radius] };
+    p.line_segment([map(tail), map(to)], Stroke::new(1.4, DIM));
+    arrow_head(p, map(to), Vec2::new(ux as f32, uy as f32));
+    if radial {
+        p.circle_filled(map(from), 2.5, DIM);
+    } else {
+        arrow_head(p, map(tail), Vec2::new(-ux as f32, -uy as f32));
+    }
+    // Beside the middle of the leader, clear of the line.
+    let mid = [(tail[0] + to[0]) / 2.0, (tail[1] + to[1]) / 2.0];
+    p.text(
+        map([mid[0] - uy * 2.5, mid[1] + ux * 2.5]),
+        Align2::CENTER_BOTTOM,
+        label,
+        FontId::proportional(font),
+        DIM,
+    );
+}
+
+/// Arrowhead of a dimension, in screen points: two strokes opening back from the tip.
+fn arrow_head(p: &egui::Painter, tip: Pos2, dir: Vec2) {
+    let length = 7.0;
+    if dir.length() <= f32::EPSILON {
+        return;
+    }
+    let dir = dir / dir.length();
+    let (c, sn) = (0.35_f32.cos(), 0.35_f32.sin());
+    for sign in [1.0_f32, -1.0] {
+        // `dir` rotated by ±spread and reversed, so both strokes run back from the tip.
+        let rot = Vec2::new(dir.x * c - dir.y * sn * sign, dir.x * sn * sign + dir.y * c);
+        p.line_segment([tip, tip - rot * length], Stroke::new(1.2, DIM));
+    }
+}
+
+/// Projects the second picked point along the axis the dimension measures. Radial and diametral
+/// dimensions keep it as picked: the first point is the centre.
+fn projected(a: [f64; 2], b: [f64; 2], kind: DimensionKind) -> [f64; 2] {
     match kind {
-        DimKind::Aligned => b,
-        DimKind::Horizontal => [b[0], a[1]],
-        DimKind::Vertical => [a[0], b[1]],
+        DimensionKind::Aligned | DimensionKind::Radial | DimensionKind::Diametral => b,
+        DimensionKind::Horizontal => [b[0], a[1]],
+        DimensionKind::Vertical => [a[0], b[1]],
     }
 }
 
@@ -944,15 +1045,27 @@ mod tests {
     #[test]
     fn dimension_kinds_project_one_axis() {
         let (a, b) = ([10.0, 20.0], [50.0, 70.0]);
-        assert_eq!(projected(a, b, DimKind::Aligned), b);
-        assert_eq!(projected(a, b, DimKind::Horizontal), [50.0, 20.0]);
-        assert_eq!(projected(a, b, DimKind::Vertical), [10.0, 70.0]);
-        let horizontal = dim_line(a, projected(a, b, DimKind::Horizontal), 6.0);
+        assert_eq!(projected(a, b, DimensionKind::Aligned), b);
+        assert_eq!(projected(a, b, DimensionKind::Horizontal), [50.0, 20.0]);
+        assert_eq!(projected(a, b, DimensionKind::Vertical), [10.0, 70.0]);
+        assert_eq!(projected(a, b, DimensionKind::Radial), b, "a radius keeps the picked rim point");
+        assert_eq!(projected(a, b, DimensionKind::Diametral), b);
+        let horizontal = dim_line(a, projected(a, b, DimensionKind::Horizontal), 6.0);
         assert_eq!(horizontal.measured, 40.0);
         assert_eq!((horizontal.a, horizontal.b), ([10.0, 26.0], [50.0, 26.0]));
-        let vertical = dim_line(a, projected(a, b, DimKind::Vertical), 6.0);
+        let vertical = dim_line(a, projected(a, b, DimensionKind::Vertical), 6.0);
         assert_eq!(vertical.measured, 50.0);
         assert_eq!((vertical.a, vertical.b), ([4.0, 20.0], [4.0, 70.0]));
+    }
+
+    #[test]
+    fn radial_labels_print_r_and_diameter() {
+        let radial = Dimension { id: 1, kind: DimensionKind::Radial, from: [0.0, 0.0], to: [30.0, 40.0], offset: 6.0, text: String::new() };
+        assert_eq!(dimension_label(&radial), "R50");
+        let diametral = Dimension { kind: DimensionKind::Diametral, ..radial.clone() };
+        assert_eq!(dimension_label(&diametral), "Ø100");
+        let overridden = Dimension { text: "R50 typ.".into(), ..radial };
+        assert_eq!(dimension_label(&overridden), "R50 typ.");
     }
 
     #[test]

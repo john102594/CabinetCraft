@@ -43,16 +43,37 @@ fn default_view_width() -> f64 {
     100.0
 }
 
+/// What a dimension measures. Older drawings have no field and load as `aligned`.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DimensionKind {
+    /// Straight between the two points.
+    #[default]
+    Aligned,
+    /// Along X: the value is the horizontal distance.
+    Horizontal,
+    /// Along Y: the value is the vertical distance.
+    Vertical,
+    /// The radius of the circle centred at `from` and passing through `to`.
+    Radial,
+    /// The diameter of that circle.
+    Diametral,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Dimension {
     pub id: u32,
-    /// Sheet coordinates, mm.
+    /// What the two points measure.
+    #[serde(default)]
+    pub kind: DimensionKind,
+    /// Sheet coordinates, mm. For radial and diametral dimensions `from` is the centre and `to`
+    /// a point on the circle.
     pub from: [f64; 2],
     pub to: [f64; 2],
-    /// Offset of the dimension line from the measured line, mm.
+    /// Offset of the dimension line from the measured line, mm; the linear kinds only.
     #[serde(default)]
     pub offset: f64,
-    /// Override text; empty — the measured distance in mm.
+    /// Override text; empty — the measured value, `R…` or `Ø…` for a circle.
     #[serde(default)]
     pub text: String,
 }
@@ -317,6 +338,32 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
     }
 
     for d in &sheet.dimensions {
+        if matches!(d.kind, DimensionKind::Radial | DimensionKind::Diametral) {
+            let radial = d.kind == DimensionKind::Radial;
+            let (dx, dy) = (d.to[0] - d.from[0], d.to[1] - d.from[1]);
+            let radius = dx.hypot(dy).max(1e-9);
+            let (ux, uy) = (dx / radius, dy / radius);
+            // A diameter spans the circle: the leader starts opposite the rim point, through the centre.
+            let tail = if radial { d.from } else { [d.from[0] - ux * radius, d.from[1] - uy * radius] };
+            s.push_str(&svg_line(tail, d.to, 0.25));
+            arrow_head(&mut s, d.to, [ux, uy]);
+            if radial {
+                // The centre of a radius.
+                s.push_str(&format!(r#"<circle cx="{:.2}" cy="{:.2}" r="0.6" fill='#000'/>"#, d.from[0], d.from[1]));
+            } else {
+                arrow_head(&mut s, tail, [-ux, -uy]);
+            }
+            let measured = if radial { radius } else { radius * 2.0 };
+            let value = if d.text.is_empty() {
+                format!("{}{}", if radial { "R" } else { "Ø" }, n(measured))
+            } else {
+                d.text.clone()
+            };
+            // Beside the middle of the leader, clear of the line.
+            let mid = [(tail[0] + d.to[0]) / 2.0, (tail[1] + d.to[1]) / 2.0];
+            s.push_str(&text(mid[0] - uy * 2.5 - 3.0, mid[1] + ux * 2.5 - 1.5, 3.0, &value));
+            continue;
+        }
         let (dx, dy) = (d.to[0] - d.from[0], d.to[1] - d.from[1]);
         let len = dx.hypot(dy).max(1e-9);
         let (nx, ny) = (-dy / len, dx / len);
@@ -490,11 +537,19 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
         }
         "dimension.add" => {
             let sheet = u32_arg(args, "sheet")?;
-            let id = d.next_id();
+            let kind = dimension_kind(args.get("kind"))?;
             let from = point2(args.get("from")).ok_or("from must be [x, y]")?;
             let to = point2(args.get("to")).ok_or("to must be [x, y]")?;
+            if (to[0] - from[0]).hypot(to[1] - from[1]) < 1e-6 {
+                return Err(if matches!(kind, DimensionKind::Radial | DimensionKind::Diametral) {
+                    "radial and diametral: from is the centre and to a point on the circle; they must differ".into()
+                } else {
+                    "from and to must differ".into()
+                });
+            }
+            let id = d.next_id();
             let s = d.sheet_mut(sheet)?;
-            s.dimensions.push(Dimension { id, from, to, offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0), text: args.get("text").and_then(Value::as_str).unwrap_or_default().into() });
+            s.dimensions.push(Dimension { id, kind, from, to, offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0), text: args.get("text").and_then(Value::as_str).unwrap_or_default().into() });
             Ok(json!({"id": id}))
         }
         "dimension.remove" => {
@@ -536,6 +591,35 @@ fn point2(v: Option<&Value>) -> Option<[f64; 2]> {
     Some([a[0].as_f64()?, a[1].as_f64()?])
 }
 
+fn dimension_kind(v: Option<&Value>) -> Result<DimensionKind, String> {
+    let Some(v) = v else { return Ok(DimensionKind::default()) };
+    match v.as_str() {
+        Some("aligned") => Ok(DimensionKind::Aligned),
+        Some("horizontal") => Ok(DimensionKind::Horizontal),
+        Some("vertical") => Ok(DimensionKind::Vertical),
+        Some("radial") => Ok(DimensionKind::Radial),
+        Some("diametral") => Ok(DimensionKind::Diametral),
+        _ => Err("kind must be aligned, horizontal, vertical, radial or diametral".into()),
+    }
+}
+
+/// One stroked line of the drawing, in sheet millimetres.
+fn svg_line(a: [f64; 2], b: [f64; 2], width: f64) -> String {
+    format!(r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke='#000' stroke-width="{width}"/>"#, a[0], a[1], b[0], b[1])
+}
+
+/// Arrowhead of a radial or diametral dimension: two strokes opening back from `tip`, which
+/// `dir` points at.
+fn arrow_head(s: &mut String, tip: [f64; 2], dir: [f64; 2]) {
+    let (length, spread) = (2.5, 0.35_f64);
+    let (c, sn) = (spread.cos(), spread.sin());
+    for sign in [1.0_f64, -1.0] {
+        // `dir` rotated by ±spread and reversed, so both strokes run back from the tip.
+        let (rx, ry) = (dir[0] * c - dir[1] * sn * sign, dir[0] * sn * sign + dir[1] * c);
+        s.push_str(&svg_line(tip, [tip[0] - rx * length, tip[1] - ry * length], 0.25));
+    }
+}
+
 pub const COMMANDS: &[(&str, &str)] = &[
     ("drawing.get", "the whole drawing as JSON"),
     ("drawing.set", "{name?, client?, source?, sheet?, bom?} — title, source; bom prints the bill of materials on a sheet"),
@@ -544,7 +628,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("sheet.remove", "{id}"),
     ("view.add", "{sheet, kind: front|top|side|isometric, position?: [x,y], width?, label?, instance?} → {id}"),
     ("view.remove", "{sheet, id}"),
-    ("dimension.add", "{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}"),
+    ("dimension.add", "{sheet, from: [x,y], to: [x,y], kind?: aligned|horizontal|vertical|radial|diametral, offset?, text?} → {id}; radial and diametral take the centre and a point on the circle"),
     ("dimension.remove", "{sheet, id}"),
     ("note.add", "{sheet, text}"),
     ("drawing.bom", "source parts grouped as [{name, material, size: [w,h,t], qty}]"),
@@ -584,5 +668,33 @@ mod tests {
         let html = d.html().unwrap();
         assert!(html.contains("<svg"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn dimensions_carry_their_kind_and_default_to_aligned() {
+        // A file written before `kind` existed: the field is absent and the dimension is aligned.
+        let old: Dimension = serde_json::from_value(json!({"id": 1, "from": [0.0, 0.0], "to": [10.0, 0.0]})).unwrap();
+        assert_eq!(old.kind, DimensionKind::Aligned);
+
+        let mut d = Drawing::new("Kinds", "base.cabprt");
+        let sheet = execute(&mut d, "sheet.add", &json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [10, 10], "to": [40, 50]})).unwrap();
+        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "diametral", "from": [10, 10], "to": [40, 50]})).unwrap();
+        assert_eq!(
+            d.sheets[0].dimensions.iter().map(|x| x.kind).collect::<Vec<_>>(),
+            [DimensionKind::Radial, DimensionKind::Diametral]
+        );
+        // The linear kinds keep their names.
+        for (name, kind) in [("aligned", DimensionKind::Aligned), ("horizontal", DimensionKind::Horizontal), ("vertical", DimensionKind::Vertical)] {
+            execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": name, "from": [0, 0], "to": [10, 10]})).unwrap();
+            assert_eq!(d.sheets[0].dimensions.last().unwrap().kind, kind);
+        }
+        // A zero-length circle has no radius.
+        let zero = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [5, 5], "to": [5, 5]}));
+        assert!(zero.unwrap_err().contains("differ"));
+        let unknown = execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "angular", "from": [0, 0], "to": [1, 1]}));
+        assert!(unknown.unwrap_err().contains("kind must be"));
+        assert_eq!(d.sheets[0].dimensions.len(), 5, "a refused dimension leaves no trace");
+        assert_eq!(Drawing::load(&d.save()).unwrap(), d, "the kinds survive save/load");
     }
 }

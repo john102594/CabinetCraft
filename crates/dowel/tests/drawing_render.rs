@@ -270,3 +270,77 @@ fn drawing_views_can_target_one_project_instance() {
     assert!(svg.contains("CC-100"));
     assert!(svg.matches("<path").count() >= built, "one contour path per part plus the frame");
 }
+
+#[test]
+fn old_drawings_load_dimensions_as_aligned() {
+    let scratch = Scratch::new("old-dimension");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    // A file written before `kind` existed: the field is absent.
+    let text = json!({
+        "format": drawing_doc::FORMAT,
+        "name": "Old drawing",
+        "client": "",
+        "source": part.to_str().unwrap(),
+        "sheets": [{
+            "id": 1,
+            "dimensions": [{"id": 2, "from": [26.0, 100.0], "to": [126.0, 100.0], "offset": 6.0, "text": ""}]
+        }]
+    })
+    .to_string();
+    let drawing = Drawing::load(&text).unwrap();
+    assert_eq!(drawing.sheets[0].dimensions[0].kind, drawing_doc::DimensionKind::Aligned);
+    let svg = drawing.svg(1).unwrap();
+    assert!(svg.contains(">100</text>"), "the dimension still prints its measured value");
+
+    let back = Drawing::load(&drawing.save()).unwrap();
+    assert_eq!(back, drawing, "the aligned default round-trips");
+}
+
+#[test]
+fn drawing_radial_and_diametral_dimensions_print_radius_and_diameter() {
+    let scratch = Scratch::new("radial");
+    let part = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+
+    let mut d = Drawing::new("Radius", part.to_str().unwrap());
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({"title": "Radius"})).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    // Centre at (50, 50) with a rim point 30 mm to the right: R30, Ø60.
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [50, 50], "to": [80, 50]})).unwrap();
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "diametral", "from": [150, 50], "to": [180, 50]})).unwrap();
+
+    let svg = d.svg(sheet).unwrap();
+    assert!(svg.contains(">R30</text>"), "the radius is printed with R: {svg}");
+    assert!(svg.contains(">Ø60</text>"), "the diameter is printed with Ø and doubled");
+    // Each dimension draws a leader and its arrowheads, plus the centre dot of the radius.
+    assert!(svg.matches("stroke-width=\"0.25\"").count() >= 8, "leaders and arrowheads");
+    assert!(svg.contains("<circle"), "the centre of a radius is marked");
+
+    let saved = d.save();
+    assert!(saved.contains("\"kind\": \"radial\""), "the kind is written to the file");
+    let back = Drawing::load(&saved).unwrap();
+    assert_eq!(back, d, "the kinds survive a save/load round trip");
+    assert_eq!(back.sheets[0].dimensions[0].kind, drawing_doc::DimensionKind::Radial);
+    assert_eq!(back.sheets[0].dimensions[1].kind, drawing_doc::DimensionKind::Diametral);
+
+    // A text override still wins over the measured label.
+    drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [50, 120], "to": [80, 120], "text": "R30 typ."})).unwrap();
+    assert!(d.svg(sheet).unwrap().contains(">R30 typ.</text>"));
+}
+
+#[test]
+fn drawing_zero_length_dimensions_are_refused() {
+    let mut d = Drawing::new("Zero", "base.cabprt");
+    let sheet = drawing_doc::execute(&mut d, "sheet.add", &json!({})).unwrap()["id"].as_u64().unwrap() as u32;
+
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "kind": "radial", "from": [40, 40], "to": [40, 40]})).unwrap_err();
+    assert!(err.contains("differ"), "{err}");
+    let err = drawing_doc::execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [40, 40], "to": [40, 40]})).unwrap_err();
+    assert!(err.contains("differ"), "{err}");
+    assert!(d.sheets[0].dimensions.is_empty(), "a refused dimension leaves no trace");
+    assert!(
+        drawing_doc::COMMANDS.iter().any(|(_, help)| help.contains("radial") && help.contains("diametral")),
+        "the command reference documents the new kinds"
+    );
+}
