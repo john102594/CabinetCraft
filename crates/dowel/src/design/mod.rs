@@ -816,6 +816,18 @@ impl Project {
         self.part_edits.retain(|e| !e.is_empty());
     }
 
+    /// Drops fasteners whose panels are gone: deleting a part takes its fasteners with it.
+    pub fn prune_fasteners(&mut self) {
+        fn exists(objects: &[Object], id: u32) -> bool {
+            objects.iter().any(|o| match o {
+                Object::Block(b) => b.id == id || exists(&b.children, id),
+                _ => o.id() == id,
+            })
+        }
+        let objects = &self.objects;
+        self.fasteners.retain(|f| exists(objects, f.a) && exists(objects, f.b));
+    }
+
     /// Stable content hash, used by projects to notice that a source part changed.
     /// Formatting and field order do not matter, and neither do the library metadata, the
     /// price overrides or the cut history: only the part itself is hashed.

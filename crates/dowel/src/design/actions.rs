@@ -274,6 +274,7 @@ fn remove_any(pr: &mut Project, id: u32) -> Result<(), String> {
     pr.countertops.retain(|c| c.id != id);
     pr.sliding.retain(|s| s.id != id);
     if before != (pr.cabinets.len(), pr.corners.len(), pr.countertops.len(), pr.sliding.len()) || remove(&mut pr.objects, id).is_some() {
+        pr.prune_fasteners();
         Ok(())
     } else {
         Err(format!("no object {id}"))

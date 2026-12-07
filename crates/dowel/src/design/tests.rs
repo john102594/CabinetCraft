@@ -1889,3 +1889,37 @@ fn part_overrides_are_pruned_when_the_part_disappears() {
     s.execute("cabinet.set", &json!({"id": id, "doors": 0})).unwrap();
     assert!(s.project.part_edits.is_empty(), "the edit of the deleted door is gone: {:?}", s.project.part_edits);
 }
+
+/// Deleting a panel takes its fasteners with it: no orphan fastener survives the delete.
+#[test]
+fn deleting_a_panel_takes_its_fasteners_with_it() {
+    let mut s = Session::new(Project::new("Base unit"));
+    s.execute("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+    let id = |v: Value| v["id"].as_u64().unwrap() as u32;
+    let side = id(s.execute("panel.add", &json!({"material": "Chipboard 16", "plane": "vertical", "size": [500, 700], "position": [0, 0, 0]})).unwrap());
+    let top = id(s.execute("panel.add", &json!({"material": "Chipboard 16", "plane": "horizontal", "size": [600, 500], "position": [16, 684, 0]})).unwrap());
+    s.execute("fastener.add", &json!({"kind": "Minifix 15 cam", "a": side, "b": top})).unwrap();
+    assert_eq!(s.project.fasteners.len(), 1);
+    s.execute("panel.remove", &json!({"id": top})).unwrap();
+    assert!(s.project.fasteners.is_empty(), "the fastener went with the panel: {:?}", s.project.fasteners);
+    s.execute("panel.remove", &json!({"id": side})).unwrap();
+    assert!(s.project.fasteners.is_empty());
+}
+
+/// An old project without part ids loads: every part gets a unique key and rebuilds the same.
+#[test]
+fn legacy_kitchen_fixture_loads_with_unique_keys() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/kitchen/kitchen.dcraft");
+    let json = std::fs::read_to_string(path).unwrap();
+    let project = Project::load(&json).unwrap();
+    let parts = build(&project).unwrap();
+    assert!(parts.len() > 50, "the fixture is a full kitchen: {} parts", parts.len());
+    let mut keys: Vec<&str> = parts.iter().map(|p| p.key.as_str()).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    assert_eq!(keys.len(), parts.len(), "every part has its own key");
+    assert!(project.cabinets.iter().all(|c| c.partition_ids.len() == c.partitions.len()));
+    assert!(project.cabinets.iter().all(|c| c.drawer_ids.len() == c.drawers.len()));
+    let back = Project::load(&project.save()).unwrap();
+    assert_eq!(build(&back).unwrap(), parts, "save and load keep the parts");
+}

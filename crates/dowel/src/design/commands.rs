@@ -890,6 +890,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 _ => return Err(format!("no {} {id}", if want_block { "block" } else { "part" })),
             }
             remove(&mut pr.objects, id);
+            pr.prune_fasteners();
         }
         _ => return Err(format!("unknown command “{cmd}”")),
     }
