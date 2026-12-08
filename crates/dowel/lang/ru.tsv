@@ -1316,3 +1316,20 @@ Mount	Крепление
 A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:	Модель — это файл Bazis .b3d, собственная деталь .cabprt (старые .dcraft читаются) или проект .cabprj:
   cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]	  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]
                                                         SVG of one sheet (the first by default), HTML of all or a PDF of the sheet	                                                        SVG одной страницы (первой по умолчанию), HTML всех или PDF страницы
+Save to library…	Сохранить в библиотеку…
+Save this cabinet into a library folder and index it for reuse	Сохраняет этот шкаф в папку библиотеки и индексирует его для повторного использования
+Library folders…	Папки библиотеки…
+Folders scanned by the part library: add, remove and reindex	Папки, которые сканирует библиотека деталей: добавить, удалить и переиндексировать
+Reindex library now	Переиндексировать библиотеку
+Rebuild the part index from the folders; the files are not touched	Перестраивает индекс деталей по папкам; файлы не изменяются
+Library folders	Папки библиотеки
+Folders scanned by the part library. The files are the source of truth; the index only caches search data.	Папки, которые сканирует библиотека деталей. Файлы — источник истины; индекс хранит только данные поиска.
+No folders yet: add the folder where you keep your parts.	Папок пока нет: добавьте папку, где хранятся ваши детали.
+Add folder…	Добавить папку…
+Reindex now	Переиндексировать
+Folders saved	Папки сохранены
+Indexed {} parts and {} projects ({} unreadable)	Проиндексировано {} деталей и {} проектов ({} не читаются)
+Saved to the library: {}	Сохранено в библиотеку: {}
+Saved: {} (library: {e})	Сохранено: {} (библиотека: {e})
+Render preview	Создать миниатюру
+Render a small PNG of this part and cache it in the library	Создаёт небольшой PNG этой детали и кэширует его в библиотеке

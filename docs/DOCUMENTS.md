@@ -414,6 +414,8 @@ file-derived columns, the `entries` table stores three index-only annotations: `
 `favorite` and `collection`. They are not written to `.cabprt` or `.cabprj`, and `reindex` keeps them
 for paths it already knows. `set_favorite`, `set_collection` and `set_thumbnail` update one row.
 The GUI library filters by favorites and collection and saves both from the selected entry.
+`Index::index_file` refreshes one just-saved part or project without a full reindex, and
+`partlib::under_root` tells whether its path is inside a root; the desktop app calls both after Save.
 
 ## Autosave and version history
 
@@ -507,6 +509,12 @@ Search takes free text over name, description, categories, tags and materials (e
 match) plus exact facets: `category`, `tag`, `material`, `kind` and a result `limit` (200 by default).
 `Index::set_metadata` writes categories, tags and description into the part file, ensures its uid and
 refreshes the row; `Index::forget` removes one row and leaves the file.
+
+Desktop app: **File > Save to library…** writes the open part into a chosen folder, adds the folder to
+the roots and indexes the file in one step. **Libraries > Library folders…** lists the roots, adds one
+with a folder picker, removes one and reindexes. The project **Library** tab renders a 480 × 360 PNG
+preview with the existing render helper, stores its path through `set_thumbnail` and shows it next to
+the selected entry; the preview is cached under `library-thumbs/` in the config directory.
 
 ## Compatibility rules
 

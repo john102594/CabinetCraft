@@ -235,6 +235,27 @@ impl Index {
         Ok(())
     }
 
+    /// Indexes one part or project file, keeping the annotations that only live in the index
+    /// (thumbnail, favorite, collection). A file that cannot be parsed leaves the row untouched.
+    pub fn index_file(&self, path: &Path) -> Result<Option<Entry>, String> {
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let parsed = if ext == design::PART_EXT || ext == "dcraft" {
+            std::fs::read_to_string(path).ok().and_then(|t| Project::load(&t).ok()).map(|p| Entry::from_part(path, &p))
+        } else if ext == design::PROJECT_EXT {
+            std::fs::read_to_string(path).ok().and_then(|t| Assembly::load(&t).ok()).map(|p| Entry::from_project(path, &p))
+        } else {
+            None
+        };
+        let Some(mut entry) = parsed else { return Ok(None) };
+        if let Some(old) = self.entries()?.into_iter().find(|e| e.path == entry.path) {
+            entry.thumbnail = old.thumbnail;
+            entry.favorite = old.favorite;
+            entry.collection = old.collection;
+        }
+        self.upsert(&entry)?;
+        Ok(Some(entry))
+    }
+
     /// Rebuilds rows for every `.cabprt` (and legacy `.dcraft`) and `.cabprj` under the roots.
     pub fn reindex(&mut self, roots: &[PathBuf]) -> Result<Stats, String> {
         let mut stats = Stats::default();
@@ -434,6 +455,16 @@ pub fn set_roots(list: &[PathBuf]) -> Result<(), String> {
     }
     let data = serde_json::to_string_pretty(&list.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
     crate::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Whether `path` is inside one of the library roots (a file is not inside its own parent's sibling
+/// with a shared prefix, which a plain string prefix would accept).
+pub fn under_root(path: &Path, roots: &[PathBuf]) -> bool {
+    let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    roots.iter().any(|root| {
+        let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+        file.starts_with(root)
+    })
 }
 
 /// Recursively collects candidate files, skipping hidden folders and build output.
@@ -657,6 +688,44 @@ mod tests {
         assert!(rows[0].favorite);
         assert_eq!(rows[0].collection, "Tall units");
         assert_eq!(rows[0].thumbnail, "thumbs/tall.png");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn indexes_one_file_and_keeps_annotations() {
+        let dir = scratch("index-one");
+        let mut s = design::Session::new(Project::new("Base 600"));
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+        s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
+        let file = dir.join("base.cabprt");
+        crate::write(&file, s.project.save()).unwrap();
+        let index = Index::open_at(&dir.join("index.sqlite")).unwrap();
+        let entry = index.index_file(&file).unwrap().unwrap();
+        assert_eq!(entry.kind, "part");
+        assert_eq!(entry.name, "Base 600");
+        index.set_thumbnail(&file, "thumbs/base.png").unwrap();
+        index.set_collection(&file, "Kitchen").unwrap();
+        let again = index.index_file(&file).unwrap().unwrap();
+        assert_eq!(again.thumbnail, "thumbs/base.png");
+        assert_eq!(again.collection, "Kitchen");
+        assert_eq!(index.entries().unwrap().len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn under_root_checks_path_boundaries() {
+        let dir = scratch("roots");
+        let root = dir.join("lib");
+        let sub = root.join("kitchen");
+        let sibling = dir.join("library");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&sibling).unwrap();
+        let file = sub.join("base.cabprt");
+        let other = sibling.join("other.cabprt");
+        std::fs::write(&file, "{}").unwrap();
+        std::fs::write(&other, "{}").unwrap();
+        assert!(under_root(&file, std::slice::from_ref(&root)));
+        assert!(!under_root(&other, &[root]));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

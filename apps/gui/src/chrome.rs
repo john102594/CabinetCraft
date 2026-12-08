@@ -118,6 +118,16 @@ impl App {
                     }
                 }
                 ui.separator();
+                if ui.button(crate::i18n::t("Library folders…")).on_hover_text(crate::i18n::t("Folders scanned by the part library: add, remove and reindex")).clicked() {
+                    self.library_folders = Some(crate::LibraryFolders::new());
+                }
+                if ui.button(crate::i18n::t("Reindex library now")).on_hover_text(crate::i18n::t("Rebuild the part index from the folders; the files are not touched")).clicked() {
+                    match cabinetcraft_core::partlib::Index::open().and_then(|mut index| index.reindex(&cabinetcraft_core::partlib::roots())) {
+                        Ok(stats) => self.status = crate::i18n::t(format!("Indexed {} parts and {} projects ({} unreadable)", stats.parts, stats.projects, stats.skipped)),
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+                ui.separator();
                 if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
                     self.method_list = cabinetcraft_core::design::methods::load();
                     self.methods = true;
@@ -155,6 +165,9 @@ impl App {
                 }
                 if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Save as…"))).clicked() {
                     self.save(true);
+                }
+                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Save to library…"))).on_hover_text(crate::i18n::t("Save this cabinet into a library folder and index it for reuse")).clicked() {
+                    self.save_to_library();
                 }
                 ui.menu_button(crate::i18n::t("Export"), |ui| {
                     for (what, label) in crate::EXPORTS {

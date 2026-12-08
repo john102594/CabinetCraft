@@ -3,6 +3,7 @@
 //! It is a separate window from the part editor: assembly tools never create or edit a part,
 //! they place frozen snapshots and change only instance overrides.
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::assembly::{self, Assembly, SourceState, SourceStatus};
@@ -76,6 +77,8 @@ pub struct State {
     lib_collection: String,
     lib_favorite: bool,
     lib_entry_collection: String,
+    /// Cached library thumbnail: file path and its texture.
+    preview: Option<(String, egui::TextureHandle)>,
     parts: Vec<Part>,
     revision: u64,
     viewport: crate::viewport::Viewport,
@@ -132,6 +135,7 @@ impl State {
             lib_collection: String::new(),
             lib_favorite: false,
             lib_entry_collection: String::new(),
+            preview: None,
             parts: Vec::new(),
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
@@ -160,6 +164,7 @@ impl State {
             Ok(()) => {
                 self.dirty = false;
                 self.error = None;
+                index_saved(&self.path);
             }
             Err(e) => self.error = Some(format!("{}: {e}", self.path.display())),
         }
@@ -790,6 +795,22 @@ impl State {
         }
     }
 
+    /// Loads a library thumbnail once; a decode failure just drops the cached one.
+    fn load_preview(&mut self, ctx: &egui::Context, path: &str) {
+        if path.is_empty() || self.preview.as_ref().is_some_and(|(p, _)| p == path) {
+            return;
+        }
+        let Ok(img) = image::open(path) else {
+            self.preview = None;
+            return;
+        };
+        let img = img.thumbnail(320, 240).to_rgba8();
+        let size = [img.width() as usize, img.height() as usize];
+        let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+        let texture = ctx.load_texture(format!("library-preview-{path}"), color, egui::TextureOptions::LINEAR);
+        self.preview = Some((path.to_string(), texture));
+    }
+
     fn library_load(&mut self) {
         match partlib::Index::open() {
             Ok(index) => match index.entries() {
@@ -882,6 +903,30 @@ impl State {
                 cols[1].label(&e.path);
                 cols[1].label(format!("{} · {}", e.kind, e.client));
                 cols[1].label(format!("materials: {}", e.materials.join(", ")));
+                let ctx = cols[1].ctx().clone();
+                if !e.thumbnail.is_empty() {
+                    self.load_preview(&ctx, &e.thumbnail);
+                    if let Some((path, tex)) = &self.preview
+                        && path == &e.thumbnail
+                    {
+                        cols[1].image(egui::load::SizedTexture::new(tex.id(), tex.size_vec2()));
+                    }
+                }
+                cols[1].horizontal(|ui| {
+                    if ui.button(crate::i18n::t("Render preview")).on_hover_text(crate::i18n::t("Render a small PNG of this part and cache it in the library")).clicked() {
+                        match render_preview(Path::new(&e.path)) {
+                            Ok(out) => match partlib::Index::open().and_then(|index| index.set_thumbnail(Path::new(&e.path), &out.to_string_lossy())) {
+                                Ok(()) => {
+                                    self.preview = None;
+                                    self.load_preview(&ctx, &out.to_string_lossy());
+                                    self.library_load();
+                                }
+                                Err(err) => self.error = Some(err),
+                            },
+                            Err(err) => self.error = Some(err),
+                        }
+                    }
+                });
                 cols[1].horizontal(|ui| {
                     if ui.add_enabled(e.kind == "part", egui::Button::new(crate::i18n::t("Add to project"))).clicked() {
                         match self.doc.add(Path::new(&e.path), None, [0.0, 0.0, 0.0], 0.0) {
@@ -1036,6 +1081,31 @@ impl State {
                 }
             });
         });
+    }
+}
+
+/// Renders a small PNG of a library part or project into the config folder.
+fn render_preview(path: &Path) -> Result<PathBuf, String> {
+    let dir = partlib::roots_path()
+        .and_then(|p| p.parent().map(|d| d.join("library-thumbs")))
+        .ok_or("no config directory for the library previews")?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    std::fs::metadata(path).ok().and_then(|m| m.modified().ok()).hash(&mut hasher);
+    let out = dir.join(format!("{:016x}.png", hasher.finish()));
+    let options = cabinetcraft_cli::render::RenderOptions { width: 480, height: 360, ..Default::default() };
+    cabinetcraft_cli::render::run_source(path, &out, &options)?;
+    Ok(out)
+}
+
+/// Updates the library row of a saved project when it lives under one of the roots.
+fn index_saved(path: &Path) {
+    if !partlib::under_root(path, &partlib::roots()) {
+        return;
+    }
+    if let Err(e) = partlib::Index::open().and_then(|index| index.index_file(path).map(|_| ())) {
+        eprintln!("[library] {}: {e}", path.display());
     }
 }
 

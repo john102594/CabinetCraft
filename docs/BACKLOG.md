@@ -41,7 +41,7 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | DOC-006 | Render document `.cabredr` | P2 | ongoing | Core done: `render_doc.rs` camera, lights, material overrides, size/preset and validation; CLI `renderdoc` and MCP `renderdoc_*`; GUI pane with PNG preview; parts and projects render through a temporary free-panel project |
 | DOC-007 | Drawing and render document tests | P1 | ongoing | `crates/dowel/tests/drawing_render.rs`: SVG/HTML output, save/load round trips, foreign format tags and a project source; CLI/MCP/UI adapter tests pending |
 | DOC-008 | Render backend from `.cabredr` settings | P2 | todo | Part and project PNG render works; presets, background and light/material overrides still need native-backend support |
-| LIB-006 | Part library index | P1 | ongoing | `partlib.rs`: `library.sqlite` in the config dir, reindex, roots and facets; metadata lives in the part; MCP `library_*`, a Library tab and CLI `library` commands |
+| LIB-006 | Part library index | P1 | ongoing | `partlib.rs`: `library.sqlite` in the config dir, reindex, roots and facets; metadata lives in the part; save to library, root manager, thumbnails and index-on-save in the GUI; MCP `library_*`, a Library tab and CLI `library` commands |
 | CUT-001 | Cut workspace | P1 | ongoing | `cut.rs`: consolidated list, runs with params/groups/layout, selected run, refresh; MCP `cut_*`, a Cut tab and CLI project commands |
 | BUD-001 | Budget workspace | P1 | ongoing | `budget.rs`: boards m², edge m, hardware pcs and cutting sheets; prices keyed `board:`, `edge:`, `hardware:`, `cut:`; MCP `budget`, a Budget tab and CLI project commands |
 

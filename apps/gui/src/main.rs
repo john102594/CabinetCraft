@@ -36,6 +36,7 @@ use editors::{Cmds, text_field};
 
 use cabinetcraft_core::design::{self, Part, Project, Session};
 use cabinetcraft_core::job::{self, Job, MaterialCut};
+use cabinetcraft_core::partlib;
 use cabinetcraft_core::nest::Params;
 use cabinetcraft_core::panel::{self, Side};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
@@ -660,6 +661,8 @@ struct App {
     quitting: bool,
     /// The "Settings" window is open (language, grid).
     drafting: bool,
+    /// The part library folders window is open.
+    library_folders: Option<LibraryFolders>,
     /// The "Render settings" window is open.
     render_settings: bool,
     /// Open project document (.cabprj) window.
@@ -772,6 +775,19 @@ pub(crate) struct GuideTool {
     pub at: f64,
 }
 
+/// The part library folders window: roots being edited and the last result.
+pub(crate) struct LibraryFolders {
+    pub open: bool,
+    pub roots: Vec<PathBuf>,
+    pub status: String,
+}
+
+impl LibraryFolders {
+    fn new() -> Self {
+        LibraryFolders { open: true, roots: partlib::roots(), status: String::new() }
+    }
+}
+
 impl Default for App {
     fn default() -> Self {
         let settings = settings::Settings::load();
@@ -804,6 +820,7 @@ impl Default for App {
             modify: None,
             start: false,
             drafting: false,
+            library_folders: None,
             render_settings: false,
             project: None,
             drawing_doc: None,
@@ -1279,11 +1296,129 @@ impl App {
         // A part gets its stable id on the first save, so projects can track it across saves.
         s.project.ensure_uid();
         cabinetcraft_core::write(&p, s.project.save()).map_err(|e| format!("{}: {e}", p.display()))?;
+        if let Err(e) = index_file(&p) {
+            eprintln!("[library] {}: {e}", p.display());
+        }
         self.status = format!("Saved: {}", p.display());
         self.dirty = false;
         chrome::remember(&p);
         self.path = Some(p);
         Ok(())
+    }
+
+    /// Saves the open part into a library folder (added as a root when missing) and indexes it.
+    fn save_to_library(&mut self) {
+        let Some(s) = &self.session else {
+            self.error = Some(crate::i18n::t("The Bazis model is read-only: make it editable first"));
+            return;
+        };
+        let name = format!("{}.{}", s.project.name.trim().replace(['/', '\\'], "-"), design::PART_EXT);
+        let roots = partlib::roots();
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(crate::i18n::t("CabinetCraft part"), &[design::PART_EXT])
+            .set_file_name(name);
+        if let Some(dir) = roots.iter().find(|p| p.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        } else if let Some(dir) = design::catalog::config_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut path) = dialog.save_file() else { return };
+        if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case(design::PART_EXT)) {
+            path.set_extension(design::PART_EXT);
+        }
+        let Some(parent) = path.parent() else { return };
+        let folder = std::fs::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+        let known = roots.iter().any(|r| std::fs::canonicalize(r).unwrap_or_else(|_| r.clone()) == folder);
+        if !known {
+            let mut next = roots;
+            next.push(folder);
+            if let Err(e) = partlib::set_roots(&next) {
+                self.error = Some(e);
+                return;
+            }
+        }
+        match self.save_to(path.clone()) {
+            Ok(()) => match index_file(&path) {
+                Ok(()) => self.status = crate::i18n::t(format!("Saved to the library: {}", path.display())),
+                Err(e) => self.status = crate::i18n::t(format!("Saved: {} (library: {e})", path.display())),
+            },
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The part library folders: list, add, remove and reindex.
+    fn library_folders_window(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.library_folders.take() else { return };
+        let mut open = state.open;
+        let mut add = false;
+        let mut reindex = false;
+        let mut remove = None;
+        egui::Window::new(crate::i18n::t("Library folders"))
+            .open(&mut open)
+            .resizable(true)
+            .default_width(560.0)
+            .show(ctx, |ui| {
+                ui.label(crate::i18n::t("Folders scanned by the part library. The files are the source of truth; the index only caches search data."));
+                ui.add_space(4.0);
+                if state.roots.is_empty() {
+                    ui.weak(crate::i18n::t("No folders yet: add the folder where you keep your parts."));
+                }
+                for (i, root) in state.roots.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(root.display().to_string()).truncate());
+                        if ui.small_button("×").on_hover_text(crate::i18n::t("Remove")).clicked() {
+                            remove = Some(i);
+                        }
+                    });
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("Add folder…")).clicked() {
+                        add = true;
+                    }
+                    if ui.button(crate::i18n::t("Reindex now")).clicked() {
+                        reindex = true;
+                    }
+                });
+                if !state.status.is_empty() {
+                    ui.label(&state.status);
+                }
+            });
+        state.open = open;
+        if !open {
+            return;
+        }
+        if let Some(i) = remove {
+            state.roots.remove(i);
+            match partlib::set_roots(&state.roots) {
+                Ok(()) => state.status = crate::i18n::t("Folders saved"),
+                Err(e) => state.status = e,
+            }
+        }
+        if add
+            && let Some(dir) = rfd::FileDialog::new().pick_folder()
+        {
+            let folder = std::fs::canonicalize(&dir).unwrap_or(dir);
+            if !state.roots.iter().any(|r| r == &folder) {
+                state.roots.push(folder);
+                match partlib::set_roots(&state.roots) {
+                    Ok(()) => state.status = crate::i18n::t("Folders saved"),
+                    Err(e) => state.status = e,
+                }
+            }
+        }
+        if reindex {
+            match partlib::Index::open().and_then(|mut index| index.reindex(&state.roots)) {
+                Ok(stats) => {
+                    state.status = crate::i18n::t(format!(
+                        "Indexed {} parts and {} projects ({} unreadable)",
+                        stats.parts, stats.projects, stats.skipped
+                    ))
+                }
+                Err(e) => state.status = e,
+            }
+        }
+        self.library_folders = Some(state);
     }
 
     /// File the active tab would autosave: an unsaved document has none and is skipped.
@@ -1783,6 +1918,7 @@ impl eframe::App for App {
             self.theme_store.open = false;
         }
         self.close_window(&ctx);
+        self.library_folders_window(&ctx);
         self.texture_window(&ctx);
         self.cabinet_window(&ctx);
         self.script_window(&ctx);
@@ -3330,6 +3466,16 @@ impl App {
         }
         ctx.request_repaint();
     }
+}
+
+/// Updates the part library row of a saved file, when it lives under one of the roots.
+fn index_file(path: &std::path::Path) -> Result<(), String> {
+    if !partlib::under_root(path, &partlib::roots()) {
+        return Ok(());
+    }
+    let index = partlib::Index::open()?;
+    index.index_file(path)?;
+    Ok(())
 }
 
 fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String> {

@@ -1385,3 +1385,20 @@ Mount	Montaje
 A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:	Un modelo es un archivo Bazis .b3d, tu propia pieza .cabprt (las piezas .dcraft viejas se leen) o un proyecto .cabprj:
   cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]	  cabinetcraft drawing export <file.cabdraw> -o <out.svg|out.html|out.pdf> [--sheet <id>]
                                                         SVG of one sheet (the first by default), HTML of all or a PDF of the sheet	                                                        SVG de una hoja (la primera por defecto), HTML de todas o PDF de la hoja
+Save to library…	Guardar en biblioteca…
+Save this cabinet into a library folder and index it for reuse	Guarda este mueble en una carpeta de la biblioteca y lo indexa para reutilizarlo
+Library folders…	Carpetas de la biblioteca…
+Folders scanned by the part library: add, remove and reindex	Carpetas que escanea la biblioteca de piezas: agregar, quitar y reindexar
+Reindex library now	Reindexar la biblioteca ahora
+Rebuild the part index from the folders; the files are not touched	Reconstruye el índice de piezas desde las carpetas; no toca los archivos
+Library folders	Carpetas de la biblioteca
+Folders scanned by the part library. The files are the source of truth; the index only caches search data.	Carpetas que escanea la biblioteca de piezas. Los archivos son la fuente de verdad; el índice solo guarda datos de búsqueda.
+No folders yet: add the folder where you keep your parts.	Todavía no hay carpetas: agregá la carpeta donde guardás tus piezas.
+Add folder…	Agregar carpeta…
+Reindex now	Reindexar ahora
+Folders saved	Carpetas guardadas
+Indexed {} parts and {} projects ({} unreadable)	Indexadas {} piezas y {} proyectos ({} ilegibles)
+Saved to the library: {}	Guardado en la biblioteca: {}
+Saved: {} (library: {e})	Guardado: {} (biblioteca: {e})
+Render preview	Generar miniatura
+Render a small PNG of this part and cache it in the library	Genera un PNG pequeño de esta pieza y lo guarda en la biblioteca
