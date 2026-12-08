@@ -776,7 +776,7 @@ fn cabinet_on_legs() {
     let before = furniture(&s.project);
     s.execute("cabinet.explode", &json!({"id": narrow})).unwrap();
     let after = furniture(&s.project);
-    assert_eq!(after.len(), 10);
+    assert_eq!(after.len(), before.len(), "{:?}", after.iter().map(|(f, _)| f.name.clone()).collect::<Vec<_>>());
     let at = |l: &[(Furniture, Frame)]| { let mut v: Vec<[f64; 3]> = l.iter().map(|(_, fr)| fr.origin).collect(); v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v };
     assert_eq!(at(&before), at(&after));
 }
@@ -2102,7 +2102,9 @@ fn handles_drill_the_frame_stiles() {
     let stiles: Vec<&Part> = parts.iter().filter(|p| p.panel.name == "Door stile").collect();
     assert_eq!(stiles.len(), 2);
     let drilled: Vec<usize> = stiles.iter().map(|p| p.panel.holes.len()).collect();
-    assert_eq!(drilled.iter().sum::<usize>(), 1, "{drilled:?}");
+    // The cup holes of the cabinet hinges also live in the stiles; the knob hole is the 4 mm one.
+    let knobs: usize = stiles.iter().map(|p| p.panel.holes.iter().filter(|h| h.diameter == 4.0).count()).sum();
+    assert_eq!(knobs, 1, "{drilled:?}");
     assert!(furniture_lost_holes(&s.project).is_empty(), "{:?}", furniture_lost_holes(&s.project));
     assert!(furniture(&s.project).iter().any(|(f, _)| f.name == "Knob"));
 }
@@ -2173,4 +2175,48 @@ fn mount_views_do_not_repeat_the_adjustable_legs() {
         assert_eq!(all.iter().filter(|(f, _)| f.id == c.id).count(), 4, "one set of four legs for cabinet {}", c.id);
     }
     assert_eq!(hardware(&s.project).unwrap().iter().find(|(name, _)| name == "Adjustable leg 100 mm").map(|r| r.1), Some(8));
+}
+#[test]
+fn hardware_catalogue_commands_copy_into_the_project() {
+    let mut s = Session::new(Project::new("Hardware"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    let list = s.execute("hardware.library", &json!({})).unwrap();
+    assert!(list["hardware"].as_array().unwrap().iter().any(|h| h["name"] == "Overlay hinge with soft close"));
+    s.execute("hardware.library_add", &json!({"name": "Test hinge 71B", "kind": "hinge", "article": "71B3550", "price": 2.4})).unwrap();
+    let used = s.execute("hardware.use", &json!({"name": "Test hinge 71B"})).unwrap();
+    assert_eq!(used["hardware"]["article"], "71B3550");
+    let id = s
+        .execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board", "doors": 1, "hinge": "Test hinge 71B"}))
+        .unwrap()["id"]
+        .clone();
+    assert_eq!(s.project.cabinets[0].hinge.as_deref(), Some("Test hinge 71B"));
+    assert!(s.project.hardware.iter().any(|h| h.name == "Test hinge 71B"));
+    let err = s.execute("cabinet.set", &json!({"id": id, "runner": "Test hinge 71B"})).unwrap_err();
+    assert!(err.contains("is a hinge, not a runner"), "{err}");
+}
+
+#[test]
+fn parametric_cabinets_drill_hinges_and_runners() {
+    let mut s = Session::new(Project::new("Fittings"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board", "doors": 1, "drawers": [200.0], "drawer_depth": 500.0})).unwrap();
+    let bom = hardware(&s.project).unwrap();
+    let hinge = bom.iter().find(|(n, _)| n.starts_with("Overlay hinge")).map(|(_, n)| *n).unwrap_or(0);
+    let runner = bom.iter().find(|(n, _)| n.starts_with("Ball-bearing runner")).map(|(_, n)| *n).unwrap_or(0);
+    assert!(hinge >= 2, "hinges in the BOM: {bom:?}");
+    assert_eq!(runner, 2, "one runner half per side: {bom:?}");
+    let lost = furniture_lost_holes(&s.project);
+    assert!(lost.is_empty(), "holes that missed a panel: {lost:?}");
+}
+
+#[test]
+fn a_custom_hinge_changes_the_drilling() {
+    let mut s = Session::new(Project::new("Custom hinge"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    s.execute("hardware.library_add", &json!({"name": "Test hinge 26", "kind": "hinge", "cup_diameter": 26.0, "cup_depth": 10.0, "cup_setback": 30.0})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 560, "material": "Board", "doors": 1, "hinge": "Test hinge 26"})).unwrap();
+    let fittings = furniture(&s.project);
+    let hinge = fittings.iter().find(|(f, _)| f.name == "Test hinge 26").expect("the custom hinge is in the model");
+    assert!(hinge.0.holes.iter().any(|h| h.diameter == 26.0 && h.depth == 10.0));
+    assert!(hinge.0.holes.iter().any(|h| h.pos[0] == 30.0), "cup centre at the catalogue setback: {:?}", hinge.0.holes);
 }

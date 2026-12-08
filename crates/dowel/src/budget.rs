@@ -151,12 +151,17 @@ pub fn build(parts: &[Part], materials: &[Material], edges: &[EdgeMaterial], har
         }
     }
     hw.sort_by(|a, b| a.0.cmp(&b.0));
+    let library = crate::design::hardware_catalog::load();
     for (name, n) in hw {
-        let price = prices.get(&key(Kind::Hardware, &name)).copied().unwrap_or(0.0);
+        let entry = crate::design::hardware_catalog::find(&library, &name);
+        let price = prices
+            .get(&key(Kind::Hardware, &name))
+            .copied()
+            .unwrap_or_else(|| entry.map_or(0.0, |h| h.price));
         rows.push(Row {
             kind: Kind::Hardware,
             name,
-            article: String::new(),
+            article: entry.map_or_else(String::new, |h| h.article.clone()),
             unit: "pcs".into(),
             qty: n as f64,
             price,

@@ -278,9 +278,6 @@ pub const DEFAULT_HANDLE_LENGTH: f64 = 160.0;
 pub const FRAME_WIDTH: f64 = 60.0;
 /// How far the handle sits from the opening edge of a door, mm.
 const HANDLE_EDGE: f64 = 30.0;
-/// Handle drilling into a front: diameter and depth, mm.
-const HANDLE_HOLE: (f64, f64) = (5.0, 12.0);
-
 /// Door style of a cabinet: the plain leaf, the handleless gola profile, a frame or a glass panel in a frame.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
@@ -714,17 +711,18 @@ fn handle_y(position: HandlePosition, f: &Front, clearance: f64) -> f64 {
 }
 
 /// A bar or knob on a front: where it stands, the box it covers and its drilling.
-fn handle(kind: HandleKind, id: u32, at: [f64; 3], length: f64, vertical: bool) -> (Furniture, Frame) {
-    let hole = |pos: [f64; 3]| WorldHole { pos, dir: [0.0, 0.0, -1.0], diameter: HANDLE_HOLE.0, depth: HANDLE_HOLE.1 };
+fn handle(kind: HandleKind, id: u32, at: [f64; 3], length: f64, vertical: bool, model: &super::Hardware) -> (Furniture, Frame) {
+    let hole = |pos: [f64; 3]| WorldHole { pos, dir: [0.0, 0.0, -1.0], diameter: model.hole_diameter, depth: model.hole_depth };
     let (name, holes, lo, hi) = match kind {
         HandleKind::Bar => {
             let half = length / 2.0;
-            let along = (half - 20.0).max(0.0);
+            // Centre-to-centre from the catalogue, kept inside the bar and clear of its ends.
+            let along = (model.hole_spacing / 2.0).min((half - 20.0).max(0.0));
             let holes = if vertical { vec![hole([0.0, -along, 0.0]), hole([0.0, along, 0.0])] } else { vec![hole([-along, 0.0, 0.0]), hole([along, 0.0, 0.0])] };
             let (lo, hi) = if vertical { ([-8.0, -half, 0.0], [8.0, half, 30.0]) } else { ([-half, -8.0, 0.0], [half, 8.0, 30.0]) };
-            (crate::i18n::t(format!("Bar handle {length:.0} mm")), holes, lo, hi)
+            (crate::i18n::t(format!("{} {length:.0} mm", model.name)), holes, lo, hi)
         }
-        _ => (crate::i18n::t("Knob"), vec![hole([0.0, 0.0, 0.0])], [-16.0, -16.0, 0.0], [16.0, 16.0, 30.0]),
+        _ => (model.name.clone(), vec![hole([0.0, 0.0, 0.0])], [-16.0, -16.0, 0.0], [16.0, 16.0, 30.0]),
     };
     let frame = Frame { origin: at, ..Frame::IDENTITY };
     (Furniture { id, name, kind: crate::i18n::t("Handle"), source: String::new(), frame: Frame::IDENTITY, holes, lo, hi }, frame)
@@ -736,6 +734,14 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
     if !matches!(kind, HandleKind::Bar | HandleKind::Knob) {
         return Vec::new();
     }
+    // A chosen model, or the built-in bar/knob that matches the handle kind.
+    let model = match &c.handle_hardware {
+        Some(name) => p.hardware_entry(name).unwrap_or_default(),
+        None => super::hardware_catalog::builtin()
+            .into_iter()
+            .find(|h| h.name == if kind == HandleKind::Knob { "Knob" } else { "Bar handle" })
+            .unwrap_or_default(),
+    };
     let Ok(m) = p.material(&c.material) else { return Vec::new() };
     let Ok(sections) = sections(c, m.thickness) else { return Vec::new() };
     let Ok(fronts) = layout(p, c, &sections) else { return Vec::new() };
@@ -749,7 +755,7 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
     let o = c.position;
     let mut out = Vec::new();
     let mut place = |front: &Front, x: f64, y: f64, length: f64, vertical: bool| {
-        out.push(handle(kind, c.id, [o[0] + x, o[1] + y, o[2] + front.z + thickness], length, vertical));
+        out.push(handle(kind, c.id, [o[0] + x, o[1] + y, o[2] + front.z + thickness], length, vertical, &model));
     };
     // Doors: the handle sits by the edge that opens, at the chosen height.
     let centre = c.width / 2.0;
@@ -765,6 +771,112 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
             continue;
         }
         place(f, f.x + f.w / 2.0, handle_y(c.handle_position, f, 20.0), length, false);
+    }
+    out
+}
+
+/// One hinge as hardware, with the dimensions of the catalogue entry.
+fn hinge_fitting(model: &super::Hardware, edge_x: f64, inward: f64, y: f64, door_back: f64, stand_face: f64, stand_front: f64) -> (Furniture, Frame) {
+    let hole = |pos: [f64; 3], dir: [f64; 3], diameter: f64, depth: f64| WorldHole { pos, dir, diameter, depth };
+    // The plate hole starts a hair outside the upright face and drills into it.
+    let (px, pz) = (stand_face - edge_x + 0.01 * inward, stand_front - model.plate_offset - door_back);
+    let x1 = 50.0 * inward;
+    let furniture = Furniture {
+        id: 0,
+        name: model.name.clone(),
+        kind: crate::i18n::bazis("library.hinge").into(),
+        source: String::new(),
+        frame: Frame::IDENTITY,
+        holes: vec![
+            hole([model.cup_setback * inward, 0.0, 0.0], [0.0, 0.0, 1.0], model.cup_diameter, model.cup_depth),
+            hole([px, model.plate_spacing / 2.0, pz], [-inward, 0.0, 0.0], model.plate_diameter, model.plate_depth),
+            hole([px, -model.plate_spacing / 2.0, pz], [-inward, 0.0, 0.0], model.plate_diameter, model.plate_depth),
+        ],
+        lo: [x1.min(0.0), -30.0, -40.0],
+        hi: [x1.max(0.0), 30.0, 0.0],
+    };
+    (furniture, Frame { origin: [edge_x, y, door_back], ..Frame::IDENTITY })
+}
+
+/// One drawer runner (half a pair) with the catalogue screws.
+fn runner_fitting(model: &super::Hardware, depth: f64, face: f64, dir: f64, y: f64, front_z: f64) -> Furniture {
+    let holes = [model.screw_front, model.screw_back.min(depth - 20.0)]
+        .map(|d| WorldHole { pos: [face, y, front_z - d], dir: [dir, 0.0, 0.0], diameter: model.screw_diameter, depth: model.screw_depth })
+        .to_vec();
+    Furniture {
+        id: 0,
+        name: format!("{} {depth:.0} mm (half a pair)", model.name),
+        kind: crate::i18n::bazis("library.drawer").into(),
+        source: String::new(),
+        frame: Frame::IDENTITY,
+        holes,
+        lo: [0.0; 3],
+        hi: [0.0; 3],
+    }
+}
+
+/// Hinges and drawer runners of a parametric cabinet, from the hardware it names. The holes are
+/// drilled by the same pass as the rest of the hardware; the count feeds the estimate.
+pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)> {
+    let Ok(m) = p.material(&c.material) else { return Vec::new() };
+    let t = m.thickness;
+    let Ok(sections) = sections(c, t) else { return Vec::new() };
+    let Ok(fronts) = layout(p, c, &sections) else { return Vec::new() };
+    let mut out = Vec::new();
+    if c.doors > 0
+        && let Ok(model) = p.cabinet_hardware(c, super::HardwareKind::Hinge)
+    {
+        for &(sx, sw) in &sections {
+            let leaves: Vec<&Front> = fronts
+                .leaves
+                .iter()
+                .filter(|l| {
+                    let cx = l.x + l.w / 2.0;
+                    cx >= sx && cx <= sx + sw
+                })
+                .collect();
+            for (pos, leaf) in leaves.iter().enumerate() {
+                let sides: Vec<bool> = if leaves.len() == 1 { vec![true] } else { [pos == 0, pos + 1 == leaves.len()].into_iter().enumerate().filter_map(|(i, yes)| yes.then_some(i == 0)).collect() };
+                for left_side in sides {
+                    let (edge_x, inward, face) = if left_side { (leaf.x, 1.0, sx) } else { (leaf.x + leaf.w, -1.0, sx + sw) };
+                    let n = hinge_count(leaf.h);
+                    for k in 0..n {
+                        let y = leaf.y + 100.0 + (leaf.h - 200.0) * k as f64 / (n - 1).max(1) as f64;
+                        let (fitting, mut frame) = hinge_fitting(&model, edge_x, inward, y, leaf.z, face, c.depth);
+                        for k in 0..3 {
+                            frame.origin[k] += c.position[k];
+                        }
+                        out.push((fitting, frame));
+                    }
+                }
+            }
+        }
+    }
+    if !c.drawers.is_empty()
+        && let (Ok(model), Some(&(dsx, dsw))) = (p.cabinet_hardware(c, super::HardwareKind::Runner), sections.get(c.drawer_section))
+    {
+        let method = c.method.as_ref().and_then(|name| p.methods.iter().find(|m| &m.name == name));
+        let dr = method.map_or_else(super::DrawerRule::default, |m| m.drawers);
+        let go = c.gola.then(|| method.and_then(|m| m.gola).unwrap_or_default());
+        let g = c.door_gap;
+        let back_t = c.back.as_ref().and_then(|name| p.material(name).ok()).map_or(0.0, |m| m.thickness);
+        let back_z = match (c.back_groove, c.back.as_ref()) {
+            (Some(groove), Some(_)) => groove.offset + groove.width.unwrap_or(back_t + 2.0),
+            _ => 0.0,
+        };
+        let inner_d = (c.depth - back_z).max(1.0);
+        let drawer_depth = c.drawer_depth.unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
+        let bm = c.back.as_ref().and_then(|name| p.material(name).ok()).unwrap_or(m);
+        for (i, front) in fronts.drawer_fronts.iter().enumerate() {
+            let floor = if i == 0 { c.plinth + t } else { front.y - g };
+            let gola_below = go.is_some() && i > 0;
+            let lift = (floor + dr.bottom + bm.thickness - (front.y + 20.0)).max(0.0)
+                + if gola_below { go.map_or(0.0, |go| go.strip - go.gap - go.lip) } else { 0.0 };
+            let y = front.y + 20.0 + lift + 10.0;
+            for (face, dir) in [(dsx, -1.0), (dsx + dsw, 1.0)] {
+                out.push((runner_fitting(&model, drawer_depth, face, dir, y, c.depth), Frame { origin: c.position, ..Frame::IDENTITY }));
+            }
+        }
     }
     out
 }

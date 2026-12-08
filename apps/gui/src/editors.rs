@@ -297,6 +297,18 @@ pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Coun
     });
 }
 
+/// Hardware names of one kind: the project copies, the library and the built-ins.
+fn hardware_options(project: &Project, kind: design::HardwareKind) -> Vec<String> {
+    let mut names: Vec<String> = project.hardware.iter().filter(|h| h.kind == kind).map(|h| h.name.clone()).collect();
+    for h in design::hardware_catalog::load().into_iter().chain(design::hardware_catalog::builtin()) {
+        if h.kind == kind && !names.contains(&h.name) {
+            names.push(h.name);
+        }
+    }
+    names.sort();
+    names
+}
+
 /// Standalone tree panel: name, material, role, texture, position; sizes come from the contour.
 pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel, size: (f64, f64, f64), cmds: &mut Cmds) {
     let id = fp.id;
@@ -550,6 +562,31 @@ pub fn cabinet_editor_at(ui: &mut egui::Ui, project: &Project, c: &design::Cabin
                 }
                 ui.end_row();
             }
+        }
+        // Hardware models: the project copies plus the global catalogue.
+        for (kind, label, current) in [
+            (design::HardwareKind::Hinge, "Hinge model", c.hinge.clone()),
+            (design::HardwareKind::Runner, "Runner model", c.runner.clone()),
+            (design::HardwareKind::Handle, "Handle model", c.handle_hardware.clone()),
+        ] {
+            caption(ui, label);
+            let mut chosen = current.clone().unwrap_or_default();
+            let shown = if chosen.is_empty() { crate::i18n::t("Built-in") } else { chosen.clone() };
+            egui::ComboBox::from_id_salt(("cab_hw", kind.as_str(), id)).width(VALUE_W).selected_text(shown).show_ui(ui, |ui| {
+                ui.selectable_value(&mut chosen, String::new(), crate::i18n::t("Built-in"));
+                for name in hardware_options(project, kind) {
+                    ui.selectable_value(&mut chosen, name.clone(), name);
+                }
+            });
+            if chosen != current.unwrap_or_default() {
+                let field = match kind {
+                    design::HardwareKind::Hinge => "hinge",
+                    design::HardwareKind::Runner => "runner",
+                    design::HardwareKind::Handle => "handle_hardware",
+                };
+                set(field, if chosen.is_empty() { json!(null) } else { json!(chosen) });
+            }
+            ui.end_row();
         }
         for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.clone()), false),

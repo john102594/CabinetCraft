@@ -80,6 +80,23 @@ started 1200 mm), `Hanging rail 2000` (one per started 2000 mm), `Suspension rod
 above 1200 mm), `Dowel 8x30` (4 for `built_in`) and `Adjustable leg` (4, or 6 above 1000 mm, only when the leg
 models are not already counted). `standing` and `island` add none.
 
+### Hardware catalogue
+
+Hinges, drawer runners and handles live in a global catalogue (`hardware.json` in the config directory),
+like materials and methods. Each entry has a name, kind, supplier article, unit, price and the drilling
+parameters of its kind: hinge cup diameter, depth and setback plus the plate holes; runner side clearance
+and screw offsets; handle hole diameter, depth and spacing. `hardware.library`, `hardware.library_add`,
+`hardware.library_set`, `hardware.library_remove`, `hardware.use`, `hardware.push` and `hardware.status`
+mirror the material commands.
+
+A cabinet names `hinge`, `runner` and `handle_hardware`; `cabinet.add`/`cabinet.set` copy the entry into
+the project (`hardware: [...]` in the part) and check its kind. A missing name uses the built-in entry,
+whose dimensions reproduce the builder before the catalogue existed. The parametric cabinet drills the
+hinge cup and plate holes into its doors and a runner pair into every drawer box; the count reaches the
+BOM and the budget price falls back to the catalogue price when there is no override. The hardware
+window (**Libraries > Hardware…**) edits the catalogue, and the cabinet editor picks the hinge, runner
+and handle model from the project and the library.
+
 ### Furniture templates
 
 The new-part wizard offers eight presets: high cabinet, base with drawers, base with doors, sink

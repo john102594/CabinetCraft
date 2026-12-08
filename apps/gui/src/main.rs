@@ -12,6 +12,7 @@ mod docs;
 mod draw_doc;
 mod editors;
 mod expr;
+mod hardware_ui;
 mod i18n;
 mod icons;
 mod keys;
@@ -663,6 +664,8 @@ struct App {
     drafting: bool,
     /// The part library folders window is open.
     library_folders: Option<LibraryFolders>,
+    /// The hardware library window.
+    hardware_ui: hardware_ui::State,
     /// The "Render settings" window is open.
     render_settings: bool,
     /// Open project document (.cabprj) window.
@@ -821,6 +824,7 @@ impl Default for App {
             start: false,
             drafting: false,
             library_folders: None,
+            hardware_ui: hardware_ui::State::default(),
             render_settings: false,
             project: None,
             drawing_doc: None,
@@ -1925,6 +1929,7 @@ impl eframe::App for App {
         self.problems_window(&ctx);
         self.methods_window(&ctx);
         self.catalog_windows(&ctx);
+        self.hardware_ui.window(&ctx);
         self.render_settings_window(&ctx);
         self.aux_close_window(&ctx);
         self.versions_window(&ctx);

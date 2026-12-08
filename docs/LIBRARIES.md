@@ -153,6 +153,14 @@ In the project panel, each material and edge card has **Save to library** (`*.pu
 (`*.use` again) and, when the project copy differs, a **library copy differs** badge. New projects can start
 seeded from the library, so the first cabinet does not begin with an empty material list.
 
+## Hardware
+
+Hinges, drawer runners and handles follow the same pattern in `hardware.json`: the catalogue is global to
+the machine, every project keeps the copies it uses, and a cabinet names the entry. **Libraries > Hardware…**
+edits the catalogue; each kind carries its drilling fields and the price used by the budget. See
+`docs/DOCUMENTS.md` for the fields and the BOM rules. The three libraries are separate files:
+`materials.json`, `edges.json` and `hardware.json`.
+
 ## Migrating existing projects
 
 Older projects contain only their own copies and no library entries. To reuse their boards:

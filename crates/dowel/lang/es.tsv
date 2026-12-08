@@ -1402,3 +1402,30 @@ Saved to the library: {}	Guardado en la biblioteca: {}
 Saved: {} (library: {e})	Guardado: {} (biblioteca: {e})
 Render preview	Generar miniatura
 Render a small PNG of this part and cache it in the library	Genera un PNG pequeño de esta pieza y lo guarda en la biblioteca
+Runner	Guía
+Unit	Unidad
+Hardware library	Biblioteca de herrajes
+Hardware…	Herrajes…
+Hinges, drawer runners and handles with their price and drilling	Bisagras, guías de cajón y tiradores con su precio y perforación
+The catalogue is global to this machine; parts keep the copies they use (hardware.use).	El catálogo es global para esta máquina; las piezas guardan las copias que usan (hardware.use).
+Cup diameter	Diámetro de la copa
+Cup depth	Profundidad de la copa
+Cup setback	Retiro de la copa
+Plate hole diameter	Diámetro del agujero de la placa
+Plate hole depth	Profundidad del agujero de la placa
+Plate offset	Retiro de la placa
+Plate hole spacing	Separación de agujeros de la placa
+Side clearance	Holgura lateral
+Screw diameter	Diámetro del tornillo
+Screw depth	Profundidad del tornillo
+Screw from the front	Tornillo desde el frente
+Second screw from the front	Segundo tornillo desde el frente
+Minimum depth	Profundidad mínima
+Maximum weight	Peso máximo
+Hole diameter	Diámetro del agujero
+Hole depth	Profundidad del agujero
+Hole spacing	Separación de agujeros
+New hinge	Bisagra nueva
+Hinge model	Modelo de bisagra
+Runner model	Modelo de guía
+Handle model	Modelo de tirador

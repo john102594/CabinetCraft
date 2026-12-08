@@ -113,6 +113,7 @@ impl Job {
                             r.price = e.price;
                         }
                     }
+                    "pcs" => r.price = p.def(&r.material).map_or_else(|_| design::hardware_catalog::price_for(&r.material), |d| d.price),
                     _ => r.price = p.def(&r.material).map_or(0.0, |d| d.price),
                 }
             }

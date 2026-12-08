@@ -41,10 +41,20 @@ bandings; the parameters are identical.
 | `material.use` / `edge.use` | `{name}` | copies the library entry into the project (add or replace by name); undoable project edit |
 | `material.push` / `edge.push` | `{name}` | copies the project entry into the library, replacing a same-name entry |
 | `material.status` / `edge.status` | — | one row per project entry: `{"name": "...", "current": true}` |
+| `hardware.library` | — | the whole hardware catalogue, `{"hardware": [...]}` |
+| `hardware.library_add` / `hardware.library_set` | a full entry: `name`, `kind`, `article`, `price` and the drilling fields of the kind | adds or replaces the entry by name; returns the updated catalogue |
+| `hardware.library_remove` | `{name}` | deletes it from the catalogue; returns the updated catalogue |
+| `hardware.use` / `hardware.push` | `{name}` | copies a catalogue entry into the project / a project entry into the catalogue |
+| `hardware.status` | — | one row per project entry: `{"name": "...", "current": true}` |
 
 `library_add` and `library_set` are upserts; entries match by name. `current: false` in `*.status` means the
 project copy differs from the library entry or the library has no entry with that name. See
 `docs/LIBRARIES.md` for the file format, the GUI flow and the migration of existing projects.
+
+`cabinet.add` and `cabinet.set` accept `hinge`, `runner` and `handle_hardware` names; the entry is copied
+into the project automatically and its kind is checked (a hinge cannot be used as a runner). Without a
+name the built-in entry of the kind is used. The catalogue and its drilling fields are described in
+`docs/DOCUMENTS.md`.
 
 ### Library rules
 

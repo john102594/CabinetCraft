@@ -1333,3 +1333,30 @@ Saved to the library: {}	Сохранено в библиотеку: {}
 Saved: {} (library: {e})	Сохранено: {} (библиотека: {e})
 Render preview	Создать миниатюру
 Render a small PNG of this part and cache it in the library	Создаёт небольшой PNG этой детали и кэширует его в библиотеке
+Runner	Направляющая
+Unit	Единица
+Hardware library	Библиотека фурнитуры
+Hardware…	Фурнитура…
+Hinges, drawer runners and handles with their price and drilling	Петли, направляющие ящиков и ручки с ценой и сверлением
+The catalogue is global to this machine; parts keep the copies they use (hardware.use).	Каталог общий для этой машины; детали хранят используемые копии (hardware.use).
+Cup diameter	Диаметр чашки
+Cup depth	Глубина чашки
+Cup setback	Отступ чашки
+Plate hole diameter	Диаметр отверстия планки
+Plate hole depth	Глубина отверстия планки
+Plate offset	Отступ планки
+Plate hole spacing	Расстояние между отверстиями планки
+Side clearance	Боковой зазор
+Screw diameter	Диаметр винта
+Screw depth	Глубина винта
+Screw from the front	Винт от фронта
+Second screw from the front	Второй винт от фронта
+Minimum depth	Минимальная глубина
+Maximum weight	Максимальный вес
+Hole diameter	Диаметр отверстия
+Hole depth	Глубина отверстия
+Hole spacing	Расстояние между отверстиями
+New hinge	Новая петля
+Hinge model	Модель петли
+Runner model	Модель направляющей
+Handle model	Модель ручки

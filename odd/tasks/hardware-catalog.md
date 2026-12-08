@@ -34,15 +34,18 @@ the cabinet editor offers Hinge, Runner and Handle pickers from the project and 
 
 | ID | Spec | Route | Status |
 |---|---|---|---|
-| T1 | Core module, built-ins, library file and commands | inline | todo |
-| T2 | Project copies, cabinet fields, validation | inline | todo |
-| T3 | Hinges and runners in the cabinet build | inline | todo |
-| T4 | BOM, budget article and price | inline | todo |
-| T5 | Hardware window and cabinet pickers | inline | todo |
-| T6 | Tests, docs, translations, commit | inline | todo |
+| T1 | Core module, built-ins, library file and commands | inline | done |
+| T2 | Project copies, cabinet fields, validation | inline | done |
+| T3 | Hinges and runners in the cabinet build | inline | done |
+| T4 | BOM, budget article and price | inline | done |
+| T5 | Hardware window and cabinet pickers | inline | done |
+| T6 | Tests, docs, translations, commit | inline | done |
 
 ## Log
 
+Evidence: `cargo test -p cabinetcraft-core` 181 + 9 + 21 + 1 + 1 + 7 pass;
+`cargo check --workspace` clean. Built-ins reproduce the old hinge, runner and handle dimensions.
+The cabinet adds hinges to door leaves and a runner pair to drawer boxes; both reach the BOM.
 L1 (2026-12-08, verbatim): "Dale implementa la 1 y 2 ojo que hay otra sesión corriendo unas mejoras
 que no afecten no se si lo trabajas en un nuevo worktree y cuando lo termines recuerda arrancar con la
 tercera feature"

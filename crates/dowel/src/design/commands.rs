@@ -48,6 +48,13 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("method.use", "{name} — copy a global method into the project (the cabinet then references it)"),
     ("method.apply", "{name} — refresh the project's copy from the global library"),
     ("method.status", "the project's methods and whether each matches the global library"),
+    ("hardware.library", "the global hardware catalogue (hinges, runners and handles of this machine)"),
+    ("hardware.library_add", "{name, kind: hinge|runner|handle, article?, unit?: pcs, price?, cup_diameter?, cup_depth?, cup_setback?, plate_diameter?, plate_depth?, plate_offset?, plate_spacing?, side_clearance?, screw_diameter?, screw_depth?, screw_front?, screw_back?, max_weight?, min_depth?, hole_diameter?, hole_depth?, hole_spacing?} — add or replace a hardware entry in the global catalogue"),
+    ("hardware.library_set", "same as hardware.library_add"),
+    ("hardware.library_remove", "{name} — delete it from the global catalogue; projects keep their copies"),
+    ("hardware.use", "{name} — copy a catalogue entry into the project"),
+    ("hardware.push", "{name} — copy a project entry into the global catalogue"),
+    ("hardware.status", "the project's hardware and whether each matches the global catalogue"),
     ("cabinet.add", "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]"),
     ("cabinet.set", "{id, ...cabinet fields} — change the parameters"),
     ("cabinet.remove", "{id}"),
@@ -539,6 +546,53 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .collect();
             return Ok(json!({ "methods": list }));
         }
+        "hardware.library" => return Ok(json!({ "hardware": hardware_catalog::load() })),
+        "hardware.library_add" | "hardware.library_set" => {
+            let h: Hardware = serde_json::from_value(p.clone()).map_err(|e| format!("hardware: {e}"))?;
+            h.validate()?;
+            return Ok(json!({ "hardware": hardware_catalog::upsert(h)? }));
+        }
+        "hardware.library_remove" => {
+            let name = s(p, "name")?;
+            return Ok(json!({ "hardware": hardware_catalog::remove(name)? }));
+        }
+        "hardware.use" => {
+            let name = s(p, "name")?;
+            let library = hardware_catalog::load();
+            let builtin = hardware_catalog::builtin();
+            let h = hardware_catalog::find(&library, name)
+                .or_else(|| hardware_catalog::find(&builtin, name))
+                .cloned()
+                .ok_or_else(|| format!("no hardware “{name}” in the catalogue"))?;
+            match pr.hardware.iter_mut().find(|x| x.name == h.name) {
+                Some(slot) => *slot = h.clone(),
+                None => pr.hardware.push(h.clone()),
+            }
+            return Ok(json!({ "hardware": h, "hardware_list": pr.hardware }));
+        }
+        "hardware.push" => {
+            let name = s(p, "name")?;
+            let h = pr
+                .hardware
+                .iter()
+                .find(|h| h.name == name || h.matches(name))
+                .cloned()
+                .ok_or_else(|| format!("no hardware “{name}” in the project"))?;
+            h.validate()?;
+            return Ok(json!({ "hardware": h, "hardware_list": hardware_catalog::upsert(h.clone())? }));
+        }
+        "hardware.status" => {
+            let library = hardware_catalog::load();
+            let list: Vec<Value> = pr
+                .hardware
+                .iter()
+                .map(|h| {
+                    let current = library.iter().find(|l| l.name == h.name).is_some_and(|l| l == h);
+                    json!({ "name": h.name, "current": current })
+                })
+                .collect();
+            return Ok(json!({ "hardware": list }));
+        }
         "cut.plan" => {
             let groups = crate::cut::consolidated(&build(pr)?);
             return Ok(json!({
@@ -627,6 +681,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 c.name = crate::i18n::t(format!("Cabinet {id}"));
             }
             ensure_method(pr, c.method.as_deref())?;
+            ensure_hardware(pr, c.hinge.as_deref(), c.runner.as_deref(), c.handle_hardware.as_deref())?;
             pr.cabinets.push(c);
             if door_type == "sliding" {
                 let summary = sliding::command(pr, "sliding_door.add", &json!({ "cabinet": id, "n": leaves }))?;
@@ -639,7 +694,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             *c = patch(&*c, p, "id")?;
             c.apply_fronts(p);
             let name = c.method.clone();
+            let (hinge, runner, handle) = (c.hinge.clone(), c.runner.clone(), c.handle_hardware.clone());
             ensure_method(pr, name.as_deref())?;
+            ensure_hardware(pr, hinge.as_deref(), runner.as_deref(), handle.as_deref())?;
         }
         "cabinet.remove" => {
             let id = idx(p, "id")? as u32;
@@ -1141,6 +1198,31 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
 }
 
 /// Bring a method into the project when a cabinet names one that is only in the global library.
+/// Copies the hardware a cabinet names into the project and checks that each has the right kind.
+fn ensure_hardware(pr: &mut Project, hinge: Option<&str>, runner: Option<&str>, handle: Option<&str>) -> Result<(), String> {
+    let library = hardware_catalog::load();
+    let builtin = hardware_catalog::builtin();
+    for (kind, name) in [
+        (HardwareKind::Hinge, hinge),
+        (HardwareKind::Runner, runner),
+        (HardwareKind::Handle, handle),
+    ] {
+        let Some(name) = name else { continue };
+        let h = hardware_catalog::find(&pr.hardware, name)
+            .or_else(|| hardware_catalog::find(&library, name))
+            .or_else(|| hardware_catalog::find(&builtin, name))
+            .cloned()
+            .ok_or_else(|| format!("no hardware “{name}”: add it in Libraries → Hardware"))?;
+        if h.kind != kind {
+            return Err(format!("hardware “{name}” is a {}, not a {}", h.kind.as_str(), kind.as_str()));
+        }
+        if !pr.hardware.iter().any(|x| x.name == h.name) {
+            pr.hardware.push(h);
+        }
+    }
+    Ok(())
+}
+
 fn ensure_method(pr: &mut Project, name: Option<&str>) -> Result<(), String> {
     let Some(name) = name else { return Ok(()) };
     if pr.methods.iter().any(|m| m.name == name) {

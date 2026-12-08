@@ -25,12 +25,14 @@ pub mod fronts;
 pub mod analysis;
 pub mod motion;
 pub mod mount;
+pub mod hardware_catalog;
 pub mod sliding;
 pub mod templates;
 pub use commands::{COMMANDS, Session};
 pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use sliding::SlidingSystem;
 pub use mount::{Anchor, Cleat, MountKind};
+pub use hardware_catalog::{Hardware, Kind as HardwareKind};
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 
 /// Part document extension: one parametric product (cabinet, corner unit, countertop).
@@ -291,6 +293,15 @@ pub struct Cabinet {
     /// Manufacturing method used by this cabinet (a name from the project's `methods`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub method: Option<String>,
+    /// Hinge from the project or the catalogue; none — the built-in overlay hinge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hinge: Option<String>,
+    /// Drawer runner from the project or the catalogue; none — the built-in ball-bearing runner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<String>,
+    /// Handle model from the project or the catalogue; none — the handle kind's built-in model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_hardware: Option<String>,
 }
 
 /// Drawer front heights where 0 means "Auto": what is left of `space` after the given fronts and the `gaps` is shared
@@ -567,6 +578,9 @@ pub struct Project {
     /// Manufacturing methods used by this project: copies of the global library, so the file opens the same anywhere.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub methods: Vec<Method>,
+    /// Hardware used by this project: copies of the catalogue, so drilling and the estimate do not depend on this machine.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hardware: Vec<Hardware>,
     /// Sliding-door systems in front of an opening.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sliding: Vec<SlidingSystem>,
@@ -639,6 +653,7 @@ impl Project {
             fastener_defs: Vec::new(),
             guides: Vec::new(),
             methods: Vec::new(),
+            hardware: Vec::new(),
             sliding: Vec::new(),
             cut: crate::cut::History::default(),
             prices: std::collections::BTreeMap::new(),
@@ -656,6 +671,33 @@ impl Project {
             .into_iter()
             .find(|d| d.name == name || d.name.split('\r').next() == Some(name))
             .ok_or_else(|| format!("no fastener “{name}” in the catalogue"))
+    }
+
+    /// Hardware from the project copies, the global library or the built-in catalogue.
+    pub fn hardware_entry(&self, name: &str) -> Result<Hardware, String> {
+        let library = hardware_catalog::load();
+        let builtin = hardware_catalog::builtin();
+        hardware_catalog::find(&self.hardware, name)
+            .or_else(|| hardware_catalog::find(&library, name))
+            .or_else(|| hardware_catalog::find(&builtin, name))
+            .cloned()
+            .ok_or_else(|| format!("no hardware “{name}” in the project or the catalogue: use hardware.use first"))
+    }
+
+    /// The hinge, runner or handle this cabinet uses, falling back to the built-in entry of its kind.
+    pub fn cabinet_hardware(&self, c: &Cabinet, kind: HardwareKind) -> Result<Hardware, String> {
+        let chosen = match kind {
+            HardwareKind::Hinge => c.hinge.as_deref(),
+            HardwareKind::Runner => c.runner.as_deref(),
+            HardwareKind::Handle => c.handle_hardware.as_deref(),
+        };
+        match chosen {
+            Some(name) => self.hardware_entry(name),
+            None => hardware_catalog::builtin()
+                .into_iter()
+                .find(|h| h.kind == kind)
+                .ok_or_else(|| format!("no built-in {} in the catalogue", kind.as_str())),
+        }
     }
 
     pub fn load(json: &str) -> Result<Self, String> {
@@ -1122,6 +1164,7 @@ pub fn furniture(p: &Project) -> Vec<(Furniture, Frame)> {
     // The mount against the wall or ceiling and the handles on the fronts.
     out.extend(p.cabinets.iter().flat_map(mount::views));
     out.extend(p.cabinets.iter().flat_map(|c| fronts::handles(p, c)));
+    out.extend(p.cabinets.iter().flat_map(|c| fronts::fittings(p, c)));
     out.extend(sliding::models(p));
     out
 }
@@ -1288,6 +1331,12 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         None => None,
     };
     let priority = method.map_or(Priority::Sides, |m| m.priority);
+    if c.doors > 0 {
+        p.cabinet_hardware(c, HardwareKind::Hinge)?;
+    }
+    if !c.drawers.is_empty() {
+        p.cabinet_hardware(c, HardwareKind::Runner)?;
+    }
     let dr = method.map_or_else(DrawerRule::default, |m| m.drawers);
     let go = c.gola.then(|| method.and_then(|m| m.gola).unwrap_or_default());
     // Door gap, and the wider gap between drawer fronts that a gola profile needs.

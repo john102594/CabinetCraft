@@ -49,8 +49,8 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 
 | ID | Feature | Priority | Status | Notes |
 |---|---|---|---|---|
-| HW-001 | Hardware catalog: hinges, runners, lift systems, handles | P1 | todo | Native catalog plus `.fr3d` |
-| HW-002 | Drilling rules and BOM for kitchen hardware | P1 | todo | Hinge cup/plate, runner screws, handle holes |
+| HW-001 | Hardware catalog: hinges, runners, lift systems, handles | P1 | done | `design/hardware_catalog.rs` with `hardware.json`, editable in Libraries > Hardware; `.fr3d` models still load |
+| HW-002 | Drilling rules and BOM for kitchen hardware | P1 | done | Hinge cup/plate, runner screws and handle holes from the catalogue; cabinets add hinges and runner pairs to the BOM |
 | AS-001 | Assembly and product instances | P1 | ongoing | `.cabprj` with embedded snapshots, overrides, transforms and source sync; GUI project window, MCP `assembly_*` and CLI project commands |
 | AS-002 | Collision checks and validation | P1 | ongoing | Axis-aligned overlap check in core; clearance and door-travel checks pending |
 | AS-003 | Assembly cut list and render | P1 | ongoing | Consolidated cut list, estimate and project PNG render; exporting the selected run as a document is pending |

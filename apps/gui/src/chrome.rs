@@ -118,6 +118,9 @@ impl App {
                     }
                 }
                 ui.separator();
+                if ui.button(crate::i18n::t("Hardware…")).on_hover_text(crate::i18n::t("Hinges, drawer runners and handles with their price and drilling")).clicked() {
+                    self.hardware_ui.enter();
+                }
                 if ui.button(crate::i18n::t("Library folders…")).on_hover_text(crate::i18n::t("Folders scanned by the part library: add, remove and reindex")).clicked() {
                     self.library_folders = Some(crate::LibraryFolders::new());
                 }
