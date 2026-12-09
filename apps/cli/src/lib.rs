@@ -100,6 +100,7 @@ pub fn is_command(name: &str) -> bool {
             | "script"
             | "check"
             | "drawings"
+            | "document"
             | "design"
             | "project"
             | "library"
@@ -170,6 +171,32 @@ fn write_or_print(args: &[String], text: &str) -> Result<(), String> {
             print!("{text}");
             Ok(())
         }
+    }
+}
+
+/// Closed and open pictures of the model for the document, rendered by the helper; an unavailable
+/// helper leaves the views sheet out instead of failing the whole document.
+fn document_renders(source: &str) -> Vec<PathBuf> {
+    let stem = std::process::id();
+    let dir = std::env::temp_dir();
+    let closed = dir.join(format!("cabinetcraft-document-{stem}-closed.png"));
+    let open = dir.join(format!("cabinetcraft-document-{stem}-open.png"));
+    let mut options = render::RenderOptions {
+        width: 1600,
+        height: 1000,
+        ..Default::default()
+    };
+    let closed_done = render::run_source(Path::new(source), &closed, &options).is_ok();
+    options.open_drawers = 1.0;
+    let open_done = render::run_source(Path::new(source), &open, &options).is_ok();
+    if closed_done && open_done {
+        vec![closed, open]
+    } else {
+        eprintln!(
+            "{}",
+            t("views: the render helper is not available; the document goes without them")
+        );
+        Vec::new()
     }
 }
 
@@ -257,6 +284,35 @@ fn run(args: &[String]) -> Result<(), String> {
                     r.forms.len()
                 ))
             );
+            return Ok(());
+        }
+        "document" => {
+            // The printable document: cover with the client, views, cutting maps (always), despiece and cut list.
+            let job = Job::open(Path::new(path))?;
+            let client = opt(args, "--client")
+                .map(str::to_string)
+                .unwrap_or_default();
+            let pages = match opt(args, "--pages") {
+                Some(list) => cabinetcraft_core::document::Pages::parse(list)?,
+                None => cabinetcraft_core::document::Pages::default(),
+            };
+            let mut renders: Vec<PathBuf> = opt(args, "--renders")
+                .map(|v| v.split(',').map(|one| PathBuf::from(one.trim())).collect())
+                .unwrap_or_default();
+            if pages.renders && renders.len() < 2 {
+                renders = document_renders(path);
+            }
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("pdf"));
+            let options = cabinetcraft_core::document::Options {
+                client,
+                pages,
+                renders,
+            };
+            let data = cabinetcraft_core::document::pdf(&job, &options)?;
+            cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!("→ {}", out.display());
             return Ok(());
         }
         "render" => {

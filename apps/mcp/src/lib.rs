@@ -146,6 +146,12 @@ fn tools() -> Value {
              "name": {"type": "string", "description": "run name"}}}},
         {"name": "cut_select", "description": "Choose the kept cut run to export.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
+        {"name": "document_pdf", "description": "Write the printable document of the open model as PDF: cover with the client, the two views (closed and open, when given), the cutting maps (always), the illustrated despiece and the cut list.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the PDF"},
+             "client": {"type": "string", "description": "printed on the cover"},
+             "pages": {"type": "string", "description": "comma separated: portada, renders, planos; the cutting maps are always printed (all by default)"},
+             "renders": {"type": "array", "items": {"type": "string"}, "description": "closed and open PNG pictures for the views sheet"}}, "required": ["path"]}},
         {"name": "export", "description": "Save a document: cards_html (cutting maps and “Panels for production”), raskroy_xml (a BAZIS-Raskroy project), spec_csv, smeta_csv, b3d (a Bazis-Mebelshchik model from your project), drawings_html (assembly and part drawings with holes), obj (a 3D model for visualisation, with a .mtl next to it).",
          "inputSchema": {"type": "object", "properties": {
              "kind": {"type": "string", "enum": ["cards_html", "raskroy_xml", "spec_csv", "smeta_csv", "b3d", "drawings_html", "obj"]},
@@ -554,6 +560,37 @@ impl Server {
                     }
                 }
                 Ok(text(if t.is_empty() { "No parts.".into() } else { t }))
+            }
+            "document_pdf" => {
+                let path = PathBuf::from(str_arg("path")?);
+                let client = a
+                    .get("client")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let pages = match a.get("pages").and_then(Value::as_str) {
+                    Some(list) => cabinetcraft_core::document::Pages::parse(list)?,
+                    None => cabinetcraft_core::document::Pages::default(),
+                };
+                let renders: Vec<PathBuf> = a
+                    .get("renders")
+                    .and_then(Value::as_array)
+                    .map(|list| {
+                        list.iter()
+                            .filter_map(|v| v.as_str())
+                            .map(PathBuf::from)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let options = cabinetcraft_core::document::Options {
+                    client,
+                    pages,
+                    renders,
+                };
+                let data = cabinetcraft_core::document::pdf(&self.job, &options)?;
+                cabinetcraft_core::write(&path, data)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(text(t(format!("Document: {}", path.display()))))
             }
             "export" => {
                 let path = PathBuf::from(str_arg("path")?);

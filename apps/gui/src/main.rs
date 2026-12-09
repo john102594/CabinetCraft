@@ -719,7 +719,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 12] = [
+const EXPORTS: [(&str, &str); 13] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -729,6 +729,10 @@ const EXPORTS: [(&str, &str); 12] = [
     ("drawings", "Drawings: assembly and parts (printable HTML)…"),
     ("drawings_pdf", "Drawings (PDF)…"),
     ("cards_pdf", "Cutting maps (PDF)…"),
+    (
+        "document_pdf",
+        "Document: cover, views, maps, drawings (PDF)…",
+    ),
     ("render", "Render image (PNG) beside the project"),
     ("render_views", "Render 3 views: 3/4, front, detail"),
     ("render_settings", "Render settings…"),
@@ -2044,6 +2048,40 @@ impl App {
         };
     }
 
+    /// Closed and open pictures of the part for the document, rendered next to the file. The part is
+    /// saved first, so the pictures match what is on screen; an unavailable helper leaves the views out.
+    fn document_renders(&mut self) -> Vec<PathBuf> {
+        let Some(path) = self.path.clone().filter(|p| design::is_part_file(p)) else {
+            return Vec::new();
+        };
+        if self.dirty
+            && let Err(e) = self.save_to(path.clone())
+        {
+            self.error = Some(e);
+            return Vec::new();
+        }
+        let dir = std::env::temp_dir();
+        let stem = std::process::id();
+        let closed = dir.join(format!("cabinetcraft-document-{stem}-closed.png"));
+        let open = dir.join(format!("cabinetcraft-document-{stem}-open.png"));
+        let base = cabinetcraft_cli::render::RenderOptions {
+            width: 1600,
+            height: 1000,
+            ..Default::default()
+        };
+        let opened = cabinetcraft_cli::render::RenderOptions {
+            open_drawers: 1.0,
+            ..base.clone()
+        };
+        if cabinetcraft_cli::render::run(&path, &closed, &base).is_ok()
+            && cabinetcraft_cli::render::run(&path, &open, &opened).is_ok()
+        {
+            vec![closed, open]
+        } else {
+            Vec::new()
+        }
+    }
+
     fn export(&mut self, what: &str) {
         if what == "render" {
             self.render_image();
@@ -2064,13 +2102,14 @@ impl App {
             "b3d" => ("b3d", "Bazis-Mebelshchik model"),
             "obj" => ("obj", "OBJ 3D model"),
             "drawings" => ("html", "Drawings"),
-            "drawings_pdf" | "cards_pdf" => ("pdf", "PDF"),
+            "drawings_pdf" | "cards_pdf" | "document_pdf" => ("pdf", "PDF"),
             _ => return,
         };
         let suffix = match what {
             "spec" => " specification",
             "drawings" | "drawings_pdf" => " drawings",
             "cards_pdf" => " cutting maps",
+            "document_pdf" => " document",
             "smeta" => " estimate",
             _ => "",
         };
@@ -2080,6 +2119,12 @@ impl App {
             .save_file()
         else {
             return;
+        };
+        // The document pictures are rendered before the job is borrowed: the helper needs the saved file.
+        let document_renders = if what == "document_pdf" {
+            self.document_renders()
+        } else {
+            Vec::new()
         };
         let job = &self.job;
         let sheet = self.params.sheet;
@@ -2099,6 +2144,22 @@ impl App {
             },
             "cards_pdf" => {
                 match cabinetcraft_core::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
+                    Ok(b) => b,
+                    Err(e) => return self.error = Some(e),
+                }
+            }
+            "document_pdf" => {
+                let client = self
+                    .project
+                    .as_ref()
+                    .map(|state| state.doc.client.clone())
+                    .unwrap_or_default();
+                let options = cabinetcraft_core::document::Options {
+                    client,
+                    pages: cabinetcraft_core::document::Pages::default(),
+                    renders: document_renders,
+                };
+                match cabinetcraft_core::document::pdf(job, &options) {
                     Ok(b) => b,
                     Err(e) => return self.error = Some(e),
                 }

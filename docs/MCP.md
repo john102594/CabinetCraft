@@ -15,6 +15,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `smeta` | Material and hardware estimate. |
 | `cut` | Nest parts on sheets; returns sheets and waste. |
 | `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. |
+| `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. |
 | `render_front` | Front PNG (bounding-box preview). |
 | `render_iso` | Isometric PNG (bounding-box preview). |
 | `run_script` | Run a BAZIS-Script on the project. |

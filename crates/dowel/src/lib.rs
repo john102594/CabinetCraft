@@ -7,6 +7,7 @@ pub mod config;
 pub mod contour;
 pub mod cut;
 pub mod design;
+pub mod document;
 pub mod drawing;
 pub mod drawing_doc;
 pub mod export;
