@@ -118,6 +118,10 @@ fn main() -> eframe::Result {
     if let Some(f) = file {
         app.open(PathBuf::from(f));
     }
+    // An explicit --tab wins over the tab the opened document lands on.
+    if tab.is_some() {
+        app.show_pane(pane);
+    }
     app.screenshot = screenshot;
     app.viewport.mode = match mode.as_deref() {
         Some("hidden") => viewport::Mode::Hidden,
@@ -950,6 +954,8 @@ struct App {
     /// New groove: width, depth, offset from the edge (mm), on the front face.
     groove: (f64, f64, f64, bool),
     screenshot: Option<PathBuf>,
+    /// F12: where the next window capture goes, while the frame is being saved.
+    pending_shot: Option<PathBuf>,
     frames: u32,
     /// Frame on which to capture the window (`--frames`).
     shot_frames: u32,
@@ -1099,6 +1105,7 @@ impl Default for App {
             settings,
             textures,
             screenshot: None,
+            pending_shot: None,
             frames: 0,
             shot_frames: 5,
             live: None,
@@ -2210,6 +2217,33 @@ impl eframe::App for App {
         // AccessKit builds the accessibility tree that screen readers and desktop agents read; egui
         // only generates it once a frame asks for it.
         ctx.enable_accesskit();
+        // F12 saves the window as a PNG under capturas/: the desktop agent can photograph each step.
+        if ctx.input(|i| i.key_pressed(egui::Key::F12)) && self.pending_shot.is_none() {
+            let n = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or_default();
+            self.pending_shot = Some(PathBuf::from(format!("capturas/{n}.png")));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+        if let Some(path) = self.pending_shot.clone() {
+            let image = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(img) = image {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Err(e) = save_png(&path, &img) {
+                    eprintln!("captura: {e}");
+                }
+                self.pending_shot = None;
+            }
+            ctx.request_repaint();
+        }
         self.quit_check(ctx);
         // Runs minimized too: a version is written even when the window has not been drawn for a while.
         self.autosave_tick(ctx);
