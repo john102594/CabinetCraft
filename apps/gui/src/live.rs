@@ -35,11 +35,15 @@ pub fn listen(path: &Path, ctx: egui::Context) -> Option<Receiver<Request>> {
             let _ = std::fs::remove_file(path);
         }
         _ => {
-            eprintln!("[link] {} is taken by another CabinetCraft window", path.display());
+            eprintln!(
+                "[link] {} is taken by another CabinetCraft window",
+                path.display()
+            );
             return None;
         }
     }
-    let listener = match owner_only(ListenerOptions::new().name(name)).and_then(|o| o.create_sync()) {
+    let listener = match owner_only(ListenerOptions::new().name(name)).and_then(|o| o.create_sync())
+    {
         Ok(l) => l,
         Err(e) => {
             eprintln!("[link] {}: {e}", path.display());
@@ -69,8 +73,14 @@ pub fn listen(path: &Path, ctx: egui::Context) -> Option<Receiver<Request>> {
 /// Windows: only the pipe's owner (the user who started the window) may connect; others get "access denied".
 #[cfg(windows)]
 fn owner_only(o: ListenerOptions<'_>) -> std::io::Result<ListenerOptions<'_>> {
-    use interprocess::os::windows::{local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor};
-    Ok(o.security_descriptor(SecurityDescriptor::deserialize(widestring::u16cstr!("D:P(A;;GA;;;OW)"))?))
+    use interprocess::os::windows::{
+        local_socket::ListenerOptionsExt, security_descriptor::SecurityDescriptor,
+    };
+    Ok(
+        o.security_descriptor(SecurityDescriptor::deserialize(widestring::u16cstr!(
+            "D:P(A;;GA;;;OW)"
+        ))?),
+    )
 }
 
 #[cfg(not(windows))]
@@ -84,7 +94,11 @@ fn serve(conn: Stream, tx: &Sender<Request>, ctx: &egui::Context) {
         let Ok(line) = line else { return };
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(v) => {
-                let cmd = v.get("command").and_then(Value::as_str).unwrap_or_default().to_string();
+                let cmd = v
+                    .get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
                 let params = v.get("params").cloned().unwrap_or(json!({}));
                 let (rtx, rrx) = channel();
                 if tx.send((cmd, params, rtx, Instant::now() + WAIT)).is_err() {
@@ -92,7 +106,11 @@ fn serve(conn: Stream, tx: &Sender<Request>, ctx: &egui::Context) {
                 }
                 ctx.request_repaint();
                 // The window may be busy with a file dialog — don't wait forever.
-                rrx.recv_timeout(WAIT).unwrap_or_else(|_| Err(t("the window did not answer within a minute (is a dialog open?)")))
+                rrx.recv_timeout(WAIT).unwrap_or_else(|_| {
+                    Err(t(
+                        "the window did not answer within a minute (is a dialog open?)",
+                    ))
+                })
             }
             Err(e) => Err(t(format!("request: {e}"))),
         };
@@ -123,18 +141,29 @@ impl App {
 
     fn live_call(&mut self, cmd: &str, params: &Value) -> Result<Value, String> {
         if cmd == "window.info" {
-            return Ok(json!({ "name": self.doc_title(), "path": self.path, "dirty": self.dirty, "editable": self.session.is_some() }));
+            return Ok(
+                json!({ "name": self.doc_title(), "path": self.path, "dirty": self.dirty, "editable": self.session.is_some() }),
+            );
         }
         let Some(s) = &mut self.session else {
-            return Err(t("the window shows a Bazis model, read-only — press “Make editable”"));
+            return Err(t(
+                "the window shows a Bazis model, read-only — press “Make editable”",
+            ));
         };
         match cmd {
             "project.get" => serde_json::to_value(&s.project).map_err(|e| e.to_string()),
             "project.replace" => {
-                let text = params.get("project").and_then(Value::as_str).ok_or_else(|| t("the “project” parameter is required"))?;
+                let text = params
+                    .get("project")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| t("the “project” parameter is required"))?;
                 // The script ran on a copy: if the project changed since (or the tab was switched) — don't overwrite.
-                if params.get("base") != Some(&serde_json::to_value(&s.project).map_err(|e| e.to_string())?) {
-                    return Err(t("the project in the window changed while the script ran (an edit or another tab) — run the script again"));
+                if params.get("base")
+                    != Some(&serde_json::to_value(&s.project).map_err(|e| e.to_string())?)
+                {
+                    return Err(t(
+                        "the project in the window changed while the script ran (an edit or another tab) — run the script again",
+                    ));
                 }
                 s.apply_project(Project::load(text)?)?;
                 self.dirty = true;
@@ -151,7 +180,11 @@ impl App {
                 self.save_to(path.clone())?;
                 Ok(json!(path))
             }
-            _ => self.exec_ret(cmd, params.clone()).ok_or_else(|| self.error.clone().unwrap_or_else(|| t(format!("command {cmd} failed")))),
+            _ => self.exec_ret(cmd, params.clone()).ok_or_else(|| {
+                self.error
+                    .clone()
+                    .unwrap_or_else(|| t(format!("command {cmd} failed")))
+            }),
         }
     }
 }
@@ -166,7 +199,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("cabinetcraft-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(format!("test-{}.sock", std::process::id()));
-        let mut app = App { live: listen(&path, egui::Context::default()), ..Default::default() };
+        let mut app = App {
+            live: listen(&path, egui::Context::default()),
+            ..Default::default()
+        };
         assert!(app.live.is_some());
         // A second window doesn't bind the same socket.
         assert!(listen(&path, egui::Context::default()).is_none());
@@ -174,11 +210,25 @@ mod tests {
             let path = path.clone();
             move || {
                 let mut c = cabinetcraft_core::live::Client::connect(&path).unwrap();
-                c.call("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
-                let bad = c.call("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap_err();
+                c.call(
+                    "material.add",
+                    &json!({"name": "Chipboard 16", "thickness": 16}),
+                )
+                .unwrap();
+                let bad = c
+                    .call(
+                        "material.add",
+                        &json!({"name": "Chipboard 16", "thickness": 16}),
+                    )
+                    .unwrap_err();
                 let p = c.call("project.get", &json!({})).unwrap();
                 // A script result computed on a stale copy doesn't overwrite the window's project.
-                let stale = c.call("project.replace", &json!({"project": p.to_string(), "base": {}})).unwrap_err();
+                let stale = c
+                    .call(
+                        "project.replace",
+                        &json!({"project": p.to_string(), "base": {}}),
+                    )
+                    .unwrap_err();
                 assert!(stale.contains("changed"), "{stale}");
                 assert!(c.call("save", &json!({"path": "/tmp/x.txt"})).is_err());
                 (bad, p)

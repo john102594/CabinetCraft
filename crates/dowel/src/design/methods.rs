@@ -45,7 +45,12 @@ pub struct DoorRule {
 
 impl Default for DoorRule {
     fn default() -> Self {
-        DoorRule { mount: Mount::Overlay, bottom: 0.0, top: 0.0, side: 0.0 }
+        DoorRule {
+            mount: Mount::Overlay,
+            bottom: 0.0,
+            top: 0.0,
+            side: 0.0,
+        }
     }
 }
 
@@ -63,7 +68,11 @@ pub struct DrawerRule {
 
 impl Default for DrawerRule {
     fn default() -> Self {
-        DrawerRule { top: 40.0, side: 13.0, bottom: 3.0 }
+        DrawerRule {
+            top: 40.0,
+            side: 13.0,
+            bottom: 3.0,
+        }
     }
 }
 
@@ -83,7 +92,12 @@ pub struct Gola {
 
 impl Default for Gola {
     fn default() -> Self {
-        Gola { strip: 70.0, lip: 10.0, setback: 30.0, gap: 35.0 }
+        Gola {
+            strip: 70.0,
+            lip: 10.0,
+            setback: 30.0,
+            gap: 35.0,
+        }
     }
 }
 
@@ -116,7 +130,9 @@ impl Method {
 pub fn config_dir() -> Option<PathBuf> {
     // Unit tests keep their library in a scratch folder, never in the one of the person running them.
     if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("cabinetcraft-methods-test-{}", std::process::id())));
+        return Some(
+            std::env::temp_dir().join(format!("cabinetcraft-methods-test-{}", std::process::id())),
+        );
     }
     crate::config::dir()
 }
@@ -128,22 +144,31 @@ pub fn library_path() -> Option<PathBuf> {
 
 /// The global library; a missing or unreadable file is an empty library, not an error.
 pub fn load() -> Vec<Method> {
-    let Some(path) = library_path() else { return Vec::new() };
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let Some(path) = library_path() else {
+        return Vec::new();
+    };
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
     #[derive(Deserialize)]
     struct File {
         #[serde(default)]
         methods: Vec<Method>,
     }
-    serde_json::from_str::<File>(&text).map(|f| f.methods).unwrap_or_default()
+    serde_json::from_str::<File>(&text)
+        .map(|f| f.methods)
+        .unwrap_or_default()
 }
 
 pub fn save(methods: &[Method]) -> Result<(), String> {
-    let Some(path) = library_path() else { return Err("no config directory to save the methods".into()) };
+    let Some(path) = library_path() else {
+        return Err("no config directory to save the methods".into());
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(&serde_json::json!({ "methods": methods })).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&serde_json::json!({ "methods": methods }))
+        .map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 

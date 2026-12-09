@@ -19,7 +19,9 @@ pub fn config_dir() -> Option<PathBuf> {
     }
     // Unit tests keep their library in a scratch folder, never in the one of the person running them.
     if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("cabinetcraft-test-{}", std::process::id())));
+        return Some(
+            std::env::temp_dir().join(format!("cabinetcraft-test-{}", std::process::id())),
+        );
     }
     crate::config::dir()
 }

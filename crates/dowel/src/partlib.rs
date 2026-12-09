@@ -81,7 +81,11 @@ impl Entry {
 
     /// A row from a project document.
     pub fn from_project(path: &Path, p: &Assembly) -> Self {
-        let mut materials: Vec<String> = p.instances.iter().flat_map(|i| i.snapshot.materials.iter().map(|m| m.name.clone())).collect();
+        let mut materials: Vec<String> = p
+            .instances
+            .iter()
+            .flat_map(|i| i.snapshot.materials.iter().map(|m| m.name.clone()))
+            .collect();
         materials.sort();
         materials.dedup();
         Self {
@@ -107,7 +111,10 @@ impl Entry {
 }
 
 fn path_key(path: &Path) -> String {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()).to_string_lossy().into_owned()
+    std::fs::canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+        .to_string_lossy()
+        .into_owned()
 }
 
 fn modified(path: &Path) -> u64 {
@@ -121,7 +128,9 @@ fn modified(path: &Path) -> u64 {
 
 /// True when `entries` already has `column`. Used to migrate databases created before S28.
 fn has_column(conn: &Connection, column: &str) -> Result<bool, String> {
-    let mut stmt = conn.prepare("PRAGMA table_info(entries)").map_err(|e| format!("library: {e}"))?;
+    let mut stmt = conn
+        .prepare("PRAGMA table_info(entries)")
+        .map_err(|e| format!("library: {e}"))?;
     let mut rows = stmt.query([]).map_err(|e| format!("library: {e}"))?;
     while let Some(row) = rows.next().map_err(|e| format!("library: {e}"))? {
         let name: String = row.get(1).map_err(|e| format!("library: {e}"))?;
@@ -134,7 +143,8 @@ fn has_column(conn: &Connection, column: &str) -> Result<bool, String> {
 
 fn ensure_column(conn: &Connection, column: &str, decl: &str) -> Result<(), String> {
     if !has_column(conn, column)? {
-        conn.execute_batch(&format!("ALTER TABLE entries ADD COLUMN {column} {decl}")).map_err(|e| format!("library: {e}"))?;
+        conn.execute_batch(&format!("ALTER TABLE entries ADD COLUMN {column} {decl}"))
+            .map_err(|e| format!("library: {e}"))?;
     }
     Ok(())
 }
@@ -155,7 +165,8 @@ pub struct Stats {
 impl Index {
     /// Opens (and creates) the index in the config directory.
     pub fn open() -> Result<Self, String> {
-        let dir = design::catalog::config_dir().ok_or("no config directory for the part library")?;
+        let dir =
+            design::catalog::config_dir().ok_or("no config directory for the part library")?;
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         Self::open_at(&dir.join("library.sqlite"))
     }
@@ -166,8 +177,10 @@ impl Index {
         }
         let conn = Connection::open(path).map_err(|e| format!("library: {e}"))?;
         // The GUI reads while a CLI reindex writes: wait instead of failing on a busy database.
-        conn.busy_timeout(std::time::Duration::from_secs(5)).map_err(|e| format!("library: {e}"))?;
-        conn.execute_batch("PRAGMA journal_mode=WAL;") .map_err(|e| format!("library: {e}"))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("library: {e}"))?;
+        conn.execute_batch("PRAGMA journal_mode=WAL;")
+            .map_err(|e| format!("library: {e}"))?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS entries (
                 path TEXT PRIMARY KEY,
@@ -251,7 +264,11 @@ impl Index {
             for path in files {
                 let key = path_key(&path);
                 seen.push(key.clone());
-                let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
                 let parsed = if ext == design::PART_EXT || ext == "dcraft" {
                     std::fs::read_to_string(&path)
                         .ok()
@@ -286,7 +303,9 @@ impl Index {
         // Forget files that disappeared from the scanned roots (rows outside the roots stay).
         for e in previous {
             if roots.iter().any(|r| e.path.starts_with(&path_key(r))) && !seen.contains(&e.path) {
-                self.conn.execute("DELETE FROM entries WHERE path = ?1", params![e.path]).map_err(|e| format!("library: {e}"))?;
+                self.conn
+                    .execute("DELETE FROM entries WHERE path = ?1", params![e.path])
+                    .map_err(|e| format!("library: {e}"))?;
                 stats.removed += 1;
             }
         }
@@ -321,7 +340,8 @@ impl Index {
                 })
             })
             .map_err(|e| format!("library: {e}"))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(|e| format!("library: {e}"))
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("library: {e}"))
     }
 
     /// Filtered search: free text over name/categories/tags/materials, plus exact facets.
@@ -335,19 +355,45 @@ impl Index {
                 if text.is_empty() {
                     return true;
                 }
-                let hay = format!("{} {} {} {} {}", e.name, e.description, e.categories.join(" "), e.tags.join(" "), e.materials.join(" ")).to_lowercase();
+                let hay = format!(
+                    "{} {} {} {} {}",
+                    e.name,
+                    e.description,
+                    e.categories.join(" "),
+                    e.tags.join(" "),
+                    e.materials.join(" ")
+                )
+                .to_lowercase();
                 text.split_whitespace().all(|w| hay.contains(w))
             })
-            .filter(|e| q.category.as_ref().is_none_or(|c| e.categories.iter().any(|x| x.eq_ignore_ascii_case(c))))
-            .filter(|e| q.tag.as_ref().is_none_or(|t| e.tags.iter().any(|x| x.eq_ignore_ascii_case(t))))
-            .filter(|e| q.material.as_ref().is_none_or(|m| e.materials.iter().any(|x| x.eq_ignore_ascii_case(m))))
+            .filter(|e| {
+                q.category
+                    .as_ref()
+                    .is_none_or(|c| e.categories.iter().any(|x| x.eq_ignore_ascii_case(c)))
+            })
+            .filter(|e| {
+                q.tag
+                    .as_ref()
+                    .is_none_or(|t| e.tags.iter().any(|x| x.eq_ignore_ascii_case(t)))
+            })
+            .filter(|e| {
+                q.material
+                    .as_ref()
+                    .is_none_or(|m| e.materials.iter().any(|x| x.eq_ignore_ascii_case(m)))
+            })
             .collect();
         out.truncate(q.limit.max(1));
         Ok(out)
     }
 
     /// Writes categories, tags and description into a part file and refreshes its row.
-    pub fn set_metadata(&mut self, path: &Path, categories: &[String], tags: &[String], description: &str) -> Result<Entry, String> {
+    pub fn set_metadata(
+        &mut self,
+        path: &Path,
+        categories: &[String],
+        tags: &[String],
+        description: &str,
+    ) -> Result<Entry, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut p = Project::load(&text)?;
         p.categories = categories.to_vec();
@@ -362,25 +408,45 @@ impl Index {
 
     /// Marks one row as favorite. The file is untouched.
     pub fn set_favorite(&self, path: &Path, favorite: bool) -> Result<(), String> {
-        self.conn.execute("UPDATE entries SET favorite = ?1 WHERE path = ?2", params![favorite, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        self.conn
+            .execute(
+                "UPDATE entries SET favorite = ?1 WHERE path = ?2",
+                params![favorite, path_key(path)],
+            )
+            .map_err(|e| format!("library: {e}"))?;
         Ok(())
     }
 
     /// Sets the collection label of one row. The file is untouched.
     pub fn set_collection(&self, path: &Path, collection: &str) -> Result<(), String> {
-        self.conn.execute("UPDATE entries SET collection = ?1 WHERE path = ?2", params![collection, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        self.conn
+            .execute(
+                "UPDATE entries SET collection = ?1 WHERE path = ?2",
+                params![collection, path_key(path)],
+            )
+            .map_err(|e| format!("library: {e}"))?;
         Ok(())
     }
 
     /// Sets the cached thumbnail reference of one row. The file is untouched.
     pub fn set_thumbnail(&self, path: &Path, thumbnail: &str) -> Result<(), String> {
-        self.conn.execute("UPDATE entries SET thumbnail = ?1 WHERE path = ?2", params![thumbnail, path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        self.conn
+            .execute(
+                "UPDATE entries SET thumbnail = ?1 WHERE path = ?2",
+                params![thumbnail, path_key(path)],
+            )
+            .map_err(|e| format!("library: {e}"))?;
         Ok(())
     }
 
     /// Removes one row (the file stays).
     pub fn forget(&self, path: &Path) -> Result<(), String> {
-        self.conn.execute("DELETE FROM entries WHERE path = ?1", params![path_key(path)]).map_err(|e| format!("library: {e}"))?;
+        self.conn
+            .execute(
+                "DELETE FROM entries WHERE path = ?1",
+                params![path_key(path)],
+            )
+            .map_err(|e| format!("library: {e}"))?;
         Ok(())
     }
 }
@@ -411,7 +477,11 @@ fn list(v: &[String]) -> String {
 }
 
 fn unlist(s: &str) -> Vec<String> {
-    if s.is_empty() { Vec::new() } else { s.split('\u{1f}').map(str::to_string).collect() }
+    if s.is_empty() {
+        Vec::new()
+    } else {
+        s.split('\u{1f}').map(str::to_string).collect()
+    }
 }
 
 /// Library roots kept in the config directory.
@@ -432,13 +502,21 @@ pub fn set_roots(list: &[PathBuf]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let data = serde_json::to_string_pretty(&list.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>()).map_err(|e| e.to_string())?;
+    let data = serde_json::to_string_pretty(
+        &list
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>(),
+    )
+    .map_err(|e| e.to_string())?;
     crate::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// Recursively collects candidate files, skipping hidden folders and build output.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
     for entry in read.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -459,7 +537,8 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-lib-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-lib-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -497,7 +576,11 @@ mod tests {
     fn indexes_and_searches_parts() {
         let dir = scratch("index");
         let mut s = design::Session::new(Project::new("Base 600"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "price": 20.0})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Board", "thickness": 18.0, "price": 20.0}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
         s.project.categories = vec!["Kitchen base".into()];
         s.project.tags = vec!["60 cm".into()];
@@ -508,13 +591,21 @@ mod tests {
         let stats = index.reindex(std::slice::from_ref(&dir)).unwrap();
         assert_eq!(stats.parts, 1);
         let found = index
-            .search(&Search { text: "kitchen".into(), limit: 10, ..Default::default() })
+            .search(&Search {
+                text: "kitchen".into(),
+                limit: 10,
+                ..Default::default()
+            })
             .unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].name, "Base 600");
         assert_eq!(found[0].width, Some(600.0));
         let none = index
-            .search(&Search { category: Some("Closet".into()), limit: 10, ..Default::default() })
+            .search(&Search {
+                category: Some("Closet".into()),
+                limit: 10,
+                ..Default::default()
+            })
             .unwrap();
         assert!(none.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
@@ -524,8 +615,13 @@ mod tests {
     fn reindex_forgets_deleted_files() {
         let dir = scratch("forget");
         let mut s = design::Session::new(Project::new("Shelf"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
-        s.execute("cabinet.add", &json!({"width": 400.0, "height": 720.0, "depth": 300.0, "material": "Board"})).unwrap();
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 400.0, "height": 720.0, "depth": 300.0, "material": "Board"}),
+        )
+        .unwrap();
         let file = dir.join("shelf.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         let mut index = Index::open_at(&dir.join("index.sqlite")).unwrap();
@@ -641,8 +737,13 @@ mod tests {
     fn reindex_keeps_annotations() {
         let dir = scratch("reindex-annotations");
         let mut s = design::Session::new(Project::new("Tall"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
-        s.execute("cabinet.add", &json!({"width": 400.0, "height": 2200.0, "depth": 600.0, "material": "Board"})).unwrap();
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 400.0, "height": 2200.0, "depth": 600.0, "material": "Board"}),
+        )
+        .unwrap();
         let file = dir.join("tall.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         let mut index = Index::open_at(&dir.join("index.sqlite")).unwrap();
@@ -662,7 +763,10 @@ mod tests {
 
     #[test]
     fn entry_json_accepts_the_old_shape() {
-        let e: Entry = serde_json::from_value(json!({"path": "/p/base.cabprt", "kind": "part", "name": "Base"})).unwrap();
+        let e: Entry = serde_json::from_value(
+            json!({"path": "/p/base.cabprt", "kind": "part", "name": "Base"}),
+        )
+        .unwrap();
         assert_eq!(e.name, "Base");
         assert!(!e.favorite);
         assert!(e.collection.is_empty());

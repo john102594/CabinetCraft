@@ -2,7 +2,7 @@
 //! app. The download happens in a worker thread; the parsed palette is applied through the normal
 //! runtime theme path.
 
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
 use eframe::egui::{self, Color32, RichText};
@@ -77,14 +77,21 @@ impl State {
         if self.loading {
             return;
         }
-        let query = if self.query.trim().is_empty() { "theme".to_string() } else { self.query.trim().to_string() };
+        let query = if self.query.trim().is_empty() {
+            "theme".to_string()
+        } else {
+            self.query.trim().to_string()
+        };
         let (tx, rx) = channel();
         self.loading = true;
         self.error = None;
         self.search_rx = Some(rx);
         std::thread::spawn(move || {
             let result = search_open_vsx(&query);
-            eprintln!("[theme-store] search: {:?}", result.as_ref().map(|v| v.len()));
+            eprintln!(
+                "[theme-store] search: {:?}",
+                result.as_ref().map(|v| v.len())
+            );
             let _ = tx.send(result);
         });
     }
@@ -100,7 +107,10 @@ impl State {
         self.install_rx = Some(rx);
         std::thread::spawn(move || {
             let result = install_item(&item);
-            eprintln!("[theme-store] install: {:?}", result.as_ref().map(|(n, t)| (n.clone(), t.len())));
+            eprintln!(
+                "[theme-store] install: {:?}",
+                result.as_ref().map(|(n, t)| (n.clone(), t.len()))
+            );
             let _ = tx.send(result);
         });
     }
@@ -154,31 +164,75 @@ fn search_open_vsx(query: &str) -> Result<Vec<Item>, String> {
         .query("sortOrder", "desc")
         .call()
         .map_err(|e| format!("theme store: {e}"))?;
-    let text = res.body_mut().read_to_string().map_err(|e| format!("theme store: {e}"))?;
+    let text = res
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("theme store: {e}"))?;
     let v: Value = serde_json::from_str(&text).map_err(|e| format!("theme store: {e}"))?;
     let mut out = Vec::new();
-    for e in v.get("extensions").and_then(Value::as_array).into_iter().flatten() {
+    for e in v
+        .get("extensions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         let text = format!(
             "{} {}",
-            e.get("displayName").and_then(Value::as_str).unwrap_or_default(),
-            e.get("description").and_then(Value::as_str).unwrap_or_default()
+            e.get("displayName")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+            e.get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
         )
         .to_lowercase();
         // Open VSX files icon packs and languages under "Themes" too; keep colour themes only.
-        let looks_like_theme = ["theme", "dark", "light", "colour", "color", "syntax"].iter().any(|w| text.contains(w));
-        let looks_like_other = ["icon", "language", "snippet", "formatter", "linter", "debugger", "powershell", "c/c++", "extension pack"].iter().any(|w| text.contains(w));
+        let looks_like_theme = ["theme", "dark", "light", "colour", "color", "syntax"]
+            .iter()
+            .any(|w| text.contains(w));
+        let looks_like_other = [
+            "icon",
+            "language",
+            "snippet",
+            "formatter",
+            "linter",
+            "debugger",
+            "powershell",
+            "c/c++",
+            "extension pack",
+        ]
+        .iter()
+        .any(|w| text.contains(w));
         if !looks_like_theme || looks_like_other {
             continue;
         }
-        let Some(download) = e.pointer("/files/download").and_then(Value::as_str) else { continue };
+        let Some(download) = e.pointer("/files/download").and_then(Value::as_str) else {
+            continue;
+        };
         if !download.starts_with(DOWNLOAD_HOST) {
             continue;
         }
         out.push(Item {
-            display_name: e.get("displayName").and_then(Value::as_str).unwrap_or("Theme").to_string(),
-            namespace: e.get("namespace").and_then(Value::as_str).unwrap_or_default().to_string(),
-            version: e.get("version").and_then(Value::as_str).unwrap_or_default().to_string(),
-            description: e.get("description").and_then(Value::as_str).unwrap_or_default().to_string(),
+            display_name: e
+                .get("displayName")
+                .and_then(Value::as_str)
+                .unwrap_or("Theme")
+                .to_string(),
+            namespace: e
+                .get("namespace")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            version: e
+                .get("version")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            description: e
+                .get("description")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
             downloads: e.get("downloadCount").and_then(Value::as_u64).unwrap_or(0),
             download: download.to_string(),
         });
@@ -193,13 +247,25 @@ fn install_item(item: &Item) -> Result<(String, Vec<Candidate>), String> {
     if !item.download.starts_with(DOWNLOAD_HOST) {
         return Err("the store returned an untrusted download address".into());
     }
-    let mut res = agent().get(&item.download).call().map_err(|e| format!("download: {e}"))?;
-    let bytes = res.body_mut().read_to_vec().map_err(|e| format!("download: {e}"))?;
+    let mut res = agent()
+        .get(&item.download)
+        .call()
+        .map_err(|e| format!("download: {e}"))?;
+    let bytes = res
+        .body_mut()
+        .read_to_vec()
+        .map_err(|e| format!("download: {e}"))?;
     if bytes.len() > 40 * 1024 * 1024 {
         return Err("the theme package is larger than 40 MB".into());
     }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let path = std::env::temp_dir().join(format!("cabinetcraft-theme-{}-{nanos}.vsix", std::process::id()));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let path = std::env::temp_dir().join(format!(
+        "cabinetcraft-theme-{}-{nanos}.vsix",
+        std::process::id()
+    ));
     std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let result = theme::import(&path);
     let _ = std::fs::remove_file(&path);
@@ -228,7 +294,9 @@ pub fn show(ctx: &egui::Context, state: &mut State) -> Option<Applied> {
                     ui.spinner();
                 }
             });
-            ui.weak(crate::i18n::t("Themes come from Open VSX, the open marketplace for VS Code extensions."));
+            ui.weak(crate::i18n::t(
+                "Themes come from Open VSX, the open marketplace for VS Code extensions.",
+            ));
             if let Some(e) = &state.error {
                 ui.colored_label(Color32::from_rgb(230, 100, 100), e);
             }
@@ -241,7 +309,11 @@ pub fn show(ctx: &egui::Context, state: &mut State) -> Option<Applied> {
                 let list = state.candidates.clone();
                 for c in list {
                     if ui.button(c.name.clone()).clicked() {
-                        applied = Some(Applied { selected: c.name, tokens: c.tokens, themes: state.candidates.clone() });
+                        applied = Some(Applied {
+                            selected: c.name,
+                            tokens: c.tokens,
+                            themes: state.candidates.clone(),
+                        });
                         state.candidates.clear();
                     }
                 }
@@ -250,29 +322,49 @@ pub fn show(ctx: &egui::Context, state: &mut State) -> Option<Applied> {
                 }
                 return;
             }
-            egui::ScrollArea::vertical().id_salt("theme_store_list").show(ui, |ui| {
-                let items = state.items.clone();
-                for item in items {
-                    egui::Frame::group(ui.style()).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.label(RichText::new(&item.display_name).strong());
-                                ui.weak(format!("{} · {} · {} downloads", item.namespace, item.version, item.downloads));
+            egui::ScrollArea::vertical()
+                .id_salt("theme_store_list")
+                .show(ui, |ui| {
+                    let items = state.items.clone();
+                    for item in items {
+                        egui::Frame::group(ui.style()).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.vertical(|ui| {
+                                    ui.label(RichText::new(&item.display_name).strong());
+                                    ui.weak(format!(
+                                        "{} · {} · {} downloads",
+                                        item.namespace, item.version, item.downloads
+                                    ));
+                                });
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let busy = state.installing.as_deref()
+                                            == Some(item.display_name.as_str());
+                                        let button = ui.add_enabled(
+                                            !busy,
+                                            egui::Button::new(if busy {
+                                                crate::i18n::t("Installing…")
+                                            } else {
+                                                crate::i18n::t("Install")
+                                            }),
+                                        );
+                                        if button.clicked() {
+                                            state.install(item.clone());
+                                        }
+                                    },
+                                );
                             });
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let busy = state.installing.as_deref() == Some(item.display_name.as_str());
-                                let button = ui.add_enabled(!busy, egui::Button::new(if busy { crate::i18n::t("Installing…") } else { crate::i18n::t("Install") }));
-                                if button.clicked() {
-                                    state.install(item.clone());
-                                }
-                            });
+                            if !item.description.is_empty() {
+                                ui.label(
+                                    RichText::new(&item.description)
+                                        .small()
+                                        .color(ui.visuals().weak_text_color()),
+                                );
+                            }
                         });
-                        if !item.description.is_empty() {
-                            ui.label(RichText::new(&item.description).small().color(ui.visuals().weak_text_color()));
-                        }
-                    });
-                }
-            });
+                    }
+                });
         });
     state.open = open;
     if state.loading || state.install_rx.is_some() || state.search_rx.is_some() {

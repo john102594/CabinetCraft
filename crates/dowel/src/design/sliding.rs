@@ -514,8 +514,10 @@ fn add(pr: &mut Project, p: &Value) -> Result<Value, String> {
             let (x0, y0) = (l.origin[0] + l.size[0], b.origin[1] + b.size[1]);
             let z = (l.origin[2] + l.size[2]).min(r.origin[2] + r.size[2]);
             obj.entry("position").or_insert_with(|| json!([x0, y0, z]));
-            obj.entry("opening_w").or_insert_with(|| json!((r.origin[0] - x0).max(0.0)));
-            obj.entry("opening_h").or_insert_with(|| json!((t.origin[1] - y0).max(0.0)));
+            obj.entry("opening_w")
+                .or_insert_with(|| json!((r.origin[0] - x0).max(0.0)));
+            obj.entry("opening_h")
+                .or_insert_with(|| json!((t.origin[1] - y0).max(0.0)));
             if !obj.contains_key("material")
                 && let Some(m) = pr.materials.first()
             {

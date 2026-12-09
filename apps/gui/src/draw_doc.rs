@@ -9,8 +9,9 @@ use std::path::{Path, PathBuf};
 
 use cabinetcraft_core::design::Part;
 use cabinetcraft_core::drawing_doc::{
-    self, AngleArc, BomRow, CabinetInfo, Dimension, DimensionKind, Drawing, MountSchematic, Sheet, TitleBlock, View, ViewKind, angle_arc,
-    angle_degrees, cabinet_dimensions, cabinet_for, layer_visible, mount_schematic, view_projection,
+    self, AngleArc, BomRow, CabinetInfo, Dimension, DimensionKind, Drawing, MountSchematic, Sheet,
+    TitleBlock, View, ViewKind, angle_arc, angle_degrees, cabinet_dimensions, cabinet_for,
+    layer_visible, mount_schematic, view_projection,
 };
 use cabinetcraft_core::panel::material_name;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -191,13 +192,16 @@ impl State {
             self.error = Some(crate::i18n::t("The drawing has no sheets"));
             return;
         };
-        let Some(path) = rfd::FileDialog::new().add_filter("SVG", &["svg"]).set_file_name(self.export_name(id, "svg")).save_file() else {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("SVG", &["svg"])
+            .set_file_name(self.export_name(id, "svg"))
+            .save_file()
+        else {
             return;
         };
-        let result = self
-            .doc
-            .svg(id)
-            .and_then(|svg| cabinetcraft_core::write(&path, svg).map_err(|e| format!("{}: {e}", path.display())));
+        let result = self.doc.svg(id).and_then(|svg| {
+            cabinetcraft_core::write(&path, svg).map_err(|e| format!("{}: {e}", path.display()))
+        });
         match result {
             Ok(()) => self.error = None,
             Err(e) => self.error = Some(e),
@@ -206,13 +210,16 @@ impl State {
 
     fn export_html(&mut self) {
         let id = self.selected().unwrap_or(0);
-        let Some(path) = rfd::FileDialog::new().add_filter("HTML", &["html"]).set_file_name(self.export_name(id, "html")).save_file() else {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("HTML", &["html"])
+            .set_file_name(self.export_name(id, "html"))
+            .save_file()
+        else {
             return;
         };
-        let result = self
-            .doc
-            .html()
-            .and_then(|html| cabinetcraft_core::write(&path, html).map_err(|e| format!("{}: {e}", path.display())));
+        let result = self.doc.html().and_then(|html| {
+            cabinetcraft_core::write(&path, html).map_err(|e| format!("{}: {e}", path.display()))
+        });
         match result {
             Ok(()) => self.error = None,
             Err(e) => self.error = Some(e),
@@ -223,14 +230,26 @@ impl State {
         let mut base = self
             .doc
             .sheet(id)
-            .map(|s| if s.name.is_empty() { s.title.clone() } else { s.name.clone() })
+            .map(|s| {
+                if s.name.is_empty() {
+                    s.title.clone()
+                } else {
+                    s.name.clone()
+                }
+            })
             .unwrap_or_default();
         if base.trim().is_empty() {
             base = self.doc.name.clone();
         }
         let base: String = base
             .chars()
-            .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' })
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '-' | '_') {
+                    c
+                } else {
+                    '_'
+                }
+            })
             .collect();
         let base = base.trim_matches('_');
         let base = if base.is_empty() { "drawing" } else { base };
@@ -284,7 +303,10 @@ impl State {
 
     fn remove_sheet(&mut self) {
         let Some(id) = self.selected() else { return };
-        if self.exec("sheet.remove", serde_json::json!({"id": id})).is_some() {
+        if self
+            .exec("sheet.remove", serde_json::json!({"id": id}))
+            .is_some()
+        {
             self.sheet = self.doc.sheets.first().map(|s| s.id);
             self.pending.clear();
         }
@@ -338,19 +360,31 @@ impl State {
                 .sheets
                 .iter()
                 .enumerate()
-                .map(|(i, s)| (s.id, if s.name.is_empty() { format!("Sheet {}", i + 1) } else { s.name.clone() }))
+                .map(|(i, s)| {
+                    (
+                        s.id,
+                        if s.name.is_empty() {
+                            format!("Sheet {}", i + 1)
+                        } else {
+                            s.name.clone()
+                        },
+                    )
+                })
                 .collect();
             let width = (ui.available_width() - 220.0).max(140.0);
-            egui::ScrollArea::horizontal().id_salt("drawing_sheets").max_width(width).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    for (id, name) in sheets {
-                        if ui.selectable_label(self.sheet == Some(id), name).clicked() {
-                            self.sheet = Some(id);
-                            self.pending.clear();
+            egui::ScrollArea::horizontal()
+                .id_salt("drawing_sheets")
+                .max_width(width)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (id, name) in sheets {
+                            if ui.selectable_label(self.sheet == Some(id), name).clicked() {
+                                self.sheet = Some(id);
+                                self.pending.clear();
+                            }
                         }
-                    }
+                    });
                 });
-            });
             if ui.button(crate::i18n::t("Add sheet")).clicked() {
                 self.add_sheet();
             }
@@ -362,30 +396,47 @@ impl State {
 
     fn properties(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         ui.heading(crate::i18n::t("Drawing"));
-        egui::Grid::new("drawing_fields").num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-            ui.label(crate::i18n::t("Name"));
-            if let Some(v) = crate::editors::text_field(ui, "drawing_name", &self.doc.name) {
-                self.exec("drawing.set", serde_json::json!({"name": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Client"));
-            if let Some(v) = crate::editors::text_field(ui, "drawing_client", &self.doc.client) {
-                self.exec("drawing.set", serde_json::json!({"client": v}));
-            }
-            ui.end_row();
-        });
+        egui::Grid::new("drawing_fields")
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(crate::i18n::t("Name"));
+                if let Some(v) = crate::editors::text_field(ui, "drawing_name", &self.doc.name) {
+                    self.exec("drawing.set", serde_json::json!({"name": v}));
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Client"));
+                if let Some(v) = crate::editors::text_field(ui, "drawing_client", &self.doc.client)
+                {
+                    self.exec("drawing.set", serde_json::json!({"client": v}));
+                }
+                ui.end_row();
+            });
         ui.label(crate::i18n::t("Source (.cabprt or .cabprj)"));
         ui.horizontal(|ui| {
-            if ui.small_button("…").on_hover_text(crate::i18n::t("Choose the source file")).clicked()
+            if ui
+                .small_button("…")
+                .on_hover_text(crate::i18n::t("Choose the source file"))
+                .clicked()
                 && let Some(path) = rfd::FileDialog::new()
-                    .add_filter(crate::i18n::t("CabinetCraft part or project"), &["cabprt", "cabprj"])
+                    .add_filter(
+                        crate::i18n::t("CabinetCraft part or project"),
+                        &["cabprt", "cabprj"],
+                    )
                     .pick_file()
-                && self.exec("drawing.set", serde_json::json!({"source": path.display().to_string()})).is_some()
+                && self
+                    .exec(
+                        "drawing.set",
+                        serde_json::json!({"source": path.display().to_string()}),
+                    )
+                    .is_some()
             {
                 self.reload_parts();
             }
             if let Some(v) = crate::editors::text_field(ui, "drawing_source", &self.doc.source)
-                && self.exec("drawing.set", serde_json::json!({"source": v})).is_some()
+                && self
+                    .exec("drawing.set", serde_json::json!({"source": v}))
+                    .is_some()
             {
                 self.reload_parts();
             }
@@ -396,67 +447,111 @@ impl State {
 
         ui.separator();
         ui.heading(crate::i18n::t("Sheet"));
-        egui::Grid::new(("sheet_fields", sheet.id)).num_columns(2).spacing([8.0, 4.0]).show(ui, |ui| {
-            ui.label(crate::i18n::t("Name"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_name", sheet.id), &sheet.name) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "name": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Title"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_title", sheet.id), &sheet.title) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "title": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Designation"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_designation", sheet.id), &sheet.designation) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "designation": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Material"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_material", sheet.id), &sheet.material) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "material": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Order"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_order", sheet.id), &sheet.order) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "order": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Scale"));
-            if let Some(v) = crate::editors::text_field(ui, ("sheet_scale", sheet.id), &sheet.scale) {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "scale": v}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Title block"));
-            let mut block = sheet.title_block;
-            egui::ComboBox::from_id_salt(("sheet_title_block", sheet.id))
-                .selected_text(crate::i18n::t(title_block_name(block)))
-                .show_ui(ui, |ui| {
-                    for option in [TitleBlock::Standard, TitleBlock::Compact, TitleBlock::Off] {
-                        ui.selectable_value(&mut block, option, crate::i18n::t(title_block_name(option)));
-                    }
-                });
-            if block != sheet.title_block {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "title_block": title_block_arg(block)}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Print scale"));
-            let mut print_scale = sheet.print_scale;
-            if ui
-                .add(egui::DragValue::new(&mut print_scale).speed(0.05).range(0.1..=10.0).max_decimals(2).suffix("×"))
-                .on_hover_text(crate::i18n::t("Size of the printed sheet, 0.1 to 10 times its paper size"))
-                .changed()
-            {
-                self.exec("sheet.set", serde_json::json!({"id": sheet.id, "print_scale": print_scale}));
-            }
-            ui.end_row();
-            ui.label(crate::i18n::t("Bill of materials"));
-            let mut bom = sheet.bom;
-            if ui.checkbox(&mut bom, "").changed() {
-                self.exec("drawing.set", serde_json::json!({"sheet": sheet.id, "bom": bom}));
-            }
-            ui.end_row();
-        });
+        egui::Grid::new(("sheet_fields", sheet.id))
+            .num_columns(2)
+            .spacing([8.0, 4.0])
+            .show(ui, |ui| {
+                ui.label(crate::i18n::t("Name"));
+                if let Some(v) =
+                    crate::editors::text_field(ui, ("sheet_name", sheet.id), &sheet.name)
+                {
+                    self.exec("sheet.set", serde_json::json!({"id": sheet.id, "name": v}));
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Title"));
+                if let Some(v) =
+                    crate::editors::text_field(ui, ("sheet_title", sheet.id), &sheet.title)
+                {
+                    self.exec("sheet.set", serde_json::json!({"id": sheet.id, "title": v}));
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Designation"));
+                if let Some(v) = crate::editors::text_field(
+                    ui,
+                    ("sheet_designation", sheet.id),
+                    &sheet.designation,
+                ) {
+                    self.exec(
+                        "sheet.set",
+                        serde_json::json!({"id": sheet.id, "designation": v}),
+                    );
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Material"));
+                if let Some(v) =
+                    crate::editors::text_field(ui, ("sheet_material", sheet.id), &sheet.material)
+                {
+                    self.exec(
+                        "sheet.set",
+                        serde_json::json!({"id": sheet.id, "material": v}),
+                    );
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Order"));
+                if let Some(v) =
+                    crate::editors::text_field(ui, ("sheet_order", sheet.id), &sheet.order)
+                {
+                    self.exec("sheet.set", serde_json::json!({"id": sheet.id, "order": v}));
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Scale"));
+                if let Some(v) =
+                    crate::editors::text_field(ui, ("sheet_scale", sheet.id), &sheet.scale)
+                {
+                    self.exec("sheet.set", serde_json::json!({"id": sheet.id, "scale": v}));
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Title block"));
+                let mut block = sheet.title_block;
+                egui::ComboBox::from_id_salt(("sheet_title_block", sheet.id))
+                    .selected_text(crate::i18n::t(title_block_name(block)))
+                    .show_ui(ui, |ui| {
+                        for option in [TitleBlock::Standard, TitleBlock::Compact, TitleBlock::Off] {
+                            ui.selectable_value(
+                                &mut block,
+                                option,
+                                crate::i18n::t(title_block_name(option)),
+                            );
+                        }
+                    });
+                if block != sheet.title_block {
+                    self.exec(
+                        "sheet.set",
+                        serde_json::json!({"id": sheet.id, "title_block": title_block_arg(block)}),
+                    );
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Print scale"));
+                let mut print_scale = sheet.print_scale;
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut print_scale)
+                            .speed(0.05)
+                            .range(0.1..=10.0)
+                            .max_decimals(2)
+                            .suffix("×"),
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Size of the printed sheet, 0.1 to 10 times its paper size",
+                    ))
+                    .changed()
+                {
+                    self.exec(
+                        "sheet.set",
+                        serde_json::json!({"id": sheet.id, "print_scale": print_scale}),
+                    );
+                }
+                ui.end_row();
+                ui.label(crate::i18n::t("Bill of materials"));
+                let mut bom = sheet.bom;
+                if ui.checkbox(&mut bom, "").changed() {
+                    self.exec(
+                        "drawing.set",
+                        serde_json::json!({"sheet": sheet.id, "bom": bom}),
+                    );
+                }
+                ui.end_row();
+            });
         ui.weak(crate::i18n::t(format!(
             "{:.0} × {:.0} mm · {} views · {} dimensions",
             sheet.size.0,
@@ -471,11 +566,19 @@ impl State {
         ui.heading(crate::i18n::t("Layers"));
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("New elements"));
-            let current = if self.layer.is_empty() { crate::i18n::t("Default layer") } else { self.layer.clone() };
+            let current = if self.layer.is_empty() {
+                crate::i18n::t("Default layer")
+            } else {
+                self.layer.clone()
+            };
             egui::ComboBox::from_id_salt(("drawing_layer", sheet.id))
                 .selected_text(current)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.layer, String::new(), crate::i18n::t("Default layer"));
+                    ui.selectable_value(
+                        &mut self.layer,
+                        String::new(),
+                        crate::i18n::t("Default layer"),
+                    );
                     for layer in &sheet.layers {
                         ui.selectable_value(&mut self.layer, layer.name.clone(), &layer.name);
                     }
@@ -501,10 +604,21 @@ impl State {
             });
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.new_layer).desired_width(120.0).hint_text(crate::i18n::t("Layer name")));
-            if ui.button(crate::i18n::t("Add layer")).clicked() && !self.new_layer.trim().is_empty() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.new_layer)
+                    .desired_width(120.0)
+                    .hint_text(crate::i18n::t("Layer name")),
+            );
+            if ui.button(crate::i18n::t("Add layer")).clicked() && !self.new_layer.trim().is_empty()
+            {
                 let name = self.new_layer.trim().to_string();
-                if self.exec("layer.add", serde_json::json!({"sheet": sheet.id, "name": name.clone()})).is_some() {
+                if self
+                    .exec(
+                        "layer.add",
+                        serde_json::json!({"sheet": sheet.id, "name": name.clone()}),
+                    )
+                    .is_some()
+                {
                     self.layer = name;
                     self.new_layer.clear();
                 }
@@ -515,13 +629,31 @@ impl State {
         ui.heading(crate::i18n::t("Views"));
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Position"));
-            ui.add(egui::DragValue::new(&mut self.view_pos[0]).speed(1.0).prefix("x "));
-            ui.add(egui::DragValue::new(&mut self.view_pos[1]).speed(1.0).prefix("y "));
+            ui.add(
+                egui::DragValue::new(&mut self.view_pos[0])
+                    .speed(1.0)
+                    .prefix("x "),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.view_pos[1])
+                    .speed(1.0)
+                    .prefix("y "),
+            );
             ui.label(crate::i18n::t("Width"));
-            ui.add(egui::DragValue::new(&mut self.view_width).speed(1.0).range(20.0..=260.0));
+            ui.add(
+                egui::DragValue::new(&mut self.view_width)
+                    .speed(1.0)
+                    .range(20.0..=260.0),
+            );
         });
         ui.horizontal_wrapped(|ui| {
-            for kind in [ViewKind::Front, ViewKind::Top, ViewKind::Side, ViewKind::Isometric, ViewKind::Mount] {
+            for kind in [
+                ViewKind::Front,
+                ViewKind::Top,
+                ViewKind::Side,
+                ViewKind::Isometric,
+                ViewKind::Mount,
+            ] {
                 if ui.button(crate::i18n::t(kind_name(kind))).clicked() {
                     let args = serde_json::json!({
                         "sheet": sheet.id,
@@ -627,17 +759,30 @@ impl State {
                 }
             }
             DimensionKind::Radial | DimensionKind::Diametral => {
-                if self.pending.is_empty() { "Click the centre of the circle" } else { "Click a point on the circle; Esc cancels" }
+                if self.pending.is_empty() {
+                    "Click the centre of the circle"
+                } else {
+                    "Click a point on the circle; Esc cancels"
+                }
             }
             DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => {
-                if self.pending.is_empty() { "Click the first point" } else { "Click the second point; Esc cancels" }
+                if self.pending.is_empty() {
+                    "Click the first point"
+                } else {
+                    "Click the second point; Esc cancels"
+                }
             }
         }
     }
 
     fn dimensions_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         ui.heading(crate::i18n::t("Dimensions"));
-        if ui.checkbox(&mut self.dimension_mode, crate::i18n::t("Dimension mode: click points in the preview")).changed()
+        if ui
+            .checkbox(
+                &mut self.dimension_mode,
+                crate::i18n::t("Dimension mode: click points in the preview"),
+            )
+            .changed()
             && !self.dimension_mode
         {
             self.pending.clear();
@@ -655,7 +800,11 @@ impl State {
                 DimensionKind::Chain,
                 DimensionKind::Baseline,
             ] {
-                ui.selectable_value(&mut self.dimension_kind, kind, crate::i18n::t(dim_kind_name(kind)));
+                ui.selectable_value(
+                    &mut self.dimension_kind,
+                    kind,
+                    crate::i18n::t(dim_kind_name(kind)),
+                );
             }
             // Points of another kind are not a valid start for this one.
             if before != self.dimension_kind {
@@ -664,7 +813,11 @@ impl State {
         });
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Offset"));
-            ui.add(egui::DragValue::new(&mut self.dimension_offset).speed(0.5).range(-80.0..=80.0));
+            ui.add(
+                egui::DragValue::new(&mut self.dimension_offset)
+                    .speed(0.5)
+                    .range(-80.0..=80.0),
+            );
             ui.label(crate::i18n::t("Text"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.dimension_text)
@@ -691,18 +844,36 @@ impl State {
         let rows: Vec<(u32, String)> = sheet
             .dimensions
             .iter()
-            .map(|d| (d.id, format!("{} · {:.0},{:.0} → {:.0},{:.0}", dimension_label(d), d.from[0], d.from[1], d.to[0], d.to[1])))
+            .map(|d| {
+                (
+                    d.id,
+                    format!(
+                        "{} · {:.0},{:.0} → {:.0},{:.0}",
+                        dimension_label(d),
+                        d.from[0],
+                        d.from[1],
+                        d.to[0],
+                        d.to[1]
+                    ),
+                )
+            })
             .collect();
-        egui::ScrollArea::vertical().id_salt("drawing_dimensions").max_height(132.0).show(ui, |ui| {
-            for (id, label) in rows {
-                ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(label).truncate());
-                    if ui.small_button(crate::i18n::t("Remove")).clicked() {
-                        self.exec("dimension.remove", serde_json::json!({"sheet": sheet.id, "id": id}));
-                    }
-                });
-            }
-        });
+        egui::ScrollArea::vertical()
+            .id_salt("drawing_dimensions")
+            .max_height(132.0)
+            .show(ui, |ui| {
+                for (id, label) in rows {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(label).truncate());
+                        if ui.small_button(crate::i18n::t("Remove")).clicked() {
+                            self.exec(
+                                "dimension.remove",
+                                serde_json::json!({"sheet": sheet.id, "id": id}),
+                            );
+                        }
+                    });
+                }
+            });
     }
 
     fn notes_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
@@ -715,7 +886,13 @@ impl State {
             );
             if ui.button(crate::i18n::t("Add note")).clicked() && !self.note.trim().is_empty() {
                 let text = self.note.trim().to_string();
-                if self.exec("note.add", serde_json::json!({"sheet": sheet.id, "text": text, "layer": self.layer})).is_some() {
+                if self
+                    .exec(
+                        "note.add",
+                        serde_json::json!({"sheet": sheet.id, "text": text, "layer": self.layer}),
+                    )
+                    .is_some()
+                {
                     self.note.clear();
                 }
             }
@@ -723,7 +900,8 @@ impl State {
         // The command table has `note.add` only; removal edits the sheet directly.
         for (k, note) in sheet.notes.iter().enumerate() {
             ui.horizontal(|ui| {
-                ui.add(egui::Label::new(note.text.as_str()).truncate()).on_hover_text(note.text.as_str());
+                ui.add(egui::Label::new(note.text.as_str()).truncate())
+                    .on_hover_text(note.text.as_str());
                 if ui.small_button(crate::i18n::t("Remove")).clicked()
                     && let Ok(s) = self.doc.sheet_mut(sheet.id)
                     && k < s.notes.len()
@@ -784,7 +962,14 @@ impl State {
     }
 
     /// Adds the dimension of the points picked so far; the text override is consumed.
-    fn place_dimension(&mut self, sheet: &Sheet, from: [f64; 2], to: [f64; 2], via: Option<[f64; 2]>, points: Vec<[f64; 2]>) {
+    fn place_dimension(
+        &mut self,
+        sheet: &Sheet,
+        from: [f64; 2],
+        to: [f64; 2],
+        via: Option<[f64; 2]>,
+        points: Vec<[f64; 2]>,
+    ) {
         let offset = self.dimension_offset;
         let text = std::mem::take(&mut self.dimension_text);
         let mut args = serde_json::json!({
@@ -807,7 +992,10 @@ impl State {
 
     /// Closes a chain or a baseline; fewer than three points keep the workflow open.
     fn finish_polyline(&mut self, sheet: &Sheet) -> bool {
-        if !self.dimension_mode || !polyline_dimension(self.dimension_kind) || self.pending.len() < 3 {
+        if !self.dimension_mode
+            || !polyline_dimension(self.dimension_kind)
+            || self.pending.len() < 3
+        {
             return false;
         }
         let picked = std::mem::take(&mut self.pending);
@@ -818,7 +1006,13 @@ impl State {
 
     fn preview(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         let (sw, sh) = sheet.size;
-        let number = self.doc.sheets.iter().position(|s| s.id == sheet.id).unwrap_or(0) + 1;
+        let number = self
+            .doc
+            .sheets
+            .iter()
+            .position(|s| s.id == sheet.id)
+            .unwrap_or(0)
+            + 1;
         ui.horizontal(|ui| {
             if ui
                 .button(crate::i18n::t("Fit"))
@@ -828,9 +1022,14 @@ impl State {
                 self.fit_view();
             }
             ui.weak(format!("{:.0}%", self.zoom * 100.0));
-            ui.weak(crate::i18n::t("Wheel zooms · middle drag or Space+drag pans"));
+            ui.weak(crate::i18n::t(
+                "Wheel zooms · middle drag or Space+drag pans",
+            ));
         });
-        let size = Vec2::new(ui.available_width().max(320.0), ui.available_height().max(260.0));
+        let size = Vec2::new(
+            ui.available_width().max(320.0),
+            ui.available_height().max(260.0),
+        );
         let (resp, painter) = ui.allocate_painter(size, Sense::click_and_drag());
         painter.rect_filled(resp.rect, 3.0, Color32::from_gray(26));
 
@@ -873,11 +1072,27 @@ impl State {
         let canvas = painter.with_clip_rect(resp.rect);
         canvas.rect_filled(paper, 1.0, Color32::WHITE);
         let p = painter.with_clip_rect(paper.intersect(resp.rect));
-        let to = |q: [f64; 2]| Pos2::new(origin.x + q[0] as f32 * scale, origin.y + q[1] as f32 * scale);
-        let from = |at: Pos2| [((at.x - origin.x) / scale) as f64, ((at.y - origin.y) / scale) as f64];
+        let to = |q: [f64; 2]| {
+            Pos2::new(
+                origin.x + q[0] as f32 * scale,
+                origin.y + q[1] as f32 * scale,
+            )
+        };
+        let from = |at: Pos2| {
+            [
+                ((at.x - origin.x) / scale) as f64,
+                ((at.y - origin.y) / scale) as f64,
+            ]
+        };
         // SVG coordinates: text is placed by its baseline; egui has no baseline, LEFT_BOTTOM is the closest.
         let text = |at: [f64; 2], size_mm: f64, value: &str, color: Color32| {
-            p.text(to(at), Align2::LEFT_BOTTOM, value, FontId::proportional((size_mm as f32 * scale).max(6.0)), color);
+            p.text(
+                to(at),
+                Align2::LEFT_BOTTOM,
+                value,
+                FontId::proportional((size_mm as f32 * scale).max(6.0)),
+                color,
+            );
         };
 
         // Sheet frame and title block, the geometry of `drawing_doc::sheet_svg`.
@@ -885,10 +1100,17 @@ impl State {
         p.rect_stroke(frame, 0.0, Stroke::new(0.8, INK), egui::StrokeKind::Inside);
         // Every template keeps the 185 × 55 mm area in the bottom-right corner; only its content changes.
         let (x0, y0) = (sw - 190.0, sh - 60.0);
-        let designation = if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation };
+        let designation = if sheet.designation.is_empty() {
+            &sheet.title
+        } else {
+            &sheet.designation
+        };
         let dividers: &[([f64; 2], [f64; 2])] = match sheet.title_block {
             TitleBlock::Off => &[],
-            TitleBlock::Compact => &[([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]), ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0])],
+            TitleBlock::Compact => &[
+                ([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]),
+                ([x0 + 120.0, y0 + 15.0], [x0 + 120.0, y0 + 55.0]),
+            ],
             TitleBlock::Standard => &[
                 ([x0, y0 + 15.0], [x0 + 185.0, y0 + 15.0]),
                 ([x0, y0 + 35.0], [x0 + 185.0, y0 + 35.0]),
@@ -906,16 +1128,46 @@ impl State {
             TitleBlock::Standard => {
                 text([x0 + 3.0, y0 + 10.0], 5.0, designation, INK);
                 text([x0 + 3.0, y0 + 26.0], 4.0, &sheet.title, INK);
-                text([x0 + 3.0, y0 + 46.0], 3.2, &format!("{} · {}", self.doc.name, self.doc.client), INK);
-                text([x0 + 122.0, y0 + 10.0], 3.0, &format!("Scale {}", sheet.scale), INK);
-                text([x0 + 122.0, y0 + 30.0], 3.0, &format!("Sheet {number}"), INK);
+                text(
+                    [x0 + 3.0, y0 + 46.0],
+                    3.2,
+                    &format!("{} · {}", self.doc.name, self.doc.client),
+                    INK,
+                );
+                text(
+                    [x0 + 122.0, y0 + 10.0],
+                    3.0,
+                    &format!("Scale {}", sheet.scale),
+                    INK,
+                );
+                text(
+                    [x0 + 122.0, y0 + 30.0],
+                    3.0,
+                    &format!("Sheet {number}"),
+                    INK,
+                );
             }
             TitleBlock::Compact => {
                 text([x0 + 3.0, y0 + 11.0], 4.5, designation, INK);
-                text([x0 + 122.0, y0 + 11.0], 3.0, &format!("Scale {}", sheet.scale), INK);
+                text(
+                    [x0 + 122.0, y0 + 11.0],
+                    3.0,
+                    &format!("Scale {}", sheet.scale),
+                    INK,
+                );
                 text([x0 + 3.0, y0 + 30.0], 3.6, &sheet.title, INK);
-                text([x0 + 122.0, y0 + 33.0], 3.0, &format!("Sheet {number}"), INK);
-                text([x0 + 3.0, y0 + 48.0], 3.0, &format!("{} · {}", self.doc.name, self.doc.client), INK);
+                text(
+                    [x0 + 122.0, y0 + 33.0],
+                    3.0,
+                    &format!("Sheet {number}"),
+                    INK,
+                );
+                text(
+                    [x0 + 3.0, y0 + 48.0],
+                    3.0,
+                    &format!("{} · {}", self.doc.name, self.doc.client),
+                    INK,
+                );
             }
             TitleBlock::Off => {}
         }
@@ -923,9 +1175,21 @@ impl State {
         // View areas and the part bounding boxes, projected as in `drawing_doc::project`.
         // In dimension mode the same boxes give the edges to snap to and to highlight.
         let mut edges: Vec<Edge> = Vec::new();
-        for view in sheet.views.iter().filter(|view| layer_visible(sheet, &view.layer)) {
-            let area = Rect::from_min_size(to(view.position), Vec2::new(view.width as f32 * scale, 60.0 * scale));
-            p.rect_stroke(area, 0.0, Stroke::new(0.7, VIEW_LINE), egui::StrokeKind::Inside);
+        for view in sheet
+            .views
+            .iter()
+            .filter(|view| layer_visible(sheet, &view.layer))
+        {
+            let area = Rect::from_min_size(
+                to(view.position),
+                Vec2::new(view.width as f32 * scale, 60.0 * scale),
+            );
+            p.rect_stroke(
+                area,
+                0.0,
+                Stroke::new(0.7, VIEW_LINE),
+                egui::StrokeKind::Inside,
+            );
 
             let mut factor = 0.0;
             if view.kind == ViewKind::Mount {
@@ -952,13 +1216,30 @@ impl State {
                             to(low),
                             Vec2::new((w * k) as f32 * scale, (h * k) as f32 * scale),
                         );
-                        p.rect_stroke(r, 0.0, Stroke::new(0.8, PART_LINE), egui::StrokeKind::Inside);
+                        p.rect_stroke(
+                            r,
+                            0.0,
+                            Stroke::new(0.8, PART_LINE),
+                            egui::StrokeKind::Inside,
+                        );
                         if self.dimension_mode {
                             let high = [low[0] + w * k, low[1] + h * k];
-                            edges.push(Edge { a: low, b: [high[0], low[1]] });
-                            edges.push(Edge { a: [high[0], low[1]], b: high });
-                            edges.push(Edge { a: high, b: [low[0], high[1]] });
-                            edges.push(Edge { a: [low[0], high[1]], b: low });
+                            edges.push(Edge {
+                                a: low,
+                                b: [high[0], low[1]],
+                            });
+                            edges.push(Edge {
+                                a: [high[0], low[1]],
+                                b: high,
+                            });
+                            edges.push(Edge {
+                                a: high,
+                                b: [low[0], high[1]],
+                            });
+                            edges.push(Edge {
+                                a: [low[0], high[1]],
+                                b: low,
+                            });
                         }
                     }
                 }
@@ -967,7 +1248,15 @@ impl State {
             if let Some(projection) = view_projection(view, &self.parts) {
                 let font = (3.0 * scale).max(7.0);
                 for d in cabinet_dimensions(view, &self.cabinets, &projection) {
-                    draw_dim_line(&p, &to, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false);
+                    draw_dim_line(
+                        &p,
+                        &to,
+                        &dim_line(d.from, d.to, d.offset),
+                        &d.label(),
+                        font,
+                        DIM,
+                        false,
+                    );
                 }
             }
             let mut label = view_title(view);
@@ -985,7 +1274,11 @@ impl State {
 
         // Dimensions: the measured line offset along its normal, a leader for a circle, an arc for
         // an angle and one dimension line per segment for a chain or a baseline.
-        for d in sheet.dimensions.iter().filter(|d| layer_visible(sheet, &d.layer)) {
+        for d in sheet
+            .dimensions
+            .iter()
+            .filter(|d| layer_visible(sheet, &d.layer))
+        {
             let font = (3.0 * scale).max(7.0);
             match d.kind {
                 DimensionKind::Angular => {
@@ -1001,8 +1294,18 @@ impl State {
                         draw_dim_line(&p, &to, &line, &d.segment_label(a, b), font, DIM, true);
                     }
                 }
-                _ if circle_dimension(d.kind) => draw_radial_dim(&p, &to, d.from, d.to, d.kind, &d.label(), font),
-                _ => draw_dim_line(&p, &to, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false),
+                _ if circle_dimension(d.kind) => {
+                    draw_radial_dim(&p, &to, d.from, d.to, d.kind, &d.label(), font)
+                }
+                _ => draw_dim_line(
+                    &p,
+                    &to,
+                    &dim_line(d.from, d.to, d.offset),
+                    &d.label(),
+                    font,
+                    DIM,
+                    false,
+                ),
             }
         }
 
@@ -1027,9 +1330,15 @@ impl State {
             let table = Rect::from_min_max(to([bx, top]), to([bx + bw, top + height]));
             p.rect_stroke(table, 0.0, Stroke::new(0.6, INK), egui::StrokeKind::Inside);
             for cx in [bx + 52.0, bx + 104.0, bx + 160.0] {
-                p.line_segment([to([cx, top]), to([cx, top + height])], Stroke::new(0.4, INK));
+                p.line_segment(
+                    [to([cx, top]), to([cx, top + height])],
+                    Stroke::new(0.4, INK),
+                );
             }
-            p.line_segment([to([bx, top + row_h]), to([bx + bw, top + row_h])], Stroke::new(0.4, INK));
+            p.line_segment(
+                [to([bx, top + row_h]), to([bx + bw, top + row_h])],
+                Stroke::new(0.4, INK),
+            );
             let head = top + row_h - 1.3;
             text([bx + 2.0, head], 2.8, &crate::i18n::t("Name"), INK);
             text([bx + 54.0, head], 2.8, &crate::i18n::t("Material"), INK);
@@ -1037,7 +1346,12 @@ impl State {
             text([bx + 162.0, head], 2.8, &crate::i18n::t("Qty"), INK);
             for (i, r) in rows.iter().take(shown).enumerate() {
                 let ry = top + (i + 2) as f64 * row_h - 1.3;
-                let size = format!("{} × {} × {}", mm_text(r.size[0]), mm_text(r.size[1]), mm_text(r.size[2]));
+                let size = format!(
+                    "{} × {} × {}",
+                    mm_text(r.size[0]),
+                    mm_text(r.size[1]),
+                    mm_text(r.size[2])
+                );
                 text([bx + 2.0, ry], 2.8, &r.name, INK);
                 text([bx + 54.0, ry], 2.8, material_name(&r.material), INK);
                 text([bx + 106.0, ry], 2.8, &size, INK);
@@ -1045,7 +1359,12 @@ impl State {
             }
             if extra == 1 {
                 let more = crate::i18n::t(format!("… {} more", rows.len() - shown));
-                text([bx + 2.0, top + (shown + 2) as f64 * row_h - 1.3], 2.5, &more, INK);
+                text(
+                    [bx + 2.0, top + (shown + 2) as f64 * row_h - 1.3],
+                    2.5,
+                    &more,
+                    INK,
+                );
             }
         }
 
@@ -1053,7 +1372,9 @@ impl State {
         let cursor = pointer.map(from);
         let mut snap = None;
         let mut hover_edge = None;
-        if self.dimension_mode && let Some(at) = pointer {
+        if self.dimension_mode
+            && let Some(at) = pointer
+        {
             snap = nearest_snap(&edges, at, &to);
             hover_edge = nearest_edge(&edges, at, &to);
         }
@@ -1079,7 +1400,10 @@ impl State {
                         }
                     } else if let (Some(&from), Some(end)) = (self.pending.first(), picked) {
                         // Before the vertex: the first side follows the pointer.
-                        p.line_segment([to(from), to(end)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                        p.line_segment(
+                            [to(from), to(end)],
+                            Stroke::new(0.8, DIM.gamma_multiply(0.7)),
+                        );
                     }
                 }
                 DimensionKind::Chain | DimensionKind::Baseline if !self.pending.is_empty() => {
@@ -1087,7 +1411,14 @@ impl State {
                     if let Some(end) = picked {
                         points.push(end);
                     }
-                    draw_polyline_dim(&p, &to, &points, self.dimension_kind, self.dimension_offset, font);
+                    draw_polyline_dim(
+                        &p,
+                        &to,
+                        &points,
+                        self.dimension_kind,
+                        self.dimension_offset,
+                        font,
+                    );
                 }
                 _ => {
                     if let (Some(a), Some(b)) = (self.pending.first().copied(), picked) {
@@ -1104,11 +1435,25 @@ impl State {
                             draw_radial_dim(&p, &to, a, end, self.dimension_kind, &label, font);
                         } else {
                             let line = dim_line(a, end, self.dimension_offset);
-                            draw_dim_line(&p, &to, &line, &mm_text(line.measured), font, DIM, false);
+                            draw_dim_line(
+                                &p,
+                                &to,
+                                &line,
+                                &mm_text(line.measured),
+                                font,
+                                DIM,
+                                false,
+                            );
                         }
-                        if matches!(self.dimension_kind, DimensionKind::Horizontal | DimensionKind::Vertical) {
+                        if matches!(
+                            self.dimension_kind,
+                            DimensionKind::Horizontal | DimensionKind::Vertical
+                        ) {
                             // The raw pointer direction shows what is being projected.
-                            p.line_segment([to(a), to(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
+                            p.line_segment(
+                                [to(a), to(b)],
+                                Stroke::new(0.8, DIM.gamma_multiply(0.7)),
+                            );
                         }
                     }
                 }
@@ -1117,13 +1462,21 @@ impl State {
                 p.circle_filled(to(*a), 3.5, DIM);
             }
             // Free pointer feedback when no key point is under the pointer.
-            if snap.is_none() && let Some(b) = picked {
+            if snap.is_none()
+                && let Some(b) = picked
+            {
                 p.circle_stroke(to(b), 4.0, Stroke::new(1.0, DIM));
             }
             if let Some(s) = snap {
                 let at = to(s.point);
-                p.line_segment([at + Vec2::new(-5.0, 0.0), at + Vec2::new(5.0, 0.0)], Stroke::new(1.6, accent));
-                p.line_segment([at + Vec2::new(0.0, -5.0), at + Vec2::new(0.0, 5.0)], Stroke::new(1.6, accent));
+                p.line_segment(
+                    [at + Vec2::new(-5.0, 0.0), at + Vec2::new(5.0, 0.0)],
+                    Stroke::new(1.6, accent),
+                );
+                p.line_segment(
+                    [at + Vec2::new(0.0, -5.0), at + Vec2::new(0.0, 5.0)],
+                    Stroke::new(1.6, accent),
+                );
                 p.rect_stroke(
                     Rect::from_center_size(at, Vec2::splat(7.0)),
                     0.0,
@@ -1139,7 +1492,12 @@ impl State {
                 DIM,
             );
         }
-        canvas.rect_stroke(paper, 1.0, Stroke::new(1.0, Color32::from_gray(120)), egui::StrokeKind::Outside);
+        canvas.rect_stroke(
+            paper,
+            1.0,
+            Stroke::new(1.0, Color32::from_gray(120)),
+            egui::StrokeKind::Outside,
+        );
 
         if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.pending.clear();
@@ -1155,7 +1513,10 @@ impl State {
         }
         // Enter closes a chain or a baseline once it has at least three points; typing a text
         // override keeps the key.
-        if self.dimension_mode && !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        if self.dimension_mode
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+        {
             self.finish_polyline(sheet);
         }
         // A double click finishes a chain or a baseline; anywhere else it restores the full sheet
@@ -1197,13 +1558,21 @@ fn cabinet_label(c: &CabinetInfo) -> String {
 }
 
 fn view_title(view: &View) -> String {
-    if view.label.is_empty() { kind_name(view.kind).to_string() } else { view.label.clone() }
+    if view.label.is_empty() {
+        kind_name(view.kind).to_string()
+    } else {
+        view.label.clone()
+    }
 }
 
 /// Same number formatting as the SVG: whole millimetres, one decimal otherwise.
 fn mm_text(value: f64) -> String {
     let r = (value * 10.0).round() / 10.0;
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}")
+    }
 }
 
 /// Projected box of one part in the view plane: (x, y, width, height), as in `drawing_doc`.
@@ -1254,7 +1623,9 @@ fn draw_dim_line(
     p.line_segment([map(line.from), map(line.a)], Stroke::new(0.7, color));
     p.line_segment([map(line.to), map(line.b)], Stroke::new(0.7, color));
     if arrows {
-        let dir = |from: [f64; 2], to: [f64; 2]| Vec2::new((to[0] - from[0]) as f32, (to[1] - from[1]) as f32);
+        let dir = |from: [f64; 2], to: [f64; 2]| {
+            Vec2::new((to[0] - from[0]) as f32, (to[1] - from[1]) as f32)
+        };
         // Outward, so the arrowheads of a chain do not collide at the shared points.
         arrow_head(p, map(line.a), dir(line.b, line.a));
         arrow_head(p, map(line.b), dir(line.a, line.b));
@@ -1274,7 +1645,13 @@ fn dimension_label(d: &Dimension) -> String {
 }
 
 /// Paints an angular dimension: the two sides, the arc between them, arrowheads and the label.
-fn draw_angular_dim(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, arc: &AngleArc, label: &str, font: f32) {
+fn draw_angular_dim(
+    p: &egui::Painter,
+    map: &dyn Fn([f64; 2]) -> Pos2,
+    arc: &AngleArc,
+    label: &str,
+    font: f32,
+) {
     p.line_segment([map(arc.vertex), map(arc.start)], Stroke::new(0.7, DIM));
     p.line_segment([map(arc.vertex), map(arc.end)], Stroke::new(0.7, DIM));
     // egui has no arc primitive: sample it.
@@ -1282,7 +1659,10 @@ fn draw_angular_dim(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, arc: &Ang
     let mut previous = map(arc.start);
     for step in 1..=steps {
         let angle = arc.start_angle + arc.sweep * step as f64 / steps as f64;
-        let point = map([arc.vertex[0] + angle.cos() * arc.radius, arc.vertex[1] + angle.sin() * arc.radius]);
+        let point = map([
+            arc.vertex[0] + angle.cos() * arc.radius,
+            arc.vertex[1] + angle.sin() * arc.radius,
+        ]);
         p.line_segment([previous, point], Stroke::new(1.4, DIM));
         previous = point;
     }
@@ -1297,34 +1677,72 @@ fn draw_angular_dim(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, arc: &Ang
     arrow_head(p, map(arc.start), -tangent(arc.start_angle));
     arrow_head(p, map(arc.end), tangent(arc.start_angle + arc.sweep));
     let middle = arc.start_angle + arc.sweep / 2.0;
-    let at = [arc.vertex[0] + middle.cos() * (arc.radius + 2.5), arc.vertex[1] + middle.sin() * (arc.radius + 2.5)];
-    p.text(map(at), Align2::CENTER_BOTTOM, label, FontId::proportional(font), DIM);
+    let at = [
+        arc.vertex[0] + middle.cos() * (arc.radius + 2.5),
+        arc.vertex[1] + middle.sin() * (arc.radius + 2.5),
+    ];
+    p.text(
+        map(at),
+        Align2::CENTER_BOTTOM,
+        label,
+        FontId::proportional(font),
+        DIM,
+    );
 }
 
 /// Paints a mount schematic with the geometry the exported SVG draws.
-fn paint_mount(p: &egui::Painter, map: &dyn Fn([f64; 2]) -> Pos2, schematic: &MountSchematic, scale: f32) {
+fn paint_mount(
+    p: &egui::Painter,
+    map: &dyn Fn([f64; 2]) -> Pos2,
+    schematic: &MountSchematic,
+    scale: f32,
+) {
     for (a, b, width) in &schematic.lines {
-        p.line_segment([map(*a), map(*b)], Stroke::new((*width as f32 * scale).clamp(0.6, 2.4), PART_LINE));
+        p.line_segment(
+            [map(*a), map(*b)],
+            Stroke::new((*width as f32 * scale).clamp(0.6, 2.4), PART_LINE),
+        );
     }
     for (a, b) in &schematic.rects {
         let r = Rect::from_min_max(map(*a), map(*b));
-        p.rect_stroke(r, 0.0, Stroke::new(0.9, PART_LINE), egui::StrokeKind::Inside);
+        p.rect_stroke(
+            r,
+            0.0,
+            Stroke::new(0.9, PART_LINE),
+            egui::StrokeKind::Inside,
+        );
     }
     for (center, radius) in &schematic.screws {
         p.circle_filled(map(*center), (*radius as f32 * scale).max(2.0), INK);
     }
     let font = (3.0 * scale).max(7.0);
     for d in &schematic.dimensions {
-        draw_dim_line(p, map, &dim_line(d.from, d.to, d.offset), &d.label(), font, DIM, false);
+        draw_dim_line(
+            p,
+            map,
+            &dim_line(d.from, d.to, d.offset),
+            &d.label(),
+            font,
+            DIM,
+            false,
+        );
     }
     for (at, size, value) in &schematic.labels {
-        p.text(map(*at), Align2::LEFT_BOTTOM, value, FontId::proportional((*size as f32 * scale).max(6.5)), INK);
+        p.text(
+            map(*at),
+            Align2::LEFT_BOTTOM,
+            value,
+            FontId::proportional((*size as f32 * scale).max(6.5)),
+            INK,
+        );
     }
 }
 
 /// The label of an angular dimension while it is being placed.
 fn angle_text(from: [f64; 2], via: [f64; 2], to: [f64; 2]) -> String {
-    angle_degrees(from, via, to).map(|value| format!("{}°", mm_text(value))).unwrap_or_default()
+    angle_degrees(from, via, to)
+        .map(|value| format!("{}°", mm_text(value)))
+        .unwrap_or_default()
 }
 
 /// Paints a chain or baseline while it is placed: one dimension line per measured segment, plus
@@ -1341,7 +1759,11 @@ fn draw_polyline_dim(
         return;
     }
     let segments: Vec<([f64; 2], [f64; 2])> = if kind == DimensionKind::Baseline {
-        points.iter().skip(1).map(|point| (points[0], *point)).collect()
+        points
+            .iter()
+            .skip(1)
+            .map(|point| (points[0], *point))
+            .collect()
     } else {
         points.windows(2).map(|pair| (pair[0], pair[1])).collect()
     };
@@ -1372,7 +1794,11 @@ fn draw_radial_dim(
     let (ux, uy) = (dx / radius, dy / radius);
     let radial = kind == DimensionKind::Radial;
     // A diameter spans the circle: the leader starts opposite the rim point, through the centre.
-    let tail = if radial { from } else { [from[0] - ux * radius, from[1] - uy * radius] };
+    let tail = if radial {
+        from
+    } else {
+        [from[0] - ux * radius, from[1] - uy * radius]
+    };
     p.line_segment([map(tail), map(to)], Stroke::new(1.4, DIM));
     arrow_head(p, map(to), Vec2::new(ux as f32, uy as f32));
     if radial {
@@ -1410,7 +1836,12 @@ fn arrow_head(p: &egui::Painter, tip: Pos2, dir: Vec2) {
 /// dimensions keep it as picked: the first point is the centre.
 fn projected(a: [f64; 2], b: [f64; 2], kind: DimensionKind) -> [f64; 2] {
     match kind {
-        DimensionKind::Aligned | DimensionKind::Radial | DimensionKind::Diametral | DimensionKind::Angular | DimensionKind::Chain | DimensionKind::Baseline => b,
+        DimensionKind::Aligned
+        | DimensionKind::Radial
+        | DimensionKind::Diametral
+        | DimensionKind::Angular
+        | DimensionKind::Chain
+        | DimensionKind::Baseline => b,
         DimensionKind::Horizontal => [b[0], a[1]],
         DimensionKind::Vertical => [a[0], b[1]],
     }
@@ -1421,8 +1852,14 @@ fn clamp_pan(rect: Rect, paper: Vec2, mut pan: Vec2) -> Vec2 {
     let half = paper * 0.5;
     let keep = 48.0_f32.min(half.x).min(half.y);
     let center = rect.center();
-    pan.x = pan.x.clamp(rect.left() + keep - center.x - half.x, rect.right() - keep - center.x + half.x);
-    pan.y = pan.y.clamp(rect.top() + keep - center.y - half.y, rect.bottom() - keep - center.y + half.y);
+    pan.x = pan.x.clamp(
+        rect.left() + keep - center.x - half.x,
+        rect.right() - keep - center.x + half.x,
+    );
+    pan.y = pan.y.clamp(
+        rect.top() + keep - center.y - half.y,
+        rect.bottom() - keep - center.y + half.y,
+    );
     pan
 }
 
@@ -1456,7 +1893,12 @@ fn nearest_snap(edges: &[Edge], cursor: Pos2, map: &dyn Fn([f64; 2]) -> Pos2) ->
 fn nearest_edge(edges: &[Edge], cursor: Pos2, map: &dyn Fn([f64; 2]) -> Pos2) -> Option<Edge> {
     edges
         .iter()
-        .map(|edge| (point_segment_distance(cursor, map(edge.a), map(edge.b)), *edge))
+        .map(|edge| {
+            (
+                point_segment_distance(cursor, map(edge.a), map(edge.b)),
+                *edge,
+            )
+        })
         .filter(|(d, _)| *d <= EDGE_HOVER_PX)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, edge)| edge)
@@ -1472,7 +1914,10 @@ pub fn panel(ui: &mut egui::Ui, state: &mut State) {
     if let Some(e) = &state.error {
         ui.colored_label(ERROR, e);
     }
-    let Some(sheet) = state.selected().and_then(|id| state.doc.sheet(id).ok().cloned()) else {
+    let Some(sheet) = state
+        .selected()
+        .and_then(|id| state.doc.sheet(id).ok().cloned())
+    else {
         ui.label(crate::i18n::t("Add a sheet to start drawing."));
         return;
     };
@@ -1483,17 +1928,19 @@ pub fn panel(ui: &mut egui::Ui, state: &mut State) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(340.0);
-            egui::ScrollArea::vertical().id_salt("drawing_panel").show(ui, |ui| {
-                state.properties(ui, &sheet);
-                ui.separator();
-                state.layers_ui(ui, &sheet);
-                ui.separator();
-                state.views_ui(ui, &sheet);
-                ui.separator();
-                state.dimensions_ui(ui, &sheet);
-                ui.separator();
-                state.notes_ui(ui, &sheet);
-            });
+            egui::ScrollArea::vertical()
+                .id_salt("drawing_panel")
+                .show(ui, |ui| {
+                    state.properties(ui, &sheet);
+                    ui.separator();
+                    state.layers_ui(ui, &sheet);
+                    ui.separator();
+                    state.views_ui(ui, &sheet);
+                    ui.separator();
+                    state.dimensions_ui(ui, &sheet);
+                    ui.separator();
+                    state.notes_ui(ui, &sheet);
+                });
         });
         ui.separator();
         ui.vertical(|ui| state.preview(ui, &sheet));
@@ -1510,10 +1957,22 @@ mod tests {
         assert_eq!(projected(a, b, DimensionKind::Aligned), b);
         assert_eq!(projected(a, b, DimensionKind::Horizontal), [50.0, 20.0]);
         assert_eq!(projected(a, b, DimensionKind::Vertical), [10.0, 70.0]);
-        assert_eq!(projected(a, b, DimensionKind::Radial), b, "a radius keeps the picked rim point");
+        assert_eq!(
+            projected(a, b, DimensionKind::Radial),
+            b,
+            "a radius keeps the picked rim point"
+        );
         assert_eq!(projected(a, b, DimensionKind::Diametral), b);
-        assert_eq!(projected(a, b, DimensionKind::Angular), b, "an angle keeps its third point");
-        assert_eq!(projected(a, b, DimensionKind::Chain), b, "a chain keeps every point");
+        assert_eq!(
+            projected(a, b, DimensionKind::Angular),
+            b,
+            "an angle keeps its third point"
+        );
+        assert_eq!(
+            projected(a, b, DimensionKind::Chain),
+            b,
+            "a chain keeps every point"
+        );
         assert_eq!(projected(a, b, DimensionKind::Baseline), b);
         let horizontal = dim_line(a, projected(a, b, DimensionKind::Horizontal), 6.0);
         assert_eq!(horizontal.measured, 40.0);
@@ -1537,9 +1996,15 @@ mod tests {
             layer: String::new(),
         };
         assert_eq!(dimension_label(&radial), "R50");
-        let diametral = Dimension { kind: DimensionKind::Diametral, ..radial.clone() };
+        let diametral = Dimension {
+            kind: DimensionKind::Diametral,
+            ..radial.clone()
+        };
         assert_eq!(dimension_label(&diametral), "Ø100");
-        let overridden = Dimension { text: "R50 typ.".into(), ..radial };
+        let overridden = Dimension {
+            text: "R50 typ.".into(),
+            ..radial
+        };
         assert_eq!(dimension_label(&overridden), "R50 typ.");
     }
 
@@ -1571,21 +2036,47 @@ mod tests {
             text: String::new(),
             layer: String::new(),
         };
-        assert_eq!(chain.segments().len(), 2, "one dimension line per consecutive pair");
+        assert_eq!(
+            chain.segments().len(),
+            2,
+            "one dimension line per consecutive pair"
+        );
         assert_eq!(dimension_label(&chain), "100 · 100");
-        let baseline = Dimension { kind: DimensionKind::Baseline, ..chain.clone() };
-        assert_eq!(baseline.segments(), vec![([0.0, 0.0], [100.0, 0.0]), ([0.0, 0.0], [200.0, 0.0])]);
+        let baseline = Dimension {
+            kind: DimensionKind::Baseline,
+            ..chain.clone()
+        };
+        assert_eq!(
+            baseline.segments(),
+            vec![([0.0, 0.0], [100.0, 0.0]), ([0.0, 0.0], [200.0, 0.0])]
+        );
         assert_eq!(dimension_label(&baseline), "100 · 200");
     }
 
     #[test]
     fn snaps_to_corners_and_midpoints() {
-        let edges = [Edge { a: [10.0, 10.0], b: [110.0, 10.0] }];
+        let edges = [Edge {
+            a: [10.0, 10.0],
+            b: [110.0, 10.0],
+        }];
         let map = |q: [f64; 2]| Pos2::new(q[0] as f32, q[1] as f32);
-        assert_eq!(nearest_snap(&edges, Pos2::new(14.0, 13.0), &map).unwrap().point, [10.0, 10.0]);
-        assert_eq!(nearest_snap(&edges, Pos2::new(58.0, 13.0), &map).unwrap().point, [60.0, 10.0]);
+        assert_eq!(
+            nearest_snap(&edges, Pos2::new(14.0, 13.0), &map)
+                .unwrap()
+                .point,
+            [10.0, 10.0]
+        );
+        assert_eq!(
+            nearest_snap(&edges, Pos2::new(58.0, 13.0), &map)
+                .unwrap()
+                .point,
+            [60.0, 10.0]
+        );
         assert!(nearest_snap(&edges, Pos2::new(58.0, 30.0), &map).is_none());
-        assert_eq!(nearest_edge(&edges, Pos2::new(50.0, 12.0), &map).unwrap().a, [10.0, 10.0]);
+        assert_eq!(
+            nearest_edge(&edges, Pos2::new(50.0, 12.0), &map).unwrap().a,
+            [10.0, 10.0]
+        );
         assert!(nearest_edge(&edges, Pos2::new(50.0, 20.0), &map).is_none());
     }
 
@@ -1602,4 +2093,3 @@ mod tests {
         assert!(sheet.min.y <= rect.bottom() - 48.0);
     }
 }
-

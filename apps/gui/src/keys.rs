@@ -46,7 +46,11 @@ pub fn parse(s: &str) -> Option<KeyboardShortcut> {
 /// Shortcut as text, in the form `parse` understands.
 pub fn format(mods: Modifiers, key: Key) -> String {
     let mut s = String::new();
-    for (on, name) in [(mods.command || mods.ctrl, "Ctrl+"), (mods.alt, "Alt+"), (mods.shift, "Shift+")] {
+    for (on, name) in [
+        (mods.command || mods.ctrl, "Ctrl+"),
+        (mods.alt, "Alt+"),
+        (mods.shift, "Shift+"),
+    ] {
         if on {
             s += name;
         }
@@ -56,7 +60,10 @@ pub fn format(mods: Modifiers, key: Key) -> String {
 
 /// Number of modifier keys: longer shortcuts are checked first so that "1" doesn't fire on Alt+1.
 pub fn weight(sc: &KeyboardShortcut) -> usize {
-    [sc.modifiers.command, sc.modifiers.alt, sc.modifiers.shift].into_iter().filter(|&b| b).count()
+    [sc.modifiers.command, sc.modifiers.alt, sc.modifiers.shift]
+        .into_iter()
+        .filter(|&b| b)
+        .count()
 }
 
 #[cfg(test)]
@@ -72,7 +79,10 @@ mod tests {
         assert!(parse("").is_none());
         assert!(parse("Ctrl+Nonsense").is_none());
         // All default shortcuts parse and are unique.
-        let all: Vec<String> = ACTIONS.iter().map(|(_, _, k)| format(parse(k).unwrap().modifiers, parse(k).unwrap().logical_key)).collect();
+        let all: Vec<String> = ACTIONS
+            .iter()
+            .map(|(_, _, k)| format(parse(k).unwrap().modifiers, parse(k).unwrap().logical_key))
+            .collect();
         let mut uniq = all.clone();
         uniq.sort();
         uniq.dedup();

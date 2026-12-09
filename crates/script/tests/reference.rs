@@ -7,7 +7,12 @@ use std::path::Path;
 fn reference_scripts() {
     // The JS engine is recursive: in a debug build 2 MB of test-thread stack is not enough for deep scripts
     // (in the window the script runs on the main thread, which has 8 MB).
-    std::thread::Builder::new().stack_size(64 << 20).spawn(run_all).unwrap().join().unwrap();
+    std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(run_all)
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn run_all() {
@@ -15,10 +20,24 @@ fn run_all() {
     let dir = root.join("reference/scripts");
     // The kitchen model of the local sample pair (the only .b3d in its folder).
     let pair = root.join("reference/pairs/kuhnya-24-04");
-    let model = std::fs::read_dir(&pair).into_iter().flatten().flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "b3d"));
-    let (Ok(rd), Some(Ok(job))) = (std::fs::read_dir(&dir), model.map(|m| cabinetcraft_core::job::Job::open(&m))) else { return };
+    let model = std::fs::read_dir(&pair)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|x| x == "b3d"));
+    let (Ok(rd), Some(Ok(job))) = (
+        std::fs::read_dir(&dir),
+        model.map(|m| cabinetcraft_core::job::Job::open(&m)),
+    ) else {
+        return;
+    };
     let project = job.import();
-    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "js")).collect();
+    let mut files: Vec<_> = rd
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "js"))
+        .collect();
     files.sort();
     let sandbox = std::env::temp_dir().join(format!("cabinetcraft-ref-{}", std::process::id()));
     std::fs::create_dir_all(&sandbox).unwrap();
@@ -26,20 +45,32 @@ fn run_all() {
     for f in &files {
         let src = script::read_script(f).unwrap();
         let mut s = cabinetcraft_core::design::Session::new(project.clone());
-        let opts = script::Options { sandbox: sandbox.clone(), script_dir: dir.clone(), selection: vec![(1, 1, 0), (2, 2, 0)], loop_limit: 20_000_000 };
+        let opts = script::Options {
+            sandbox: sandbox.clone(),
+            script_dir: dir.clone(),
+            selection: vec![(1, 1, 0), (2, 2, 0)],
+            loop_limit: 20_000_000,
+        };
         let r = script::run(&mut s, &src, opts);
         match r.error {
             None => ok += 1,
             Some(e) => {
                 let key: String = e.lines().next().unwrap_or("").chars().take(90).collect();
-                errors.entry(key).or_default().push(f.file_name().unwrap().to_string_lossy().into_owned());
+                errors
+                    .entry(key)
+                    .or_default()
+                    .push(f.file_name().unwrap().to_string_lossy().into_owned());
             }
         }
     }
     let mut by: Vec<_> = errors.into_iter().collect();
     by.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
     for (e, v) in &by {
-        eprintln!("{:3}  {e}  [{}]", v.len(), v.iter().take(2).cloned().collect::<Vec<_>>().join("; "));
+        eprintln!(
+            "{:3}  {e}  [{}]",
+            v.len(),
+            v.iter().take(2).cloned().collect::<Vec<_>>().join("; ")
+        );
     }
     eprintln!("ran without errors: {ok} of {}", files.len());
     assert!(ok >= MIN_OK, "regression: {ok} < {MIN_OK}");

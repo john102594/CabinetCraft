@@ -14,9 +14,17 @@ pub struct Obj {
 }
 
 /// Writes `path` (.obj) and its materials next to it (same name, .mtl).
-pub fn save(path: &std::path::Path, parts: &[Part], project: Option<&Project>, title: &str) -> Result<(), String> {
+pub fn save(
+    path: &std::path::Path,
+    parts: &[Part],
+    project: Option<&Project>,
+    title: &str,
+) -> Result<(), String> {
     let mtl_path = path.with_extension("mtl");
-    let mtl_file = mtl_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "materials.mtl".into());
+    let mtl_file = mtl_path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "materials.mtl".into());
     let out = export(parts, project, title, &mtl_file);
     crate::write(path, out.obj).map_err(|e| format!("{}: {e}", path.display()))?;
     crate::write(&mtl_path, out.mtl).map_err(|e| format!("{}: {e}", mtl_path.display()))
@@ -36,23 +44,41 @@ pub fn export(parts: &[Part], project: Option<&Project>, title: &str, mtl_file: 
     let mut materials: Vec<(String, String)> = Vec::new();
     // Vertices and normals written so far (OBJ indices are global, from 1).
     let (mut nv, mut nn) = (0usize, 0usize);
-    for (pi, part) in parts.iter().enumerate().filter(|(i, _)| !tris[*i].is_empty()) {
-        let found = materials.iter().find(|(m, _)| *m == part.panel.material).map(|(_, k)| k.clone());
-        let key = found.clone().unwrap_or_else(|| unique(key(material_name(&part.panel.material)), &materials));
+    for (pi, part) in parts
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !tris[*i].is_empty())
+    {
+        let found = materials
+            .iter()
+            .find(|(m, _)| *m == part.panel.material)
+            .map(|(_, k)| k.clone());
+        let key = found
+            .clone()
+            .unwrap_or_else(|| unique(key(material_name(&part.panel.material)), &materials));
         if found.is_none() {
-            let texture = project.and_then(|p| p.materials.iter().find(|m| design::full(&m.name, &m.article) == part.panel.material));
+            let texture = project.and_then(|p| {
+                p.materials
+                    .iter()
+                    .find(|m| design::full(&m.name, &m.article) == part.panel.material)
+            });
             let _ = write!(mtl, "\nnewmtl {key}\n");
             let [r, g, b] = colour(part.kind);
             let _ = writeln!(mtl, "Kd {r:.3} {g:.3} {b:.3}");
             // A full path: other programs open the .mtl from its own folder, not from ours.
             if let Some(path) = texture.and_then(|m| m.texture.as_deref()) {
-                let full = std::fs::canonicalize(path).map_or_else(|_| path.to_string(), |p| p.display().to_string());
+                let full = std::fs::canonicalize(path)
+                    .map_or_else(|_| path.to_string(), |p| p.display().to_string());
                 let _ = writeln!(mtl, "map_Kd {full}");
             }
             materials.push((part.panel.material.clone(), key.clone()));
         }
         let tile = project
-            .and_then(|p| p.materials.iter().find(|m| design::full(&m.name, &m.article) == part.panel.material))
+            .and_then(|p| {
+                p.materials
+                    .iter()
+                    .find(|m| design::full(&m.name, &m.article) == part.panel.material)
+            })
             .and_then(|m| m.texture_size)
             .unwrap_or([1000.0, 1000.0]);
         let name = format!("{} {}", part.panel.pos, part.panel.name);
@@ -67,7 +93,12 @@ pub fn export(parts: &[Part], project: Option<&Project>, title: &str, mtl_file: 
         }
         for &i in &used {
             let v = mesh.vertices[i as usize];
-            let _ = writeln!(obj, "vt {} {}", f64::from(v.uv[0]) / tile[0], f64::from(v.uv[1]) / tile[1]);
+            let _ = writeln!(
+                obj,
+                "vt {} {}",
+                f64::from(v.uv[0]) / tile[0],
+                f64::from(v.uv[1]) / tile[1]
+            );
         }
         for &i in &used {
             let n = mesh.vertices[i as usize].normal;
@@ -88,7 +119,9 @@ pub fn export(parts: &[Part], project: Option<&Project>, title: &str, mtl_file: 
             let mesh = if f.source.is_empty() && f.kind == crate::i18n::bazis("library.leg") {
                 design::leg_mesh(f.hi[1])
             } else {
-                let Ok(model) = crate::library::read(std::path::Path::new(&f.source)) else { continue };
+                let Ok(model) = crate::library::read(std::path::Path::new(&f.source)) else {
+                    continue;
+                };
                 model.mesh
             };
             if mesh.is_empty() {
@@ -101,8 +134,15 @@ pub fn export(parts: &[Part], project: Option<&Project>, title: &str, mtl_file: 
             let _ = write!(obj, "\no {}\nusemtl {hardware}\n", f.name);
             for t in &mesh {
                 let w = t.map(|q| frame.apply(q.map(f64::from)));
-                let (a, b) = (std::array::from_fn::<f64, 3, _>(|k| w[1][k] - w[0][k]), std::array::from_fn::<f64, 3, _>(|k| w[2][k] - w[0][k]));
-                let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                let (a, b) = (
+                    std::array::from_fn::<f64, 3, _>(|k| w[1][k] - w[0][k]),
+                    std::array::from_fn::<f64, 3, _>(|k| w[2][k] - w[0][k]),
+                );
+                let n = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
                 if l < 1e-12 {
                     continue;
@@ -126,12 +166,18 @@ fn unique(k: String, taken: &[(String, String)]) -> String {
     if !used(&k) {
         return k;
     }
-    (2..).map(|i| format!("{k}_{i}")).find(|c| !used(c)).unwrap_or(k)
+    (2..)
+        .map(|i| format!("{k}_{i}"))
+        .find(|c| !used(c))
+        .unwrap_or(k)
 }
 
 /// Material name usable in OBJ/MTL (a single word).
 fn key(name: &str) -> String {
-    let k: String = name.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect();
+    let k: String = name
+        .chars()
+        .map(|c| if c.is_whitespace() { '_' } else { c })
+        .collect();
     if k.is_empty() { "material".into() } else { k }
 }
 
@@ -155,25 +201,43 @@ mod tests {
     #[test]
     fn cabinet_exports_to_obj() {
         let mut s = Session::new(Project::new("Obj"));
-        s.execute("material.add", &json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Chipboard 16", "thickness": 16}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": 600, "height": 720, "depth": 500, "material": "Chipboard 16", "doors": 1})).unwrap();
         let parts = design::build(&s.project).unwrap();
         let out = export(&parts, Some(&s.project), "Obj", "obj.mtl");
-        assert_eq!(out.obj.lines().filter(|l| l.starts_with("o ")).count(), parts.len());
+        assert_eq!(
+            out.obj.lines().filter(|l| l.starts_with("o ")).count(),
+            parts.len()
+        );
         assert!(out.obj.contains("mtllib obj.mtl") && out.obj.contains("usemtl Chipboard_16"));
         assert!(out.mtl.contains("newmtl Chipboard_16"));
         let vertices = out.obj.lines().filter(|l| l.starts_with("v ")).count();
         for f in out.obj.lines().filter(|l| l.starts_with("f ")) {
-            for i in f.split_whitespace().skip(1).map(|c| c.split('/').next().unwrap().parse::<usize>().unwrap()) {
+            for i in f
+                .split_whitespace()
+                .skip(1)
+                .map(|c| c.split('/').next().unwrap().parse::<usize>().unwrap())
+            {
                 assert!(i >= 1 && i <= vertices, "{f}");
             }
         }
         // Normals and texture coordinates: one per vertex for parts, every index in range.
         let normals = out.obj.lines().filter(|l| l.starts_with("vn ")).count();
         assert_eq!(normals, vertices);
-        assert_eq!(unique("A_B".into(), &[("A B".into(), "A_B".into())]), "A_B_2");
+        assert_eq!(
+            unique("A_B".into(), &[("A B".into(), "A_B".into())]),
+            "A_B_2"
+        );
         // A box part: 2 faces × 2 triangles + 4 edge faces × 2 triangles = 12.
-        let side = out.obj.split("\no ").find(|o| o.contains("Left side")).unwrap();
+        let side = out
+            .obj
+            .split("\no ")
+            .find(|o| o.contains("Left side"))
+            .unwrap();
         assert_eq!(side.lines().filter(|l| l.starts_with("f ")).count(), 12);
     }
 }

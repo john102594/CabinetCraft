@@ -242,7 +242,11 @@ impl Template {
             ),
             PartKind::Basic | PartKind::WithDoors => {
                 // A basic cabinet is an open carcass, whatever fronts the preset names.
-                let door_type = if self.part_kind == PartKind::Basic { DoorType::None } else { self.door_type };
+                let door_type = if self.part_kind == PartKind::Basic {
+                    DoorType::None
+                } else {
+                    self.door_type
+                };
                 let mut v = json!({
                     "width": self.width,
                     "height": self.height,

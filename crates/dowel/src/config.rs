@@ -13,7 +13,13 @@ const NAME: &str = "cabinetcraft";
 /// Folder names of former program names, newest first.
 const FORMER: [&str; 2] = ["dowel-craft", "basis-craft"];
 /// Files kept when a former folder cannot be renamed (another volume, permissions).
-const FILES: [&str; 5] = ["settings.json", "recent.json", "materials.json", "edges.json", "methods.json"];
+const FILES: [&str; 5] = [
+    "settings.json",
+    "recent.json",
+    "materials.json",
+    "edges.json",
+    "methods.json",
+];
 
 /// The configuration folder, or `None` when the system has no home and no override is set.
 pub fn dir() -> Option<PathBuf> {
@@ -29,7 +35,9 @@ pub fn dir() -> Option<PathBuf> {
 
 /// The override from the environment: the new name first, the old one as a fallback.
 pub fn env_dir() -> Option<PathBuf> {
-    std::env::var_os(ENV).or_else(|| std::env::var_os(ENV_OLD)).map(PathBuf::from)
+    std::env::var_os(ENV)
+        .or_else(|| std::env::var_os(ENV_OLD))
+        .map(PathBuf::from)
 }
 
 /// The CabinetCraft folder of `base`. A folder of a former name is moved into place once, so settings,
@@ -39,7 +47,10 @@ pub fn under(base: &Path) -> PathBuf {
     if dir.exists() {
         return dir;
     }
-    if let Some(old) = FORMER.iter().map(|name| base.join(name)).find(|p| p.is_dir())
+    if let Some(old) = FORMER
+        .iter()
+        .map(|name| base.join(name))
+        .find(|p| p.is_dir())
         && std::fs::rename(&old, &dir).is_err()
     {
         let _ = std::fs::create_dir_all(&dir);
@@ -55,7 +66,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-config-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-config-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -70,9 +82,18 @@ mod tests {
         std::fs::write(old.join("recent.json"), "[]").unwrap();
         let dir = under(&base);
         assert_eq!(dir, base.join("cabinetcraft"));
-        assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), "{\"language\":\"es\"}");
-        assert_eq!(std::fs::read_to_string(dir.join("recent.json")).unwrap(), "[]");
-        assert!(!base.join("dowel-craft").exists(), "the former folder is gone after the move");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.json")).unwrap(),
+            "{\"language\":\"es\"}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("recent.json")).unwrap(),
+            "[]"
+        );
+        assert!(
+            !base.join("dowel-craft").exists(),
+            "the former folder is gone after the move"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -82,7 +103,10 @@ mod tests {
         std::fs::create_dir_all(base.join("cabinetcraft")).unwrap();
         std::fs::create_dir_all(base.join("basis-craft")).unwrap();
         assert_eq!(under(&base), base.join("cabinetcraft"));
-        assert!(base.join("basis-craft").exists(), "the former folder is left alone");
+        assert!(
+            base.join("basis-craft").exists(),
+            "the former folder is left alone"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 
@@ -94,7 +118,10 @@ mod tests {
         std::fs::write(old.join("settings.json"), "{}").unwrap();
         let dir = under(&base);
         assert_eq!(dir, base.join("cabinetcraft"));
-        assert_eq!(std::fs::read_to_string(dir.join("settings.json")).unwrap(), "{}");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("settings.json")).unwrap(),
+            "{}"
+        );
         std::fs::remove_dir_all(&base).unwrap();
     }
 }

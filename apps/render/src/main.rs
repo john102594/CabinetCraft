@@ -45,7 +45,12 @@ fn main() {
         Ok(report) => {
             eprintln!(
                 "parts {}, triangles {}, materials {}, textures {}, bounds {:?}..{:?}",
-                report.parts, report.triangles, report.materials, report.textures, report.bounds.0, report.bounds.1
+                report.parts,
+                report.triangles,
+                report.materials,
+                report.textures,
+                report.bounds.0,
+                report.bounds.1
             );
             println!("{}", invocation.output.display());
         }
@@ -55,7 +60,10 @@ fn main() {
 
 /// The argument after `flag`, when the flag is present.
 fn value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 /// Opening fraction for a flag: absent is closed, otherwise 0…1.
@@ -75,18 +83,24 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
     let project = args
         .iter()
         .enumerate()
-        .find(|(i, a)| !a.starts_with('-') && (*i == 0 || !VALUE_FLAGS.contains(&args[i - 1].as_str())))
+        .find(|(i, a)| {
+            !a.starts_with('-') && (*i == 0 || !VALUE_FLAGS.contains(&args[i - 1].as_str()))
+        })
         .map(|(_, a)| a)
         .ok_or_else(|| USAGE.to_string())?;
     let output = value(args, "-o")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(project).with_extension("png"));
     let width = match value(args, "--width") {
-        Some(v) => v.parse().map_err(|_| "--width: a positive number is required".to_string())?,
+        Some(v) => v
+            .parse()
+            .map_err(|_| "--width: a positive number is required".to_string())?,
         None => cabinetcraft_render::DEFAULT_WIDTH,
     };
     let height = match value(args, "--height") {
-        Some(v) => v.parse().map_err(|_| "--height: a positive number is required".to_string())?,
+        Some(v) => v
+            .parse()
+            .map_err(|_| "--height: a positive number is required".to_string())?,
         None => cabinetcraft_render::DEFAULT_HEIGHT,
     };
     let front = args.iter().any(|a| a == "--front");
@@ -104,7 +118,10 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
                 _ => return Err("--view: expected yaw,pitch in degrees, for example 38,22".into()),
             }
         }
-        None if detail => View { yaw: 24.0, pitch: 10.0 },
+        None if detail => View {
+            yaw: 24.0,
+            pitch: 10.0,
+        },
         None => View::default(),
     };
     let target = match value(args, "--target") {
@@ -114,7 +131,9 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
             let y = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
             let z = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
             match (x, y, z) {
-                (Some(x), Some(y), Some(z)) if x.is_finite() && y.is_finite() && z.is_finite() => Some([x, y, z]),
+                (Some(x), Some(y), Some(z)) if x.is_finite() && y.is_finite() && z.is_finite() => {
+                    Some([x, y, z])
+                }
                 _ => return Err("--target: expected x,y,z in project millimetres".into()),
             }
         }
@@ -138,7 +157,11 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
     let white_balance = match value(args, "--white-balance") {
         Some(v) => match v.trim().parse::<u32>() {
             Ok(k) if (2000..=12000).contains(&k) => k,
-            _ => return Err("--white-balance: a whole number from 2000 to 12000 K is required".into()),
+            _ => {
+                return Err(
+                    "--white-balance: a whole number from 2000 to 12000 K is required".into(),
+                );
+            }
         },
         None => 6500,
     };
@@ -206,10 +229,20 @@ mod tests {
     #[test]
     fn environment_flags_reach_the_options_and_never_the_project() {
         // The environment path follows its flag, so it must not be taken for the project.
-        let invocation = parse(&args(&["--environment", "studio panorama.png", "part.cabprt", "--environment-intensity", "0.6"])).unwrap();
+        let invocation = parse(&args(&[
+            "--environment",
+            "studio panorama.png",
+            "part.cabprt",
+            "--environment-intensity",
+            "0.6",
+        ]))
+        .unwrap();
         assert_eq!(invocation.project, PathBuf::from("part.cabprt"));
         assert_eq!(invocation.output, PathBuf::from("part.png"));
-        assert_eq!(invocation.options.environment, Some(PathBuf::from("studio panorama.png")));
+        assert_eq!(
+            invocation.options.environment,
+            Some(PathBuf::from("studio panorama.png"))
+        );
         assert!((invocation.options.environment_intensity - 0.6).abs() < 1e-6);
 
         // The defaults keep the procedural studio dome.
@@ -221,7 +254,10 @@ mod tests {
         // The range is checked at both edges and for non-numbers.
         assert!(parse(&args(&["part.cabprt", "--environment-intensity", "4"])).is_ok());
         for broken in ["4.1", "-1", "bright"] {
-            assert!(parse(&args(&["part.cabprt", "--environment-intensity", broken])).is_err(), "{broken}");
+            assert!(
+                parse(&args(&["part.cabprt", "--environment-intensity", broken])).is_err(),
+                "{broken}"
+            );
         }
     }
 
@@ -247,7 +283,13 @@ mod tests {
         assert_eq!(invocation.options.white_balance, 3200);
         assert!(invocation.options.safe_frame);
         assert_eq!(invocation.options.projection, Projection::Orthographic);
-        assert_eq!(invocation.options.view, View { yaw: 45.0, pitch: 15.0 });
+        assert_eq!(
+            invocation.options.view,
+            View {
+                yaw: 45.0,
+                pitch: 15.0
+            }
+        );
         assert!(!invocation.options.ceiling);
         assert!(invocation.options.shadows);
         assert!(parse(&args(&[])).is_err(), "a missing project is an error");

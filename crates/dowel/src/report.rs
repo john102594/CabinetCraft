@@ -10,23 +10,52 @@ use crate::panel::{MaterialRow, Side, SpecRow, material_name};
 
 fn num(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}").replace('.', ",") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}").replace('.', ",")
+    }
 }
 
 fn csv_field(s: &str) -> String {
-    if s.contains([';', '"', '\n', '\r']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() }
+    if s.contains([';', '"', '\n', '\r']) {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
 }
 
 /// CSV for Excel: UTF-8 with BOM, ";" separator, decimal comma.
 /// L1/L2 — edge banding on long sides, W1/W2 — on short sides (thickness, mm).
 pub fn spec_csv(rows: &[SpecRow]) -> String {
-    let head = ["Material", "Pos.", "Designation", "Item name", "Length", "Width", "Thickness", "Quantity", "Grain", "L1", "L2", "W1", "W2", "Edge banding", "Shaped"];
+    let head = [
+        "Material",
+        "Pos.",
+        "Designation",
+        "Item name",
+        "Length",
+        "Width",
+        "Thickness",
+        "Quantity",
+        "Grain",
+        "L1",
+        "L2",
+        "W1",
+        "W2",
+        "Edge banding",
+        "Shaped",
+    ];
     let mut s = format!("\u{feff}{}\r\n", head.map(t).join(";"));
     for r in rows {
         let p = &r.panel;
         let (l, w) = p.cut_size();
         let side = |sd: Side| {
-            p.edges.iter().filter(|e| p.side(e) == sd).map(|e| num(e.thickness)).collect::<Vec<_>>().join("+")
+            p.edges
+                .iter()
+                .filter(|e| p.side(e) == sd)
+                .map(|e| num(e.thickness))
+                .collect::<Vec<_>>()
+                .join("+")
         };
         let mut edge_mats: Vec<&str> = p.edges.iter().map(|e| material_name(&e.material)).collect();
         edge_mats.dedup();
@@ -45,7 +74,11 @@ pub fn spec_csv(rows: &[SpecRow]) -> String {
             side(Side::W1),
             side(Side::W2),
             edge_mats.join(", "),
-            if !p.is_rect() { t("yes") } else { String::new() },
+            if !p.is_rect() {
+                t("yes")
+            } else {
+                String::new()
+            },
         ];
         let line: Vec<String> = fields.iter().map(|f| csv_field(f)).collect();
         s.push_str(&line.join(";"));
@@ -57,19 +90,58 @@ pub fn spec_csv(rows: &[SpecRow]) -> String {
 /// Material usage in Bazis cost estimate columns.
 /// Bazis estimate columns, then price, sum and weight; the last line is the totals.
 pub fn materials_csv(rows: &[MaterialRow]) -> String {
-    let head = ["Article", "Material name", "Unit", "Factor", "Order quantity", "Price", "Sum", "Weight, kg"];
+    let head = [
+        "Article",
+        "Material name",
+        "Unit",
+        "Factor",
+        "Order quantity",
+        "Price",
+        "Sum",
+        "Weight, kg",
+    ];
     let mut s = format!("\u{feff}{}\r\n", head.map(t).join(";"));
     let blank = |v: f64| if v == 0.0 { String::new() } else { money(v) };
     for r in rows {
         let (name, code) = r.material.split_once('\r').unwrap_or((&r.material, ""));
-        let line = [code.to_string(), name.to_string(), t(r.unit), num(r.coef), num(r.qty), blank(r.price), blank(r.qty * r.price), blank(r.weight)];
-        s.push_str(&line.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(";"));
+        let line = [
+            code.to_string(),
+            name.to_string(),
+            t(r.unit),
+            num(r.coef),
+            num(r.qty),
+            blank(r.price),
+            blank(r.qty * r.price),
+            blank(r.weight),
+        ];
+        s.push_str(
+            &line
+                .iter()
+                .map(|f| csv_field(f))
+                .collect::<Vec<_>>()
+                .join(";"),
+        );
         s.push_str("\r\n");
     }
     let (cost, weight) = totals(rows);
     if cost > 0.0 || weight > 0.0 {
-        let line = [String::new(), t("Total"), String::new(), String::new(), String::new(), String::new(), money(cost), money(weight)];
-        s.push_str(&line.iter().map(|f| csv_field(f)).collect::<Vec<_>>().join(";"));
+        let line = [
+            String::new(),
+            t("Total"),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            money(cost),
+            money(weight),
+        ];
+        s.push_str(
+            &line
+                .iter()
+                .map(|f| csv_field(f))
+                .collect::<Vec<_>>()
+                .join(";"),
+        );
         s.push_str("\r\n");
     }
     s
@@ -78,23 +150,36 @@ pub fn materials_csv(rows: &[MaterialRow]) -> String {
 /// Cost (quantity × price) and weight of the estimate, each row rounded to a cent first, as printed.
 pub fn totals(rows: &[MaterialRow]) -> (f64, f64) {
     let cent = |v: f64| (v * 100.0).round() / 100.0;
-    rows.iter().fold((0.0, 0.0), |(c, w), r| (c + cent(r.qty * r.price), w + cent(r.weight)))
+    rows.iter().fold((0.0, 0.0), |(c, w), r| {
+        (c + cent(r.qty * r.price), w + cent(r.weight))
+    })
 }
 
 /// [`money`] for the screen: a decimal point in English, a comma in Russian.
 pub fn money_shown(v: f64) -> String {
     let s = money(v);
-    if crate::i18n::decimal_comma() { s } else { s.replace(',', ".") }
+    if crate::i18n::decimal_comma() {
+        s
+    } else {
+        s.replace(',', ".")
+    }
 }
 
 /// Two decimals with a decimal comma, as Excel in Russian expects ("1234,50"); whole numbers without them.
 pub fn money(v: f64) -> String {
     let r = (v * 100.0).round() / 100.0;
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.2}").replace('.', ",") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.2}").replace('.', ",")
+    }
 }
 
 pub(crate) fn xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Part label on the map.
@@ -122,10 +207,15 @@ pub struct Card<'a> {
 /// shortcut: fixed threshold; in BAZIS-Raskroy it is set in the nesting parameters.
 const OFFCUT_MIN: (f64, f64) = (200.0, 300.0);
 
-const FONT: &str = r#"font-family="GOST type A, ISOCPEUR, Arial Narrow, sans-serif" font-style="italic""#;
+const FONT: &str =
+    r#"font-family="GOST type A, ISOCPEUR, Arial Narrow, sans-serif" font-style="italic""#;
 
 fn text(s: &mut String, x: f64, y: f64, size: f64, rotate: bool, body: &str) {
-    let rot = if rotate { format!(r#" transform="rotate(-90 {x:.2} {y:.2})""#) } else { String::new() };
+    let rot = if rotate {
+        format!(r#" transform="rotate(-90 {x:.2} {y:.2})""#)
+    } else {
+        String::new()
+    };
     let _ = write!(
         s,
         r#"<text x="{x:.2}" y="{y:.2}" font-size="{size:.2}" text-anchor="middle" dominant-baseline="middle"{rot}>{}</text>"#,
@@ -183,7 +273,14 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
     );
     // Sheet edge trim: labels at the corners, as in BAZIS-Raskroy.
     text(&mut s, ox + 1.5, oy - 1.0, 1.6, false, &num(p.trim));
-    text(&mut s, ox + sw * k - 1.5, oy + sh * k + 1.5, 1.6, false, &num(p.trim));
+    text(
+        &mut s,
+        ox + sw * k - 1.5,
+        oy + sh * k + 1.5,
+        1.6,
+        false,
+        &num(p.trim),
+    );
 
     for f in &sheet.free {
         let offcut = f.w.min(f.h) >= OFFCUT_MIN.0 && f.w.max(f.h) >= OFFCUT_MIN.1;
@@ -191,7 +288,10 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
             continue;
         }
         let (x, y, w, h) = (tx(f.x), ty(f.y), f.w * k, f.h * k);
-        let _ = write!(s, r##"<rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="#fff" stroke="#000" stroke-width="0.2"/><rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="url(#offcut)"/>"##);
+        let _ = write!(
+            s,
+            r##"<rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="#fff" stroke="#000" stroke-width="0.2"/><rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="url(#offcut)"/>"##
+        );
         let fs = (h.min(w) / 5.0).clamp(1.2, 3.5);
         text(&mut s, x + w / 2.0, y + h / 2.0, fs, h > w, &t("Offcut"));
         text(&mut s, x + w / 2.0, y + h - fs, fs, false, &num(f.w));
@@ -201,19 +301,35 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
     for d in &sheet.parts {
         let l = label(d.id);
         let (x, y, w, h) = (tx(d.x), ty(d.y), d.w * k, d.h * k);
-        let _ = write!(s, r##"<rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="#fff" stroke="#e00" stroke-width="0.3"/>"##);
+        let _ = write!(
+            s,
+            r##"<rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="#fff" stroke="#e00" stroke-width="0.3"/>"##
+        );
         // Edge banding, as in BAZIS-Raskroy: a black strip along the side inside the part. Unrotated, part length runs along the sheet.
         let [l1, l2, w1, w2] = l.edges;
         let sides = if d.rotated {
-            [(l1, (x, y, x, y + h)), (l2, (x + w, y, x + w, y + h)), (w1, (x, y + h, x + w, y + h)), (w2, (x, y, x + w, y))]
+            [
+                (l1, (x, y, x, y + h)),
+                (l2, (x + w, y, x + w, y + h)),
+                (w1, (x, y + h, x + w, y + h)),
+                (w2, (x, y, x + w, y)),
+            ]
         } else {
-            [(l1, (x, y + h, x + w, y + h)), (l2, (x, y, x + w, y)), (w1, (x, y, x, y + h)), (w2, (x + w, y, x + w, y + h))]
+            [
+                (l1, (x, y + h, x + w, y + h)),
+                (l2, (x, y, x + w, y)),
+                (w1, (x, y, x, y + h)),
+                (w2, (x + w, y, x + w, y + h)),
+            ]
         };
         for (on, (x1, y1, x2, y2)) in sides {
             if on {
                 // Strip — the middle 60 % of the side, shifted 0.8 mm inward.
                 let (mx, my) = ((x1 + x2) / 2.0, (y1 + y2) / 2.0);
-                let (ix, iy) = ((x + w / 2.0 - mx).signum() * 0.8 * (x1 == x2) as u8 as f64, (y + h / 2.0 - my).signum() * 0.8 * (y1 == y2) as u8 as f64);
+                let (ix, iy) = (
+                    (x + w / 2.0 - mx).signum() * 0.8 * (x1 == x2) as u8 as f64,
+                    (y + h / 2.0 - my).signum() * 0.8 * (y1 == y2) as u8 as f64,
+                );
                 let (dx, dy) = ((x2 - x1) * 0.3, (y2 - y1) * 0.3);
                 let _ = write!(
                     s,
@@ -225,15 +341,25 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
                 );
             }
         }
-        let (lw, lh) = if d.rotated { (l.size.1, l.size.0) } else { l.size };
+        let (lw, lh) = if d.rotated {
+            (l.size.1, l.size.0)
+        } else {
+            l.size
+        };
         let fs = (w.min(h) / 4.0).clamp(1.0, 3.5);
         if w.min(h) < 9.0 {
             // Narrow part: a single "number size" line along the long side.
             let fs = (w.min(h) * 0.6).clamp(0.8, 3.0);
             let size = format!("{}x{}", num(lw), num(lh));
-            let room = w.max(h) * 0.9 - 0.55 * fs * (l.num.chars().count() + size.chars().count() + 4) as f64;
+            let room = w.max(h) * 0.9
+                - 0.55 * fs * (l.num.chars().count() + size.chars().count() + 4) as f64;
             let name = fit(&l.name, room, fs);
-            let body = [l.num.as_str(), &name, &size].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join("  ");
+            let body = [l.num.as_str(), &name, &size]
+                .iter()
+                .filter(|t| !t.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join("  ");
             text(&mut s, x + w / 2.0, y + h / 2.0, fs, h > w, &body);
         } else {
             let along = h > w * 1.5;
@@ -242,15 +368,43 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
                 // Number above the middle, name below; "below" is +x for text rotated along a tall part.
                 // Centred text keeps clear of the size label at the edge (≈1.5 fs) on both sides.
                 let name = fit(&l.name, len - 4.0 * fs, fs * 0.8);
-                let (dx, dy) = if name.is_empty() { (0.0, 0.0) } else if along { (fs * 0.6, 0.0) } else { (0.0, fs * 0.6) };
-                text(&mut s, x + w / 2.0 - dx, y + h / 2.0 - dy, fs, along, &l.num);
+                let (dx, dy) = if name.is_empty() {
+                    (0.0, 0.0)
+                } else if along {
+                    (fs * 0.6, 0.0)
+                } else {
+                    (0.0, fs * 0.6)
+                };
+                text(
+                    &mut s,
+                    x + w / 2.0 - dx,
+                    y + h / 2.0 - dy,
+                    fs,
+                    along,
+                    &l.num,
+                );
                 if !name.is_empty() {
-                    text(&mut s, x + w / 2.0 + dx, y + h / 2.0 + dy, fs * 0.8, along, &name);
+                    text(
+                        &mut s,
+                        x + w / 2.0 + dx,
+                        y + h / 2.0 + dy,
+                        fs * 0.8,
+                        along,
+                        &name,
+                    );
                 }
             } else {
                 // Low part: no room for two lines above the size, so "number name" on one line.
-                let name = fit(&l.name, len - 4.0 * fs - 0.55 * fs * (l.num.chars().count() + 1) as f64, fs);
-                let body = if name.is_empty() { l.num.clone() } else { format!("{} {}", l.num, name) };
+                let name = fit(
+                    &l.name,
+                    len - 4.0 * fs - 0.55 * fs * (l.num.chars().count() + 1) as f64,
+                    fs,
+                );
+                let body = if name.is_empty() {
+                    l.num.clone()
+                } else {
+                    format!("{} {}", l.num, name)
+                };
                 text(&mut s, x + w / 2.0, y + h / 2.0, fs, along, &body);
             }
             text(&mut s, x + w / 2.0, y + h - fs, fs, false, &num(lw));
@@ -262,7 +416,11 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
 }
 
 /// “Panels for production” pages: table of parts by material, as in BAZIS-Raskroy.
-pub fn production_html(order: &str, rows: &[SpecRow], number: impl Fn(&SpecRow) -> String) -> String {
+pub fn production_html(
+    order: &str,
+    rows: &[SpecRow],
+    number: impl Fn(&SpecRow) -> String,
+) -> String {
     let mut s = String::new();
     let mut i = 0;
     while i < rows.len() {
@@ -287,8 +445,27 @@ pub fn production_html(order: &str, rows: &[SpecRow], number: impl Fn(&SpecRow) 
             let r = &rows[i];
             let (l, w) = r.panel.cut_size();
             // Grooves: width × depth of each.
-            let grooves = r.panel.grooves.iter().map(|g| format!("{}×{}", num(g.across[1] - g.across[0]), num(g.z[1] - g.z[0]))).collect::<Vec<_>>().join(", ");
-            let cells = [number(r), r.panel.name.clone(), num(l), num(w), num(r.panel.thickness), grooves];
+            let grooves = r
+                .panel
+                .grooves
+                .iter()
+                .map(|g| {
+                    format!(
+                        "{}×{}",
+                        num(g.across[1] - g.across[0]),
+                        num(g.z[1] - g.z[0])
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let cells = [
+                number(r),
+                r.panel.name.clone(),
+                num(l),
+                num(w),
+                num(r.panel.thickness),
+                grooves,
+            ];
             match lines.iter_mut().find(|(c, _)| *c == cells) {
                 Some((_, n)) => *n += r.count,
                 None => lines.push((cells, r.count)),
@@ -344,14 +521,43 @@ mod tests {
     #[test]
     fn card_has_header_parts_and_offcut() {
         use crate::nest::{Item, nest};
-        let p = Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 };
-        let lay = nest(&[Item { id: 0, length: 1000.0, width: 500.0, grain: true }], &p);
-        let card = Card { order: "Order <1>", material: "Chipboard", index: 1, total: 1 };
-        let svg = card_svg(&card, &lay.sheets[0], &p, |_| Label { num: "7".into(), name: "Side".into(), size: (1000.0, 500.0), edges: [true, false, false, false] });
+        let p = Params {
+            sheet: (2800.0, 2070.0),
+            kerf: 4.0,
+            trim: 10.0,
+        };
+        let lay = nest(
+            &[Item {
+                id: 0,
+                length: 1000.0,
+                width: 500.0,
+                grain: true,
+            }],
+            &p,
+        );
+        let card = Card {
+            order: "Order <1>",
+            material: "Chipboard",
+            index: 1,
+            total: 1,
+        };
+        let svg = card_svg(&card, &lay.sheets[0], &p, |_| Label {
+            num: "7".into(),
+            name: "Side".into(),
+            size: (1000.0, 500.0),
+            edges: [true, false, false, false],
+        });
         assert!(svg.contains("Order No.: Order &lt;1&gt;"));
         assert!(svg.contains("Map 1 / 1") && svg.contains("Panels: 1"));
-        assert!(svg.contains("Offcut"), "a large sheet remainder is a usable offcut");
-        assert_eq!(svg.matches(r##"stroke-width="0.5""##).count(), 1, "one edge-banded side");
+        assert!(
+            svg.contains("Offcut"),
+            "a large sheet remainder is a usable offcut"
+        );
+        assert_eq!(
+            svg.matches(r##"stroke-width="0.5""##).count(),
+            1,
+            "one edge-banded side"
+        );
         assert!(svg.contains(">Side</text>"), "part name under the number");
     }
 
