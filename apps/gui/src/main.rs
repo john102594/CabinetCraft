@@ -243,6 +243,8 @@ fn main() -> eframe::Result {
         Box::new(move |cc| {
             // cadcraft theme; icon tooltips appear almost immediately.
             theme::apply(&cc.egui_ctx);
+            // The accessibility tree feeds screen readers and desktop agents (agent-desktop, MCP).
+            cc.egui_ctx.enable_accesskit();
             // Screenshots stay the same whatever scale the user picked.
             if app.screenshot.is_none() {
                 cc.egui_ctx.set_zoom_factor(app.settings.scale);
@@ -2326,6 +2328,9 @@ impl App {
 impl eframe::App for App {
     // Also runs while the window is minimized, when `ui` does not: a close from the taskbar must ask too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // AccessKit builds the accessibility tree that screen readers and desktop agents read; egui
+        // only generates it once a frame asks for it.
+        ctx.enable_accesskit();
         self.quit_check(ctx);
         // Runs minimized too: a version is written even when the window has not been drawn for a while.
         self.autosave_tick(ctx);
