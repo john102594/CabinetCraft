@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use cabinetcraft_core::assembly::{self, Assembly};
 use cabinetcraft_core::design::{self, Kind, Project, Session};
 use cabinetcraft_core::drawing_doc;
+use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::job::{self, Job};
 use cabinetcraft_core::nest::Params;
-use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::panel;
 use cabinetcraft_core::partlib;
 use cabinetcraft_core::render_doc;
@@ -29,7 +29,9 @@ pub fn serve() {
         }
         let reply = match serde_json::from_str::<Value>(&line) {
             Ok(msg) => server.handle(&msg),
-            Err(e) => Some(json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})),
+            Err(e) => Some(
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}}),
+            ),
         };
         if let Some(r) = reply {
             // Write error — the client is gone, exit.
@@ -75,10 +77,22 @@ fn text(s: impl Into<String>) -> Vec<Value> {
 }
 
 fn tools() -> Value {
-    let commands: String = design::COMMANDS.iter().map(|(n, h)| format!("\n- {n}: {h}")).collect();
-    let project_commands: String = assembly::COMMANDS.iter().map(|(n, h)| format!("\n- {n}: {h}")).collect();
-    let drawing_commands: String = drawing_doc::COMMANDS.iter().map(|(n, h)| format!("\n- {n}: {h}")).collect();
-    let render_commands: String = render_doc::COMMANDS.iter().map(|(n, h)| format!("\n- {n}: {h}")).collect();
+    let commands: String = design::COMMANDS
+        .iter()
+        .map(|(n, h)| format!("\n- {n}: {h}"))
+        .collect();
+    let project_commands: String = assembly::COMMANDS
+        .iter()
+        .map(|(n, h)| format!("\n- {n}: {h}"))
+        .collect();
+    let drawing_commands: String = drawing_doc::COMMANDS
+        .iter()
+        .map(|(n, h)| format!("\n- {n}: {h}"))
+        .collect();
+    let render_commands: String = render_doc::COMMANDS
+        .iter()
+        .map(|(n, h)| format!("\n- {n}: {h}"))
+        .collect();
     json!([
         {"name": "window_connect", "description": "Connect to the open CabinetCraft window: from then on command, run_script and project_save change the project in the window's active tab (the user sees it at once, Ctrl+Z in the window undoes it), and parts, cut, render_*, export read it. project_new/open/import and assembly_new/open are unavailable until window_disconnect.",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -236,24 +250,43 @@ impl Server {
     fn call_live(&mut self, name: &str, a: &Value) -> Option<ToolResult> {
         let live = self.live.as_mut()?;
         let r = match name {
-            "project_new" | "project_open" | "project_import" => Err(t("connected to the window: window_disconnect first (or open the file in the window)")),
+            "project_new" | "project_open" | "project_import" => Err(t(
+                "connected to the window: window_disconnect first (or open the file in the window)",
+            )),
             "command" => match a.get("command").and_then(Value::as_str) {
-                Some(cmd) => live.call(cmd, a.get("params").unwrap_or(&json!({}))).map(|out| text(if out.is_null() { "ok".into() } else { serde_json::to_string_pretty(&out).unwrap_or_default() })),
+                Some(cmd) => live
+                    .call(cmd, a.get("params").unwrap_or(&json!({})))
+                    .map(|out| {
+                        text(if out.is_null() {
+                            "ok".into()
+                        } else {
+                            serde_json::to_string_pretty(&out).unwrap_or_default()
+                        })
+                    }),
                 None => Err(t("the “command” parameter is required")),
             },
-            "project_save" => live.call("save", &json!({ "path": a.get("path") })).map(|p| text(t(format!("Saved: {}", p.as_str().unwrap_or_default())))),
+            "project_save" => live
+                .call("save", &json!({ "path": a.get("path") }))
+                .map(|p| text(t(format!("Saved: {}", p.as_str().unwrap_or_default())))),
             // The cut and estimate workspaces live in the window's project: run them there.
             "cut_run" => live.call("cut.run", a).map(json_text),
             "cut_history" => live.call("cut.history", &json!({})).map(json_text),
             "cut_select" => match a.get("id") {
-                Some(id) => live.call("cut.select", &json!({ "id": id.clone() })).map(json_text),
+                Some(id) => live
+                    .call("cut.select", &json!({ "id": id.clone() }))
+                    .map(json_text),
                 None => Err(t("the “id” parameter is required")),
             },
-            "budget" => live.call("budget.get", &json!({})).and_then(|v| budget_text(&v)),
+            "budget" => live
+                .call("budget.get", &json!({}))
+                .and_then(|v| budget_text(&v)),
             "window_connect" | "window_disconnect" => return None,
             _ => {
                 // Reads and scripts run on a fresh copy of the window's project.
-                match live.call("project.get", &json!({})).and_then(|v| Project::load(&v.to_string()).map(|p| (v, p))) {
+                match live
+                    .call("project.get", &json!({}))
+                    .and_then(|v| Project::load(&v.to_string()).map(|p| (v, p)))
+                {
                     Err(e) => Err(e),
                     Ok((base, p)) => {
                         self.session = Some(Session::new(p));
@@ -261,7 +294,12 @@ impl Server {
                         let r = self.call_local(name, a);
                         // The script result goes to the window if it still has the same project we started from (`base`).
                         match (name, &r, &self.session, &mut self.live) {
-                            ("run_script", Ok(_), Some(s), Some(live)) => live.call("project.replace", &json!({ "project": s.project.save(), "base": base })).and(r),
+                            ("run_script", Ok(_), Some(s), Some(live)) => live
+                                .call(
+                                    "project.replace",
+                                    &json!({ "project": s.project.save(), "base": base }),
+                                )
+                                .and(r),
                             _ => r,
                         }
                     }
@@ -273,7 +311,13 @@ impl Server {
             && e.starts_with("window link")
         {
             self.live = None;
-            return Some(Err(format!("{}. {}", t(e), t("Disconnected from the window, working on our own copy of the project from now on."))));
+            return Some(Err(format!(
+                "{}. {}",
+                t(e),
+                t(
+                    "Disconnected from the window, working on our own copy of the project from now on."
+                )
+            )));
         }
         Some(r)
     }
@@ -309,7 +353,9 @@ impl Server {
                 self.call_local(name, a)
             }
             "window_disconnect" => self.call_local(name, a),
-            _ if is_assembly_tool(name) || is_library_tool(name) || is_shared_tool(name) => self.call_local(name, a),
+            _ if is_assembly_tool(name) || is_library_tool(name) || is_shared_tool(name) => {
+                self.call_local(name, a)
+            }
             _ => Err(t(
                 "a project document (.cabprj) is open: part tools are off. assembly_* tools work on it (assembly_save saves it); project_new or project_open opens a part again",
             )),
@@ -317,17 +363,30 @@ impl Server {
     }
 
     fn call_local(&mut self, name: &str, a: &Value) -> ToolResult {
-        let str_arg = |k: &str| a.get(k).and_then(Value::as_str).ok_or_else(|| t(format!("the “{k}” parameter is required")));
+        let str_arg = |k: &str| {
+            a.get(k)
+                .and_then(Value::as_str)
+                .ok_or_else(|| t(format!("the “{k}” parameter is required")))
+        };
         match name {
             "window_connect" => {
-                let mut c = cabinetcraft_core::live::Client::connect(&cabinetcraft_core::live::socket_path())?;
+                let mut c = cabinetcraft_core::live::Client::connect(
+                    &cabinetcraft_core::live::socket_path(),
+                )?;
                 let info = c.call("window.info", &json!({}))?;
                 self.live = Some(c);
                 Ok(text(format!(
                     "Connected to the window: tab “{}”{}{}. Commands go to it.",
                     info["name"].as_str().unwrap_or_default(),
-                    info["path"].as_str().map(|p| format!(", file {p}")).unwrap_or_default(),
-                    if info["editable"].as_bool() == Some(false) { " (a read-only Bazis model — it cannot be changed)" } else { "" }
+                    info["path"]
+                        .as_str()
+                        .map(|p| format!(", file {p}"))
+                        .unwrap_or_default(),
+                    if info["editable"].as_bool() == Some(false) {
+                        " (a read-only Bazis model — it cannot be changed)"
+                    } else {
+                        ""
+                    }
                 )))
             }
             "window_disconnect" => {
@@ -340,7 +399,9 @@ impl Server {
                 self.path = None;
                 self.close_assembly();
                 self.refresh();
-                Ok(text(t("An empty project is created. Add a material, an edge banding and a cabinet with commands.")))
+                Ok(text(t(
+                    "An empty project is created. Add a material, an edge banding and a cabinet with commands.",
+                )))
             }
             "project_open" => {
                 let path = PathBuf::from(str_arg("path")?);
@@ -354,7 +415,11 @@ impl Server {
                     "Opened {}: parts {}{}",
                     path.display(),
                     job.panels.len(),
-                    if self.session.is_some() { "" } else { " (a Bazis model, read-only)" }
+                    if self.session.is_some() {
+                        ""
+                    } else {
+                        " (a Bazis model, read-only)"
+                    }
                 );
                 self.job = job;
                 self.path = Some(path);
@@ -365,7 +430,11 @@ impl Server {
                 let path = PathBuf::from(str_arg("path")?);
                 let job = Job::open(&path)?;
                 let p = job.import();
-                let msg = t(format!("Imported parts: {}, materials: {}. Save it with project_save and a .cabprt path.", p.panels().len(), p.materials.len()));
+                let msg = t(format!(
+                    "Imported parts: {}, materials: {}. Save it with project_save and a .cabprt path.",
+                    p.panels().len(),
+                    p.materials.len()
+                ));
                 self.session = Some(Session::new(p));
                 self.path = None;
                 self.close_assembly();
@@ -373,29 +442,57 @@ impl Server {
                 Ok(text(msg))
             }
             "project_save" => {
-                let s = self.session.as_mut().ok_or_else(|| t("a Bazis model is open — nothing to save"))?;
+                let s = self
+                    .session
+                    .as_mut()
+                    .ok_or_else(|| t("a Bazis model is open — nothing to save"))?;
                 let path = match a.get("path").and_then(Value::as_str) {
                     Some(p) => PathBuf::from(p),
-                    None => self.path.clone().filter(|p| design::is_part_file(p)).ok_or_else(|| t("give a path"))?,
+                    None => self
+                        .path
+                        .clone()
+                        .filter(|p| design::is_part_file(p))
+                        .ok_or_else(|| t("give a path"))?,
                 };
                 // A stable id lets a project document follow this part across saves and moves.
                 s.project.ensure_uid();
-                cabinetcraft_core::write(&path, s.project.save()).map_err(|e| format!("{}: {e}", path.display()))?;
+                cabinetcraft_core::write(&path, s.project.save())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.path = Some(path.clone());
                 Ok(text(t(format!("Saved: {}", path.display()))))
             }
             "command" => {
-                let s = self.session.as_mut().ok_or_else(|| t("a Bazis model is open — it is read-only; create a project with project_new"))?;
+                let s = self.session.as_mut().ok_or_else(|| {
+                    t("a Bazis model is open — it is read-only; create a project with project_new")
+                })?;
                 let out = s.execute(str_arg("command")?, a.get("params").unwrap_or(&json!({})))?;
                 self.refresh();
-                Ok(text(if out.is_null() { "ok".into() } else { serde_json::to_string_pretty(&out).unwrap_or_default() }))
+                Ok(text(if out.is_null() {
+                    "ok".into()
+                } else {
+                    serde_json::to_string_pretty(&out).unwrap_or_default()
+                }))
             }
             "parts" => {
-                let mut t = String::from("No. | name | material | length × width × thickness | edge banding L1/L2/W1/W2\n");
+                let mut t = String::from(
+                    "No. | name | material | length × width × thickness | edge banding L1/L2/W1/W2\n",
+                );
                 for (i, p) in self.job.panels.iter().enumerate() {
                     let (l, w) = p.cut_size();
-                    let e = job::label(&self.job, i).edges.map(|b| if b { "+" } else { "-" }).join("");
-                    t += &format!("{} | {} | {} | {:.1} × {:.1} × {} | {}\n", self.job.number(i), p.name, panel::material_name(&p.material), l, w, p.thickness, e);
+                    let e = job::label(&self.job, i)
+                        .edges
+                        .map(|b| if b { "+" } else { "-" })
+                        .join("");
+                    t += &format!(
+                        "{} | {} | {} | {:.1} × {:.1} × {} | {}\n",
+                        self.job.number(i),
+                        p.name,
+                        panel::material_name(&p.material),
+                        l,
+                        w,
+                        p.thickness,
+                        e
+                    );
                 }
                 Ok(text(t))
             }
@@ -404,12 +501,29 @@ impl Server {
                 let mut out: String = rows
                     .iter()
                     .map(|r| {
-                        let price = if r.price > 0.0 { format!(" × {} = {}", r.price, cabinetcraft_core::report::money_shown(r.qty * r.price)) } else { String::new() };
-                        format!("{} — {} {}{price}\n", panel::material_name(&r.material), r.qty, r.unit)
+                        let price = if r.price > 0.0 {
+                            format!(
+                                " × {} = {}",
+                                r.price,
+                                cabinetcraft_core::report::money_shown(r.qty * r.price)
+                            )
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "{} — {} {}{price}\n",
+                            panel::material_name(&r.material),
+                            r.qty,
+                            r.unit
+                        )
                     })
                     .collect();
                 let (cost, weight) = cabinetcraft_core::report::totals(&rows);
-                out += &t(format!("Total: {}, weight {} kg", cabinetcraft_core::report::money_shown(cost), cabinetcraft_core::report::money_shown(weight)));
+                out += &t(format!(
+                    "Total: {}, weight {} kg",
+                    cabinetcraft_core::report::money_shown(cost),
+                    cabinetcraft_core::report::money_shown(weight)
+                ));
                 Ok(text(out))
             }
             "cut" => {
@@ -417,10 +531,26 @@ impl Server {
                 let cuts = job::cut(&self.job, |m| self.job.params(m, p));
                 let mut t = String::new();
                 for c in &cuts {
-                    let usage: Vec<String> = c.layout.sheets.iter().map(|s| format!("{:.0}%", s.usage(&c.params) * 100.0)).collect();
-                    t += &format!("{} (sheet {}×{}): sheets {}, usage {}\n", panel::material_name(&c.material), c.params.sheet.0, c.params.sheet.1, c.layout.sheets.len(), usage.join(", "));
+                    let usage: Vec<String> = c
+                        .layout
+                        .sheets
+                        .iter()
+                        .map(|s| format!("{:.0}%", s.usage(&c.params) * 100.0))
+                        .collect();
+                    t += &format!(
+                        "{} (sheet {}×{}): sheets {}, usage {}\n",
+                        panel::material_name(&c.material),
+                        c.params.sheet.0,
+                        c.params.sheet.1,
+                        c.layout.sheets.len(),
+                        usage.join(", ")
+                    );
                     for &id in &c.layout.too_big {
-                        t += &format!("  does not fit: No. {} “{}”\n", self.job.number(id), self.job.panels[id].name);
+                        t += &format!(
+                            "  does not fit: No. {} “{}”\n",
+                            self.job.number(id),
+                            self.job.panels[id].name
+                        );
                     }
                 }
                 Ok(text(if t.is_empty() { "No parts.".into() } else { t }))
@@ -429,58 +559,115 @@ impl Server {
                 let path = PathBuf::from(str_arg("path")?);
                 let job = &self.job;
                 let p = self.params(a);
-                let bytes = match str_arg("kind")? {
-                    "cards_html" => {
-                        let cuts = job::cut(job, |m| job.params(m, p));
-                        job::document(job, &cuts).into_bytes()
-                    }
-                    "raskroy_xml" => cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, p.sheet)),
-                    "spec_csv" => cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
-                    "smeta_csv" => cabinetcraft_core::report::materials_csv(&job.estimate(1.2)).into_bytes(),
-                    "drawings_html" => cabinetcraft_core::report::document_html(&job.name, &cabinetcraft_core::drawing::drawings(&job::parts(job)?, &job.name), "").into_bytes(),
-                    "b3d" => cabinetcraft_core::export::b3d(job.project.as_ref().ok_or_else(|| t("b3d is written from your own project: open or import one"))?)?,
-                    "obj" => {
-                        cabinetcraft_core::obj::save(&path, &job::parts(job)?, job.project.as_ref(), &job.name)?;
-                        return Ok(text(t(format!("Saved: {}", path.display()))));
-                    }
-                    k => return Err(t(format!("unknown document kind “{k}”"))),
-                };
-                cabinetcraft_core::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                let bytes =
+                    match str_arg("kind")? {
+                        "cards_html" => {
+                            let cuts = job::cut(job, |m| job.params(m, p));
+                            job::document(job, &cuts).into_bytes()
+                        }
+                        "raskroy_xml" => {
+                            cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| {
+                                job.sheet(m, p.sheet)
+                            })
+                        }
+                        "spec_csv" => {
+                            cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels))
+                                .into_bytes()
+                        }
+                        "smeta_csv" => cabinetcraft_core::report::materials_csv(&job.estimate(1.2))
+                            .into_bytes(),
+                        "drawings_html" => cabinetcraft_core::report::document_html(
+                            &job.name,
+                            &cabinetcraft_core::drawing::drawings(&job::parts(job)?, &job.name),
+                            "",
+                        )
+                        .into_bytes(),
+                        "b3d" => cabinetcraft_core::export::b3d(job.project.as_ref().ok_or_else(
+                            || t("b3d is written from your own project: open or import one"),
+                        )?)?,
+                        "obj" => {
+                            cabinetcraft_core::obj::save(
+                                &path,
+                                &job::parts(job)?,
+                                job.project.as_ref(),
+                                &job.name,
+                            )?;
+                            return Ok(text(t(format!("Saved: {}", path.display()))));
+                        }
+                        k => return Err(t(format!("unknown document kind “{k}”"))),
+                    };
+                cabinetcraft_core::write(&path, bytes)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(text(t(format!("Saved: {}", path.display()))))
             }
             "run_script" => {
-                let s = self.session.as_mut().ok_or_else(|| t("a Bazis model is open — project_import first"))?;
-                let (source, dir) = match (a.get("source").and_then(Value::as_str), a.get("path").and_then(Value::as_str)) {
-                    (Some(src), _) => (src.to_string(), std::env::temp_dir().join("cabinetcraft-mcp-script")),
+                let s = self
+                    .session
+                    .as_mut()
+                    .ok_or_else(|| t("a Bazis model is open — project_import first"))?;
+                let (source, dir) = match (
+                    a.get("source").and_then(Value::as_str),
+                    a.get("path").and_then(Value::as_str),
+                ) {
+                    (Some(src), _) => (
+                        src.to_string(),
+                        std::env::temp_dir().join("cabinetcraft-mcp-script"),
+                    ),
                     (None, Some(p)) => {
                         let p = PathBuf::from(p);
-                        (script::read_script(&p)?, p.parent().map(PathBuf::from).unwrap_or_default())
+                        (
+                            script::read_script(&p)?,
+                            p.parent().map(PathBuf::from).unwrap_or_default(),
+                        )
                     }
                     _ => return Err(t("source or path is required")),
                 };
                 std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-                let r = script::run(s, &source, script::Options { sandbox: dir.clone(), script_dir: dir, ..Default::default() });
+                let r = script::run(
+                    s,
+                    &source,
+                    script::Options {
+                        sandbox: dir.clone(),
+                        script_dir: dir,
+                        ..Default::default()
+                    },
+                );
                 self.refresh();
                 let mut t = r.log.join("\n");
                 t += &format!("\nchanges: {}, dialogs: {}", r.changes, r.forms.len());
                 match r.error {
-                    Some(e) => Err(format!("{t}\n{}", cabinetcraft_core::i18n::t(format!("Error: {e} (the model is unchanged)")))),
+                    Some(e) => Err(format!(
+                        "{t}\n{}",
+                        cabinetcraft_core::i18n::t(format!("Error: {e} (the model is unchanged)"))
+                    )),
                     None => Ok(text(t)),
                 }
             }
             "render_front" => {
                 let parts = job::parts(&self.job)?;
-                let width = a.get("width").and_then(Value::as_u64).unwrap_or(800).clamp(100, 4000) as u32;
+                let width = a
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(800)
+                    .clamp(100, 4000) as u32;
                 let doors = a.get("doors").and_then(Value::as_bool).unwrap_or(true);
                 let png = render_front(&parts, width, doors)?;
-                Ok(vec![json!({"type": "image", "data": base64(&png), "mimeType": "image/png"})])
+                Ok(vec![
+                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+                ])
             }
             "render_iso" => {
                 let parts = job::parts(&self.job)?;
-                let width = a.get("width").and_then(Value::as_u64).unwrap_or(900).clamp(100, 4000) as u32;
+                let width = a
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(900)
+                    .clamp(100, 4000) as u32;
                 let doors = a.get("doors").and_then(Value::as_bool).unwrap_or(true);
                 let png = render_iso(&parts, width, doors)?;
-                Ok(vec![json!({"type": "image", "data": base64(&png), "mimeType": "image/png"})])
+                Ok(vec![
+                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+                ])
             }
             "assembly_new" => {
                 if self.live.is_some() {
@@ -493,7 +680,11 @@ impl Server {
                 // One document at a time: the project document takes the part commands.
                 self.session = None;
                 self.path = None;
-                let client = if client.is_empty() { String::new() } else { format!(" for {client}") };
+                let client = if client.is_empty() {
+                    String::new()
+                } else {
+                    format!(" for {client}")
+                };
                 Ok(text(t(format!(
                     "Project document “{name}”{client} is created. Place parts with assembly_command instance.add, walls and floors with wall.add and floor.add."
                 ))))
@@ -509,42 +700,77 @@ impl Server {
                 let asm = self.assembly.as_ref().ok_or_else(no_project_document)?;
                 let path = match a.get("path").and_then(Value::as_str) {
                     Some(p) => PathBuf::from(p),
-                    None => self.assembly_path.clone().ok_or_else(|| t("give a .cabprj path: the project document has none yet"))?,
+                    None => self.assembly_path.clone().ok_or_else(|| {
+                        t("give a .cabprj path: the project document has none yet")
+                    })?,
                 };
                 if !is_project_document(&path) {
-                    return Err(t(format!("a project document is saved as .{}: {}", design::PROJECT_EXT, path.display())));
+                    return Err(t(format!(
+                        "a project document is saved as .{}: {}",
+                        design::PROJECT_EXT,
+                        path.display()
+                    )));
                 }
-                cabinetcraft_core::write(&path, asm.save()).map_err(|e| format!("{}: {e}", path.display()))?;
+                cabinetcraft_core::write(&path, asm.save())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.assembly_path = Some(path.clone());
                 Ok(text(t(format!("Saved: {}", path.display()))))
             }
             "assembly_command" => {
                 let asm = self.assembly.as_mut().ok_or_else(no_project_document)?;
-                let out = assembly::execute(asm, str_arg("command")?, a.get("params").unwrap_or(&json!({})))?;
+                let out = assembly::execute(
+                    asm,
+                    str_arg("command")?,
+                    a.get("params").unwrap_or(&json!({})),
+                )?;
                 Ok(json_text(out))
             }
             "assembly_parts" => {
                 let asm = self.assembly.as_ref().ok_or_else(no_project_document)?;
                 let parts = asm.parts()?;
-                let mut s = String::from("No. | name | material | length × width × thickness | owner\n");
+                let mut s =
+                    String::from("No. | name | material | length × width × thickness | owner\n");
                 for (i, p) in parts.iter().enumerate() {
                     let (l, w) = p.panel.cut_size();
                     let owner = match owner_name(asm, p.owner) {
                         Some(n) => format!("#{} {n}", p.owner),
                         None => format!("#{}", p.owner),
                     };
-                    s += &format!("{} | {} | {} | {:.1} × {:.1} × {} | {}\n", i + 1, p.panel.name, panel::material_name(&p.panel.material), l, w, p.panel.thickness, owner);
+                    s += &format!(
+                        "{} | {} | {} | {:.1} × {:.1} × {} | {}\n",
+                        i + 1,
+                        p.panel.name,
+                        panel::material_name(&p.panel.material),
+                        l,
+                        w,
+                        p.panel.thickness,
+                        owner
+                    );
                 }
-                Ok(text(if parts.is_empty() { "No parts.".to_string() } else { s }))
+                Ok(text(if parts.is_empty() {
+                    "No parts.".to_string()
+                } else {
+                    s
+                }))
             }
             "assembly_status" => {
                 let asm = self.assembly.as_ref().ok_or_else(no_project_document)?;
                 let status = asm.source_status();
                 let mut s = String::from("instance | name | state | source\n");
                 for st in &status {
-                    s += &format!("{} | {} | {} | {}\n", st.instance, st.name, st.state.as_str(), if st.path.is_empty() { "—" } else { &st.path });
+                    s += &format!(
+                        "{} | {} | {} | {}\n",
+                        st.instance,
+                        st.name,
+                        st.state.as_str(),
+                        if st.path.is_empty() { "—" } else { &st.path }
+                    );
                 }
-                Ok(text(if status.is_empty() { "No instances.".to_string() } else { s }))
+                Ok(text(if status.is_empty() {
+                    "No instances.".to_string()
+                } else {
+                    s
+                }))
             }
             "assembly_validate" => {
                 let asm = self.assembly.as_mut().ok_or_else(no_project_document)?;
@@ -559,8 +785,13 @@ impl Server {
                 Ok(json_text(out))
             }
             "cut_select" => {
-                let id = a.get("id").cloned().ok_or_else(|| t("the “id” parameter is required"))?;
-                Ok(json_text(self.execute_shared("cut.select", &json!({ "id": id }))?))
+                let id = a
+                    .get("id")
+                    .cloned()
+                    .ok_or_else(|| t("the “id” parameter is required"))?;
+                Ok(json_text(
+                    self.execute_shared("cut.select", &json!({ "id": id }))?,
+                ))
             }
             "budget" => {
                 let out = self.execute_shared("budget.get", &json!({}))?;
@@ -571,8 +802,11 @@ impl Server {
                 let source = str_arg("source")?;
                 let name = document_name(&path, "Drawing");
                 let d = drawing_doc::Drawing::new(&name, source);
-                cabinetcraft_core::write(&path, d.save()).map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok(json_text(json!({"path": path.display().to_string(), "name": d.name, "source": d.source})))
+                cabinetcraft_core::write(&path, d.save())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(json_text(
+                    json!({"path": path.display().to_string(), "name": d.name, "source": d.source}),
+                ))
             }
             "drawing_open" => {
                 let path = PathBuf::from(str_arg("path")?);
@@ -589,11 +823,16 @@ impl Server {
                 let path = PathBuf::from(str_arg("path")?);
                 let mut d = load_drawing(&path)?;
                 let before = d.save();
-                let out = drawing_doc::execute(&mut d, str_arg("command")?, a.get("params").unwrap_or(&json!({})))?;
+                let out = drawing_doc::execute(
+                    &mut d,
+                    str_arg("command")?,
+                    a.get("params").unwrap_or(&json!({})),
+                )?;
                 // Read-only commands leave the file alone.
                 let after = d.save();
                 if after != before {
-                    cabinetcraft_core::write(&path, after).map_err(|e| format!("{}: {e}", path.display()))?;
+                    cabinetcraft_core::write(&path, after)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
                 }
                 Ok(json_text(out))
             }
@@ -603,19 +842,26 @@ impl Server {
                 let sheet = a.get("sheet").and_then(Value::as_u64).map(|id| id as u32);
                 let out = a.get("path_out").and_then(Value::as_str).map(PathBuf::from);
                 // Every sheet as printable HTML only when no sheet is chosen and the file says so.
-                let html = sheet.is_none() && out.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")));
+                let html = sheet.is_none()
+                    && out.as_ref().is_some_and(|p| {
+                        p.extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("html"))
+                    });
                 let (body, key) = if html {
                     (d.html()?, "html")
                 } else {
                     let id = match sheet {
                         Some(id) => id,
-                        None => d.sheets.first().map(|s| s.id).ok_or_else(|| t("the drawing has no sheets: add one with sheet.add"))?,
+                        None => d.sheets.first().map(|s| s.id).ok_or_else(|| {
+                            t("the drawing has no sheets: add one with sheet.add")
+                        })?,
                     };
                     (d.svg(id)?, "svg")
                 };
                 match out {
                     Some(p) => {
-                        cabinetcraft_core::write(&p, body).map_err(|e| format!("{}: {e}", p.display()))?;
+                        cabinetcraft_core::write(&p, body)
+                            .map_err(|e| format!("{}: {e}", p.display()))?;
                         Ok(text(format!("Saved: {}", p.display())))
                     }
                     None => Ok(json_text(json!({ (key): body }))),
@@ -626,8 +872,11 @@ impl Server {
                 let source = str_arg("source")?;
                 let name = document_name(&path, "Render");
                 let r = render_doc::RenderDoc::new(&name, source);
-                cabinetcraft_core::write(&path, r.save()).map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok(json_text(json!({"path": path.display().to_string(), "name": r.name, "source": r.source})))
+                cabinetcraft_core::write(&path, r.save())
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                Ok(json_text(
+                    json!({"path": path.display().to_string(), "name": r.name, "source": r.source}),
+                ))
             }
             // Opening and reading a render document are the same: the settings are what a backend needs.
             "renderdoc_open" | "renderdoc_settings" => {
@@ -640,25 +889,38 @@ impl Server {
                 let mut r = load_render(&path)?;
                 let before = r.save();
                 // Each changing command validates the document before it is saved.
-                let out = render_doc::execute(&mut r, str_arg("command")?, a.get("params").unwrap_or(&json!({})))?;
+                let out = render_doc::execute(
+                    &mut r,
+                    str_arg("command")?,
+                    a.get("params").unwrap_or(&json!({})),
+                )?;
                 let after = r.save();
                 if after != before {
-                    cabinetcraft_core::write(&path, after).map_err(|e| format!("{}: {e}", path.display()))?;
+                    cabinetcraft_core::write(&path, after)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
                 }
                 Ok(json_text(out))
             }
             "library_reindex" => {
                 let roots: Vec<PathBuf> = match a.get("roots") {
                     Some(v) => {
-                        let list = v.as_array().ok_or_else(|| t("roots must be a list of folders"))?;
+                        let list = v
+                            .as_array()
+                            .ok_or_else(|| t("roots must be a list of folders"))?;
                         list.iter()
-                            .map(|x| x.as_str().map(PathBuf::from).ok_or_else(|| t("roots must be a list of folders")))
+                            .map(|x| {
+                                x.as_str()
+                                    .map(PathBuf::from)
+                                    .ok_or_else(|| t("roots must be a list of folders"))
+                            })
                             .collect::<Result<_, String>>()?
                     }
                     None => partlib::roots(),
                 };
                 if roots.is_empty() {
-                    return Err(t("the part library has no folders yet: pass roots: [folder, …]"));
+                    return Err(t(
+                        "the part library has no folders yet: pass roots: [folder, …]",
+                    ));
                 }
                 if a.get("roots").is_some() {
                     partlib::set_roots(&roots)?;
@@ -672,34 +934,60 @@ impl Server {
             }
             "library_search" => {
                 let query = partlib::Search {
-                    text: a.get("text").and_then(Value::as_str).unwrap_or_default().to_string(),
-                    category: a.get("category").and_then(Value::as_str).map(str::to_string),
+                    text: a
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string(),
+                    category: a
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                     tag: a.get("tag").and_then(Value::as_str).map(str::to_string),
-                    material: a.get("material").and_then(Value::as_str).map(str::to_string),
+                    material: a
+                        .get("material")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                     kind: a.get("kind").and_then(Value::as_str).map(str::to_string),
-                    limit: a.get("limit").and_then(Value::as_u64).map_or(200, |n| n as usize),
+                    limit: a
+                        .get("limit")
+                        .and_then(Value::as_u64)
+                        .map_or(200, |n| n as usize),
                 };
                 let index = partlib::Index::open()?;
                 let found = index.search(&query)?;
                 if found.is_empty() {
-                    return Ok(text(t("No entries: run library_reindex with the folders that hold .cabprt and .cabprj files")));
+                    return Ok(text(t(
+                        "No entries: run library_reindex with the folders that hold .cabprt and .cabprj files",
+                    )));
                 }
-                Ok(text(serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?))
+                Ok(text(
+                    serde_json::to_string_pretty(&found).map_err(|e| e.to_string())?,
+                ))
             }
             "library_tag" => {
                 let path = PathBuf::from(str_arg("path")?);
                 if !design::is_part_file(&path) {
-                    return Err(t("only a part document (.cabprt) keeps categories, tags and a description"));
+                    return Err(t(
+                        "only a part document (.cabprt) keeps categories, tags and a description",
+                    ));
                 }
-                let source = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let source = std::fs::read_to_string(&path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
                 let current = Project::load(&source)?;
                 // Omitted fields keep what the part has now.
                 let categories = str_list(a, "categories")?.unwrap_or(current.categories);
                 let tags = str_list(a, "tags")?.unwrap_or(current.tags);
-                let description = a.get("description").and_then(Value::as_str).map(str::to_string).unwrap_or(current.description);
+                let description = a
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or(current.description);
                 let mut index = partlib::Index::open()?;
                 let entry = index.set_metadata(&path, &categories, &tags, &description)?;
-                Ok(text(serde_json::to_string_pretty(&entry).map_err(|e| e.to_string())?))
+                Ok(text(
+                    serde_json::to_string_pretty(&entry).map_err(|e| e.to_string())?,
+                ))
             }
             _ => Err(t(format!("unknown tool “{name}”"))),
         }
@@ -714,11 +1002,19 @@ impl Server {
     /// Opens a project document from a file; the part document, if any, is closed.
     fn open_assembly(&mut self, path: &std::path::Path) -> ToolResult {
         if design::is_part_file(path) {
-            return Err(t(format!("{} is a part document: open it with project_open", path.display())));
+            return Err(t(format!(
+                "{} is a part document: open it with project_open",
+                path.display()
+            )));
         }
-        let source = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let source =
+            std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let a = Assembly::load(&source)?;
-        let client = if a.client.is_empty() { String::new() } else { format!(" for {}", a.client) };
+        let client = if a.client.is_empty() {
+            String::new()
+        } else {
+            format!(" for {}", a.client)
+        };
         let msg = format!(
             "Opened project {}: “{}”{client}, parts {}, walls {}, floors {}",
             path.display(),
@@ -745,7 +1041,10 @@ impl Server {
     }
 
     fn params(&self, a: &Value) -> Params {
-        let sheet = a.get("sheet").and_then(Value::as_array).and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
+        let sheet = a
+            .get("sheet")
+            .and_then(Value::as_array)
+            .and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
         Params {
             sheet: sheet.unwrap_or((2800.0, 2070.0)),
             kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
@@ -758,7 +1057,13 @@ impl Server {
 fn is_assembly_tool(name: &str) -> bool {
     matches!(
         name,
-        "assembly_new" | "assembly_open" | "assembly_save" | "assembly_command" | "assembly_parts" | "assembly_status" | "assembly_validate"
+        "assembly_new"
+            | "assembly_open"
+            | "assembly_save"
+            | "assembly_command"
+            | "assembly_parts"
+            | "assembly_status"
+            | "assembly_validate"
     )
 }
 
@@ -778,7 +1083,8 @@ fn is_shared_tool(name: &str) -> bool {
 }
 
 fn is_project_document(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
 }
 
 /// The error of an assembly tool without an open project document.
@@ -789,12 +1095,20 @@ fn no_project_document() -> String {
 /// A document path with `ext` added when it has no extension of its own.
 fn document_path(path: &str, ext: &str) -> PathBuf {
     let p = PathBuf::from(path);
-    if p.extension().is_some() { p } else { p.with_extension(ext) }
+    if p.extension().is_some() {
+        p
+    } else {
+        p.with_extension(ext)
+    }
 }
 
 /// The document name: the file stem, or the fallback for a path with none.
 fn document_name(path: &std::path::Path, fallback: &str) -> String {
-    path.file_stem().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).map(str::to_string).unwrap_or_else(|| fallback.to_string())
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| fallback.to_string())
 }
 
 /// Reads a drawing document, naming the file in the error.
@@ -811,7 +1125,11 @@ fn load_render(path: &std::path::Path) -> Result<render_doc::RenderDoc, String> 
 
 /// JSON answer as pretty text; a null result means the command had nothing to report.
 fn json_text(v: Value) -> Vec<Value> {
-    text(if v.is_null() { "ok".to_string() } else { serde_json::to_string_pretty(&v).unwrap_or_default() })
+    text(if v.is_null() {
+        "ok".to_string()
+    } else {
+        serde_json::to_string_pretty(&v).unwrap_or_default()
+    })
 }
 
 /// The name of a part's owner: an instance, a wall or a floor of the project document.
@@ -820,20 +1138,41 @@ fn owner_name(a: &Assembly, id: u32) -> Option<String> {
         .iter()
         .find(|i| i.id == id)
         .map(|i| i.name.clone())
-        .or_else(|| a.walls.iter().find(|w| w.id == id).map(|w| if w.name.is_empty() { format!("Wall {}", w.id) } else { w.name.clone() }))
-        .or_else(|| a.floors.iter().find(|f| f.id == id).map(|f| if f.name.is_empty() { format!("Floor {}", f.id) } else { f.name.clone() }))
+        .or_else(|| {
+            a.walls.iter().find(|w| w.id == id).map(|w| {
+                if w.name.is_empty() {
+                    format!("Wall {}", w.id)
+                } else {
+                    w.name.clone()
+                }
+            })
+        })
+        .or_else(|| {
+            a.floors.iter().find(|f| f.id == id).map(|f| {
+                if f.name.is_empty() {
+                    format!("Floor {}", f.id)
+                } else {
+                    f.name.clone()
+                }
+            })
+        })
 }
 
 /// The estimate as a table with the totals.
 fn budget_text(v: &Value) -> ToolResult {
-    let b: cabinetcraft_core::budget::Budget = serde_json::from_value(v.get("budget").cloned().unwrap_or(Value::Null)).map_err(|e| t(format!("budget: {e}")))?;
+    let b: cabinetcraft_core::budget::Budget =
+        serde_json::from_value(v.get("budget").cloned().unwrap_or(Value::Null))
+            .map_err(|e| t(format!("budget: {e}")))?;
     if b.rows.is_empty() {
         return Ok(text(t("The estimate is empty: the document has no parts.")));
     }
     let mut s = String::from("kind | name | quantity | price | total\n");
     for r in &b.rows {
         // A row kind as the document writes it ("board", "edge", "hardware", "cut"): no list to keep in step.
-        let kind = serde_json::to_value(r.kind).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        let kind = serde_json::to_value(r.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_default();
         s += &format!(
             "{kind} | {} | {:.2} {} | {} | {}\n",
             r.name,
@@ -843,16 +1182,26 @@ fn budget_text(v: &Value) -> ToolResult {
             cabinetcraft_core::report::money_shown(r.total)
         );
     }
-    s += &t(format!("Total: {}, weight {} kg", cabinetcraft_core::report::money_shown(b.total), cabinetcraft_core::report::money_shown(b.weight)));
+    s += &t(format!(
+        "Total: {}, weight {} kg",
+        cabinetcraft_core::report::money_shown(b.total),
+        cabinetcraft_core::report::money_shown(b.weight)
+    ));
     Ok(text(s))
 }
 
 /// A string list argument; `None` when the key is absent.
 fn str_list(a: &Value, key: &str) -> Result<Option<Vec<String>>, String> {
     let Some(v) = a.get(key) else { return Ok(None) };
-    let list = v.as_array().ok_or_else(|| t(format!("“{key}” must be a list of strings")))?;
+    let list = v
+        .as_array()
+        .ok_or_else(|| t(format!("“{key}” must be a list of strings")))?;
     list.iter()
-        .map(|x| x.as_str().map(str::to_string).ok_or_else(|| t(format!("“{key}” must be a list of strings"))))
+        .map(|x| {
+            x.as_str()
+                .map(str::to_string)
+                .ok_or_else(|| t(format!("“{key}” must be a list of strings")))
+        })
         .collect::<Result<Vec<_>, String>>()
         .map(Some)
 }
@@ -866,14 +1215,19 @@ fn render_front(parts: &[design::Part], width: u32, doors: bool) -> Result<Vec<u
     let height = ((hi[1] - lo[1]) * k + 2.0 * pad).ceil().clamp(50.0, 8000.0) as u32;
     let mut pm = Pixmap::new(width, height).ok_or_else(|| t("cannot create the picture"))?;
     pm.fill(Color::from_rgba8(250, 250, 250, 255));
-    let stroke = Stroke { width: 1.0, ..Default::default() };
+    let stroke = Stroke {
+        width: 1.0,
+        ..Default::default()
+    };
     let mut edge = Paint::default();
     edge.set_color_rgba8(60, 60, 60, 255);
     for r in &rects {
         let x = (pad + (r.x - lo[0]) * k) as f32;
         let y = (height as f64 - pad - (r.y + r.h - lo[1]) * k) as f32;
         let (w, h) = ((r.w * k) as f32, (r.h * k) as f32);
-        let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) else { continue };
+        let Some(rect) = tiny_skia::Rect::from_xywh(x, y, w.max(1.0), h.max(1.0)) else {
+            continue;
+        };
         let path = PathBuilder::from_rect(rect);
         let mut fill = Paint::default();
         match r.kind {
@@ -894,9 +1248,16 @@ fn render_iso(parts: &[design::Part], width: u32, doors: bool) -> Result<Vec<u8>
     if faces.is_empty() {
         return Err(t("no parts"));
     }
-    let (lo, hi) = faces.iter().flat_map(|f| f.pts).fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
-        ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])])
-    });
+    let (lo, hi) =
+        faces
+            .iter()
+            .flat_map(|f| f.pts)
+            .fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            });
     let pad = 20.0;
     let k = (width as f64 - 2.0 * pad) / (hi[0] - lo[0]);
     let height = ((hi[1] - lo[1]) * k + 2.0 * pad).ceil().clamp(50.0, 8000.0) as u32;
@@ -904,12 +1265,22 @@ fn render_iso(parts: &[design::Part], width: u32, doors: bool) -> Result<Vec<u8>
     pm.fill(Color::from_rgba8(250, 250, 250, 255));
     let mut edge = Paint::default();
     edge.set_color_rgba8(70, 70, 70, 255);
-    let stroke = Stroke { width: 0.8, ..Default::default() };
+    let stroke = Stroke {
+        width: 0.8,
+        ..Default::default()
+    };
     for f in &faces {
         let mut pb = PathBuilder::new();
         for (i, p) in f.pts.iter().enumerate() {
-            let (x, y) = ((pad + (p[0] - lo[0]) * k) as f32, (height as f64 - pad - (p[1] - lo[1]) * k) as f32);
-            if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+            let (x, y) = (
+                (pad + (p[0] - lo[0]) * k) as f32,
+                (height as f64 - pad - (p[1] - lo[1]) * k) as f32,
+            );
+            if i == 0 {
+                pb.move_to(x, y)
+            } else {
+                pb.line_to(x, y)
+            }
         }
         pb.close();
         let Some(path) = pb.finish() else { continue };
@@ -932,9 +1303,15 @@ fn base64(data: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
     for c in data.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
         for i in 0..4 {
-            s.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+            s.push(if i <= c.len() {
+                T[(n >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
         }
     }
     s
@@ -950,10 +1327,14 @@ mod tests {
     fn window_mode_forwards_commands() {
         use interprocess::local_socket::{ListenerOptions, prelude::*};
         use std::io::{BufRead, BufReader};
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-mcp-live-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-mcp-live-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let sock = dir.join(format!("w-{}.sock", std::process::id()));
-        let listener = ListenerOptions::new().name(cabinetcraft_core::live::name(&sock).unwrap()).create_sync().unwrap();
+        let listener = ListenerOptions::new()
+            .name(cabinetcraft_core::live::name(&sock).unwrap())
+            .create_sync()
+            .unwrap();
         let window = std::thread::spawn(move || {
             let mut s = Session::new(Project::new("Window"));
             let conn = listener.accept().unwrap();
@@ -967,12 +1348,18 @@ mod tests {
                     _ => s.execute(&cmd, &v["params"]),
                 };
                 seen.push(cmd);
-                let msg = match r { Ok(v) => json!({"ok": v}), Err(e) => json!({"error": e}) };
+                let msg = match r {
+                    Ok(v) => json!({"ok": v}),
+                    Err(e) => json!({"error": e}),
+                };
                 writeln!(out, "{msg}").unwrap();
             }
             (seen, s.project.materials.len())
         });
-        let mut server = Server { live: Some(cabinetcraft_core::live::Client::connect(&sock).unwrap()), ..Default::default() };
+        let mut server = Server {
+            live: Some(cabinetcraft_core::live::Client::connect(&sock).unwrap()),
+            ..Default::default()
+        };
         server.call("command", &json!({"command": "material.add", "params": {"name": "Chipboard 16", "thickness": 16}})).unwrap();
         assert!(server.call("project_new", &json!({"name": "x"})).is_err());
         // Reads come from the window's project: the material is there, no parts.
@@ -989,47 +1376,110 @@ mod tests {
     /// A project document takes the part commands; opening a part again gives them back.
     #[test]
     fn a_project_document_owns_the_commands_while_it_is_open() {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-mcp-project-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-mcp-project-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Session::new(Project::new("Base 600"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
-        s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board"})).unwrap();
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board"}),
+        )
+        .unwrap();
         let part = dir.join("base.cabprt");
         cabinetcraft_core::write(&part, s.project.save()).unwrap();
 
         let mut server = Server::default();
-        server.call("assembly_new", &json!({"name": "Kitchen", "client": "García"})).unwrap();
+        server
+            .call(
+                "assembly_new",
+                &json!({"name": "Kitchen", "client": "García"}),
+            )
+            .unwrap();
         // The part commands are off while the project document is open.
-        assert!(server.call("command", &json!({"command": "material.add", "params": {"name": "X"}})).is_err());
+        assert!(
+            server
+                .call(
+                    "command",
+                    &json!({"command": "material.add", "params": {"name": "X"}})
+                )
+                .is_err()
+        );
         assert!(server.call("parts", &json!({})).is_err());
-        assert!(server.call("project_save", &json!({"path": dir.join("x.cabprt").display().to_string()})).is_err());
+        assert!(
+            server
+                .call(
+                    "project_save",
+                    &json!({"path": dir.join("x.cabprt").display().to_string()})
+                )
+                .is_err()
+        );
         // The project document places the part from its file as a snapshot.
-        server.call("assembly_command", &json!({"command": "instance.add", "params": {"path": part.display().to_string()}})).unwrap();
+        server
+            .call(
+                "assembly_command",
+                &json!({"command": "instance.add", "params": {"path": part.display().to_string()}}),
+            )
+            .unwrap();
         let parts = server.call("assembly_parts", &json!({})).unwrap();
         assert!(parts[0]["text"].as_str().unwrap().contains("Base 600"));
         // The source part is unchanged, so the instance is current; one instance cannot overlap itself.
         let status = server.call("assembly_status", &json!({})).unwrap();
         assert!(status[0]["text"].as_str().unwrap().contains("current"));
         let valid = server.call("assembly_validate", &json!({})).unwrap();
-        assert!(valid[0]["text"].as_str().unwrap().contains("\"collisions\""));
+        assert!(
+            valid[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"collisions\"")
+        );
         // The cut and estimate workspaces serve the project document too.
         let run = server.call("cut_run", &json!({"name": "First"})).unwrap();
         let run: Value = serde_json::from_str(run[0]["text"].as_str().unwrap()).unwrap();
         assert!(run["sheets"].as_u64().unwrap() >= 1);
-        assert!(server.call("cut_history", &json!({})).unwrap()[0]["text"].as_str().unwrap().contains("First"));
-        server.call("cut_select", &json!({"id": run["id"]})).unwrap();
+        assert!(
+            server.call("cut_history", &json!({})).unwrap()[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("First")
+        );
+        server
+            .call("cut_select", &json!({"id": run["id"]}))
+            .unwrap();
         let budget = server.call("budget", &json!({})).unwrap();
-        assert!(budget[0]["text"].as_str().unwrap().contains("board | Board"));
+        assert!(
+            budget[0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("board | Board")
+        );
         // A project document is saved as .cabprj only.
-        assert!(server.call("assembly_save", &json!({"path": dir.join("kitchen.json").display().to_string()})).is_err());
+        assert!(
+            server
+                .call(
+                    "assembly_save",
+                    &json!({"path": dir.join("kitchen.json").display().to_string()})
+                )
+                .is_err()
+        );
         let file = dir.join("kitchen.cabprj");
-        server.call("assembly_save", &json!({"path": file.display().to_string()})).unwrap();
+        server
+            .call(
+                "assembly_save",
+                &json!({"path": file.display().to_string()}),
+            )
+            .unwrap();
         // Opening a part closes the project document; project_open sends a .cabprj back to it.
-        server.call("project_new", &json!({"name": "Shelf"})).unwrap();
+        server
+            .call("project_new", &json!({"name": "Shelf"}))
+            .unwrap();
         assert!(server.assembly.is_none());
         assert!(server.call("parts", &json!({})).is_ok());
-        server.call("project_open", &json!({"path": file.display().to_string()})).unwrap();
+        server
+            .call("project_open", &json!({"path": file.display().to_string()}))
+            .unwrap();
         assert_eq!(server.assembly.as_ref().unwrap().instances.len(), 1);
         assert!(server.session.is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -1039,17 +1489,21 @@ mod tests {
     /// document is open, and every command reads the file back before saving it.
     #[test]
     fn drawing_and_render_documents_round_trip_through_files() {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-mcp-documents-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-mcp-documents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut s = Session::new(Project::new("Base 600"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
         s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
         let part = dir.join("base.cabprt");
         cabinetcraft_core::write(&part, s.project.save()).unwrap();
 
         let mut server = Server::default();
-        server.call("assembly_new", &json!({"name": "Kitchen"})).unwrap();
+        server
+            .call("assembly_new", &json!({"name": "Kitchen"}))
+            .unwrap();
 
         // A path without an extension becomes .cabdraw; the drawing gets a sheet.
         let created = server
@@ -1057,18 +1511,27 @@ mod tests {
             .unwrap();
         let created: Value = serde_json::from_str(created[0]["text"].as_str().unwrap()).unwrap();
         let drawing = PathBuf::from(created["path"].as_str().unwrap());
-        assert_eq!(drawing.extension().and_then(|e| e.to_str()), Some(design::DRAWING_EXT));
+        assert_eq!(
+            drawing.extension().and_then(|e| e.to_str()),
+            Some(design::DRAWING_EXT)
+        );
         server
             .call(
                 "drawing_command",
                 &json!({"path": drawing.display().to_string(), "command": "sheet.add", "params": {"title": "Base 600", "designation": "CC-001"}}),
             )
             .unwrap();
-        let opened = server.call("drawing_open", &json!({"path": drawing.display().to_string()})).unwrap();
+        let opened = server
+            .call(
+                "drawing_open",
+                &json!({"path": drawing.display().to_string()}),
+            )
+            .unwrap();
         let opened: Value = serde_json::from_str(opened[0]["text"].as_str().unwrap()).unwrap();
         assert_eq!(opened["sheets"].as_u64(), Some(1));
         // The sheet was saved on disk, and the export builds an SVG from the source part.
-        let saved = drawing_doc::Drawing::load(&std::fs::read_to_string(&drawing).unwrap()).unwrap();
+        let saved =
+            drawing_doc::Drawing::load(&std::fs::read_to_string(&drawing).unwrap()).unwrap();
         assert_eq!(saved.sheets.len(), 1);
         assert_eq!(saved.sheets[0].title, "Base 600");
         let svg = dir.join("base.svg");
@@ -1077,7 +1540,12 @@ mod tests {
             .unwrap();
         assert!(std::fs::read_to_string(&svg).unwrap().contains("<svg"));
         // Without path_out the SVG comes back as text.
-        let inline = server.call("drawing_export", &json!({"path": drawing.display().to_string()})).unwrap();
+        let inline = server
+            .call(
+                "drawing_export",
+                &json!({"path": drawing.display().to_string()}),
+            )
+            .unwrap();
         let inline: Value = serde_json::from_str(inline[0]["text"].as_str().unwrap()).unwrap();
         assert!(inline["svg"].as_str().unwrap().contains("<svg"));
 
@@ -1087,7 +1555,10 @@ mod tests {
             .unwrap();
         let created: Value = serde_json::from_str(created[0]["text"].as_str().unwrap()).unwrap();
         let render = PathBuf::from(created["path"].as_str().unwrap());
-        assert_eq!(render.extension().and_then(|e| e.to_str()), Some(design::RENDER_EXT));
+        assert_eq!(
+            render.extension().and_then(|e| e.to_str()),
+            Some(design::RENDER_EXT)
+        );
         server
             .call(
                 "renderdoc_command",
@@ -1095,18 +1566,29 @@ mod tests {
             )
             .unwrap();
         for tool in ["renderdoc_open", "renderdoc_settings"] {
-            let settings = server.call(tool, &json!({"path": render.display().to_string()})).unwrap();
-            let settings: Value = serde_json::from_str(settings[0]["text"].as_str().unwrap()).unwrap();
+            let settings = server
+                .call(tool, &json!({"path": render.display().to_string()}))
+                .unwrap();
+            let settings: Value =
+                serde_json::from_str(settings[0]["text"].as_str().unwrap()).unwrap();
             assert_eq!(settings["width"].as_u64(), Some(1200));
             assert_eq!(settings["height"].as_u64(), Some(900));
             assert_eq!(settings["preset"].as_str(), Some("wall-floor"));
         }
-        let saved = render_doc::RenderDoc::load(&std::fs::read_to_string(&render).unwrap()).unwrap();
+        let saved =
+            render_doc::RenderDoc::load(&std::fs::read_to_string(&render).unwrap()).unwrap();
         assert_eq!(saved.width, 1200);
         // The command list of each document is in its tool description.
         let list = tools();
         let description = |name: &str| {
-            list.as_array().unwrap().iter().find(|tool| tool["name"] == name).unwrap()["description"].as_str().unwrap().to_string()
+            list.as_array()
+                .unwrap()
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap()["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
         };
         assert!(description("drawing_command").contains("sheet.add"));
         assert!(description("renderdoc_command").contains("camera.set"));

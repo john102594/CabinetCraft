@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use crate::icons::{Icon, tool};
 use crate::{App, DoorType, FillTool, MenuAct, Pane};
 
-
 /// Tool that modifies the selection: parameters below the palette, Enter applies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Modify {
@@ -48,43 +47,90 @@ enum Pick {
 /// Palette group: a header and icons in a wrapping row.
 fn group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
     // No content indent: three labelled buttons fit in a row.
-    egui::CollapsingHeader::new(egui::RichText::new(crate::i18n::t(title)).strong()).default_open(true).show_unindented(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-            body(ui);
+    egui::CollapsingHeader::new(egui::RichText::new(crate::i18n::t(title)).strong())
+        .default_open(true)
+        .show_unindented(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                body(ui);
+            });
         });
-    });
 }
 
 impl App {
     pub(crate) fn tools_panel(&mut self, ui: &mut egui::Ui) {
         let editable = self.session.is_some();
         // A module needs a material: the project's own or one from the global library, copied in when used.
-        let has_material = self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !design::catalog::load_materials().is_empty());
+        let has_material = self.session.as_ref().is_some_and(|s| {
+            !s.project.materials.is_empty() || !design::catalog::load_materials().is_empty()
+        });
         let selected = !self.targets().is_empty();
         let deletable = !self.delete_targets().is_empty();
-        let explodable = self.targets().iter().any(|&id| self.explode_cmd(id).is_some());
+        let explodable = self
+            .targets()
+            .iter()
+            .any(|&id| self.explode_cmd(id).is_some());
         if !editable {
-            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("The Bazis model is read-only. Press the lock at the top to edit it."));
+            ui.colored_label(
+                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                crate::i18n::t(
+                    "The Bazis model is read-only. Press the lock at the top to edit it.",
+                ),
+            );
         } else if !has_material {
-            ui.colored_label(Color32::from_rgb(0xf5, 0x9e, 0x3b), crate::i18n::t("First add a material in the “Libraries” menu — modules need it."));
+            ui.colored_label(
+                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                crate::i18n::t("First add a material in the “Libraries” menu — modules need it."),
+            );
         }
         let fill = self.fill.as_ref().map(|f| f.plane);
         let mut pick = None;
         let can_add = editable && has_material;
         group(ui, "Modules", |ui| {
-            let (icon, kind, tip) = (Icon::PanelFree, "panel", "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's");
-            if tool(ui, can_add, icon, tip, kind == "panel" && self.drawing.is_some()).clicked() {
+            let (icon, kind, tip) = (
+                Icon::PanelFree,
+                "panel",
+                "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's",
+            );
+            if tool(
+                ui,
+                can_add,
+                icon,
+                tip,
+                kind == "panel" && self.drawing.is_some(),
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Add(kind));
             }
         });
         group(ui, "Panels and fronts into an opening", |ui| {
             for (icon, plane, tip) in [
-                (Icon::PanelH, "horizontal", "Shelf: click into an opening in the front view"),
-                (Icon::PanelV, "vertical", "Partition: click into an opening in the front view"),
-                (Icon::PanelF, "front", "Front panel (back, false panel) into an opening"),
-                (Icon::Door, "door", "Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling"),
-                (Icon::Drawers, "drawers", "Drawers into an opening, with runners"),
+                (
+                    Icon::PanelH,
+                    "horizontal",
+                    "Shelf: click into an opening in the front view",
+                ),
+                (
+                    Icon::PanelV,
+                    "vertical",
+                    "Partition: click into an opening in the front view",
+                ),
+                (
+                    Icon::PanelF,
+                    "front",
+                    "Front panel (back, false panel) into an opening",
+                ),
+                (
+                    Icon::Door,
+                    "door",
+                    "Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling",
+                ),
+                (
+                    Icon::Drawers,
+                    "drawers",
+                    "Drawers into an opening, with runners",
+                ),
             ] {
                 if tool(ui, can_add, icon, tip, fill == Some(plane)).clicked() {
                     pick = Some(Pick::Fill(plane));
@@ -92,7 +138,15 @@ impl App {
             }
         });
         group(ui, "Hardware", |ui| {
-            if tool(ui, true, Icon::Furniture, "Hardware library (.fr3d): baskets, hinges, runners", false).clicked() {
+            if tool(
+                ui,
+                true,
+                Icon::Furniture,
+                "Hardware library (.fr3d): baskets, hinges, runners",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Library);
             }
             if tool(ui, editable, Icon::Fastener, "Fasteners: choose a type (confirmat, cam lock, dowel…) and apply to the selected cabinet or panels", self.fastening).clicked() {
@@ -101,9 +155,17 @@ impl App {
         });
         group(ui, "Modify selection", |ui| {
             for (icon, m, tip) in [
-                (Icon::Move, Modify::Move, "Move by dX, dY, dZ (or drag in the front view)"),
+                (
+                    Icon::Move,
+                    Modify::Move,
+                    "Move by dX, dY, dZ (or drag in the front view)",
+                ),
                 (Icon::Copy, Modify::Copy, "Copy with offset, as an array"),
-                (Icon::Rotate, Modify::Rotate, "Rotate about an axis through the selection centre"),
+                (
+                    Icon::Rotate,
+                    Modify::Rotate,
+                    "Rotate about an axis through the selection centre",
+                ),
                 (Icon::Mirror, Modify::Mirror, "Mirror"),
                 (Icon::MirrorCopy, Modify::MirrorCopy, "Mirror copy"),
             ] {
@@ -111,21 +173,61 @@ impl App {
                     pick = Some(Pick::Modify(m));
                 }
             }
-            if tool(ui, editable && selected, Icon::Block, "Group into block", false).clicked() {
+            if tool(
+                ui,
+                editable && selected,
+                Icon::Block,
+                "Group into block",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Menu(MenuAct::Block));
             }
-            if tool(ui, editable && explodable, Icon::Explode, "Explode a cabinet, corner unit, countertop or block into separate panels", false).clicked() {
+            if tool(
+                ui,
+                editable && explodable,
+                Icon::Explode,
+                "Explode a cabinet, corner unit, countertop or block into separate panels",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Menu(MenuAct::Explode));
             }
-            if tool(ui, editable && deletable, Icon::Erase, "Delete (Del)", false).clicked() {
+            if tool(
+                ui,
+                editable && deletable,
+                Icon::Erase,
+                "Delete (Del)",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Menu(MenuAct::Delete));
             }
         });
         group(ui, "Checks and scripts", |ui| {
-            if tool(ui, true, Icon::Analyze, "Model analysis: intersections, fasteners off panels, parts larger than the sheet", false).clicked() {
+            if tool(
+                ui,
+                true,
+                Icon::Analyze,
+                "Model analysis: intersections, fasteners off panels, parts larger than the sheet",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Analyze);
             }
-            if tool(ui, editable, Icon::Script, "Run a Bazis script (.js)", false).clicked() {
+            if tool(
+                ui,
+                editable,
+                Icon::Script,
+                "Run a Bazis script (.js)",
+                false,
+            )
+            .clicked()
+            {
                 pick = Some(Pick::Script);
             }
             if tool(ui, true, Icon::Ruler, "Ruler (M): click two points for each measurement — part corners and contour points snap; they stay until you leave (Esc or M)", self.ruler.is_some()).clicked() {
@@ -150,7 +252,13 @@ impl App {
             Some(Pick::Menu(a)) => self.menu_apply(a),
             Some(Pick::Library) => self.show_pane(Pane::Library),
             Some(Pick::Fasteners) => {
-                (self.fill, self.modify, self.ruler, self.guiding, self.drawing) = (None, None, None, None, None);
+                (
+                    self.fill,
+                    self.modify,
+                    self.ruler,
+                    self.guiding,
+                    self.drawing,
+                ) = (None, None, None, None, None);
                 self.fastening = !self.fastening;
             }
             Some(Pick::Analyze) => self.analyze(),
@@ -177,14 +285,34 @@ impl App {
 
     /// The ruler on or off; the other tools step aside.
     pub(crate) fn toggle_ruler(&mut self) {
-        (self.fill, self.modify, self.fastening, self.guiding, self.drawing) = (None, None, false, None, None);
-        self.ruler = if self.ruler.is_some() { None } else { Some(crate::viewport::Ruler::default()) };
+        (
+            self.fill,
+            self.modify,
+            self.fastening,
+            self.guiding,
+            self.drawing,
+        ) = (None, None, false, None, None);
+        self.ruler = if self.ruler.is_some() {
+            None
+        } else {
+            Some(crate::viewport::Ruler::default())
+        };
     }
 
     /// The guide line tool on or off (in the front view, where it is clicked); the other tools step aside.
     pub(crate) fn toggle_guides(&mut self) {
-        (self.fill, self.modify, self.fastening, self.ruler, self.drawing) = (None, None, false, None, None);
-        self.guiding = if self.guiding.is_some() || self.session.is_none() { None } else { Some(crate::GuideTool::default()) };
+        (
+            self.fill,
+            self.modify,
+            self.fastening,
+            self.ruler,
+            self.drawing,
+        ) = (None, None, false, None, None);
+        self.guiding = if self.guiding.is_some() || self.session.is_none() {
+            None
+        } else {
+            Some(crate::GuideTool::default())
+        };
         // Placed in 3D looking from the front, left or top: a turned view turns to the front.
         if self.guiding.is_some() {
             self.show_3d_front(true);
@@ -204,7 +332,10 @@ impl App {
             }
             // Only with a line in hand: Enter and a click in one frame place it once.
             Click::GuideAdd(axis, at) if self.guide_place.is_some() => {
-                self.exec("guide.add", json!({ "axis": (["x", "y", "z"][axis]), "at": at }));
+                self.exec(
+                    "guide.add",
+                    json!({ "axis": (["x", "y", "z"][axis]), "at": at }),
+                );
                 (self.guiding, self.guide_place) = (None, None);
             }
             _ => {}
@@ -223,17 +354,36 @@ impl App {
             for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
                 ui.radio_value(&mut form.axis, axis, name);
             }
-            ui.add(egui::DragValue::new(&mut form.at).speed(1.0).suffix(t(" mm")));
+            ui.add(
+                egui::DragValue::new(&mut form.at)
+                    .speed(1.0)
+                    .suffix(t(" mm")),
+            );
             if ui.button(t("Add")).clicked() {
-                self.exec("guide.add", json!({ "axis": (["x", "y", "z"][form.axis]), "at": form.at }));
+                self.exec(
+                    "guide.add",
+                    json!({ "axis": (["x", "y", "z"][form.axis]), "at": form.at }),
+                );
             }
         });
         self.guide_form = form;
         ui.horizontal(|ui| {
-            if ui.add_enabled(guides.iter().any(|g| !g.hidden), egui::Button::new(t("Hide all"))).clicked() {
+            if ui
+                .add_enabled(
+                    guides.iter().any(|g| !g.hidden),
+                    egui::Button::new(t("Hide all")),
+                )
+                .clicked()
+            {
                 self.exec("guide.hide_all", json!({}));
             }
-            if ui.add_enabled(guides.iter().any(|g| g.hidden), egui::Button::new(t("Show all"))).clicked() {
+            if ui
+                .add_enabled(
+                    guides.iter().any(|g| g.hidden),
+                    egui::Button::new(t("Show all")),
+                )
+                .clicked()
+            {
                 self.exec("guide.show_all", json!({}));
             }
         });
@@ -246,7 +396,23 @@ impl App {
         let mut cmd = None;
         for (i, g) in guides.iter().enumerate() {
             ui.horizontal(|ui| {
-                if crate::icons::button(ui, if g.hidden { crate::icons::Icon::EyeOff } else { crate::icons::Icon::Eye }, 18.0, if g.hidden { "Show" } else { "Hide: not drawn, nothing snaps to it" }, false).clicked() {
+                if crate::icons::button(
+                    ui,
+                    if g.hidden {
+                        crate::icons::Icon::EyeOff
+                    } else {
+                        crate::icons::Icon::Eye
+                    },
+                    18.0,
+                    if g.hidden {
+                        "Show"
+                    } else {
+                        "Hide: not drawn, nothing snaps to it"
+                    },
+                    false,
+                )
+                .clicked()
+                {
                     cmd = Some(("guide.set", json!({ "index": i, "hidden": !g.hidden })));
                 }
                 ui.label(["X", "Y", "Z"][g.axis]);
@@ -256,7 +422,11 @@ impl App {
                 if (r.drag_stopped() || (r.changed() && !r.dragged())) && at != g.at {
                     cmd = Some(("guide.set", json!({ "index": i, "at": at })));
                 }
-                if ui.small_button("×").on_hover_text(t("Remove the guide line")).clicked() {
+                if ui
+                    .small_button("×")
+                    .on_hover_text(t("Remove the guide line"))
+                    .clicked()
+                {
                     cmd = Some(("guide.remove", json!({ "index": i })));
                 }
             });
@@ -287,23 +457,37 @@ impl App {
         let (last, first) = {
             let Some(s) = &self.session else { return None };
             let project = &s.project;
-            let last = self.draw_material.clone().filter(|m| project.materials.iter().any(|x| &x.name == m));
+            let last = self
+                .draw_material
+                .clone()
+                .filter(|m| project.materials.iter().any(|x| &x.name == m));
             (last, project.materials.first().map(|m| m.name.clone()))
         };
         if let Some(name) = last.or(first) {
             return Some(name);
         }
-        let name = design::catalog::load_materials().into_iter().map(|m| m.name).next()?;
+        let name = design::catalog::load_materials()
+            .into_iter()
+            .map(|m| m.name)
+            .next()?;
         self.exec("material.use", json!({ "name": name }));
         Some(name)
     }
 
     /// Edge banding for a new object: the project's first, or the library's first copied into the project.
     fn default_edge(&mut self) -> Option<String> {
-        if let Some(name) = self.session.as_ref().and_then(|s| s.project.edges.first()).map(|e| e.name.clone()) {
+        if let Some(name) = self
+            .session
+            .as_ref()
+            .and_then(|s| s.project.edges.first())
+            .map(|e| e.name.clone())
+        {
             return Some(name);
         }
-        let name = design::catalog::load_edges().into_iter().map(|e| e.name).next()?;
+        let name = design::catalog::load_edges()
+            .into_iter()
+            .map(|e| e.name)
+            .next()?;
         self.exec("edge.use", json!({ "name": name }));
         Some(name)
     }
@@ -325,7 +509,11 @@ impl App {
                     cmds.push(("material.use", json!({ "name": name })));
                 }
             }
-            if let Some(name) = args.get("edge").and_then(Value::as_str).filter(|n| !project.edges.iter().any(|e| e.name == *n)) {
+            if let Some(name) = args
+                .get("edge")
+                .and_then(Value::as_str)
+                .filter(|n| !project.edges.iter().any(|e| e.name == *n))
+            {
                 cmds.push(("edge.use", json!({ "name": name })));
             }
         }
@@ -355,7 +543,11 @@ impl App {
         };
         let prev = self.fill.take();
         // The last edge banding or the project's first one; none — a raw edge.
-        let edge = prev.as_ref().and_then(|f| f.edge.clone()).or_else(|| self.session.as_ref().and_then(|s| s.project.edges.first().map(|e| e.name.clone())));
+        let edge = prev.as_ref().and_then(|f| f.edge.clone()).or_else(|| {
+            self.session
+                .as_ref()
+                .and_then(|s| s.project.edges.first().map(|e| e.name.clone()))
+        });
         self.fill = Some(FillTool {
             plane,
             material,
@@ -371,8 +563,18 @@ impl App {
 
     /// The panel tool on or off: the other tools step aside; the material is the last one used or the first one.
     pub(crate) fn toggle_draw(&mut self) {
-        (self.fill, self.modify, self.fastening, self.ruler, self.guiding) = (None, None, false, None, None);
-        self.drawing = if self.drawing.is_some() { None } else { self.default_material() };
+        (
+            self.fill,
+            self.modify,
+            self.fastening,
+            self.ruler,
+            self.guiding,
+        ) = (None, None, false, None, None);
+        self.drawing = if self.drawing.is_some() {
+            None
+        } else {
+            self.default_material()
+        };
         if self.drawing.is_some() {
             self.show_3d_front(true);
         }
@@ -386,7 +588,13 @@ impl App {
         ui.strong(crate::i18n::t("Panel by two corners"));
         crate::editors::props(ui, "draw_params", |ui| {
             crate::editors::caption(ui, "Material");
-            if let Some(p) = crate::editors::choose_material(ui, "draw_mat", self.drawing.as_deref(), project, false) {
+            if let Some(p) = crate::editors::choose_material(
+                ui,
+                "draw_mat",
+                self.drawing.as_deref(),
+                project,
+                false,
+            ) {
                 if p.import {
                     import = p.name.clone();
                 }
@@ -403,9 +611,17 @@ impl App {
 
     /// The panel tool drew a rectangle: the panel is added, selected, and the tool is done.
     pub(crate) fn draw_at(&mut self, plane: &str, size: [f64; 2], position: [f64; 3]) {
-        let Some(material) = self.drawing.take() else { return };
+        let Some(material) = self.drawing.take() else {
+            return;
+        };
         self.draw_material = Some(material.clone());
-        if let Some(id) = self.exec_ret("panel.add", json!({ "material": material, "plane": plane, "size": size, "position": position })).and_then(|v| v.get("id").and_then(Value::as_u64)) {
+        if let Some(id) = self
+            .exec_ret(
+                "panel.add",
+                json!({ "material": material, "plane": plane, "size": size, "position": position }),
+            )
+            .and_then(|v| v.get("id").and_then(Value::as_u64))
+        {
             self.select_object(id as u32);
         }
     }
@@ -414,7 +630,11 @@ impl App {
     /// or top); "4 views" already have a front one.
     pub(crate) fn show_3d_front(&mut self, flat: bool) {
         self.show_pane(Pane::Model);
-        let ok = if flat { self.viewport.flat() } else { self.viewport.front() };
+        let ok = if flat {
+            self.viewport.flat()
+        } else {
+            self.viewport.front()
+        };
         if !self.quad && !ok {
             self.viewport.set_view(0.0, 0.0);
         }
@@ -424,46 +644,99 @@ impl App {
     pub(crate) fn add_object(&mut self, kind: &str) {
         // A part contains one cabinet (a corner unit is one too): the editor never adds a second one.
         if matches!(kind, "cabinet" | "wall" | "corner")
-            && self.session.as_ref().is_some_and(|s| !s.project.cabinets.is_empty() || !s.project.corners.is_empty())
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.project.cabinets.is_empty() || !s.project.corners.is_empty())
         {
-            self.error = Some(crate::i18n::t("A part already has its cabinet; add shelves, partitions, panels or fronts instead."));
+            self.error = Some(crate::i18n::t(
+                "A part already has its cabinet; add shelves, partitions, panels or fronts instead.",
+            ));
             return;
         }
         // A countertop on its own is not a cabinet: only one is added to a part as well.
-        if kind == "countertop" && self.session.as_ref().is_some_and(|s| !s.project.countertops.is_empty())
+        if kind == "countertop"
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.project.countertops.is_empty())
         {
             self.error = Some(crate::i18n::t("A part already has its countertop."));
             return;
         }
         // The last material used, the project's first or the library's first, copied into the project.
-        let Some(material) = self.default_material() else { return };
+        let Some(material) = self.default_material() else {
+            return;
+        };
         // A free panel gets no edge banding when it is created, so no default banding is copied for it.
-        let edge = if kind == "panel" { None } else { self.default_edge() };
+        let edge = if kind == "panel" {
+            None
+        } else {
+            self.default_edge()
+        };
         let Some(s) = &self.session else { return };
         let project = &s.project;
-        let floor: Vec<&design::Cabinet> = project.cabinets.iter().filter(|c| c.position[1] <= 0.0).collect();
+        let floor: Vec<&design::Cabinet> = project
+            .cabinets
+            .iter()
+            .filter(|c| c.position[1] <= 0.0)
+            .collect();
         // To the right of everything already there (cabinets, panels, furniture) with a 50 mm gap, otherwise the new one lands on top.
         let right = self.free_x();
         let (cmd, args) = match kind {
-            "cabinet" => ("cabinet.add", json!({ "width": 600, "height": 820, "depth": 560, "material": material, "plinth": 100, "edge": edge, "doors": 1, "position": [right, 0, 0] })),
+            "cabinet" => (
+                "cabinet.add",
+                json!({ "width": 600, "height": 820, "depth": 560, "material": material, "plinth": 100, "edge": edge, "doors": 1, "position": [right, 0, 0] }),
+            ),
             "wall" => {
                 // 600 mm above the countertop (or floor units); without them, 1400 mm above the floor.
-                let top = project.countertops.iter().map(|c| c.position[1] + project.material(&c.material).map_or(38.0, |m| m.thickness)).chain(floor.iter().map(|c| c.height)).fold(0.0, f64::max);
+                let top = project
+                    .countertops
+                    .iter()
+                    .map(|c| {
+                        c.position[1] + project.material(&c.material).map_or(38.0, |m| m.thickness)
+                    })
+                    .chain(floor.iter().map(|c| c.height))
+                    .fold(0.0, f64::max);
                 let y = if top > 0.0 { top + 600.0 } else { 1400.0 };
-                let x = project.cabinets.iter().filter(|c| c.position[1] > 0.0).map(|c| c.position[0] + c.width).fold(0.0, f64::max);
-                ("cabinet.add", json!({ "name": "Wall", "width": 600, "height": 720, "depth": 300, "material": material, "plinth": 0, "edge": edge, "doors": 1, "position": [x, y, 0] }))
+                let x = project
+                    .cabinets
+                    .iter()
+                    .filter(|c| c.position[1] > 0.0)
+                    .map(|c| c.position[0] + c.width)
+                    .fold(0.0, f64::max);
+                (
+                    "cabinet.add",
+                    json!({ "name": "Wall", "width": 600, "height": 720, "depth": 300, "material": material, "plinth": 0, "edge": edge, "doors": 1, "position": [x, y, 0] }),
+                )
             }
-            "corner" => ("corner.add", json!({ "width_x": 1000, "width_z": 1000, "height": 820, "depth": 560, "material": material, "plinth": 100, "doors": true, "edge": edge, "position": [right, 0, 0] })),
+            "corner" => (
+                "corner.add",
+                json!({ "width_x": 1000, "width_z": 1000, "height": 820, "depth": 560, "material": material, "plinth": 100, "doors": true, "edge": edge, "position": [right, 0, 0] }),
+            ),
             "countertop" => {
-                let x0 = floor.iter().map(|c| c.position[0]).fold(f64::MAX, f64::min).min(0.0);
-                let x1 = floor.iter().map(|c| c.position[0] + c.width).fold(600.0, f64::max);
+                let x0 = floor
+                    .iter()
+                    .map(|c| c.position[0])
+                    .fold(f64::MAX, f64::min)
+                    .min(0.0);
+                let x1 = floor
+                    .iter()
+                    .map(|c| c.position[0] + c.width)
+                    .fold(600.0, f64::max);
                 let top = floor.iter().map(|c| c.height).fold(720.0, f64::max);
                 let depth = floor.iter().map(|c| c.depth).fold(560.0, f64::max) + 20.0;
-                ("countertop.add", json!({ "material": material, "length": x1 - x0, "depth": depth, "position": [x0, top, 0], "edge": edge }))
+                (
+                    "countertop.add",
+                    json!({ "material": material, "length": x1 - x0, "depth": depth, "position": [x0, top, 0], "edge": edge }),
+                )
             }
             _ => {
                 let (plane, a, b) = self.new_panel;
-                ("panel.add", json!({ "material": material, "plane": plane, "size": [a, b], "position": [right, 0, 0] }))
+                (
+                    "panel.add",
+                    json!({ "material": material, "plane": plane, "size": [a, b], "position": [right, 0, 0] }),
+                )
             }
         };
         self.fill = None;
@@ -473,7 +746,10 @@ impl App {
             self.new_cabinet = Some(NewCabinet { args, shelves: 1 });
             return;
         }
-        if let Some(id) = self.exec_ret(cmd, args).and_then(|v| v.get("id").and_then(Value::as_u64)) {
+        if let Some(id) = self
+            .exec_ret(cmd, args)
+            .and_then(|v| v.get("id").and_then(Value::as_u64))
+        {
             self.select_object(id as u32);
         }
     }
@@ -485,74 +761,129 @@ impl App {
             self.new_cabinet = None;
             return;
         };
-        let Some(nc) = &mut self.new_cabinet else { return };
+        let Some(nc) = &mut self.new_cabinet else {
+            return;
+        };
         let project = &s.project;
         // Manufacturing methods come from the global library; the project keeps a copy when one is used.
-        let methods: Vec<String> = design::methods::load().into_iter().map(|m| m.name).collect();
+        let methods: Vec<String> = design::methods::load()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
         let a = &mut nc.args;
         let num = |a: &Value, k: &str| a.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let (mut open, mut create) = (true, false);
-        egui::Window::new(t("New cabinet")).open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| {
-            crate::editors::props(ui, "new_cabinet", |ui| {
-                for (key, label, min) in [("width", "Width", 100.0), ("height", "Height", 100.0), ("depth", "Depth", 100.0)] {
-                    crate::editors::caption(ui, label);
-                    if let Some(v) = crate::editors::mm(ui, num(a, key), min..=3000.0) {
-                        a[key] = json!(v);
+        egui::Window::new(t("New cabinet"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                crate::editors::props(ui, "new_cabinet", |ui| {
+                    for (key, label, min) in [
+                        ("width", "Width", 100.0),
+                        ("height", "Height", 100.0),
+                        ("depth", "Depth", 100.0),
+                    ] {
+                        crate::editors::caption(ui, label);
+                        if let Some(v) = crate::editors::mm(ui, num(a, key), min..=3000.0) {
+                            a[key] = json!(v);
+                        }
+                        ui.end_row();
                     }
+                    crate::editors::caption(ui, "Plinth");
+                    ui.horizontal(|ui| {
+                        let (plinth, legs) = (
+                            num(a, "plinth"),
+                            a.get("legs").and_then(Value::as_bool).unwrap_or(false),
+                        );
+                        let mut kind = if plinth <= 0.0 {
+                            0
+                        } else if legs {
+                            2
+                        } else {
+                            1
+                        };
+                        for (k, label) in [(0, "none"), (1, "board"), (2, "legs")] {
+                            ui.selectable_value(&mut kind, k, t(label));
+                        }
+                        a["legs"] = json!(kind == 2);
+                        if kind == 0 {
+                            a["plinth"] = json!(0);
+                        } else {
+                            let h = if plinth > 0.0 { plinth } else { 100.0 };
+                            a["plinth"] =
+                                json!(crate::editors::mm(ui, h, 10.0..=300.0).unwrap_or(h));
+                        }
+                    });
                     ui.end_row();
-                }
-                crate::editors::caption(ui, "Plinth");
-                ui.horizontal(|ui| {
-                    let (plinth, legs) = (num(a, "plinth"), a.get("legs").and_then(Value::as_bool).unwrap_or(false));
-                    let mut kind = if plinth <= 0.0 { 0 } else if legs { 2 } else { 1 };
-                    for (k, label) in [(0, "none"), (1, "board"), (2, "legs")] {
-                        ui.selectable_value(&mut kind, k, t(label));
-                    }
-                    a["legs"] = json!(kind == 2);
-                    if kind == 0 {
-                        a["plinth"] = json!(0);
-                    } else {
-                        let h = if plinth > 0.0 { plinth } else { 100.0 };
-                        a["plinth"] = json!(crate::editors::mm(ui, h, 10.0..=300.0).unwrap_or(h));
-                    }
-                });
-                ui.end_row();
-                crate::editors::caption(ui, "Doors");
-                let mut doors = a.get("doors").and_then(Value::as_u64).unwrap_or(0);
-                ui.add(egui::DragValue::new(&mut doors).range(0..=8));
-                a["doors"] = json!(doors);
-                ui.end_row();
-                crate::editors::caption(ui, "Method").on_hover_text(t("Manufacturing method: panel priority, drawer rules and gola profile"));
-                let value = a.get("method").and_then(Value::as_str).map(str::to_owned);
-                if let Some(v) = crate::editors::choose(ui, ("new_cab", "method"), value.as_deref(), &methods, true) {
-                    match v {
-                        Some(name) => a["method"] = json!(name),
-                        None => {
-                            a.as_object_mut().map(|o| o.remove("method"));
+                    crate::editors::caption(ui, "Doors");
+                    let mut doors = a.get("doors").and_then(Value::as_u64).unwrap_or(0);
+                    ui.add(egui::DragValue::new(&mut doors).range(0..=8));
+                    a["doors"] = json!(doors);
+                    ui.end_row();
+                    crate::editors::caption(ui, "Method").on_hover_text(t(
+                        "Manufacturing method: panel priority, drawer rules and gola profile",
+                    ));
+                    let value = a.get("method").and_then(Value::as_str).map(str::to_owned);
+                    if let Some(v) = crate::editors::choose(
+                        ui,
+                        ("new_cab", "method"),
+                        value.as_deref(),
+                        &methods,
+                        true,
+                    ) {
+                        match v {
+                            Some(name) => a["method"] = json!(name),
+                            None => {
+                                a.as_object_mut().map(|o| o.remove("method"));
+                            }
                         }
                     }
-                }
-                ui.end_row();
-                crate::editors::caption(ui, "Shelves");
-                // As many as fit with at least 50 mm between them.
-                let most = ((shelf_space(project, a) - 50.0) / (thickness(project, a) + 50.0)).floor().max(0.0) as u32;
-                nc.shelves = nc.shelves.min(most);
-                ui.add(egui::DragValue::new(&mut nc.shelves).range(0..=most));
-                ui.end_row();
-                for (key, label, banding) in [("material", "Material", false), ("door_material", "Door material", false), ("back", "Back panel", false), ("edge", "Edge banding", true)] {
-                    crate::editors::caption(ui, label);
-                    let value = a.get(key).and_then(Value::as_str).map(str::to_owned);
-                    let picked = if banding { crate::editors::choose_edge(ui, ("new_cab", key), value.as_deref(), project, key != "material") } else { crate::editors::choose_material(ui, ("new_cab", key), value.as_deref(), project, key != "material") };
-                    if let Some(p) = picked {
-                        // A library entry goes into the arguments as is: `create_cabinet` copies it into the project first.
-                        a[key] = json!(p.name);
-                    }
                     ui.end_row();
-                }
+                    crate::editors::caption(ui, "Shelves");
+                    // As many as fit with at least 50 mm between them.
+                    let most = ((shelf_space(project, a) - 50.0) / (thickness(project, a) + 50.0))
+                        .floor()
+                        .max(0.0) as u32;
+                    nc.shelves = nc.shelves.min(most);
+                    ui.add(egui::DragValue::new(&mut nc.shelves).range(0..=most));
+                    ui.end_row();
+                    for (key, label, banding) in [
+                        ("material", "Material", false),
+                        ("door_material", "Door material", false),
+                        ("back", "Back panel", false),
+                        ("edge", "Edge banding", true),
+                    ] {
+                        crate::editors::caption(ui, label);
+                        let value = a.get(key).and_then(Value::as_str).map(str::to_owned);
+                        let picked = if banding {
+                            crate::editors::choose_edge(
+                                ui,
+                                ("new_cab", key),
+                                value.as_deref(),
+                                project,
+                                key != "material",
+                            )
+                        } else {
+                            crate::editors::choose_material(
+                                ui,
+                                ("new_cab", key),
+                                value.as_deref(),
+                                project,
+                                key != "material",
+                            )
+                        };
+                        if let Some(p) = picked {
+                            // A library entry goes into the arguments as is: `create_cabinet` copies it into the project first.
+                            a[key] = json!(p.name);
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.separator();
+                create = ui.button(t("Create")).clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Enter));
             });
-            ui.separator();
-            create = ui.button(t("Create")).clicked() || ui.input(|i| i.key_pressed(egui::Key::Enter));
-        });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             open = false;
         }
@@ -574,23 +905,59 @@ impl App {
         // Shelf heights are from the inner bottom; the gaps between them are equal.
         let gap = (space - f64::from(shelves) * t) / f64::from(shelves + 1);
         args["shelves"] = json!((1..=shelves).map(|i| json!({ "section": 0, "height": (gap * f64::from(i) + t * f64::from(i - 1)).round() })).collect::<Vec<_>>());
-        if args.get("position").and_then(|p| p.get(1)).and_then(Value::as_f64).unwrap_or(0.0) <= 0.0 {
+        if args
+            .get("position")
+            .and_then(|p| p.get(1))
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            <= 0.0
+        {
             args["position"][0] = json!(self.free_x());
         }
         // Materials and edge bandings from the library are copied into the project first: `cabinet.add` only
         // names project entries.
         self.use_from_library(&args);
-        if let Some(id) = self.exec_ret("cabinet.add", args).and_then(|v| v.get("id").and_then(Value::as_u64)) {
+        if let Some(id) = self
+            .exec_ret("cabinet.add", args)
+            .and_then(|v| v.get("id").and_then(Value::as_u64))
+        {
             self.select_object(id as u32);
         }
     }
 
     /// X from which a new object won't overlap existing ones: right edge of all parts and furniture + 50 mm.
     pub(crate) fn free_x(&self) -> f64 {
-        let parts = self.parts.as_ref().map(|p| p.iter().map(|p| p.origin[0] + p.size[0]).fold(f64::MIN, f64::max)).unwrap_or(f64::MIN);
-        let furniture = self.session.as_ref().map_or(f64::MIN, |s| design::furniture(&s.project).iter().map(|(f, fr)| (0..8).map(|c| fr.apply([if c & 1 == 0 { f.lo[0] } else { f.hi[0] }, if c & 2 == 0 { f.lo[1] } else { f.hi[1] }, if c & 4 == 0 { f.lo[2] } else { f.hi[2] }])[0]).fold(f64::MIN, f64::max)).fold(f64::MIN, f64::max));
+        let parts = self
+            .parts
+            .as_ref()
+            .map(|p| {
+                p.iter()
+                    .map(|p| p.origin[0] + p.size[0])
+                    .fold(f64::MIN, f64::max)
+            })
+            .unwrap_or(f64::MIN);
+        let furniture = self.session.as_ref().map_or(f64::MIN, |s| {
+            design::furniture(&s.project)
+                .iter()
+                .map(|(f, fr)| {
+                    (0..8)
+                        .map(|c| {
+                            fr.apply([
+                                if c & 1 == 0 { f.lo[0] } else { f.hi[0] },
+                                if c & 2 == 0 { f.lo[1] } else { f.hi[1] },
+                                if c & 4 == 0 { f.lo[2] } else { f.hi[2] },
+                            ])[0]
+                        })
+                        .fold(f64::MIN, f64::max)
+                })
+                .fold(f64::MIN, f64::max)
+        });
         let right = parts.max(furniture);
-        if right == f64::MIN { 0.0 } else { (right + 50.0).round() }
+        if right == f64::MIN {
+            0.0
+        } else {
+            (right + 50.0).round()
+        }
     }
 
     /// Select an object by number: its first part.
@@ -619,7 +986,9 @@ impl App {
         ui.strong(crate::i18n::t(title));
         crate::editors::props(ui, "fill_params", |ui| {
             crate::editors::caption(ui, "Material");
-            if let Some(p) = crate::editors::choose_material(ui, "fill_mat", Some(&t.material), project, false) {
+            if let Some(p) =
+                crate::editors::choose_material(ui, "fill_mat", Some(&t.material), project, false)
+            {
                 if p.import {
                     import = p.name.clone();
                 }
@@ -630,14 +999,19 @@ impl App {
             ui.end_row();
             if t.plane == "door" {
                 crate::editors::caption(ui, "Type");
-                egui::ComboBox::from_id_salt("fill_door_type").width(120.0).selected_text(crate::i18n::t(t.door.label())).show_ui(ui, |ui| {
-                    for d in DoorType::ALL {
-                        ui.selectable_value(&mut t.door, d, crate::i18n::t(d.label()));
-                    }
-                });
+                egui::ComboBox::from_id_salt("fill_door_type")
+                    .width(120.0)
+                    .selected_text(crate::i18n::t(t.door.label()))
+                    .show_ui(ui, |ui| {
+                        for d in DoorType::ALL {
+                            ui.selectable_value(&mut t.door, d, crate::i18n::t(d.label()));
+                        }
+                    });
                 ui.end_row();
                 crate::editors::caption(ui, "Edge banding");
-                if let Some(p) = crate::editors::choose_edge(ui, "fill_edge", t.edge.as_deref(), project, true) {
+                if let Some(p) =
+                    crate::editors::choose_edge(ui, "fill_edge", t.edge.as_deref(), project, true)
+                {
                     if p.import {
                         import_edge = p.name.clone();
                     }
@@ -649,7 +1023,9 @@ impl App {
                     ui.weak(crate::i18n::t("two leaves, two tracks, 50 mm overlap"));
                 } else {
                     crate::editors::caption(ui, "Gap");
-                    crate::expr::add(ui, &mut t.gap, |d| d.range(0.0..=50.0).suffix(crate::i18n::t(" mm")));
+                    crate::expr::add(ui, &mut t.gap, |d| {
+                        d.range(0.0..=50.0).suffix(crate::i18n::t(" mm"))
+                    });
                 }
                 ui.end_row();
                 return;
@@ -657,7 +1033,11 @@ impl App {
             if t.plane == "drawers" {
                 crate::editors::caption(ui, "Mounting");
                 ui.horizontal_wrapped(|ui| {
-                    for (m, label) in [("overlay", "overlay"), ("half", "half overlay"), ("inset", "inset")] {
+                    for (m, label) in [
+                        ("overlay", "overlay"),
+                        ("half", "half overlay"),
+                        ("inset", "inset"),
+                    ] {
                         ui.selectable_value(&mut t.mount, m, crate::i18n::t(label));
                     }
                 });
@@ -674,7 +1054,9 @@ impl App {
             };
             for (g, l) in t.gaps.iter_mut().zip(labels) {
                 crate::editors::caption(ui, l);
-                crate::expr::add(ui, g, |d| d.range(-100.0..=500.0).suffix(crate::i18n::t(" mm")));
+                crate::expr::add(ui, g, |d| {
+                    d.range(-100.0..=500.0).suffix(crate::i18n::t(" mm"))
+                });
                 ui.end_row();
             }
         });
@@ -696,36 +1078,45 @@ impl App {
             ui.weak(crate::i18n::t("Select parts by clicking, then “Apply”."));
             return;
         }
-        let Some((lo, hi)) = self.selection_bounds() else { return };
+        let Some((lo, hi)) = self.selection_bounds() else {
+            return;
+        };
         let center: [f64; 3] = std::array::from_fn(|k| ((lo[k] + hi[k]) / 2.0).round());
         let (d, axis, angle, count) = &mut self.actions;
-        crate::editors::props(ui, "modify_params", |ui| {
-            match m {
-                Modify::Move | Modify::Copy => {
-                    for (k, l) in ["dX", "dY", "dZ"].iter().enumerate() {
-                        crate::editors::caption(ui, l);
-                        crate::expr::add(ui, &mut d[k], |d| d.speed(1.0).suffix(crate::i18n::t(" mm")));
-                        ui.end_row();
-                    }
-                    if m == Modify::Copy {
-                        crate::editors::caption(ui, "Copies");
-                        crate::expr::add(ui, count, |d| d.range(1..=100));
-                        ui.end_row();
-                    }
-                }
-                Modify::Rotate | Modify::Mirror | Modify::MirrorCopy => {
-                    crate::editors::caption(ui, if m == Modify::Rotate { "Axis" } else { "Across axis" });
-                    ui.horizontal(|ui| {
-                        for a in ['x', 'y', 'z'] {
-                            ui.selectable_value(axis, a, a.to_ascii_uppercase().to_string());
-                        }
+        crate::editors::props(ui, "modify_params", |ui| match m {
+            Modify::Move | Modify::Copy => {
+                for (k, l) in ["dX", "dY", "dZ"].iter().enumerate() {
+                    crate::editors::caption(ui, l);
+                    crate::expr::add(ui, &mut d[k], |d| {
+                        d.speed(1.0).suffix(crate::i18n::t(" mm"))
                     });
                     ui.end_row();
+                }
+                if m == Modify::Copy {
+                    crate::editors::caption(ui, "Copies");
+                    crate::expr::add(ui, count, |d| d.range(1..=100));
+                    ui.end_row();
+                }
+            }
+            Modify::Rotate | Modify::Mirror | Modify::MirrorCopy => {
+                crate::editors::caption(
+                    ui,
                     if m == Modify::Rotate {
-                        crate::editors::caption(ui, "Angle");
-                        crate::expr::add(ui, angle, |d| d.range(-360.0..=360.0).suffix("°"));
-                        ui.end_row();
+                        "Axis"
+                    } else {
+                        "Across axis"
+                    },
+                );
+                ui.horizontal(|ui| {
+                    for a in ['x', 'y', 'z'] {
+                        ui.selectable_value(axis, a, a.to_ascii_uppercase().to_string());
                     }
+                });
+                ui.end_row();
+                if m == Modify::Rotate {
+                    crate::editors::caption(ui, "Angle");
+                    crate::expr::add(ui, angle, |d| d.range(-360.0..=360.0).suffix("°"));
+                    ui.end_row();
                 }
             }
         });
@@ -734,16 +1125,29 @@ impl App {
             'y' => 1,
             _ => 2,
         };
-        let apply = ui.button(crate::i18n::t("Apply (Enter)")).clicked() || (!ui.ctx().text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        let apply = ui.button(crate::i18n::t("Apply (Enter)")).clicked()
+            || (!ui.ctx().text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
         if !apply {
             return;
         }
         let (cmd, args) = match m {
             Modify::Move => ("object.move", json!({ "ids": ids, "d": *d })),
-            Modify::Copy => ("object.copy", json!({ "ids": ids, "d": *d, "count": *count })),
-            Modify::Rotate => ("object.rotate", json!({ "ids": ids, "axis": axis.to_string(), "angle": *angle, "center": center })),
-            Modify::Mirror => ("object.mirror", json!({ "ids": ids, "axis": axis.to_string(), "at": center[k] })),
-            Modify::MirrorCopy => ("object.mirror", json!({ "ids": ids, "axis": axis.to_string(), "at": hi[k], "copy": true })),
+            Modify::Copy => (
+                "object.copy",
+                json!({ "ids": ids, "d": *d, "count": *count }),
+            ),
+            Modify::Rotate => (
+                "object.rotate",
+                json!({ "ids": ids, "axis": axis.to_string(), "angle": *angle, "center": center }),
+            ),
+            Modify::Mirror => (
+                "object.mirror",
+                json!({ "ids": ids, "axis": axis.to_string(), "at": center[k] }),
+            ),
+            Modify::MirrorCopy => (
+                "object.mirror",
+                json!({ "ids": ids, "axis": axis.to_string(), "at": hi[k], "copy": true }),
+            ),
         };
         self.exec(cmd, args);
     }
@@ -758,7 +1162,13 @@ impl App {
         let mut cmds_def: Option<cabinetcraft_core::fasteners::Def> = None;
         crate::editors::props(ui, "fastener_params", |ui| {
             crate::editors::caption(ui, "Type");
-            if let Some(Some(v)) = crate::editors::choose(ui, "fast_tool_kind", Some(&self.fastener_kind), &names, false) {
+            if let Some(Some(v)) = crate::editors::choose(
+                ui,
+                "fast_tool_kind",
+                Some(&self.fastener_kind),
+                &names,
+                false,
+            ) {
                 self.fastener_kind = v;
             }
             ui.end_row();
@@ -776,7 +1186,11 @@ impl App {
                 crate::editors::caption(ui, "32 mm system").on_hover_text(crate::i18n::t("Spacing between points is a multiple of 32 mm and the points are centred on the joint, as drilling heads need"));
                 let mut on = def.grid > 0.0;
                 if ui.checkbox(&mut on, "").changed() {
-                    changed.grid = if on { cabinetcraft_core::fasteners::GRID } else { 0.0 };
+                    changed.grid = if on {
+                        cabinetcraft_core::fasteners::GRID
+                    } else {
+                        0.0
+                    };
                 }
                 ui.end_row();
                 // Spare holes make sense for a fastener drilled into the upright only (a shelf support).
@@ -786,8 +1200,14 @@ impl App {
                     ui.horizontal(|ui| {
                         for k in 0..2 {
                             let mut n = changed.rows[k];
-                            let r = crate::expr::add(ui, &mut n, |d| d.range(0..=10).fixed_decimals(0).prefix(crate::i18n::t(if k == 0 { "below " } else { "above " })));
-                            if (r.drag_stopped() || (r.changed() && !r.dragged())) && n != def.rows[k] {
+                            let r = crate::expr::add(ui, &mut n, |d| {
+                                d.range(0..=10).fixed_decimals(0).prefix(crate::i18n::t(
+                                    if k == 0 { "below " } else { "above " },
+                                ))
+                            });
+                            if (r.drag_stopped() || (r.changed() && !r.dragged()))
+                                && n != def.rows[k]
+                            {
                                 changed.rows[k] = n;
                             }
                         }
@@ -816,7 +1236,12 @@ impl App {
         }
         ui.weak(crate::i18n::t("Select a cabinet (click any of its parts) or several free panels (Ctrl+click) and press “Apply”. Holes with coordinates appear on both parts of every joint."));
         let ids = self.targets();
-        let go = ui.add_enabled(!ids.is_empty(), egui::Button::new(crate::i18n::t("Apply to selection"))).clicked();
+        let go = ui
+            .add_enabled(
+                !ids.is_empty(),
+                egui::Button::new(crate::i18n::t("Apply to selection")),
+            )
+            .clicked();
         if !go {
             return;
         }
@@ -833,27 +1258,51 @@ impl App {
             } else {
                 // Panel or block: all individual panels inside.
                 let Ok(parts) = &self.parts else { continue };
-                panels.extend(parts.iter().filter(|p| p.id != 0 && (p.id == id || p.owner == id)).map(|p| p.id));
+                panels.extend(
+                    parts
+                        .iter()
+                        .filter(|p| p.id != 0 && (p.id == id || p.owner == id))
+                        .map(|p| p.id),
+                );
             }
         }
         panels.sort_unstable();
         panels.dedup();
         let mut joints = 0;
         if panels.len() >= 2
-            && let Some(r) = self.exec_ret("fastener.auto", json!({ "kind": kind, "ids": panels, "outside": self.fastener_outside }))
+            && let Some(r) = self.exec_ret(
+                "fastener.auto",
+                json!({ "kind": kind, "ids": panels, "outside": self.fastener_outside }),
+            )
         {
             joints = r.get("ids").and_then(Value::as_array).map_or(0, Vec::len);
         }
         // Fasteners already placed between the selected panels go to the chosen side.
         let stale: Vec<u32> = self.session.as_ref().map_or(Vec::new(), |s| {
-            s.project.fasteners.iter().filter(|f| panels.contains(&f.a) && panels.contains(&f.b) && f.outside != self.fastener_outside).map(|f| f.id).collect()
+            s.project
+                .fasteners
+                .iter()
+                .filter(|f| {
+                    panels.contains(&f.a)
+                        && panels.contains(&f.b)
+                        && f.outside != self.fastener_outside
+                })
+                .map(|f| f.id)
+                .collect()
         });
         for id in stale {
-            self.exec("fastener.set", json!({ "id": id, "outside": self.fastener_outside }));
+            self.exec(
+                "fastener.set",
+                json!({ "id": id, "outside": self.fastener_outside }),
+            );
         }
-        self.status = crate::i18n::t(format!("“{kind}” fasteners: cabinets {modules}, panel joints {joints}"));
+        self.status = crate::i18n::t(format!(
+            "“{kind}” fasteners: cabinets {modules}, panel joints {joints}"
+        ));
         if modules == 0 && joints == 0 && self.error.is_none() {
-            self.error = Some(crate::i18n::t("No joints found: panels must touch — the edge of one on the face of the other."));
+            self.error = Some(crate::i18n::t(
+                "No joints found: panels must touch — the edge of one on the face of the other.",
+            ));
         }
     }
 
@@ -873,13 +1322,21 @@ impl App {
                 "door" => "a door",
                 _ => "drawers",
             };
-            return format!("Click inside an opening in the front view to place {what}. Esc exits the tool.");
+            return format!(
+                "Click inside an opening in the front view to place {what}. Esc exits the tool."
+            );
         }
         if let Some(m) = self.modify {
             return if self.targets().is_empty() {
-                format!("{}: select parts by clicking (Ctrl for several). Esc exits.", m.title())
+                format!(
+                    "{}: select parts by clicking (Ctrl for several). Esc exits.",
+                    m.title()
+                )
             } else {
-                format!("{}: set the parameters on the left and press “Apply” or Enter. Esc exits.", m.title())
+                format!(
+                    "{}: set the parameters on the left and press “Apply” or Enter. Esc exits.",
+                    m.title()
+                )
             };
         }
         match &self.session {
@@ -901,12 +1358,17 @@ pub(crate) struct NewCabinet {
 
 /// Board thickness of the cabinet being set up (its material), mm.
 fn thickness(p: &design::Project, args: &Value) -> f64 {
-    let Some(name) = args.get("material").and_then(Value::as_str) else { return 16.0 };
+    let Some(name) = args.get("material").and_then(Value::as_str) else {
+        return 16.0;
+    };
     if let Ok(m) = p.material(name) {
         return m.thickness;
     }
     // The "New cabinet" window lists the library too: before "Create" the material is not in the project yet.
-    design::catalog::load_materials().into_iter().find(|m| m.name == name).map_or(16.0, |m| m.thickness)
+    design::catalog::load_materials()
+        .into_iter()
+        .find(|m| m.name == name)
+        .map_or(16.0, |m| m.thickness)
 }
 
 /// Height inside the cabinet being set up, between the bottom and the top, mm.

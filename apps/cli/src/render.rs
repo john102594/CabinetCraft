@@ -52,7 +52,9 @@ impl Default for RenderOptions {
 /// Path to the helper: the CABINETCRAFT_RENDER override (the former DOWEL_RENDER still works),
 /// then a sibling of the running binary, then the bare name (resolved through PATH).
 pub fn helper() -> PathBuf {
-    if let Some(path) = std::env::var_os("CABINETCRAFT_RENDER").or_else(|| std::env::var_os("DOWEL_RENDER")) {
+    if let Some(path) =
+        std::env::var_os("CABINETCRAFT_RENDER").or_else(|| std::env::var_os("DOWEL_RENDER"))
+    {
         return PathBuf::from(path);
     }
     let name = if cfg!(windows) {
@@ -71,17 +73,28 @@ pub fn helper() -> PathBuf {
     PathBuf::from(name)
 }
 
-
 /// Renders a part directly, or a project through a temporary free-panel part project.
 pub fn run_source(source: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
-    let ext = source.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = source
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if ext == cabinetcraft_core::design::PROJECT_EXT {
-        let text = std::fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
+        let text =
+            std::fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
         let assembly = cabinetcraft_core::assembly::Assembly::load(&text)?;
         let part = assembly.to_part_project("Render")?;
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!("cabinetcraft-render-{}-{nanos}.cabprt", std::process::id()));
-        cabinetcraft_core::write(&tmp, part.save()).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!(
+            "cabinetcraft-render-{}-{nanos}.cabprt",
+            std::process::id()
+        ));
+        cabinetcraft_core::write(&tmp, part.save())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
         let result = run(&tmp, output, options);
         let _ = std::fs::remove_file(&tmp);
         return result;
@@ -143,7 +156,11 @@ pub fn arguments(options: &RenderOptions) -> Vec<String> {
 pub fn run(project: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
     let helper = helper();
     let mut command = Command::new(&helper);
-    command.arg(project).arg("-o").arg(output).args(arguments(options));
+    command
+        .arg(project)
+        .arg("-o")
+        .arg(output)
+        .args(arguments(options));
     #[cfg(windows)]
     {
         // The GUI is a Windows subsystem app: do not flash a console for the helper.

@@ -13,21 +13,39 @@ pub const KEY_W: f32 = 128.0;
 pub const VALUE_W: f32 = 150.0;
 
 /// Property table: two columns, labels right-aligned, even spacing.
-pub fn props<R>(ui: &mut egui::Ui, id: impl std::hash::Hash + std::fmt::Debug, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    egui::Grid::new(id).num_columns(2).spacing([8.0, 5.0]).show(ui, |ui| {
-        ui.spacing_mut().interact_size.x = 72.0;
-        body(ui)
-    })
-    .inner
+pub fn props<R>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    body: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    egui::Grid::new(id)
+        .num_columns(2)
+        .spacing([8.0, 5.0])
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = 72.0;
+            body(ui)
+        })
+        .inner
 }
 
 /// Property label: dimmed, right-aligned in a fixed-width column; long ones get "…".
 pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let color = ui.visuals().weak_text_color();
     let text = &crate::i18n::t(text);
-    let galley = egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Truncate), KEY_W, egui::TextStyle::Body);
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(KEY_W, ui.spacing().interact_size.y), egui::Sense::hover());
-    let at = egui::pos2(rect.right() - galley.size().x, rect.center().y - galley.size().y / 2.0);
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Truncate),
+        KEY_W,
+        egui::TextStyle::Body,
+    );
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(KEY_W, ui.spacing().interact_size.y),
+        egui::Sense::hover(),
+    );
+    let at = egui::pos2(
+        rect.right() - galley.size().x,
+        rect.center().y - galley.size().y / 2.0,
+    );
     ui.painter().galley(at, galley.clone(), color);
     if galley.elided {
         return resp.on_hover_text(crate::i18n::t(text));
@@ -38,10 +56,18 @@ pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// Read-only value — in a field frame (like a disabled cadcraft field).
 pub fn value_box(ui: &mut egui::Ui, text: impl Into<String>) {
     let v = ui.visuals();
-    egui::Frame::new().fill(v.extreme_bg_color).stroke(egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color)).corner_radius(3).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
-        ui.set_min_width(VALUE_W);
-        ui.add(egui::Label::new(text.into()).truncate());
-    });
+    egui::Frame::new()
+        .fill(v.extreme_bg_color)
+        .stroke(egui::Stroke::new(
+            1.0,
+            v.widgets.noninteractive.bg_stroke.color,
+        ))
+        .corner_radius(3)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.set_min_width(VALUE_W);
+            ui.add(egui::Label::new(text.into()).truncate());
+        });
 }
 
 /// A numeric field edit is finished: drag released or typed from the keyboard.
@@ -96,17 +122,26 @@ pub fn position_editor(ui: &mut egui::Ui, pos: [f64; 3]) -> Option<[f64; 3]> {
 }
 
 /// Pick from a list of names; `none` — allow "—". Returns the choice if it changed.
-pub fn choose(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, names: &[String], none: bool) -> Option<Option<String>> {
+pub fn choose(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    value: Option<&str>,
+    names: &[String],
+    none: bool,
+) -> Option<Option<String>> {
     let mut chosen = value.map(str::to_owned);
     // Built-in names (fasteners) are stored in English and shown in the interface language.
-    egui::ComboBox::from_id_salt(key).width(VALUE_W).selected_text(value.map_or_else(|| "—".to_string(), crate::i18n::t)).show_ui(ui, |ui| {
-        if none {
-            ui.selectable_value(&mut chosen, None, "—");
-        }
-        for n in names {
-            ui.selectable_value(&mut chosen, Some(n.clone()), crate::i18n::t(n));
-        }
-    });
+    egui::ComboBox::from_id_salt(key)
+        .width(VALUE_W)
+        .selected_text(value.map_or_else(|| "—".to_string(), crate::i18n::t))
+        .show_ui(ui, |ui| {
+            if none {
+                ui.selectable_value(&mut chosen, None, "—");
+            }
+            for n in names {
+                ui.selectable_value(&mut chosen, Some(n.clone()), crate::i18n::t(n));
+            }
+        });
     (chosen.as_deref() != value).then_some(chosen)
 }
 
@@ -119,58 +154,105 @@ pub struct Pick {
 }
 
 /// Picker over the project's names plus the library ones the project does not have yet.
-fn choose_pick(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &[String], library: &[String], none: bool) -> Option<Pick> {
+fn choose_pick(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    value: Option<&str>,
+    project: &[String],
+    library: &[String],
+    none: bool,
+) -> Option<Pick> {
     let mut chosen = value.map(str::to_owned);
     let mut import = false;
-    egui::ComboBox::from_id_salt(key).width(VALUE_W).selected_text(value.map_or_else(|| "—".to_string(), str::to_owned)).show_ui(ui, |ui| {
-        if none {
-            ui.selectable_value(&mut chosen, None, "—");
-        }
-        // User data: never translated.
-        for n in project {
-            ui.selectable_value(&mut chosen, Some(n.clone()), n);
-        }
-        let extra: Vec<&String> = library.iter().filter(|n| !project.contains(n)).collect();
-        if !extra.is_empty() {
-            ui.separator();
-            ui.weak(crate::i18n::t("Library"));
-            for n in extra {
-                if ui.selectable_label(chosen.as_deref() == Some(n.as_str()), n).clicked() {
-                    chosen = Some(n.clone());
-                    import = true;
+    egui::ComboBox::from_id_salt(key)
+        .width(VALUE_W)
+        .selected_text(value.map_or_else(|| "—".to_string(), str::to_owned))
+        .show_ui(ui, |ui| {
+            if none {
+                ui.selectable_value(&mut chosen, None, "—");
+            }
+            // User data: never translated.
+            for n in project {
+                ui.selectable_value(&mut chosen, Some(n.clone()), n);
+            }
+            let extra: Vec<&String> = library.iter().filter(|n| !project.contains(n)).collect();
+            if !extra.is_empty() {
+                ui.separator();
+                ui.weak(crate::i18n::t("Library"));
+                for n in extra {
+                    if ui
+                        .selectable_label(chosen.as_deref() == Some(n.as_str()), n)
+                        .clicked()
+                    {
+                        chosen = Some(n.clone());
+                        import = true;
+                    }
                 }
             }
-        }
-    });
-    (chosen.as_deref() != value).then_some(Pick { name: chosen, import })
+        });
+    (chosen.as_deref() != value).then_some(Pick {
+        name: chosen,
+        import,
+    })
 }
 
 /// Board material: the project's own and the library's.
-pub fn choose_material(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &Project, none: bool) -> Option<Pick> {
+pub fn choose_material(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    value: Option<&str>,
+    project: &Project,
+    none: bool,
+) -> Option<Pick> {
     let in_project: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
-    let library: Vec<String> = design::catalog::load_materials().into_iter().map(|m| m.name).collect();
+    let library: Vec<String> = design::catalog::load_materials()
+        .into_iter()
+        .map(|m| m.name)
+        .collect();
     choose_pick(ui, key, value, &in_project, &library, none)
 }
 
 /// Edge banding: the project's own and the library's.
-pub fn choose_edge(ui: &mut egui::Ui, key: impl std::hash::Hash + std::fmt::Debug, value: Option<&str>, project: &Project, none: bool) -> Option<Pick> {
+pub fn choose_edge(
+    ui: &mut egui::Ui,
+    key: impl std::hash::Hash + std::fmt::Debug,
+    value: Option<&str>,
+    project: &Project,
+    none: bool,
+) -> Option<Pick> {
     let in_project: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
-    let library: Vec<String> = design::catalog::load_edges().into_iter().map(|e| e.name).collect();
+    let library: Vec<String> = design::catalog::load_edges()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
     choose_pick(ui, key, value, &in_project, &library, none)
 }
 
 /// Commands for a pick: the library copy first (when the name comes from the library), then the setter that
 /// names it — the setters only accept entries the project has.
-fn push_pick(cmds: &mut Cmds, set_cmd: &'static str, id: u32, key: &str, banding: bool, pick: Pick) {
+fn push_pick(
+    cmds: &mut Cmds,
+    set_cmd: &'static str,
+    id: u32,
+    key: &str,
+    banding: bool,
+    pick: Pick,
+) {
     if pick.import {
-        cmds.push((if banding { "edge.use" } else { "material.use" }, json!({ "name": &pick.name })));
+        cmds.push((
+            if banding { "edge.use" } else { "material.use" },
+            json!({ "name": &pick.name }),
+        ));
     }
     cmds.push((set_cmd, json!({ "id": id, key: pick.name })));
 }
 
 /// Fastener names from the project catalog (without article number).
 pub fn fastener_names(p: &Project) -> Vec<String> {
-    p.defs().iter().map(|d| d.name.split('\r').next().unwrap_or(&d.name).to_string()).collect()
+    p.defs()
+        .iter()
+        .map(|d| d.name.split('\r').next().unwrap_or(&d.name).to_string())
+        .collect()
 }
 
 /// Corner module: all parameters.
@@ -184,7 +266,14 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
             set("name", json!(n));
         }
         ui.end_row();
-        for (key, label, value) in [("width_x", "Wing X", c.width_x), ("width_z", "Wing Z", c.width_z), ("height", "Height", c.height), ("depth", "Depth", c.depth), ("plinth", "Plinth", c.plinth), ("door_gap", "Door gap", c.door_gap)] {
+        for (key, label, value) in [
+            ("width_x", "Wing X", c.width_x),
+            ("width_z", "Wing Z", c.width_z),
+            ("height", "Height", c.height),
+            ("depth", "Depth", c.depth),
+            ("plinth", "Plinth", c.plinth),
+            ("door_gap", "Door gap", c.door_gap),
+        ] {
             caption(ui, label);
             if let Some(v) = mm(ui, value, 0.0..=6000.0) {
                 set(key, json!(v));
@@ -203,18 +292,33 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
         }
         ui.end_row();
         caption(ui, "Fasteners");
-        if let Some(v) = choose(ui, ("corner_fast", id), c.fastener.as_deref(), &fastener_names(project), true) {
+        if let Some(v) = choose(
+            ui,
+            ("corner_fast", id),
+            c.fastener.as_deref(),
+            &fastener_names(project),
+            true,
+        ) {
             set("fastener", json!(v));
         }
         ui.end_row();
         for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.as_str()), false),
-            ("door_material", "Door material", c.door_material.as_deref(), false),
+            (
+                "door_material",
+                "Door material",
+                c.door_material.as_deref(),
+                false,
+            ),
             ("back", "Back panel", c.back.as_deref(), false),
             ("edge", "Edge banding", c.edge.as_deref(), true),
         ] {
             caption(ui, label);
-            let picked = if banding { choose_edge(ui, (key, "corner", id), value, project, key != "material") } else { choose_material(ui, (key, "corner", id), value, project, key != "material") };
+            let picked = if banding {
+                choose_edge(ui, (key, "corner", id), value, project, key != "material")
+            } else {
+                choose_material(ui, (key, "corner", id), value, project, key != "material")
+            };
             if let Some(p) = picked {
                 push_pick(&mut picks, "corner.set", id, key, banding, p);
             }
@@ -243,7 +347,13 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
         cmds.push(("corner.set", json!({ "id": id, "shelves": s })));
     }
     ui.horizontal(|ui| {
-        if ui.button(crate::i18n::t("Explode into panels")).on_hover_text(crate::i18n::t("Parts become separate panels of a block; module parameters stop applying")).clicked() {
+        if ui
+            .button(crate::i18n::t("Explode into panels"))
+            .on_hover_text(crate::i18n::t(
+                "Parts become separate panels of a block; module parameters stop applying",
+            ))
+            .clicked()
+        {
             cmds.push(("corner.explode", json!({ "id": id })));
         }
         if ui.button(crate::i18n::t("Delete corner unit")).clicked() {
@@ -253,7 +363,12 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
 }
 
 /// Countertop: all parameters.
-pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Countertop, cmds: &mut Cmds) {
+pub fn countertop_editor(
+    ui: &mut egui::Ui,
+    project: &Project,
+    ct: &design::Countertop,
+    cmds: &mut Cmds,
+) {
     let id = ct.id;
     let mut set = |key: &str, v: Value| cmds.push(("countertop.set", json!({ "id": id, key: v })));
     let mut picks: Cmds = Vec::new();
@@ -263,7 +378,10 @@ pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Coun
             set("name", json!(n));
         }
         ui.end_row();
-        for (key, label, value) in [("length", "Length", ct.length), ("depth", "Depth", ct.depth)] {
+        for (key, label, value) in [
+            ("length", "Length", ct.length),
+            ("depth", "Depth", ct.depth),
+        ] {
             caption(ui, label);
             if let Some(v) = mm(ui, value, 10.0..=6000.0) {
                 set(key, json!(v));
@@ -298,7 +416,13 @@ pub fn countertop_editor(ui: &mut egui::Ui, project: &Project, ct: &design::Coun
 }
 
 /// Standalone tree panel: name, material, role, texture, position; sizes come from the contour.
-pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel, size: (f64, f64, f64), cmds: &mut Cmds) {
+pub fn panel_editor(
+    ui: &mut egui::Ui,
+    project: &Project,
+    fp: &design::FreePanel,
+    size: (f64, f64, f64),
+    cmds: &mut Cmds,
+) {
     let id = fp.id;
     let mut set = |key: &str, v: Value| cmds.push(("panel.set", json!({ "id": id, key: v })));
     let mut picks: Cmds = Vec::new();
@@ -315,32 +439,50 @@ pub fn panel_editor(ui: &mut egui::Ui, project: &Project, fp: &design::FreePanel
         ui.end_row();
         caption(ui, "Purpose");
         let mut kind = fp.kind;
-        egui::ComboBox::from_id_salt(("pk", id)).selected_text(kind_name(kind)).show_ui(ui, |ui| {
-            for k in [design::Kind::Body, design::Kind::Back, design::Kind::Door, design::Kind::Drawer, design::Kind::Sliding] {
-                ui.selectable_value(&mut kind, k, kind_name(k));
-            }
-        });
+        egui::ComboBox::from_id_salt(("pk", id))
+            .selected_text(kind_name(kind))
+            .show_ui(ui, |ui| {
+                for k in [
+                    design::Kind::Body,
+                    design::Kind::Back,
+                    design::Kind::Door,
+                    design::Kind::Drawer,
+                    design::Kind::Sliding,
+                ] {
+                    ui.selectable_value(&mut kind, k, kind_name(k));
+                }
+            });
         if kind != fp.kind {
             set("kind", json!(kind));
         }
         ui.end_row();
         caption(ui, "Texture");
         let mut tex = fp.texture;
-        egui::ComboBox::from_id_salt(("pt", id)).selected_text(texture_name(tex)).show_ui(ui, |ui| {
-            for t in [Texture::Horizontal, Texture::Vertical, Texture::Default] {
-                ui.selectable_value(&mut tex, t, texture_name(t));
-            }
-        });
+        egui::ComboBox::from_id_salt(("pt", id))
+            .selected_text(texture_name(tex))
+            .show_ui(ui, |ui| {
+                for t in [Texture::Horizontal, Texture::Vertical, Texture::Default] {
+                    ui.selectable_value(&mut tex, t, texture_name(t));
+                }
+            });
         if tex != fp.texture {
             set("texture", json!(tex));
         }
         ui.end_row();
         caption(ui, "Dimensions");
-        ui.label(crate::i18n::t(format!("{} × {} × {} mm", size.0, size.1, size.2)));
+        ui.label(crate::i18n::t(format!(
+            "{} × {} × {} mm",
+            size.0, size.1, size.2
+        )));
         ui.end_row();
-        caption(ui, "Panel origin").on_hover_text(crate::i18n::t("Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"));
+        caption(ui, "Panel origin").on_hover_text(crate::i18n::t(
+            "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis",
+        ));
         if let Some(origin) = position_editor(ui, fp.frame.origin) {
-            set("frame", json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }));
+            set(
+                "frame",
+                json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }),
+            );
         }
         ui.end_row();
     });
@@ -372,8 +514,14 @@ pub fn texture_name(t: Texture) -> &'static str {
 /// and returned on leaving the field or Enter, if it differs from `value`.
 pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Option<String> {
     let id = egui::Id::new(key);
-    let mut draft = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_else(|| value.to_owned());
-    let r = ui.add(egui::TextEdit::singleline(&mut draft).id(id.with("edit")).desired_width(ui.available_width().min(320.0)));
+    let mut draft = ui
+        .data_mut(|d| d.get_temp::<String>(id))
+        .unwrap_or_else(|| value.to_owned());
+    let r = ui.add(
+        egui::TextEdit::singleline(&mut draft)
+            .id(id.with("edit"))
+            .desired_width(ui.available_width().min(320.0)),
+    );
     if r.lost_focus() {
         ui.data_mut(|d| d.remove::<String>(id));
         return (draft != value).then_some(draft);
@@ -405,14 +553,18 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             caption(ui, label);
             let mut v = value;
             // Apply on release so that a drag yields a single undo step.
-            let r = crate::expr::add(ui, &mut v, |d| d.range(min..=6000.0).suffix(crate::i18n::t(" mm")));
+            let r = crate::expr::add(ui, &mut v, |d| {
+                d.range(min..=6000.0).suffix(crate::i18n::t(" mm"))
+            });
             if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != value {
                 set(key, json!(v));
             }
             ui.end_row();
         }
         if c.plinth > 0.0 {
-            caption(ui, "Plinth on legs").on_hover_text(crate::i18n::t("Adjustable legs instead of the plinth board: the side panels stand on them"));
+            caption(ui, "Plinth on legs").on_hover_text(crate::i18n::t(
+                "Adjustable legs instead of the plinth board: the side panels stand on them",
+            ));
             let mut on = c.legs;
             if ui.checkbox(&mut on, "").changed() {
                 set("legs", json!(on));
@@ -429,8 +581,16 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             set("drawer_depth", json!(v));
         }
         ui.end_row();
-        caption(ui, "Fasteners").on_hover_text(crate::i18n::t("Drilling for all cabinet joints; shelves on shelf supports"));
-        if let Some(v) = choose(ui, ("cab_fast", id), c.fastener.as_deref(), &fastener_names(project), true) {
+        caption(ui, "Fasteners").on_hover_text(crate::i18n::t(
+            "Drilling for all cabinet joints; shelves on shelf supports",
+        ));
+        if let Some(v) = choose(
+            ui,
+            ("cab_fast", id),
+            c.fastener.as_deref(),
+            &fastener_names(project),
+            true,
+        ) {
             set("fastener", json!(v));
         }
         ui.end_row();
@@ -443,7 +603,13 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
         ui.end_row();
         caption(ui, "Method").on_hover_text(crate::i18n::t("Manufacturing method of this cabinet"));
         let method_names: Vec<String> = project.methods.iter().map(|m| m.name.clone()).collect();
-        if let Some(v) = choose(ui, ("cab_method", id), c.method.as_deref(), &method_names, true) {
+        if let Some(v) = choose(
+            ui,
+            ("cab_method", id),
+            c.method.as_deref(),
+            &method_names,
+            true,
+        ) {
             set("method", json!(v));
         }
         ui.end_row();
@@ -454,9 +620,13 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
         }
         ui.end_row();
         if c.doors > 0 {
-            caption(ui, "Door overhang").on_hover_text(crate::i18n::t("How far the doors hang below the cabinet, mm"));
+            caption(ui, "Door overhang").on_hover_text(crate::i18n::t(
+                "How far the doors hang below the cabinet, mm",
+            ));
             let mut over = c.door_overhang;
-            let r = crate::expr::add(ui, &mut over, |d| d.range(0.0..=200.0).suffix(crate::i18n::t(" mm")));
+            let r = crate::expr::add(ui, &mut over, |d| {
+                d.range(0.0..=200.0).suffix(crate::i18n::t(" mm"))
+            });
             if (r.drag_stopped() || (r.changed() && !r.dragged())) && over != c.door_overhang {
                 set("door_overhang", json!(over));
             }
@@ -464,12 +634,21 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
         }
         for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.clone()), false),
-            ("door_material", "Door material", c.door_material.clone(), false),
+            (
+                "door_material",
+                "Door material",
+                c.door_material.clone(),
+                false,
+            ),
             ("back", "Back panel", c.back.clone(), false),
             ("edge", "Edge banding", c.edge.clone(), true),
         ] {
             caption(ui, label);
-            let picked = if banding { choose_edge(ui, (key, id), value.as_deref(), project, key != "material") } else { choose_material(ui, (key, id), value.as_deref(), project, key != "material") };
+            let picked = if banding {
+                choose_edge(ui, (key, id), value.as_deref(), project, key != "material")
+            } else {
+                choose_material(ui, (key, id), value.as_deref(), project, key != "material")
+            };
             if let Some(p) = picked {
                 push_pick(&mut picks, "cabinet.set", id, key, banding, p);
             }
@@ -483,10 +662,15 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             }
             ui.end_row();
             if let Some(g) = c.back_groove {
-                for (key, label, value) in [("offset", "Groove from the back edge", g.offset), ("depth", "Groove depth", g.depth)] {
+                for (key, label, value) in [
+                    ("offset", "Groove from the back edge", g.offset),
+                    ("depth", "Groove depth", g.depth),
+                ] {
                     caption(ui, label);
                     let mut v = value;
-                    let r = crate::expr::add(ui, &mut v, |d| d.range(0.0..=100.0).suffix(crate::i18n::t(" mm")));
+                    let r = crate::expr::add(ui, &mut v, |d| {
+                        d.range(0.0..=100.0).suffix(crate::i18n::t(" mm"))
+                    });
                     if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != value {
                         let mut g = serde_json::to_value(g).unwrap_or_default();
                         g[key] = json!(v);
@@ -506,11 +690,15 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
     });
     cmds.extend(picks);
 
-    ui.label(crate::i18n::t("Partitions (left face from the left edge, mm):"));
+    ui.label(crate::i18n::t(
+        "Partitions (left face from the left edge, mm):",
+    ));
     for (i, &x) in c.partitions.iter().enumerate() {
         ui.horizontal(|ui| {
             let mut v = x;
-            let r = crate::expr::add(ui, &mut v, |d| d.range(0.0..=c.width).suffix(crate::i18n::t(" mm")));
+            let r = crate::expr::add(ui, &mut v, |d| {
+                d.range(0.0..=c.width).suffix(crate::i18n::t(" mm"))
+            });
             if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != x {
                 let mut xs = c.partitions.clone();
                 xs[i] = v;
@@ -521,22 +709,38 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
             }
         });
     }
-    if ui.button(crate::i18n::t("+ Partition in the middle")).clicked() {
+    if ui
+        .button(crate::i18n::t("+ Partition in the middle"))
+        .clicked()
+    {
         let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-        cmds.push(("partition.add", json!({ "cabinet": id, "x": ((c.width - t) / 2.0).round() })));
+        cmds.push((
+            "partition.add",
+            json!({ "cabinet": id, "x": ((c.width - t) / 2.0).round() }),
+        ));
     }
 
-    ui.label(crate::i18n::t("Shelves (section, height from the bottom, mm):"));
+    ui.label(crate::i18n::t(
+        "Shelves (section, height from the bottom, mm):",
+    ));
     for (i, sh) in c.shelves.iter().enumerate() {
         ui.horizontal(|ui| {
             let (mut sec, mut h) = (sh.section, sh.height);
-            let r1 = crate::expr::add(ui, &mut sec, |d| d.range(0..=c.partitions.len()).prefix("section"));
-            let r2 = crate::expr::add(ui, &mut h, |d| d.range(0.0..=c.height).suffix(crate::i18n::t(" mm")));
+            let r1 = crate::expr::add(ui, &mut sec, |d| {
+                d.range(0..=c.partitions.len()).prefix("section")
+            });
+            let r2 = crate::expr::add(ui, &mut h, |d| {
+                d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
+            });
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
             if (done(&r1) || done(&r2)) && (sec != sh.section || h != sh.height) {
                 let mut shelves = c.shelves.clone();
                 // Keep the persistent id: editing a shelf must not change the identity of its part.
-                shelves[i] = design::Shelf { id: shelves[i].id, section: sec, height: h };
+                shelves[i] = design::Shelf {
+                    id: shelves[i].id,
+                    section: sec,
+                    height: h,
+                };
                 cmds.push(("cabinet.set", json!({ "id": id, "shelves": shelves })));
             }
             if ui.small_button(crate::i18n::t("delete")).clicked() {
@@ -546,16 +750,31 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
     }
     ui.horizontal(|ui| {
         for sec in 0..=c.partitions.len() {
-            if ui.button(crate::i18n::t(format!("+ Shelf in section {}", sec))).clicked() {
-                let top = c.shelves.iter().filter(|s| s.section == sec).map(|s| s.height).fold(0.0, f64::max);
-                cmds.push(("shelf.add", json!({ "cabinet": id, "section": sec, "height": top + 350.0 })));
+            if ui
+                .button(crate::i18n::t(format!("+ Shelf in section {}", sec)))
+                .clicked()
+            {
+                let top = c
+                    .shelves
+                    .iter()
+                    .filter(|s| s.section == sec)
+                    .map(|s| s.height)
+                    .fold(0.0, f64::max);
+                cmds.push((
+                    "shelf.add",
+                    json!({ "cabinet": id, "section": sec, "height": top + 350.0 }),
+                ));
             }
         }
     });
-    ui.label(crate::i18n::t("Drawers (front heights from the bottom up, mm):"));
+    ui.label(crate::i18n::t(
+        "Drawers (front heights from the bottom up, mm):",
+    ));
     if !c.partitions.is_empty() {
         let mut sec = c.drawer_section;
-        let r = crate::expr::add(ui, &mut sec, |d| d.range(0..=c.partitions.len()).prefix("in section"));
+        let r = crate::expr::add(ui, &mut sec, |d| {
+            d.range(0..=c.partitions.len()).prefix("in section")
+        });
         if (r.drag_stopped() || (r.changed() && !r.dragged())) && sec != c.drawer_section {
             cmds.push(("cabinet.set", json!({ "id": id, "drawer_section": sec })));
         }
@@ -593,7 +812,6 @@ pub fn cabinet_editor(ui: &mut egui::Ui, project: &Project, c: &design::Cabinet,
     }
 }
 
-
 /// `cabinet.set` that removes one drawer front. The ids of the remaining fronts stay with them.
 pub fn remove_drawer(c: &design::Cabinet, i: usize) -> Cmds {
     let mut drawers = c.drawers.clone();
@@ -602,7 +820,10 @@ pub fn remove_drawer(c: &design::Cabinet, i: usize) -> Cmds {
     if i < drawer_ids.len() {
         drawer_ids.remove(i);
     }
-    vec![("cabinet.set", json!({ "id": c.id, "drawers": drawers, "drawer_ids": drawer_ids }))]
+    vec![(
+        "cabinet.set",
+        json!({ "id": c.id, "drawers": drawers, "drawer_ids": drawer_ids }),
+    )]
 }
 
 /// Segment points for drawing (arcs as a polyline).
@@ -614,18 +835,27 @@ fn seg_points(s: &cabinetcraft_core::contour::Seg) -> Vec<[f64; 2]> {
             let r = (a[0] - c[0]).hypot(a[1] - c[1]);
             let ang = |p: [f64; 2]| (p[1] - c[1]).atan2(p[0] - c[0]);
             let tau = std::f64::consts::TAU;
-            let sweep = if ccw { ang(b) - ang(a) } else { ang(a) - ang(b) }.rem_euclid(tau);
+            let sweep = if ccw {
+                ang(b) - ang(a)
+            } else {
+                ang(a) - ang(b)
+            }
+            .rem_euclid(tau);
             let sweep = if sweep < 1e-12 { tau } else { sweep };
             let sign = if ccw { 1.0 } else { -1.0 };
-            (0..=32).map(|i| {
-                let t = ang(a) + sign * sweep * i as f64 / 32.0;
-                [c[0] + r * t.cos(), c[1] + r * t.sin()]
-            }).collect()
+            (0..=32)
+                .map(|i| {
+                    let t = ang(a) + sign * sweep * i as f64 / 32.0;
+                    [c[0] + r * t.cos(), c[1] + r * t.sin()]
+                })
+                .collect()
         }
-        Seg::Circle { c, r } => (0..=48).map(|i| {
-            let t = std::f64::consts::TAU * i as f64 / 48.0;
-            [c[0] + r * t.cos(), c[1] + r * t.sin()]
-        }).collect(),
+        Seg::Circle { c, r } => (0..=48)
+            .map(|i| {
+                let t = std::f64::consts::TAU * i as f64 / 48.0;
+                [c[0] + r * t.cos(), c[1] + r * t.sin()]
+            })
+            .collect(),
     }
 }
 
@@ -639,28 +869,64 @@ pub struct ContourClick {
 
 /// Panel contour diagram (as in Bazis when edge banding: panel parallel to the screen). Banded edges —
 /// thick line with a thickness label, edge under the cursor — orange, vertices — circles.
-pub fn contour_view(ui: &mut egui::Ui, segs: &[cabinetcraft_core::contour::Seg], edges: &[cabinetcraft_core::panel::Edge], height: f32) -> Option<ContourClick> {
+pub fn contour_view(
+    ui: &mut egui::Ui,
+    segs: &[cabinetcraft_core::contour::Seg],
+    edges: &[cabinetcraft_core::panel::Edge],
+    height: f32,
+) -> Option<ContourClick> {
     use egui::{Color32, Pos2, Stroke};
-    let (resp, painter) = ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::click());
+    let (resp, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
     let (lo, hi) = cabinetcraft_core::contour::bounds(segs)?;
     let area = resp.rect.shrink(18.0);
-    let k = (area.width() as f64 / (hi[0] - lo[0]).max(1.0)).min(area.height() as f64 / (hi[1] - lo[1]).max(1.0));
-    let off = egui::vec2((area.width() - ((hi[0] - lo[0]) * k) as f32) / 2.0, -(area.height() - ((hi[1] - lo[1]) * k) as f32) / 2.0);
-    let to = |p: [f64; 2]| Pos2::new(area.left() + ((p[0] - lo[0]) * k) as f32, area.bottom() - ((p[1] - lo[1]) * k) as f32) + off;
+    let k = (area.width() as f64 / (hi[0] - lo[0]).max(1.0))
+        .min(area.height() as f64 / (hi[1] - lo[1]).max(1.0));
+    let off = egui::vec2(
+        (area.width() - ((hi[0] - lo[0]) * k) as f32) / 2.0,
+        -(area.height() - ((hi[1] - lo[1]) * k) as f32) / 2.0,
+    );
+    let to = |p: [f64; 2]| {
+        Pos2::new(
+            area.left() + ((p[0] - lo[0]) * k) as f32,
+            area.bottom() - ((p[1] - lo[1]) * k) as f32,
+        ) + off
+    };
     let from = |q: Pos2| {
         let q = q - off;
-        [((q.x - area.left()) as f64 / k + lo[0]).round(), ((area.bottom() - q.y) as f64 / k + lo[1]).round()]
+        [
+            ((q.x - area.left()) as f64 / k + lo[0]).round(),
+            ((area.bottom() - q.y) as f64 / k + lo[1]).round(),
+        ]
     };
     painter.rect_filled(resp.rect, 4.0, Color32::from_gray(245));
-    let mouse = ui.ctx().pointer_hover_pos().filter(|m| resp.rect.contains(*m));
-    let polylines: Vec<Vec<Pos2>> = segs.iter().map(|s| seg_points(s).into_iter().map(to).collect()).collect();
-    let dist = |m: Pos2, pl: &[Pos2]| pl.windows(2).map(|w| {
-        let (a, b) = (w[0], w[1]);
-        let ab = b - a;
-        let t = ((m - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
-        (a + ab * t - m).length()
-    }).fold(f32::MAX, f32::min);
-    let hovered = mouse.and_then(|m| (0..segs.len()).map(|i| (i, dist(m, &polylines[i]))).filter(|(_, d)| *d < 10.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(i, _)| i));
+    let mouse = ui
+        .ctx()
+        .pointer_hover_pos()
+        .filter(|m| resp.rect.contains(*m));
+    let polylines: Vec<Vec<Pos2>> = segs
+        .iter()
+        .map(|s| seg_points(s).into_iter().map(to).collect())
+        .collect();
+    let dist = |m: Pos2, pl: &[Pos2]| {
+        pl.windows(2)
+            .map(|w| {
+                let (a, b) = (w[0], w[1]);
+                let ab = b - a;
+                let t = ((m - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+                (a + ab * t - m).length()
+            })
+            .fold(f32::MAX, f32::min)
+    };
+    let hovered = mouse.and_then(|m| {
+        (0..segs.len())
+            .map(|i| (i, dist(m, &polylines[i])))
+            .filter(|(_, d)| *d < 10.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    });
     for (i, pl) in polylines.iter().enumerate() {
         let edge = edges.iter().find(|e| e.segment == i && e.thickness > 0.0);
         let stroke = match (Some(i) == hovered, edge) {
@@ -670,28 +936,63 @@ pub fn contour_view(ui: &mut egui::Ui, segs: &[cabinetcraft_core::contour::Seg],
         };
         painter.add(egui::Shape::line(pl.clone(), stroke));
         // Middle of the polyline: for a line segment — between the ends.
-        let mid = if pl.len() == 2 { pl[0] + (pl[1] - pl[0]) / 2.0 } else { pl[pl.len() / 2] };
+        let mid = if pl.len() == 2 {
+            pl[0] + (pl[1] - pl[0]) / 2.0
+        } else {
+            pl[pl.len() / 2]
+        };
         let label = match edge {
             Some(e) => format!("{} · {}", i, e.thickness),
             None => i.to_string(),
         };
-        painter.text(mid, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), Color32::from_rgb(20, 60, 160));
+        painter.text(
+            mid,
+            egui::Align2::CENTER_CENTER,
+            label,
+            egui::FontId::proportional(11.0),
+            Color32::from_rgb(20, 60, 160),
+        );
     }
     // Vertices: ends of line segments and arcs.
-    let vertices: Vec<[f64; 2]> = segs.iter().filter(|s| !matches!(s, cabinetcraft_core::contour::Seg::Circle { .. })).map(|s| cabinetcraft_core::contour::ends(s).0).collect();
-    let vertex = mouse.and_then(|m| vertices.iter().copied().filter(|&v| (to(v) - m).length() < 9.0).min_by(|a, b| (to(*a) - m).length().total_cmp(&(to(*b) - m).length())));
+    let vertices: Vec<[f64; 2]> = segs
+        .iter()
+        .filter(|s| !matches!(s, cabinetcraft_core::contour::Seg::Circle { .. }))
+        .map(|s| cabinetcraft_core::contour::ends(s).0)
+        .collect();
+    let vertex = mouse.and_then(|m| {
+        vertices
+            .iter()
+            .copied()
+            .filter(|&v| (to(v) - m).length() < 9.0)
+            .min_by(|a, b| (to(*a) - m).length().total_cmp(&(to(*b) - m).length()))
+    });
     for &v in &vertices {
         let hot = Some(v) == vertex;
-        painter.circle(to(v), if hot { 5.0 } else { 2.5 }, if hot { Color32::from_rgb(230, 120, 0) } else { Color32::from_gray(90) }, Stroke::NONE);
+        painter.circle(
+            to(v),
+            if hot { 5.0 } else { 2.5 },
+            if hot {
+                Color32::from_rgb(230, 120, 0)
+            } else {
+                Color32::from_gray(90)
+            },
+            Stroke::NONE,
+        );
     }
     if let Some(v) = vertex {
-        resp.clone().on_hover_text(crate::i18n::t(format!("Vertex ({}, {})", v[0], v[1])));
+        resp.clone()
+            .on_hover_text(crate::i18n::t(format!("Vertex ({}, {})", v[0], v[1])));
     } else if let Some(i) = hovered {
         let len = cabinetcraft_core::contour::length(&segs[i]);
-        resp.clone().on_hover_text(crate::i18n::t(format!("Edge {i}: {len:.1} mm")));
+        resp.clone()
+            .on_hover_text(crate::i18n::t(format!("Edge {i}: {len:.1} mm")));
     }
     let point = mouse.map(from)?;
-    resp.clicked().then_some(ContourClick { segment: hovered, vertex, point })
+    resp.clicked().then_some(ContourClick {
+        segment: hovered,
+        vertex,
+        point,
+    })
 }
 
 #[cfg(test)]
@@ -703,7 +1004,11 @@ mod tests {
     #[test]
     fn removing_a_drawer_keeps_the_other_drawer_ids() {
         let mut s = Session::new(Project::new("Drawers"));
-        s.execute("material.add", &json!({ "name": "Chipboard 16", "thickness": 16 })).unwrap();
+        s.execute(
+            "material.add",
+            &json!({ "name": "Chipboard 16", "thickness": 16 }),
+        )
+        .unwrap();
         let id = s
             .execute("cabinet.add", &json!({ "width": 800, "height": 2000, "depth": 600, "material": "Chipboard 16", "drawers": [140, 140, 140] }))
             .unwrap()["id"]
@@ -720,8 +1025,21 @@ mod tests {
             .map(|p| p.key)
             .filter(|k| k.contains(":drawer:"))
             .collect();
-        assert!(keys.iter().any(|k| k == &format!("{id}:drawer:{}:front", before[0])), "the bottom front keeps its key: {keys:?}");
-        assert!(keys.iter().any(|k| k == &format!("{id}:drawer:{}:front", before[2])), "the top front keeps its key: {keys:?}");
-        assert!(!keys.iter().any(|k| k == &format!("{id}:drawer:{}:front", before[1])), "the removed front is gone: {keys:?}");
+        assert!(
+            keys.iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[0])),
+            "the bottom front keeps its key: {keys:?}"
+        );
+        assert!(
+            keys.iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[2])),
+            "the top front keeps its key: {keys:?}"
+        );
+        assert!(
+            !keys
+                .iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[1])),
+            "the removed front is gone: {keys:?}"
+        );
     }
 }

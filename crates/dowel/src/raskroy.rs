@@ -8,8 +8,8 @@
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::fmt::Write;
 
-use crate::i18n::bazis;
 use crate::contour::Seg;
+use crate::i18n::bazis;
 use crate::panel::{Edge, Panel, RectSide, Texture};
 
 /// GUID of the "smooth edge" profile from the references.
@@ -23,7 +23,10 @@ fn num(v: f64) -> String {
 }
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// `Name\rArticle` → (name, article).
@@ -131,7 +134,12 @@ fn arc(x: &mut X, i: usize, a: [f64; 2], b: Option<[f64; 2]>, c: [f64; 2], ccw: 
     x.open("TF");
     for (tag, tx) in [("DIR", -sx * c[0]), ("INV", c[0])] {
         let ty = if tag == "DIR" { -c[1] } else { c[1] };
-        let m = [[sx, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, sx, 0.0], [tx, ty, 0.0, 1.0]];
+        let m = [
+            [sx, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, sx, 0.0],
+            [tx, ty, 0.0, 1.0],
+        ];
         x.open(tag);
         for (r, row) in m.iter().enumerate() {
             for (k, v) in row.iter().enumerate() {
@@ -147,7 +155,10 @@ fn arc(x: &mut X, i: usize, a: [f64; 2], b: Option<[f64; 2]>, c: [f64; 2], ccw: 
 
 fn contour(x: &mut X, tag: &str, segs: &[Seg]) {
     // The perimeter is written before the elements — compute it ahead into a temporary buffer.
-    let mut body = X { s: String::new(), depth: x.depth + 2 };
+    let mut body = X {
+        s: String::new(),
+        depth: x.depth + 2,
+    };
     let mut perimeter = 0.0;
     let mut n = 0;
     for s in segs {
@@ -187,7 +198,11 @@ fn contour(x: &mut X, tag: &str, segs: &[Seg]) {
 /// of holes with the same diameter and depth.
 fn drilling(x: &mut X, p: &Panel) {
     x.open("DRILLING");
-    for (tag, kind) in [("FACEDRILLING", "FACETOBACKDIR"), ("BACKDRILLING", "BACKTOFACEDIR"), ("EDGEDRILLING", "EDGEDIR")] {
+    for (tag, kind) in [
+        ("FACEDRILLING", "FACETOBACKDIR"),
+        ("BACKDRILLING", "BACKTOFACEDIR"),
+        ("EDGEDRILLING", "EDGEDIR"),
+    ] {
         let holes: Vec<_> = p
             .holes
             .iter()
@@ -285,7 +300,8 @@ fn board(x: &mut X, p: &Panel, sheet: (f64, f64)) {
     }
     x.leaf("COREMATERIALSQUARE", format!("{:.3}", bx * by / 1e6));
     // For rectangular parts the cut length is always along X, for shaped parts along the grain.
-    let along_y = !rect && (p.texture == Texture::Vertical || (p.texture == Texture::Default && by > bx));
+    let along_y =
+        !rect && (p.texture == Texture::Vertical || (p.texture == Texture::Default && by > bx));
     let (l, w) = if along_y { (by, bx) } else { (bx, by) };
     x.leaf("LENGTHCORECUTTING", num(l));
     x.leaf("WIDTHCORECUTTING", num(w));
@@ -296,24 +312,42 @@ fn board(x: &mut X, p: &Panel, sheet: (f64, f64)) {
     drilling(x, p);
     if rect {
         // Blank contour: the same rectangle shrunk to the blank size.
-        let fit = |q: [f64; 2]| [if q[0] > EPS_HALF { bx } else { 0.0 }, if q[1] > EPS_HALF { by } else { 0.0 }];
+        let fit = |q: [f64; 2]| {
+            [
+                if q[0] > EPS_HALF { bx } else { 0.0 },
+                if q[1] > EPS_HALF { by } else { 0.0 },
+            ]
+        };
         let core: Vec<Seg> = p
             .segs
             .iter()
             .map(|s| match *s {
-                Seg::Line { a, b } => Seg::Line { a: fit(a), b: fit(b) },
+                Seg::Line { a, b } => Seg::Line {
+                    a: fit(a),
+                    b: fit(b),
+                },
                 s => s,
             })
             .collect();
         contour(x, "BOARDCONTOURCORE", &core);
-        for (t, pos) in [("CNLB", "LEFTBOTTOM"), ("CNLT", "LEFTTOP"), ("CNRT", "RIGHTTOP"), ("CNRB", "RIGHTBOTTOM")] {
+        for (t, pos) in [
+            ("CNLB", "LEFTBOTTOM"),
+            ("CNLT", "LEFTTOP"),
+            ("CNRT", "RIGHTTOP"),
+            ("CNRB", "RIGHTBOTTOM"),
+        ] {
             x.open(t);
             x.open("CORNERSIMPLE");
             x.leaf("POS", pos);
             x.close("CORNERSIMPLE");
             x.close(t);
         }
-        for (t, side) in [("EDGEBOT", RectSide::Bottom), ("EDGELEFT", RectSide::Left), ("EDGETOP", RectSide::Top), ("EDGERIGHT", RectSide::Right)] {
+        for (t, side) in [
+            ("EDGEBOT", RectSide::Bottom),
+            ("EDGELEFT", RectSide::Left),
+            ("EDGETOP", RectSide::Top),
+            ("EDGERIGHT", RectSide::Right),
+        ] {
             let i = (0..4).find(|&i| p.rect_side(i) == Some(side)).unwrap_or(0);
             edge(x, t, i, edge_of(i));
         }
@@ -335,19 +369,32 @@ const EPS_HALF: f64 = 0.5;
 
 /// Raskroy project as a string (encoding to windows-1251 is done by [`project_xml`]).
 pub fn project_string(name: &str, panels: &[Panel], sheet: impl Fn(&str) -> (f64, f64)) -> String {
-    let mut x = X { s: String::new(), depth: 0 };
+    let mut x = X {
+        s: String::new(),
+        depth: 0,
+    };
     x.s.push_str("<?xml version=\"1.0\" encoding=\"windows-1251\"?>\r\n");
-    let _ = write!(x.s, "<PROJECT version=\"2\" subver=\"7\" name=\"{}\" code=\"\">\r\n", esc(name));
+    let _ = write!(
+        x.s,
+        "<PROJECT version=\"2\" subver=\"7\" name=\"{}\" code=\"\">\r\n",
+        esc(name)
+    );
     x.depth = 1;
 
     let mut cores: Vec<(&str, f64)> = Vec::new();
     let mut edges: Vec<&Edge> = Vec::new();
     for p in panels {
-        if !cores.iter().any(|&(m, t)| m == p.material && t == p.thickness) {
+        if !cores
+            .iter()
+            .any(|&(m, t)| m == p.material && t == p.thickness)
+        {
             cores.push((&p.material, p.thickness));
         }
         for e in &p.edges {
-            if !edges.iter().any(|o| o.material == e.material && o.thickness == e.thickness) {
+            if !edges
+                .iter()
+                .any(|o| o.material == e.material && o.thickness == e.thickness)
+            {
                 edges.push(e);
             }
         }
@@ -385,7 +432,12 @@ pub fn project_string(name: &str, panels: &[Panel], sheet: impl Fn(&str) -> (f64
     x.close("BOARDROOTNODE");
 
     x.open("BINDINGROOTNODE");
-    for t in ["AXISSYM", "FASTENINGANGLES", "ARBITRARYBND", "COMPANENTRYBND"] {
+    for t in [
+        "AXISSYM",
+        "FASTENINGANGLES",
+        "ARBITRARYBND",
+        "COMPANENTRYBND",
+    ] {
         x.qty0(t);
     }
     x.close("BINDINGROOTNODE");
@@ -396,7 +448,10 @@ pub fn project_string(name: &str, panels: &[Panel], sheet: impl Fn(&str) -> (f64
 
 /// Raskroy project in windows-1251; characters outside the encoding become XML numeric references.
 pub fn project_xml(name: &str, panels: &[Panel], sheet: impl Fn(&str) -> (f64, f64)) -> Vec<u8> {
-    encoding_rs::WINDOWS_1251.encode(&project_string(name, panels, sheet)).0.into_owned()
+    encoding_rs::WINDOWS_1251
+        .encode(&project_string(name, panels, sheet))
+        .0
+        .into_owned()
 }
 
 #[cfg(test)]
@@ -414,11 +469,18 @@ mod tests {
     #[test]
     fn cw_arc_matches_reference() {
         // Arc from the reference part "Stoevaya s radiusom prav.": center (100.02, 976.667), from (0, 976.667) clockwise.
-        let mut x = X { s: String::new(), depth: 0 };
+        let mut x = X {
+            s: String::new(),
+            depth: 0,
+        };
         let c = [100.02, 976.667];
         let end = [84.487, 1075.454];
         arc(&mut x, 0, [0.0, 976.667], Some(end), c, false);
-        assert!(x.s.contains("<ANGLESTART>6.2831853</ANGLESTART>"), "{}", x.s);
+        assert!(
+            x.s.contains("<ANGLESTART>6.2831853</ANGLESTART>"),
+            "{}",
+            x.s
+        );
         assert!(x.s.contains("<ANGLEEND>7.698"), "{}", x.s);
         assert!(x.s.contains("<A30>100.02</A30>") && x.s.contains("<A31>-976.667</A31>"));
         assert!(x.s.contains("<X>\r\n") && x.s.contains("<X>0</X>"));

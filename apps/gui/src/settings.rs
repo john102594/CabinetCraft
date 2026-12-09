@@ -105,7 +105,6 @@ impl Default for RenderSettings {
             custom_angle: false,
             yaw: 38.0,
             pitch: 22.0,
-
         }
     }
 }
@@ -120,7 +119,11 @@ pub struct GridSettings {
 
 impl Default for GridSettings {
     fn default() -> Self {
-        GridSettings { on: true, step: 10.0, major: 10 }
+        GridSettings {
+            on: true,
+            step: 10.0,
+            major: 10,
+        }
     }
 }
 
@@ -140,7 +143,10 @@ fn file() -> Option<PathBuf> {
 impl Settings {
     /// Settings from disk; missing or corrupt file means defaults.
     pub fn load() -> Settings {
-        let mut s: Settings = file().and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut s: Settings = file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
         if s.library_dirs.is_empty() && std::path::Path::new("example").exists() {
             s.library_dirs.push("example".into());
         }
@@ -168,42 +174,68 @@ impl Settings {
         if s.theme == "custom"
             && let Some(tokens) = s.custom_theme
         {
-            let name = if s.theme_name.trim().is_empty() { "Custom".to_string() } else { s.theme_name.clone() };
+            let name = if s.theme_name.trim().is_empty() {
+                "Custom".to_string()
+            } else {
+                s.theme_name.clone()
+            };
             let id = format!("installed:{name}");
             if !s.installed_themes.iter().any(|t| t.id == id) {
-                s.installed_themes.push(InstalledTheme { id: id.clone(), name: name.clone(), tokens });
+                s.installed_themes.push(InstalledTheme {
+                    id: id.clone(),
+                    name: name.clone(),
+                    tokens,
+                });
             }
             s.theme = id;
             s.theme_name = name;
             s.custom_theme = None;
         }
-        if s.theme.starts_with("installed:") && !s.installed_themes.iter().any(|t| t.id == s.theme) {
+        if s.theme.starts_with("installed:") && !s.installed_themes.iter().any(|t| t.id == s.theme)
+        {
             s.theme = "cabinetcraft-dark".into();
             s.theme_name = "CabinetCraft Dark".into();
         }
         if s.theme_name.is_empty() {
-            s.theme_name = crate::theme::builtin(&s.theme).map(|_| {
-                crate::theme::builtins().iter().find(|(id, ..)| *id == s.theme).map(|(_, label, _)| label.to_string()).unwrap_or_else(|| "Custom".into())
-            }).unwrap_or_else(|| "Custom".into());
+            s.theme_name = crate::theme::builtin(&s.theme)
+                .map(|_| {
+                    crate::theme::builtins()
+                        .iter()
+                        .find(|(id, ..)| *id == s.theme)
+                        .map(|(_, label, _)| label.to_string())
+                        .unwrap_or_else(|| "Custom".into())
+                })
+                .unwrap_or_else(|| "Custom".into());
         }
         s
     }
 
     /// Shortcut for an action: custom or default; `None` means unassigned.
     pub fn shortcut(&self, action: &str) -> Option<eframe::egui::KeyboardShortcut> {
-        let default = crate::keys::ACTIONS.iter().find(|(id, ..)| *id == action).map(|(.., k)| *k);
+        let default = crate::keys::ACTIONS
+            .iter()
+            .find(|(id, ..)| *id == action)
+            .map(|(.., k)| *k);
         crate::keys::parse(self.keys.get(action).map(String::as_str).or(default)?)
     }
 
     /// Shortcut as text for menus and tooltips ("" means unassigned).
     pub fn key_label(&self, action: &str) -> String {
-        self.shortcut(action).map(|sc| crate::keys::format(sc.modifiers, sc.logical_key)).unwrap_or_default()
+        self.shortcut(action)
+            .map(|sc| crate::keys::format(sc.modifiers, sc.logical_key))
+            .unwrap_or_default()
     }
 
     /// Write to disk; errors go to the terminal (they don't disturb the window).
     pub fn save(&self) {
         let Some(f) = file() else { return };
-        let res = f.parent().map(std::fs::create_dir_all).transpose().and_then(|_| cabinetcraft_core::write(&f, serde_json::to_string_pretty(self).unwrap_or_default()));
+        let res = f
+            .parent()
+            .map(std::fs::create_dir_all)
+            .transpose()
+            .and_then(|_| {
+                cabinetcraft_core::write(&f, serde_json::to_string_pretty(self).unwrap_or_default())
+            });
         if let Err(e) = res {
             eprintln!("[settings] {}: {e}", f.display());
         }
@@ -239,7 +271,11 @@ mod tests {
             theme: "custom".into(),
             theme_name: "Ocean".into(),
             custom_theme: Some(Tokens::vscode_dark()),
-            installed_themes: vec![InstalledTheme { id: "installed:Dracula".into(), name: "Dracula".into(), tokens: Tokens::vscode_dark() }],
+            installed_themes: vec![InstalledTheme {
+                id: "installed:Dracula".into(),
+                name: "Dracula".into(),
+                tokens: Tokens::vscode_dark(),
+            }],
             ..Settings::default()
         };
         let text = serde_json::to_string(&s).unwrap();
@@ -264,6 +300,5 @@ mod tests {
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.render, s.render);
-
     }
 }

@@ -10,8 +10,8 @@ use std::cell::RefCell;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
-use cabinetcraft_core::design::{self, Part, Session};
 use boa_engine::{Context, JsResult, JsString, JsValue, NativeFunction, Source, js_string};
+use cabinetcraft_core::design::{self, Part, Session};
 use serde_json::{Value, json};
 
 /// Result of running a script.
@@ -56,13 +56,25 @@ impl Host {
     /// Part key: top-level object, tree panel, index within the object.
     fn key(parts: &[Part], i: usize) -> Value {
         let p = &parts[i];
-        let nth = parts[..i].iter().filter(|q| q.owner == p.owner && q.id == p.id).count();
+        let nth = parts[..i]
+            .iter()
+            .filter(|q| q.owner == p.owner && q.id == p.id)
+            .count();
         json!([p.owner, p.id, nth])
     }
 
     fn find(&self, k: &Value) -> Option<usize> {
-        let (o, id, nth) = (k[0].as_u64()? as u32, k[1].as_u64()? as u32, k[2].as_u64()? as usize);
-        self.parts.iter().enumerate().filter(|(_, p)| p.owner == o && p.id == id).nth(nth).map(|(i, _)| i)
+        let (o, id, nth) = (
+            k[0].as_u64()? as u32,
+            k[1].as_u64()? as u32,
+            k[2].as_u64()? as usize,
+        );
+        self.parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.owner == o && p.id == id)
+            .nth(nth)
+            .map(|(i, _)| i)
     }
 
     fn part_json(&self, i: usize) -> Value {
@@ -80,9 +92,14 @@ impl Host {
     /// Path inside the sandbox: no ".." and no absolute paths leading out.
     fn sandboxed(&self, path: &str) -> Result<PathBuf, String> {
         let p = Path::new(path);
-        let rel: PathBuf = p.components().filter(|c| matches!(c, Component::Normal(_))).collect();
+        let rel: PathBuf = p
+            .components()
+            .filter(|c| matches!(c, Component::Normal(_)))
+            .collect();
         if p.components().any(|c| matches!(c, Component::ParentDir)) {
-            return Err(cabinetcraft_core::i18n::t(format!("path “{path}” leaves the script folder")));
+            return Err(cabinetcraft_core::i18n::t(format!(
+                "path “{path}” leaves the script folder"
+            )));
         }
         // An absolute path inside the sandbox is allowed; otherwise the name is taken relative to the sandbox.
         if p.is_absolute() && p.starts_with(&self.opts.sandbox) {
@@ -92,21 +109,36 @@ impl Host {
     }
 
     fn call(&mut self, cmd: &str, a: Value) -> Result<Value, String> {
-        let text = |v: &Value| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string());
+        let text = |v: &Value| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        };
         match cmd {
-            "parts" => Ok(Value::Array((0..self.parts.len()).map(|i| Self::key(&self.parts, i)).collect())),
+            "parts" => Ok(Value::Array(
+                (0..self.parts.len())
+                    .map(|i| Self::key(&self.parts, i))
+                    .collect(),
+            )),
             "part" => {
-                let i = self.find(&a).ok_or_else(|| cabinetcraft_core::i18n::t("the part no longer exists"))?;
+                let i = self
+                    .find(&a)
+                    .ok_or_else(|| cabinetcraft_core::i18n::t("the part no longer exists"))?;
                 Ok(self.part_json(i))
             }
             "revision" => Ok(json!(self.revision)),
-            "project" => Ok(json!({ "name": self.session.project.name, "materials": self.session.project.materials, "edges": self.session.project.edges })),
+            "project" => Ok(
+                json!({ "name": self.session.project.name, "materials": self.session.project.materials, "edges": self.session.project.edges }),
+            ),
             "selection" => {
                 let keys: Vec<Value> = self
                     .opts
                     .selection
                     .iter()
-                    .filter_map(|&(o, id, nth)| self.find(&json!([o, id, nth])).map(|i| Self::key(&self.parts, i)))
+                    .filter_map(|&(o, id, nth)| {
+                        self.find(&json!([o, id, nth]))
+                            .map(|i| Self::key(&self.parts, i))
+                    })
                     .collect();
                 Ok(Value::Array(keys))
             }
@@ -115,7 +147,9 @@ impl Host {
                 Ok(Value::Null)
             }
             "exec" => {
-                let out = self.session.execute(a["cmd"].as_str().ok_or("exec: no cmd")?, &a["args"])?;
+                let out = self
+                    .session
+                    .execute(a["cmd"].as_str().ok_or("exec: no cmd")?, &a["args"])?;
                 self.run.changes += 1;
                 self.refresh();
                 Ok(out)
@@ -128,7 +162,9 @@ impl Host {
                 self.run.forms.push(a);
                 Ok(Value::Null)
             }
-            "fs.read" => std::fs::read_to_string(self.sandboxed(&text(&a))?).map(Value::String).map_err(|e| e.to_string()),
+            "fs.read" => std::fs::read_to_string(self.sandboxed(&text(&a))?)
+                .map(Value::String)
+                .map_err(|e| e.to_string()),
             "fs.write" | "fs.append" => {
                 let p = self.sandboxed(&text(&a["path"]))?;
                 if let Some(dir) = p.parent() {
@@ -139,23 +175,46 @@ impl Host {
                     cabinetcraft_core::write(&p, data)
                 } else {
                     use std::io::Write;
-                    std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(data.as_bytes()))
+                    std::fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(&p)
+                        .and_then(|mut f| f.write_all(data.as_bytes()))
                 };
                 r.map(|_| Value::Null).map_err(|e| e.to_string())
             }
-            "fs.exists" => Ok(json!(self.sandboxed(&text(&a)).map(|p| p.exists()).unwrap_or(false))),
-            "fs.mkdir" => std::fs::create_dir_all(self.sandboxed(&text(&a))?).map(|_| Value::Null).map_err(|e| e.to_string()),
-            "fs.remove" => std::fs::remove_file(self.sandboxed(&text(&a))?).map(|_| Value::Null).map_err(|e| e.to_string()),
+            "fs.exists" => Ok(json!(
+                self.sandboxed(&text(&a))
+                    .map(|p| p.exists())
+                    .unwrap_or(false)
+            )),
+            "fs.mkdir" => std::fs::create_dir_all(self.sandboxed(&text(&a))?)
+                .map(|_| Value::Null)
+                .map_err(|e| e.to_string()),
+            "fs.remove" => std::fs::remove_file(self.sandboxed(&text(&a))?)
+                .map(|_| Value::Null)
+                .map_err(|e| e.to_string()),
             "fs.list" => {
-                let rd = std::fs::read_dir(self.sandboxed(&text(&a))?).map_err(|e| e.to_string())?;
-                Ok(Value::Array(rd.flatten().map(|e| json!(e.file_name().to_string_lossy())).collect()))
+                let rd =
+                    std::fs::read_dir(self.sandboxed(&text(&a))?).map_err(|e| e.to_string())?;
+                Ok(Value::Array(
+                    rd.flatten()
+                        .map(|e| json!(e.file_name().to_string_lossy()))
+                        .collect(),
+                ))
             }
-            "fs.isdir" => Ok(json!(self.sandboxed(&text(&a)).map(|p| p.is_dir()).unwrap_or(false))),
+            "fs.isdir" => Ok(json!(
+                self.sandboxed(&text(&a))
+                    .map(|p| p.is_dir())
+                    .unwrap_or(false)
+            )),
             "include" => {
                 let name = text(&a);
-                let p = self.opts.script_dir.join(Path::new(&name).file_name().ok_or("include: empty name")?);
-                read_script(&p)
-                    .map(Value::String)
+                let p = self
+                    .opts
+                    .script_dir
+                    .join(Path::new(&name).file_name().ok_or("include: empty name")?);
+                read_script(&p).map(Value::String)
             }
             _ => Err(format!("bridge: unknown command “{cmd}”")),
         }
@@ -175,14 +234,29 @@ pub fn read_script(path: &Path) -> Result<String, String> {
 const PRELUDE: &str = include_str!("prelude.js");
 
 fn bridge(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
-    let cmd = args.first().map(|v| v.to_string(ctx)).transpose()?.map(|s| s.to_std_string_escaped()).unwrap_or_default();
-    let raw = args.get(1).map(|v| v.to_string(ctx)).transpose()?.map(|s| s.to_std_string_escaped()).unwrap_or_else(|| "null".into());
+    let cmd = args
+        .first()
+        .map(|v| v.to_string(ctx))
+        .transpose()?
+        .map(|s| s.to_std_string_escaped())
+        .unwrap_or_default();
+    let raw = args
+        .get(1)
+        .map(|v| v.to_string(ctx))
+        .transpose()?
+        .map(|s| s.to_std_string_escaped())
+        .unwrap_or_else(|| "null".into());
     let a: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    let host = ctx.get_data::<Rc<RefCell<Host>>>().cloned().expect("bridge is installed");
+    let host = ctx
+        .get_data::<Rc<RefCell<Host>>>()
+        .cloned()
+        .expect("bridge is installed");
     let r = host.borrow_mut().call(&cmd, a);
     match r {
         Ok(v) => Ok(JsValue::from(JsString::from(v.to_string()))),
-        Err(e) => Err(boa_engine::JsError::from_opaque(JsValue::from(JsString::from(e)))),
+        Err(e) => Err(boa_engine::JsError::from_opaque(JsValue::from(
+            JsString::from(e),
+        ))),
     }
 }
 
@@ -198,16 +272,35 @@ pub struct Runtime {
 impl Runtime {
     /// Start the script: prelude, script text, deferred jobs.
     pub fn start(session: &Session, source: &str, opts: Options) -> Runtime {
-        let mut host = Host { session: Session::new(session.project.clone()), parts: Vec::new(), revision: 0, run: Run::default(), opts: opts.clone() };
+        let mut host = Host {
+            session: Session::new(session.project.clone()),
+            parts: Vec::new(),
+            revision: 0,
+            run: Run::default(),
+            opts: opts.clone(),
+        };
         host.refresh();
         let host = Rc::new(RefCell::new(host));
         let mut ctx = Context::default();
-        ctx.runtime_limits_mut().set_loop_iteration_limit(if opts.loop_limit == 0 { 50_000_000 } else { opts.loop_limit });
+        ctx.runtime_limits_mut()
+            .set_loop_iteration_limit(if opts.loop_limit == 0 {
+                50_000_000
+            } else {
+                opts.loop_limit
+            });
         ctx.runtime_limits_mut().set_recursion_limit(20_000);
         ctx.runtime_limits_mut().set_stack_size_limit(1 << 20);
         ctx.insert_data(host.clone());
-        let mut rt = Runtime { ctx, host, error: None };
-        if let Err(e) = rt.ctx.register_global_callable(js_string!("__h"), 2, NativeFunction::from_fn_ptr(bridge)) {
+        let mut rt = Runtime {
+            ctx,
+            host,
+            error: None,
+        };
+        if let Err(e) = rt.ctx.register_global_callable(
+            js_string!("__h"),
+            2,
+            NativeFunction::from_fn_ptr(bridge),
+        ) {
             rt.error = Some(e.to_string());
             return rt;
         }
@@ -224,7 +317,10 @@ impl Runtime {
         if self.error.is_some() {
             return;
         }
-        let r = self.ctx.eval(Source::from_bytes(code)).and_then(|_| self.ctx.run_jobs());
+        let r = self
+            .ctx
+            .eval(Source::from_bytes(code))
+            .and_then(|_| self.ctx.run_jobs());
         if let Err(e) = r {
             self.error = Some(e.to_string());
         }
@@ -232,7 +328,9 @@ impl Runtime {
 
     /// Windows shown by the script, in their current state (JSON).
     pub fn forms(&mut self) -> Vec<Value> {
-        let r = self.ctx.eval(Source::from_bytes("JSON.stringify(__forms())"));
+        let r = self
+            .ctx
+            .eval(Source::from_bytes("JSON.stringify(__forms())"));
         r.ok()
             .and_then(|v| v.as_string().map(|s| s.to_std_string_escaped()))
             .and_then(|s| serde_json::from_str::<Vec<Value>>(&s).ok())
@@ -260,7 +358,10 @@ impl Runtime {
         let error = self.error.take();
         drop(self.ctx);
         let Ok(host) = Rc::try_unwrap(self.host).map(RefCell::into_inner) else {
-            return Run { error: Some("internal error: the bridge was not released".into()), ..Run::default() };
+            return Run {
+                error: Some("internal error: the bridge was not released".into()),
+                ..Run::default()
+            };
         };
         let mut out = host.run;
         out.error = error;

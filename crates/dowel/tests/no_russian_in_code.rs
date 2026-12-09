@@ -10,7 +10,11 @@ fn code_has_no_cyrillic() {
     for dir in ["apps", "crates", "Cargo.toml"] {
         walk(&root.join(dir), &mut bad);
     }
-    assert!(bad.is_empty(), "Cyrillic in code (move it to crates/dowel/lang/ru.tsv or bazis.tsv):\n{}", bad.join("\n"));
+    assert!(
+        bad.is_empty(),
+        "Cyrillic in code (move it to crates/dowel/lang/ru.tsv or bazis.tsv):\n{}",
+        bad.join("\n")
+    );
 }
 
 fn walk(p: &Path, bad: &mut Vec<String>) {
@@ -23,7 +27,10 @@ fn walk(p: &Path, bad: &mut Vec<String>) {
         }
         return;
     }
-    if !p.extension().is_some_and(|e| e == "rs" || e == "js" || e == "toml") {
+    if !p
+        .extension()
+        .is_some_and(|e| e == "rs" || e == "js" || e == "toml")
+    {
         return;
     }
     let text = std::fs::read_to_string(p).unwrap_or_default();

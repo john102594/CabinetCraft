@@ -21,7 +21,19 @@ pub fn front_view(parts: &[Part], doors: bool) -> Vec<FrontRect> {
         .iter()
         .enumerate()
         .filter(|(_, p)| doors || !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding))
-        .map(|(i, p)| (p.origin[2], FrontRect { x: p.origin[0], y: p.origin[1], w: p.size[0], h: p.size[1], kind: p.kind, part: i }))
+        .map(|(i, p)| {
+            (
+                p.origin[2],
+                FrontRect {
+                    x: p.origin[0],
+                    y: p.origin[1],
+                    w: p.size[0],
+                    h: p.size[1],
+                    kind: p.kind,
+                    part: i,
+                },
+            )
+        })
         .collect();
     v.sort_by(|a, b| a.0.total_cmp(&b.0));
     v.into_iter().map(|(_, r)| r).collect()
@@ -31,7 +43,10 @@ pub fn front_view(parts: &[Part], doors: bool) -> Vec<FrontRect> {
 pub fn bounds(rects: &[FrontRect]) -> Option<([f64; 2], [f64; 2])> {
     rects.iter().fold(None, |acc, r| {
         let (lo, hi) = acc.unwrap_or(([f64::MAX; 2], [f64::MIN; 2]));
-        Some(([lo[0].min(r.x), lo[1].min(r.y)], [hi[0].max(r.x + r.w), hi[1].max(r.y + r.h)]))
+        Some((
+            [lo[0].min(r.x), lo[1].min(r.y)],
+            [hi[0].max(r.x + r.w), hi[1].max(r.y + r.h)],
+        ))
     })
 }
 
@@ -50,8 +65,15 @@ pub struct Face {
 pub fn iso_view(parts: &[Part], doors: bool) -> Vec<Face> {
     let (yaw, tilt) = (-30f64.to_radians(), 25f64.to_radians());
     let rot = |p: [f64; 3]| {
-        let (x1, z1) = (p[0] * yaw.cos() + p[2] * yaw.sin(), -p[0] * yaw.sin() + p[2] * yaw.cos());
-        [x1, p[1] * tilt.cos() - z1 * tilt.sin(), p[1] * tilt.sin() + z1 * tilt.cos()]
+        let (x1, z1) = (
+            p[0] * yaw.cos() + p[2] * yaw.sin(),
+            -p[0] * yaw.sin() + p[2] * yaw.cos(),
+        );
+        [
+            x1,
+            p[1] * tilt.cos() - z1 * tilt.sin(),
+            p[1] * tilt.sin() + z1 * tilt.cos(),
+        ]
     };
     // Box faces: normal and 4 corners (bit indices: X, Y, Z → 0 = min, 1 = max).
     const FACES: [([f64; 3], [usize; 4]); 6] = [
@@ -67,7 +89,11 @@ pub fn iso_view(parts: &[Part], doors: bool) -> Vec<Face> {
         if !doors && matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding) {
             continue;
         }
-        let corner = |k: usize| rot(std::array::from_fn(|a| p.origin[a] + if k >> a & 1 == 1 { p.size[a] } else { 0.0 }));
+        let corner = |k: usize| {
+            rot(std::array::from_fn(|a| {
+                p.origin[a] + if k >> a & 1 == 1 { p.size[a] } else { 0.0 }
+            }))
+        };
         let center = rot(std::array::from_fn(|a| p.origin[a] + p.size[a] / 2.0));
         let faces = FACES
             .iter()
@@ -78,13 +104,27 @@ pub fn iso_view(parts: &[Part], doors: bool) -> Vec<Face> {
                     [c[0], c[1]]
                 }),
                 kind: p.kind,
-                light: if n[1] > 0.0 { 1.15 } else if n[0] != 0.0 { 0.8 } else { 1.0 },
+                light: if n[1] > 0.0 {
+                    1.15
+                } else if n[0] != 0.0 {
+                    0.8
+                } else {
+                    1.0
+                },
                 part: i,
             })
             .collect();
-        boxes.push((center[2], faces, p.origin, std::array::from_fn(|a| p.origin[a] + p.size[a])));
+        boxes.push((
+            center[2],
+            faces,
+            p.origin,
+            std::array::from_fn(|a| p.origin[a] + p.size[a]),
+        ));
     }
-    paint_order(&boxes).into_iter().flat_map(|i| boxes[i].1.clone()).collect()
+    paint_order(&boxes)
+        .into_iter()
+        .flat_map(|i| boxes[i].1.clone())
+        .collect()
 }
 
 /// Part for 3D: (center depth, faces, min corner, max corner).
@@ -95,7 +135,13 @@ type IsoBox = (f64, Vec<Face>, [f64; 3], [f64; 3]);
 fn paint_order(boxes: &[IsoBox]) -> Vec<usize> {
     let n = boxes.len();
     let behind = |a: usize, b: usize| (0..3).any(|k| boxes[a].3[k] <= boxes[b].2[k] + 1e-6);
-    let before: Vec<Vec<usize>> = (0..n).map(|a| (0..n).filter(|&b| a != b && behind(a, b) && !behind(b, a)).collect()).collect();
+    let before: Vec<Vec<usize>> = (0..n)
+        .map(|a| {
+            (0..n)
+                .filter(|&b| a != b && behind(a, b) && !behind(b, a))
+                .collect()
+        })
+        .collect();
     let mut pending = vec![0usize; n];
     before.iter().flatten().for_each(|&b| pending[b] += 1);
     let mut done = vec![false; n];
@@ -104,7 +150,11 @@ fn paint_order(boxes: &[IsoBox]) -> Vec<usize> {
         // Of the ready ones (all "behind" already drawn) take the farthest; if none are ready — the farthest overall.
         let pick = (0..n)
             .filter(|&i| !done[i])
-            .min_by(|&a, &b| (pending[a] > 0).cmp(&(pending[b] > 0)).then(boxes[a].0.total_cmp(&boxes[b].0)))
+            .min_by(|&a, &b| {
+                (pending[a] > 0)
+                    .cmp(&(pending[b] > 0))
+                    .then(boxes[a].0.total_cmp(&boxes[b].0))
+            })
             .expect("some are not drawn");
         done[pick] = true;
         order.push(pick);

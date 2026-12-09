@@ -164,7 +164,9 @@ pub fn apply_opening(parts: &mut [Part], project: &Project, open_doors: f32, ope
         if fraction <= 0.0 {
             continue;
         }
-        let Some(frame) = part.panel.frame else { continue };
+        let Some(frame) = part.panel.frame else {
+            continue;
+        };
         // Turning the whole panel frame moves every vertex and normal the mesh builds from it.
         part.panel.frame = Some(Frame {
             origin: motion::moved(m, fraction, frame.origin),
@@ -340,7 +342,9 @@ pub fn texture_tile(size: Option<[f64; 2]>) -> [f32; 2] {
 /// panel shares the same grain grid; the GPU wants repeats.
 pub fn tile_uvs(uvs: &[Vec2], tile: [f32; 2]) -> Vec<Vec2> {
     let tile = vec2(tile[0].max(1.0), tile[1].max(1.0));
-    uvs.iter().map(|uv| vec2(uv.x / tile.x, uv.y / tile.y)).collect()
+    uvs.iter()
+        .map(|uv| vec2(uv.x / tile.x, uv.y / tile.y))
+        .collect()
 }
 
 /// Resolves a project texture reference: relative paths are relative to the
@@ -356,7 +360,10 @@ pub fn texture_path(project_dir: &Path, reference: &str) -> PathBuf {
 
 /// Finds the project material with the given name (panel materials store the name).
 pub fn find_material<'a>(project: &'a Project, name: &str) -> Option<&'a Material> {
-    project.materials.iter().find(|material| material.name == name)
+    project
+        .materials
+        .iter()
+        .find(|material| material.name == name)
 }
 
 /// A CPU albedo texture with linear filtering, mipmaps and repeat wrapping.
@@ -581,10 +588,7 @@ fn room_view(
     let mut view = view.clamped();
     loop {
         let fit = fit_camera_points(points, lo, hi, aspect, view, fov_y);
-        if !ceiling_on
-            || fit.eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE
-            || view.pitch <= -85.0
-        {
+        if !ceiling_on || fit.eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE || view.pitch <= -85.0 {
             return (view, fit);
         }
         view.pitch -= 1.0;
@@ -610,7 +614,13 @@ fn detail_camera(
     let radius = (hi - lo).magnitude() * 0.5;
     let mut pitch = view.pitch;
     loop {
-        let eye = focus + View { yaw: view.yaw, pitch }.direction() * distance;
+        let eye = focus
+            + View {
+                yaw: view.yaw,
+                pitch,
+            }
+            .direction()
+                * distance;
         if !ceiling_on || eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE || pitch <= -85.0 {
             return CameraFit {
                 eye,
@@ -629,8 +639,14 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let text = std::fs::read_to_string(project_path)
         .map_err(|e| format!("{}: {e}", project_path.display()))?;
     let project = Project::load(&text).map_err(|e| format!("{}: {e}", project_path.display()))?;
-    let mut parts = design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
-    apply_opening(&mut parts, &project, options.open_doors, options.open_drawers);
+    let mut parts =
+        design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
+    apply_opening(
+        &mut parts,
+        &project,
+        options.open_doors,
+        options.open_drawers,
+    );
     let mesh = mesh::build(&parts, |_| false);
     for (index, error) in &mesh.errors {
         eprintln!("cabinetcraft-render: part {index}: {error}");
@@ -697,7 +713,9 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let floor = porcelain_floor(&context, center, hi, lo, radius, floor_y, wall_z)?;
     let skirting = baseboard(&context, center, floor_y, wall_z, room_width)?;
     let ceiling_mesh = if options.ceiling {
-        Some(ceiling(&context, center, ceiling_y, room_width, wall_z, room_depth)?)
+        Some(ceiling(
+            &context, center, ceiling_y, room_width, wall_z, room_depth,
+        )?)
     } else {
         None
     };
@@ -709,7 +727,10 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let aspect = render_width as f32 / render_height as f32;
     let (fit, fov_y) = match options.preset {
         Preset::Front => {
-            let view = View { yaw: 0.0, pitch: 0.0 };
+            let view = View {
+                yaw: 0.0,
+                pitch: 0.0,
+            };
             (
                 fit_camera_points(&points, lo, hi, aspect, view, FRONT_FOV_Y),
                 FRONT_FOV_Y,
@@ -717,15 +738,21 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
         }
         Preset::Detail => {
             let view = if options.view == View::default() {
-                View { yaw: 24.0, pitch: 10.0 }
+                View {
+                    yaw: 24.0,
+                    pitch: 10.0,
+                }
             } else {
                 options.view
             };
-            let focus = options.target.map(|t| vec3(t[0], t[1], t[2])).unwrap_or(vec3(
-                center.x + (hi.x - lo.x) * 0.2,
-                lo.y + (hi.y - lo.y) * 0.45,
-                hi.z,
-            ));
+            let focus = options
+                .target
+                .map(|t| vec3(t[0], t[1], t[2]))
+                .unwrap_or(vec3(
+                    center.x + (hi.x - lo.x) * 0.2,
+                    lo.y + (hi.y - lo.y) * 0.45,
+                    hi.z,
+                ));
             (
                 detail_camera(
                     &points,
@@ -759,7 +786,8 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // A small procedural studio: a graded dome with two softboxes. It gives the
     // glossy boards something to reflect and fills the shadow side with neutral light.
     let environment_map = studio_environment(&context);
-    let ambient = AmbientLight::new_with_environment(&context, 0.40, Srgba::WHITE, &environment_map);
+    let ambient =
+        AmbientLight::new_with_environment(&context, 0.40, Srgba::WHITE, &environment_map);
     let mut key = DirectionalLight::new(
         &context,
         1.9,
@@ -866,7 +894,11 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let mut objects: Vec<&dyn Object> = meshes
         .iter()
         .map(|mesh| mesh as &dyn Object)
-        .chain([&wall as &dyn Object, &floor as &dyn Object, &skirting as &dyn Object])
+        .chain([
+            &wall as &dyn Object,
+            &floor as &dyn Object,
+            &skirting as &dyn Object,
+        ])
         .collect();
     if let Some(ceiling_mesh) = &ceiling_mesh {
         objects.push(ceiling_mesh as &dyn Object);
@@ -885,7 +917,14 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // Contact occlusion is baked from the depth buffer: panel joints, recesses
     // and the line where the product meets the floor get a soft darkening that
     // the shadow map alone cannot provide.
-    let depth = downsample_depth(&depth, render_width, render_height, width, height, supersample);
+    let depth = downsample_depth(
+        &depth,
+        render_width,
+        render_height,
+        width,
+        height,
+        supersample,
+    );
     let screen_camera = ScreenCamera::new(fit, width, height, aspect, fov_y);
     let world_radius = ((hi - lo).magnitude() * 0.012).clamp(6.0, 45.0);
     let ao = screen_ao(&depth, &screen_camera, world_radius);
@@ -1173,7 +1212,12 @@ fn porcelain_floor(
     let left = center.x - width * 0.5;
     let z_front = z_back + depth;
     let tile = 600.0f32;
-    let corners = [(left, z_back), (left + width, z_back), (left + width, z_front), (left, z_front)];
+    let corners = [
+        (left, z_back),
+        (left + width, z_back),
+        (left + width, z_front),
+        (left, z_front),
+    ];
     let mut positions = Vec::with_capacity(4);
     let mut normals = Vec::with_capacity(4);
     let mut uvs = Vec::with_capacity(4);
@@ -1270,8 +1314,7 @@ fn baseboard(
         floor_y + height * 0.5,
         wall_z + depth * 0.5 + 0.5,
     )) * Mat4::from_nonuniform_scale(width * 0.5, height * 0.5, depth * 0.5);
-    cube
-        .transform(transform)
+    cube.transform(transform)
         .map_err(|e| format!("baseboard: {e}"))?;
     let material = CpuMaterial {
         name: "painted skirting".into(),
@@ -1527,7 +1570,10 @@ mod tests {
         let gloss = material_look("Blanco brillante");
         assert!(gloss.roughness < white.roughness);
         assert!(gloss.roughness <= 0.15);
-        assert!(stone.roughness < taupe.roughness, "stone is glossier than taupe");
+        assert!(
+            stone.roughness < taupe.roughness,
+            "stone is glossier than taupe"
+        );
         assert!(white.roughness >= 0.45, "matte white stays diffuse");
         assert_eq!(white.metallic, 0.0);
     }
@@ -1538,7 +1584,10 @@ mod tests {
         assert!(wood.r > wood.g && wood.g > wood.b, "the oak tint is warm");
         assert!(wood.r < 250, "the pale oak scan gains a little density");
         let white = texture_tint(material_look("White 15"));
-        assert!(white.r.min(white.g).min(white.b) >= 248, "white stays white");
+        assert!(
+            white.r.min(white.g).min(white.b) >= 248,
+            "white stays white"
+        );
     }
 
     #[test]
@@ -1553,10 +1602,15 @@ mod tests {
     fn uv_tiling_turns_millimetres_into_repeats() {
         let uvs = vec![vec2(0.0, 0.0), vec2(600.0, 800.0), vec2(-300.0, 200.0)];
         let tiled = tile_uvs(&uvs, [600.0, 800.0]);
-        assert_eq!(tiled[0], vec2(0.0, 0.0));        assert_eq!(tiled[1], vec2(1.0, 1.0));
+        assert_eq!(tiled[0], vec2(0.0, 0.0));
+        assert_eq!(tiled[1], vec2(1.0, 1.0));
         assert_eq!(tiled[2], vec2(-0.5, 0.25));
         // Invalid tiles are guarded so the UVs never divide by zero.
-        assert!(tile_uvs(&uvs, [0.0, 0.0]).iter().all(|uv| uv.x.is_finite() && uv.y.is_finite()));
+        assert!(
+            tile_uvs(&uvs, [0.0, 0.0])
+                .iter()
+                .all(|uv| uv.x.is_finite() && uv.y.is_finite())
+        );
     }
 
     #[test]
@@ -1574,7 +1628,8 @@ mod tests {
 
     #[test]
     fn decoded_texture_keeps_dimensions_and_repeats() {
-        let source = image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
+        let source =
+            image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
         let mut png = Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(source)
             .write_to(&mut png, image::ImageFormat::Png)
@@ -1622,7 +1677,10 @@ mod tests {
             true,
         );
         assert!(fit.eye.y < ceiling, "the camera must stay in the room");
-        assert!(view.pitch < View::default().pitch, "a high orbit is lowered for the ceiling");
+        assert!(
+            view.pitch < View::default().pitch,
+            "a high orbit is lowered for the ceiling"
+        );
     }
 
     #[test]
@@ -1668,7 +1726,10 @@ mod tests {
         let camera = test_camera(64, 64);
         let depth = vec![0.5; 64 * 64];
         let ao = screen_ao(&depth, &camera, 200.0);
-        assert!(ao.iter().all(|&a| a > 0.999), "a flat plane must not self-occlude");
+        assert!(
+            ao.iter().all(|&a| a > 0.999),
+            "a flat plane must not self-occlude"
+        );
     }
 
     #[test]
@@ -1697,9 +1758,15 @@ mod tests {
         let overhead = vec3(0.10, 1.0, 0.10).normalize();
         let sky = environment_color(vec3(0.0, 1.0, 0.0), key, overhead);
         let softbox = environment_color(key, key, overhead);
-        assert!(softbox[0] > sky[0], "the softbox is brighter than the zenith");
+        assert!(
+            softbox[0] > sky[0],
+            "the softbox is brighter than the zenith"
+        );
         let floor = environment_color(vec3(0.0, -1.0, 0.0), key, overhead);
-        assert!(floor[0] < sky[0], "the floor of the dome is darker than the sky");
+        assert!(
+            floor[0] < sky[0],
+            "the floor of the dome is darker than the sky"
+        );
     }
 
     #[test]
@@ -1771,7 +1838,12 @@ mod tests {
                 size: (size[0], size[1]),
                 texture: Texture::Default,
                 edges: Vec::new(),
-                frame: Some(Frame { origin, x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] }),
+                frame: Some(Frame {
+                    origin,
+                    x: [1.0, 0.0, 0.0],
+                    y: [0.0, 1.0, 0.0],
+                    z: [0.0, 0.0, 1.0],
+                }),
                 holes: Vec::new(),
                 grooves: Vec::new(),
             },
@@ -1785,7 +1857,11 @@ mod tests {
         let project = Project::new("Open");
         let closed = vec![
             front(design::Kind::Door, [0.0, 0.0, 0.0], [400.0, 700.0, 18.0]),
-            front(design::Kind::Drawer, [600.0, 0.0, 0.0], [500.0, 200.0, 18.0]),
+            front(
+                design::Kind::Drawer,
+                [600.0, 0.0, 0.0],
+                [500.0, 200.0, 18.0],
+            ),
         ];
 
         // The default keeps the current picture: every frame stays where the builder put it.
@@ -1799,11 +1875,22 @@ mod tests {
         let edge = |p: &Part| p.panel.frame.unwrap().apply([p.panel.size.0, 0.0, 0.0]);
         let before = edge(&closed[0]);
         let after = edge(&opened[0]);
-        assert!(after[2] > before[2] + closed[0].panel.size.0 * 0.95, "{before:?} → {after:?}");
-        assert!(opened[0].panel.frame.unwrap().z[0].abs() > 0.5, "the door faces sideways when open");
+        assert!(
+            after[2] > before[2] + closed[0].panel.size.0 * 0.95,
+            "{before:?} → {after:?}"
+        );
+        assert!(
+            opened[0].panel.frame.unwrap().z[0].abs() > 0.5,
+            "the door faces sideways when open"
+        );
         // A drawer front slides straight out.
         let drawer_z = |parts: &[Part]| parts[1].panel.frame.unwrap().origin[2];
-        assert!(drawer_z(&opened) > drawer_z(&closed) + 50.0, "{} → {}", drawer_z(&closed), drawer_z(&opened));
+        assert!(
+            drawer_z(&opened) > drawer_z(&closed) + 50.0,
+            "{} → {}",
+            drawer_z(&closed),
+            drawer_z(&opened)
+        );
         // Half the fraction is half the movement.
         let mut half = closed.clone();
         apply_opening(&mut half, &project, 0.5, 1.0);

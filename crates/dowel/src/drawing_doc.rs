@@ -103,7 +103,13 @@ pub struct Drawing {
 
 impl Drawing {
     pub fn new(name: &str, source: &str) -> Self {
-        Drawing { format: FORMAT.into(), name: name.into(), client: String::new(), source: source.into(), sheets: Vec::new() }
+        Drawing {
+            format: FORMAT.into(),
+            name: name.into(),
+            client: String::new(),
+            source: source.into(),
+            sheets: Vec::new(),
+        }
     }
 
     pub fn load(json: &str) -> Result<Self, String> {
@@ -124,25 +130,39 @@ impl Drawing {
     pub fn next_id(&self) -> u32 {
         self.sheets
             .iter()
-            .flat_map(|s| std::iter::once(s.id).chain(s.views.iter().map(|v| v.id)).chain(s.dimensions.iter().map(|d| d.id)))
+            .flat_map(|s| {
+                std::iter::once(s.id)
+                    .chain(s.views.iter().map(|v| v.id))
+                    .chain(s.dimensions.iter().map(|d| d.id))
+            })
             .max()
             .unwrap_or(0)
             + 1
     }
 
     pub fn sheet(&self, id: u32) -> Result<&Sheet, String> {
-        self.sheets.iter().find(|s| s.id == id).ok_or_else(|| format!("no sheet {id}"))
+        self.sheets
+            .iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("no sheet {id}"))
     }
 
     pub fn sheet_mut(&mut self, id: u32) -> Result<&mut Sheet, String> {
-        self.sheets.iter_mut().find(|s| s.id == id).ok_or_else(|| format!("no sheet {id}"))
+        self.sheets
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("no sheet {id}"))
     }
 
     /// Source parts for the views.
     pub fn source_parts(&self) -> Result<Vec<Part>, String> {
         let path = Path::new(&self.source);
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         if ext == design::PROJECT_EXT {
             Assembly::load(&text)?.parts()
         } else {
@@ -165,17 +185,27 @@ impl Drawing {
             pages.push_str(&self.svg(s.id)?);
             pages.push_str("\n<hr>\n");
         }
-        Ok(format!("<!doctype html><meta charset=\"utf-8\"><title>{}</title><style>body{{background:#888;margin:0}}svg{{display:block;margin:12px auto;background:#fff;box-shadow:0 2px 8px #0006}}</style>{pages}", xml(&self.name)))
+        Ok(format!(
+            "<!doctype html><meta charset=\"utf-8\"><title>{}</title><style>body{{background:#888;margin:0}}svg{{display:block;margin:12px auto;background:#fff;box-shadow:0 2px 8px #0006}}</style>{pages}",
+            xml(&self.name)
+        ))
     }
 }
 
 fn xml(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 fn n(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}")
+    }
 }
 
 /// Projected box of one part in the view plane: (x, y, width, height).
@@ -197,28 +227,69 @@ fn project(kind: ViewKind, p: &Part) -> (f64, f64, f64, f64) {
 
 fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) -> String {
     let (sw, sh) = sheet.size;
-    let mut s = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}mm" height="{sh}mm" viewBox="0 0 {sw} {sh}">"#);
+    let mut s = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{sw}mm" height="{sh}mm" viewBox="0 0 {sw} {sh}">"#
+    );
     s.push_str(r##"<rect width="100%" height="100%" fill='#fff'/>"##);
     s.push_str(&format!(r#"<rect x="20" y="5" width="{}" height="{}" fill="none" stroke='#000' stroke-width="0.5"/>"#, sw - 45.0, sh - 15.0));
     // Title block in the bottom-right corner.
     let (x0, y0) = (sw - 190.0, sh - 60.0);
     s.push_str(&format!(r#"<rect x="{x0}" y="{y0}" width="185" height="55" fill="none" stroke='#000' stroke-width="0.5"/>"#));
-    for (x1, y1, x2, y2) in [(x0, y0 + 15.0, x0 + 185.0, y0 + 15.0), (x0, y0 + 35.0, x0 + 185.0, y0 + 35.0), (x0 + 120.0, y0 + 15.0, x0 + 120.0, y0 + 55.0)] {
-        s.push_str(&format!(r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke='#000' stroke-width="0.3"/>"#));
+    for (x1, y1, x2, y2) in [
+        (x0, y0 + 15.0, x0 + 185.0, y0 + 15.0),
+        (x0, y0 + 35.0, x0 + 185.0, y0 + 35.0),
+        (x0 + 120.0, y0 + 15.0, x0 + 120.0, y0 + 55.0),
+    ] {
+        s.push_str(&format!(
+            r#"<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke='#000' stroke-width="0.3"/>"#
+        ));
     }
-    let text = |x: f64, y: f64, size: f64, t: &str| format!(r#"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"#, xml(t));
-    s.push_str(&text(x0 + 3.0, y0 + 10.0, 5.0, if sheet.designation.is_empty() { &sheet.title } else { &sheet.designation }));
+    let text = |x: f64, y: f64, size: f64, t: &str| {
+        format!(
+            r#"<text x="{x}" y="{y}" font-size="{size}" font-family="Arial, sans-serif">{}</text>"#,
+            xml(t)
+        )
+    };
+    s.push_str(&text(
+        x0 + 3.0,
+        y0 + 10.0,
+        5.0,
+        if sheet.designation.is_empty() {
+            &sheet.title
+        } else {
+            &sheet.designation
+        },
+    ));
     s.push_str(&text(x0 + 3.0, y0 + 26.0, 4.0, &sheet.title));
-    s.push_str(&text(x0 + 3.0, y0 + 46.0, 3.2, &format!("{} · {}", project_name, client)));
-    s.push_str(&text(x0 + 122.0, y0 + 10.0, 3.0, &format!("Scale {}", sheet.scale)));
-    s.push_str(&text(x0 + 122.0, y0 + 30.0, 3.0, &format!("Sheet {}", sheet.id)));
+    s.push_str(&text(
+        x0 + 3.0,
+        y0 + 46.0,
+        3.2,
+        &format!("{} · {}", project_name, client),
+    ));
+    s.push_str(&text(
+        x0 + 122.0,
+        y0 + 10.0,
+        3.0,
+        &format!("Scale {}", sheet.scale),
+    ));
+    s.push_str(&text(
+        x0 + 122.0,
+        y0 + 30.0,
+        3.0,
+        &format!("Sheet {}", sheet.id),
+    ));
 
     for v in &sheet.views {
-        let selected: Vec<&Part> = parts.iter().filter(|p| v.instance.is_none_or(|id| p.owner == id)).collect();
+        let selected: Vec<&Part> = parts
+            .iter()
+            .filter(|p| v.instance.is_none_or(|id| p.owner == id))
+            .collect();
         if selected.is_empty() {
             continue;
         }
-        let boxes: Vec<(f64, f64, f64, f64)> = selected.iter().map(|p| project(v.kind, p)).collect();
+        let boxes: Vec<(f64, f64, f64, f64)> =
+            selected.iter().map(|p| project(v.kind, p)).collect();
         let minx = boxes.iter().map(|b| b.0).fold(f64::MAX, f64::min);
         let miny = boxes.iter().map(|b| b.1).fold(f64::MAX, f64::min);
         let maxx = boxes.iter().map(|b| b.0 + b.2).fold(f64::MIN, f64::max);
@@ -231,8 +302,17 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
             let (px, py) = (ox + x * k, oy - (y + h) * k);
             s.push_str(&format!(r#"<rect x="{px:.2}" y="{py:.2}" width="{:.2}" height="{:.2}" fill="none" stroke='#000' stroke-width="0.25"/>"#, w * k, h * k));
         }
-        let label = if v.label.is_empty() { format!("{:?}", v.kind) } else { v.label.clone() };
-        s.push_str(&text(v.position[0], v.position[1] + 66.0, 3.5, &format!("{label}  1:{:.1}", 1.0 / k)));
+        let label = if v.label.is_empty() {
+            format!("{:?}", v.kind)
+        } else {
+            v.label.clone()
+        };
+        s.push_str(&text(
+            v.position[0],
+            v.position[1] + 66.0,
+            3.5,
+            &format!("{label}  1:{:.1}", 1.0 / k),
+        ));
     }
 
     for d in &sheet.dimensions {
@@ -246,8 +326,17 @@ fn sheet_svg(sheet: &Sheet, project_name: &str, client: &str, parts: &[Part]) ->
             s.push_str(&format!(r#"<line x1="{px:.2}" y1="{py:.2}" x2="{ax:.2}" y2="{ay:.2}" stroke='#000' stroke-width="0.15"/>"#));
         }
         let measured = (dx * dx + dy * dy).sqrt();
-        let label = if d.text.is_empty() { n(measured) } else { d.text.clone() };
-        s.push_str(&text((ax + bx) / 2.0 - 8.0, (ay + by) / 2.0 - 1.5, 3.0, &label));
+        let label = if d.text.is_empty() {
+            n(measured)
+        } else {
+            d.text.clone()
+        };
+        s.push_str(&text(
+            (ax + bx) / 2.0 - 8.0,
+            (ay + by) / 2.0 - 1.5,
+            3.0,
+            &label,
+        ));
     }
 
     let mut y = sh - 30.0;
@@ -279,13 +368,41 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             let id = d.next_id();
             d.sheets.push(Sheet {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
-                size: args.get("size").and_then(Value::as_array).and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?))).unwrap_or(default_sheet()),
-                title: args.get("title").and_then(Value::as_str).unwrap_or_default().into(),
-                designation: args.get("designation").and_then(Value::as_str).unwrap_or_default().into(),
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
-                order: args.get("order").and_then(Value::as_str).unwrap_or_default().into(),
-                scale: args.get("scale").and_then(Value::as_str).map(str::to_string).unwrap_or_else(default_scale),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                size: args
+                    .get("size")
+                    .and_then(Value::as_array)
+                    .and_then(|a| Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)))
+                    .unwrap_or(default_sheet()),
+                title: args
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                designation: args
+                    .get("designation")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                order: args
+                    .get("order")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                scale: args
+                    .get("scale")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(default_scale),
                 views: Vec::new(),
                 dimensions: Vec::new(),
                 notes: Vec::new(),
@@ -336,7 +453,21 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             let id = d.next_id();
             let position = point2(args.get("position")).unwrap_or([26.0, 24.0]);
             let s = d.sheet_mut(sheet)?;
-            s.views.push(View { id, kind, label: args.get("label").and_then(Value::as_str).unwrap_or_default().into(), position, width: args.get("width").and_then(Value::as_f64).unwrap_or(100.0), instance: args.get("instance").and_then(Value::as_u64).map(|v| v as u32) });
+            s.views.push(View {
+                id,
+                kind,
+                label: args
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+                position,
+                width: args.get("width").and_then(Value::as_f64).unwrap_or(100.0),
+                instance: args
+                    .get("instance")
+                    .and_then(Value::as_u64)
+                    .map(|v| v as u32),
+            });
             Ok(json!({"id": id}))
         }
         "view.remove" => {
@@ -356,7 +487,17 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
             let from = point2(args.get("from")).ok_or("from must be [x, y]")?;
             let to = point2(args.get("to")).ok_or("to must be [x, y]")?;
             let s = d.sheet_mut(sheet)?;
-            s.dimensions.push(Dimension { id, from, to, offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0), text: args.get("text").and_then(Value::as_str).unwrap_or_default().into() });
+            s.dimensions.push(Dimension {
+                id,
+                from,
+                to,
+                offset: args.get("offset").and_then(Value::as_f64).unwrap_or(6.0),
+                text: args
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
+            });
             Ok(json!({"id": id}))
         }
         "dimension.remove" => {
@@ -372,7 +513,10 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
         }
         "note.add" => {
             let sheet = u32_arg(args, "sheet")?;
-            let text = args.get("text").and_then(Value::as_str).ok_or("text is required")?;
+            let text = args
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or("text is required")?;
             d.sheet_mut(sheet)?.notes.push(text.into());
             Ok(json!({"notes": d.sheet(sheet)?.notes.len()}))
         }
@@ -386,7 +530,10 @@ pub fn execute(d: &mut Drawing, command: &str, args: &Value) -> Result<Value, St
 }
 
 fn u32_arg(v: &Value, key: &str) -> Result<u32, String> {
-    v.get(key).and_then(Value::as_u64).map(|x| x as u32).ok_or_else(|| format!("{key} is required"))
+    v.get(key)
+        .and_then(Value::as_u64)
+        .map(|x| x as u32)
+        .ok_or_else(|| format!("{key} is required"))
 }
 
 fn point2(v: Option<&Value>) -> Option<[f64; 2]> {
@@ -399,13 +546,25 @@ fn point2(v: Option<&Value>) -> Option<[f64; 2]> {
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("drawing.get", "the whole drawing as JSON"),
-    ("drawing.set", "{name?, client?, source?} — title and the .cabprt/.cabprj source"),
-    ("sheet.add", "{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}"),
+    (
+        "drawing.set",
+        "{name?, client?, source?} — title and the .cabprt/.cabprj source",
+    ),
+    (
+        "sheet.add",
+        "{name?, size?: [w,h], title?, designation?, material?, order?, scale?} → {id}",
+    ),
     ("sheet.set", "{id, ...fields}"),
     ("sheet.remove", "{id}"),
-    ("view.add", "{sheet, kind: front|top|side|isometric, position?: [x,y], width?, label?, instance?} → {id}"),
+    (
+        "view.add",
+        "{sheet, kind: front|top|side|isometric, position?: [x,y], width?, label?, instance?} → {id}",
+    ),
     ("view.remove", "{sheet, id}"),
-    ("dimension.add", "{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}"),
+    (
+        "dimension.add",
+        "{sheet, from: [x,y], to: [x,y], offset?, text?} → {id}",
+    ),
     ("dimension.remove", "{sheet, id}"),
     ("note.add", "{sheet, text}"),
     ("drawing.svg", "{sheet} → {svg}"),
@@ -418,7 +577,8 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-draw-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-draw-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -428,15 +588,38 @@ mod tests {
     fn produces_a_sheet_with_views_and_dimensions() {
         let dir = scratch("sheet");
         let mut s = design::Session::new(Project::new("Base"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
         s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
         let part = dir.join("base.cabprt");
         crate::write(&part, s.project.save()).unwrap();
         let mut d = Drawing::new("Base drawing", part.to_str().unwrap());
-        let sheet = execute(&mut d, "sheet.add", &json!({"title": "Base 600", "designation": "CC-001"})).unwrap()["id"].as_u64().unwrap() as u32;
-        execute(&mut d, "view.add", &json!({"sheet": sheet, "kind": "front", "label": "Front"})).unwrap();
-        execute(&mut d, "dimension.add", &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100], "text": "600"})).unwrap();
-        execute(&mut d, "note.add", &json!({"sheet": sheet, "text": "18 mm board"})).unwrap();
+        let sheet = execute(
+            &mut d,
+            "sheet.add",
+            &json!({"title": "Base 600", "designation": "CC-001"}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        execute(
+            &mut d,
+            "view.add",
+            &json!({"sheet": sheet, "kind": "front", "label": "Front"}),
+        )
+        .unwrap();
+        execute(
+            &mut d,
+            "dimension.add",
+            &json!({"sheet": sheet, "from": [26, 100], "to": [126, 100], "text": "600"}),
+        )
+        .unwrap();
+        execute(
+            &mut d,
+            "note.add",
+            &json!({"sheet": sheet, "text": "18 mm board"}),
+        )
+        .unwrap();
         let svg = d.svg(sheet).unwrap();
         assert!(svg.contains("<svg") && svg.contains("CC-001") && svg.contains("600"));
         assert!(svg.matches("<rect").count() > 3);

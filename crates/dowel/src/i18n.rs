@@ -100,7 +100,9 @@ impl Table {
         let mut exact = HashMap::new();
         let mut templates = Vec::new();
         for line in tsv.lines() {
-            let Some((en, tr)) = line.split_once('\t') else { continue };
+            let Some((en, tr)) = line.split_once('\t') else {
+                continue;
+            };
             if en.is_empty() || en.starts_with('#') {
                 continue;
             }
@@ -115,7 +117,9 @@ impl Table {
             }
         }
         // Longer templates first: "Delete cabinet ({})" before "Delete ({})".
-        templates.sort_by_key(|(en, _): &(Vec<&str>, Vec<&str>)| std::cmp::Reverse(en.iter().map(|p| p.len()).sum::<usize>()));
+        templates.sort_by_key(|(en, _): &(Vec<&str>, Vec<&str>)| {
+            std::cmp::Reverse(en.iter().map(|p| p.len()).sum::<usize>())
+        });
         Table { exact, templates }
     }
 }
@@ -141,7 +145,13 @@ fn table(lang: Lang) -> Option<&'static Table> {
 /// A Bazis compatibility name from `lang/bazis.tsv` (formula aliases "alias.W", the unit "unit.mm", …); "" if unknown.
 pub fn bazis(key: &str) -> &'static str {
     static T: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
-    let t = T.get_or_init(|| include_str!("../lang/bazis.tsv").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect());
+    let t = T.get_or_init(|| {
+        include_str!("../lang/bazis.tsv")
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split_once('\t'))
+            .collect()
+    });
     t.get(key).copied().unwrap_or("")
 }
 
@@ -177,7 +187,12 @@ fn translate(tb: &Table, text: &str) -> String {
             let mut out = String::from(tr[0]);
             for (k, piece) in tr.iter().enumerate().skip(1) {
                 // An insertion may itself be a phrase from the table.
-                out.push_str(&args.get(k - 1).map(|a| translate(tb, a)).unwrap_or_default());
+                out.push_str(
+                    &args
+                        .get(k - 1)
+                        .map(|a| translate(tb, a))
+                        .unwrap_or_default(),
+                );
                 out.push_str(piece);
             }
             return out;
@@ -214,7 +229,10 @@ mod tests {
         // Without the global language switch: tests run in parallel.
         assert_ne!(ru("New project"), "New project");
         assert_ne!(es("New project"), "New project");
-        assert_eq!(ru("a line that is not in the table"), "a line that is not in the table");
+        assert_eq!(
+            ru("a line that is not in the table"),
+            "a line that is not in the table"
+        );
         // A template: the number is kept, the words are translated.
         assert!(ru("Delete (3)").ends_with("(3)") && ru("Delete (3)") != "Delete (3)");
         assert!(es("Delete (3)").ends_with("(3)") && es("Delete (3)") != "Delete (3)");
@@ -222,9 +240,22 @@ mod tests {
 
     #[test]
     fn languages_have_codes_and_flags() {
-        for (code, lang) in [("en", Lang::En), ("ru", Lang::Ru), ("es", Lang::Es), ("ES", Lang::Es), ("xx", Lang::En)] {
+        for (code, lang) in [
+            ("en", Lang::En),
+            ("ru", Lang::Ru),
+            ("es", Lang::Es),
+            ("ES", Lang::Es),
+            ("xx", Lang::En),
+        ] {
             assert_eq!(Lang::from_code(code), lang);
-            assert_eq!(lang.code(), match lang { Lang::En => "en", Lang::Ru => "ru", Lang::Es => "es" });
+            assert_eq!(
+                lang.code(),
+                match lang {
+                    Lang::En => "en",
+                    Lang::Ru => "ru",
+                    Lang::Es => "es",
+                }
+            );
             assert_eq!(Lang::from_index(lang.index()), lang);
         }
         assert!(!decimal_comma() || matches!(language(), Lang::Ru | Lang::Es));
@@ -232,7 +263,9 @@ mod tests {
 
     #[test]
     fn bazis_names_are_there() {
-        for k in ["alias.W", "alias.H", "alias.D", "alias.P", "alias.T", "alias.L", "alias.WZ", "unit.mm"] {
+        for k in [
+            "alias.W", "alias.H", "alias.D", "alias.P", "alias.T", "alias.L", "alias.WZ", "unit.mm",
+        ] {
             assert!(!bazis(k).is_empty(), "{k}");
         }
         assert_eq!(bazis("no.such.key"), "");
@@ -241,12 +274,24 @@ mod tests {
     /// Every table: a tab on every line, some text in each template, the same number of insertions.
     #[test]
     fn tables_are_well_formed() {
-        for (name, tsv) in [("ru", include_str!("../lang/ru.tsv")), ("es", include_str!("../lang/es.tsv"))] {
+        for (name, tsv) in [
+            ("ru", include_str!("../lang/ru.tsv")),
+            ("es", include_str!("../lang/es.tsv")),
+        ] {
             for line in tsv.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
-                let (en, tr) = line.split_once('\t').unwrap_or_else(|| panic!("{name}: no tab: {line}"));
-                assert_eq!(en.matches("{}").count(), tr.matches("{}").count(), "{name}: {line}");
+                let (en, tr) = line
+                    .split_once('\t')
+                    .unwrap_or_else(|| panic!("{name}: no tab: {line}"));
+                assert_eq!(
+                    en.matches("{}").count(),
+                    tr.matches("{}").count(),
+                    "{name}: {line}"
+                );
                 assert!(!tr.trim().is_empty(), "{name}: empty translation: {line}");
-                assert!(!en.contains("{}") || !en.split("{}").all(str::is_empty), "{name}: {line}");
+                assert!(
+                    !en.contains("{}") || !en.split("{}").all(str::is_empty),
+                    "{name}: {line}"
+                );
             }
         }
     }
@@ -254,7 +299,10 @@ mod tests {
     #[test]
     fn template_matching() {
         assert_eq!(fill(&["Delete (", ")"], "Delete (12)"), Some(vec!["12"]));
-        assert_eq!(fill(&["", " × ", " mm"], "600 × 400 mm"), Some(vec!["600", "400"]));
+        assert_eq!(
+            fill(&["", " × ", " mm"], "600 × 400 mm"),
+            Some(vec!["600", "400"])
+        );
         assert_eq!(fill(&["Delete (", ")"], "Delete cabinet"), None);
     }
 }

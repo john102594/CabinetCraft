@@ -98,7 +98,10 @@ impl File {
 
 pub fn parse(data: &[u8]) -> Result<File> {
     if data.get(..4) != Some(MAGIC) {
-        return Err(Error { offset: 0, msg: "no BZ85 signature".into() });
+        return Err(Error {
+            offset: 0,
+            msg: "no BZ85 signature".into(),
+        });
     }
     let mut r = Reader { b: data, p: 4 };
     let mut sections = Vec::new();
@@ -108,8 +111,10 @@ pub fn parse(data: &[u8]) -> Result<File> {
             let at = r.p;
             let mut z = flate2::read::ZlibDecoder::new(&r.b[r.p..]);
             let mut body = Vec::new();
-            z.read_to_end(&mut body)
-                .map_err(|e| Error { offset: at, msg: format!("zlib: {e}") })?;
+            z.read_to_end(&mut body).map_err(|e| Error {
+                offset: at,
+                msg: format!("zlib: {e}"),
+            })?;
             r.p += z.total_in() as usize;
             let mut sub = Reader { b: &body, p: 0 };
             sections.push(sub.section()?);
@@ -118,7 +123,10 @@ pub fn parse(data: &[u8]) -> Result<File> {
         }
     }
     if sections.is_empty() {
-        return Err(Error { offset: r.p, msg: "no sections".into() });
+        return Err(Error {
+            offset: r.p,
+            msg: "no sections".into(),
+        });
     }
     Ok(File { sections })
 }
@@ -130,7 +138,10 @@ struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     fn err<T>(&self, msg: impl Into<String>) -> Result<T> {
-        Err(Error { offset: self.p, msg: msg.into() })
+        Err(Error {
+            offset: self.p,
+            msg: msg.into(),
+        })
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8]> {
         match self.b.get(self.p..self.p.saturating_add(n)) {
@@ -184,7 +195,12 @@ impl<'a> Reader<'a> {
             -1 => String::new(),
             _ => match names.get(ni as usize) {
                 Some(s) => s.clone(),
-                None => return Err(Error { offset: at, msg: format!("name index {ni} outside the dictionary") }),
+                None => {
+                    return Err(Error {
+                        offset: at,
+                        msg: format!("name index {ni} outside the dictionary"),
+                    });
+                }
             },
         };
         // Every node takes at least 9 bytes — this rejects fake huge counts.
@@ -198,8 +214,13 @@ impl<'a> Reader<'a> {
             5 => Value::F64(self.f64()?),
             6 => {
                 let k = self.len(2)?;
-                let units: Vec<u16> =
-                    self.take(2 * k)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                let units: Vec<u16> = self
+                    .take(2 * k)?
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|c| u16::from_le_bytes(*c))
+                    .collect();
                 // Some Bazis strings contain lone surrogates.
                 Value::Str(String::from_utf16_lossy(&units))
             }
@@ -209,10 +230,21 @@ impl<'a> Reader<'a> {
             }
             8 => Value::Nil,
             9 => Value::DateTime(self.f64()?),
-            t => return Err(Error { offset: at, msg: format!("unknown type {t} of “{name}”") }),
+            t => {
+                return Err(Error {
+                    offset: at,
+                    msg: format!("unknown type {t} of “{name}”"),
+                });
+            }
         };
-        let children = (0..n).map(|_| self.node(names, depth + 1)).collect::<Result<_>>()?;
-        Ok(Node { name, value, children })
+        let children = (0..n)
+            .map(|_| self.node(names, depth + 1))
+            .collect::<Result<_>>()?;
+        Ok(Node {
+            name,
+            value,
+            children,
+        })
     }
 }
 
@@ -255,10 +287,23 @@ fn section_bytes(root: &Node) -> Vec<u8> {
         out.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
         out.extend_from_slice(&bytes);
     }
-    let index = |name: &str| -> i32 { if name.is_empty() { -1 } else { names.iter().position(|n| *n == name).expect("name in the dictionary") as i32 } };
+    let index = |name: &str| -> i32 {
+        if name.is_empty() {
+            -1
+        } else {
+            names
+                .iter()
+                .position(|n| *n == name)
+                .expect("name in the dictionary") as i32
+        }
+    };
     fn node(n: &Node, index: &dyn Fn(&str) -> i32, out: &mut Vec<u8>, root: bool) {
         // The section root is written with its own name index; list elements with −1.
-        let i = if root && n.name.is_empty() { 0 } else { index(&n.name) };
+        let i = if root && n.name.is_empty() {
+            0
+        } else {
+            index(&n.name)
+        };
         out.extend_from_slice(&i.to_le_bytes());
         out.extend_from_slice(&(n.children.len() as u32).to_le_bytes());
         match &n.value {
@@ -278,7 +323,9 @@ fn section_bytes(root: &Node) -> Vec<u8> {
                 out.push(6);
                 let units: Vec<u16> = s.encode_utf16().collect();
                 out.extend_from_slice(&(units.len() as u32).to_le_bytes());
-                units.iter().for_each(|u| out.extend_from_slice(&u.to_le_bytes()));
+                units
+                    .iter()
+                    .for_each(|u| out.extend_from_slice(&u.to_le_bytes()));
             }
             Value::Blob(b) => {
                 out.push(7);
@@ -303,10 +350,21 @@ mod tests {
 
     #[test]
     fn write_then_parse_is_identity() {
-        let leaf = |name: &str, value: Value| Node { name: name.into(), value, children: Vec::new() };
+        let leaf = |name: &str, value: Value| Node {
+            name: name.into(),
+            value,
+            children: Vec::new(),
+        };
         let file = File {
             sections: vec![
-                Node { name: "Header".into(), value: Value::Obj, children: vec![leaf("Version", Value::U8(15)), leaf("Thumbnail", Value::Blob(vec![1, 2, 3]))] },
+                Node {
+                    name: "Header".into(),
+                    value: Value::Obj,
+                    children: vec![
+                        leaf("Version", Value::U8(15)),
+                        leaf("Thumbnail", Value::Blob(vec![1, 2, 3])),
+                    ],
+                },
                 Node {
                     name: "Document".into(),
                     value: Value::Obj,
@@ -314,7 +372,23 @@ mod tests {
                         name: "Model".into(),
                         value: Value::Obj,
                         // Cyrillic on purpose: the name must round-trip through the Bazis code page.
-                        children: vec![Node { name: String::new(), value: Value::Obj, children: vec![leaf("Name", Value::Str("\u{41f}\u{43e}\u{43b}\u{43a}\u{430} \u{ab}1\u{bb}".into())), leaf("ID", Value::I32(-7)), leaf("X", Value::F64(1.5)), leaf("Clip", Value::False), leaf("N", Value::Nil), leaf("T", Value::DateTime(46000.5))] }],
+                        children: vec![Node {
+                            name: String::new(),
+                            value: Value::Obj,
+                            children: vec![
+                                leaf(
+                                    "Name",
+                                    Value::Str(
+                                        "\u{41f}\u{43e}\u{43b}\u{43a}\u{430} \u{ab}1\u{bb}".into(),
+                                    ),
+                                ),
+                                leaf("ID", Value::I32(-7)),
+                                leaf("X", Value::F64(1.5)),
+                                leaf("Clip", Value::False),
+                                leaf("N", Value::Nil),
+                                leaf("T", Value::DateTime(46000.5)),
+                            ],
+                        }],
                     }],
                 },
             ],

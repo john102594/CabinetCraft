@@ -77,7 +77,13 @@ impl State {
     ///
     /// LMB drag orbits, RMB or MMB drag pans and the wheel zooms, exactly as in the model window.
     /// Nothing is selected and clicks are not used.
-    pub fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, open_doors: f64, open_drawers: f64) -> Camera {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &eframe::Frame,
+        open_doors: f64,
+        open_drawers: f64,
+    ) -> Camera {
         if self.loaded.as_deref() != Some(self.source.as_str()) {
             self.reload();
         }
@@ -96,11 +102,15 @@ impl State {
             });
         }
         ui.horizontal(|ui| {
-            let fit = ui.button(crate::i18n::t("Fit")).on_hover_text(crate::i18n::t("Fit the model in the preview"));
+            let fit = ui
+                .button(crate::i18n::t("Fit"))
+                .on_hover_text(crate::i18n::t("Fit the model in the preview"));
             if fit.clicked() {
                 self.fit();
             }
-            let reload = ui.button(crate::i18n::t("Reload")).on_hover_text(crate::i18n::t("Read the source again from disk"));
+            let reload = ui
+                .button(crate::i18n::t("Reload"))
+                .on_hover_text(crate::i18n::t("Read the source again from disk"));
             if reload.clicked() {
                 self.reload();
             }
@@ -109,7 +119,10 @@ impl State {
             ui.colored_label(ERROR, error.as_str());
         }
         // The viewport takes all the space it is given, so give it a finite one even inside a scroll area.
-        let size = egui::vec2(finite(ui.available_width(), FALLBACK_WIDTH), finite(ui.available_height(), FALLBACK_HEIGHT));
+        let size = egui::vec2(
+            finite(ui.available_width(), FALLBACK_WIDTH),
+            finite(ui.available_height(), FALLBACK_HEIGHT),
+        );
         let parts: &[Part] = &self.parts;
         let revision = self.revision;
         let was_fitting = self.viewport.needs_fit();
@@ -118,7 +131,9 @@ impl State {
             // No selection: the click is deliberately ignored.
             let _ = viewport.show(ui, frame, parts, revision, &[], |_| false);
         });
-        if (was_fitting || self.fit_mm_per_px <= 0.0) && viewport_camera_valid(self.viewport.camera.mm_per_px) {
+        if (was_fitting || self.fit_mm_per_px <= 0.0)
+            && viewport_camera_valid(self.viewport.camera.mm_per_px)
+        {
             self.fit_mm_per_px = self.viewport.camera.mm_per_px;
         }
         self.camera()
@@ -156,7 +171,9 @@ impl State {
         let camera = self.viewport.camera;
         let yaw = f64::from(camera.yaw.to_degrees());
         let pitch = f64::from(camera.pitch.to_degrees());
-        let zoom = if viewport_camera_valid(self.fit_mm_per_px) && viewport_camera_valid(camera.mm_per_px) {
+        let zoom = if viewport_camera_valid(self.fit_mm_per_px)
+            && viewport_camera_valid(camera.mm_per_px)
+        {
             f64::from(self.fit_mm_per_px / camera.mm_per_px)
         } else {
             1.0
@@ -179,19 +196,30 @@ fn viewport_camera_valid(scale: f32) -> bool {
 
 /// `value` when it is usable, otherwise the fallback for unbounded layouts.
 fn finite(value: f32, fallback: f32) -> f32 {
-    if value.is_finite() && value > 1.0 { value } else { fallback }
+    if value.is_finite() && value > 1.0 {
+        value
+    } else {
+        fallback
+    }
 }
 
 /// Parts of a `.cabprt`/`.dcraft` part or a `.cabprj` project, in project coordinates.
 fn load_parts(source: &str) -> Result<(Vec<Part>, Vec<[f64; 3]>), String> {
     let source = source.trim();
     if source.is_empty() {
-        return Err(crate::i18n::t("No source: choose a CabinetCraft part or project"));
+        return Err(crate::i18n::t(
+            "No source: choose a CabinetCraft part or project",
+        ));
     }
     let path = Path::new(source);
-    let project = path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT));
+    let project = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT));
     if !design::is_part_file(path) && !project {
-        return Err(crate::i18n::t(format!("The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}", path.display())));
+        return Err(crate::i18n::t(format!(
+            "The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}",
+            path.display()
+        )));
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if project {
@@ -200,7 +228,11 @@ fn load_parts(source: &str) -> Result<(Vec<Part>, Vec<[f64; 3]>), String> {
         let project = Project::load(&text)?;
         let parts = design::build(&project)?;
         let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
-        let hinges = design::furniture(&project).into_iter().filter(|(f, _)| f.kind == hinge).map(|(_, frame)| frame.origin).collect();
+        let hinges = design::furniture(&project)
+            .into_iter()
+            .filter(|(f, _)| f.kind == hinge)
+            .map(|(_, frame)| frame.origin)
+            .collect();
         Ok((parts, hinges))
     }
 }

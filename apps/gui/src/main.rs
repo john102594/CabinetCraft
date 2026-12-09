@@ -34,21 +34,30 @@ use craft_ui::layout::{SplitAxis, SplitSize};
 use editors::{Cmds, text_field};
 
 use cabinetcraft_core::design::{self, Part, Project, Session};
+use cabinetcraft_core::i18n::bazis;
 use cabinetcraft_core::job::{self, Job, MaterialCut};
 use cabinetcraft_core::nest::Params;
 use cabinetcraft_core::panel::{self, Side};
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
-use cabinetcraft_core::i18n::bazis;
 use serde_json::{Value, json};
 
 fn main() -> eframe::Result {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // Language of commands and the MCP server: `--lang ru` or CABINETCRAFT_LANG=ru (the window keeps its own setting).
     cabinetcraft_core::i18n::from_env();
-    while let Some(i) = args.iter().position(|a| a == "--lang" || a.starts_with("--lang=")) {
+    while let Some(i) = args
+        .iter()
+        .position(|a| a == "--lang" || a.starts_with("--lang="))
+    {
         let (lang, n) = match args[i].strip_prefix("--lang=") {
             Some(l) => (l.to_string(), 1),
-            None => (args.get(i + 1).filter(|l| !l.starts_with('-')).cloned().unwrap_or_default(), 2),
+            None => (
+                args.get(i + 1)
+                    .filter(|l| !l.starts_with('-'))
+                    .cloned()
+                    .unwrap_or_default(),
+                2,
+            ),
         };
         cabinetcraft_core::i18n::set_language(&lang);
         args.drain(i..(i + n).min(args.len()));
@@ -63,14 +72,36 @@ fn main() -> eframe::Result {
             println!("CabinetCraft {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
-        Some(c) if cabinetcraft_cli::is_command(c) => std::process::exit(if cabinetcraft_cli::main(&args) == std::process::ExitCode::SUCCESS { 0 } else { 1 }),
+        Some(c) if cabinetcraft_cli::is_command(c) => std::process::exit(
+            if cabinetcraft_cli::main(&args) == std::process::ExitCode::SUCCESS {
+                0
+            } else {
+                1
+            },
+        ),
         _ => {}
     }
-    let screenshot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).map(PathBuf::from);
-    let tab = args.iter().position(|a| a == "--tab").and_then(|i| args.get(i + 1)).cloned();
+    let screenshot = args
+        .iter()
+        .position(|a| a == "--screenshot")
+        .and_then(|i| args.get(i + 1))
+        .map(PathBuf::from);
+    let tab = args
+        .iter()
+        .position(|a| a == "--tab")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
     // 3D mode for screenshots: solid | hidden | wire | xray.
-    let mode = args.iter().position(|a| a == "--mode").and_then(|i| args.get(i + 1)).cloned();
-    let file = args.iter().enumerate().find(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--"))).map(|(_, a)| a);
+    let mode = args
+        .iter()
+        .position(|a| a == "--mode")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
+    let file = args
+        .iter()
+        .enumerate()
+        .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--")))
+        .map(|(_, a)| a);
     let mut app = App::default();
     let pane = match tab.as_deref() {
         Some("parts") => Pane::Parts,
@@ -108,26 +139,47 @@ fn main() -> eframe::Result {
     }
     // A normal launch always lands on the start page with the new-document assistant, never in a
     // blank project. Opening a file or a screenshot flag keeps its own starting point.
-    if file.is_none() && tab.is_none() && !args.iter().any(|a| a == "--new" || a == "--settings" || a == "--theme-store") {
+    if file.is_none()
+        && tab.is_none()
+        && !args
+            .iter()
+            .any(|a| a == "--new" || a == "--settings" || a == "--theme-store")
+    {
         app.start = true;
         app.new_document();
     }
     app.quad = args.iter().any(|a| a == "--quad");
     // For screenshots: doors and drawers open, fully or by the given share (0…1).
     if let Some(i) = args.iter().position(|a| a == "--open") {
-        let f = args.get(i + 1).and_then(|v| v.parse::<f32>().ok()).filter(|f| f.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+        let f = args
+            .get(i + 1)
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|f| f.is_finite())
+            .unwrap_or(1.0)
+            .clamp(0.0, 1.0);
         app.open = (true, f);
     }
     // For screenshots: camera angles in degrees "yaw,pitch", look-at point "x,y,z" and scale (mm per pixel)
     // instead of fitting the model, so frames of different projects line up.
-    let numbers = |key: &str| args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).map(|v| v.split(',').map(|n| n.trim().parse::<f32>().ok().filter(|n| n.is_finite())).collect::<Option<Vec<_>>>());
+    let numbers = |key: &str| {
+        args.iter()
+            .position(|a| a == key)
+            .and_then(|i| args.get(i + 1))
+            .map(|v| {
+                v.split(',')
+                    .map(|n| n.trim().parse::<f32>().ok().filter(|n| n.is_finite()))
+                    .collect::<Option<Vec<_>>>()
+            })
+    };
     match numbers("--view") {
         Some(Some(v)) if v.len() == 2 => app.viewport.set_view(v[0], v[1].clamp(-89.9, 89.9)),
         Some(_) => eprintln!("--view: expected yaw,pitch in degrees"),
         None => {}
     }
     match (numbers("--target"), numbers("--zoom")) {
-        (Some(Some(t)), Some(Some(z))) if t.len() == 3 && z.len() == 1 && z[0] > 0.0 => app.viewport.fixed = Some(([t[0], t[1], t[2]], z[0])),
+        (Some(Some(t)), Some(Some(z))) if t.len() == 3 && z.len() == 1 && z[0] > 0.0 => {
+            app.viewport.fixed = Some(([t[0], t[1], t[2]], z[0]))
+        }
         (None, None) => {}
         _ => eprintln!("--target x,y,z and --zoom mm_per_px (above 0) go together"),
     }
@@ -139,24 +191,47 @@ fn main() -> eframe::Result {
         }
     }
     // For screenshots: how many frames to wait (so background previews have time to load).
-    app.shot_frames = args.iter().position(|a| a == "--frames").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()).unwrap_or(5);
+    app.shot_frames = args
+        .iter()
+        .position(|a| a == "--frames")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(5);
     // For screenshots: enable the "into opening" tool (horizontal | vertical | front | door | drawers) or a modify tool (move).
-    match args.iter().position(|a| a == "--tool").and_then(|i| args.get(i + 1)).map(String::as_str) {
+    match args
+        .iter()
+        .position(|a| a == "--tool")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+    {
         Some("move") => app.modify = Some(tools::Modify::Move),
         Some("fasten") => app.fastening = true,
         Some(t @ ("horizontal" | "vertical" | "front" | "door" | "drawers")) => {
-            let plane = ["horizontal", "vertical", "front", "door", "drawers"].into_iter().find(|p| *p == t).unwrap_or("horizontal");
+            let plane = ["horizontal", "vertical", "front", "door", "drawers"]
+                .into_iter()
+                .find(|p| *p == t)
+                .unwrap_or("horizontal");
             app.toggle_fill(plane);
         }
         _ => {}
     }
     // For screenshots: select a part by number.
-    if let Some(i) = args.iter().position(|a| a == "--select").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()) {
+    if let Some(i) = args
+        .iter()
+        .position(|a| a == "--select")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+    {
         app.select(Some(i));
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 900.0]).with_title("CabinetCraft")
-            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("bundled icon is a valid PNG")),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1400.0, 900.0])
+            .with_title("CabinetCraft")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
+                    .expect("bundled icon is a valid PNG"),
+            ),
         ..Default::default()
     };
     eframe::run_native(
@@ -171,7 +246,8 @@ fn main() -> eframe::Result {
             }
             // MCP commands go to the open tab (not for screenshots).
             if app.screenshot.is_none() {
-                app.live = live::listen(&cabinetcraft_core::live::socket_path(), cc.egui_ctx.clone());
+                app.live =
+                    live::listen(&cabinetcraft_core::live::socket_path(), cc.egui_ctx.clone());
             }
             Ok(Box::new(app))
         }),
@@ -220,17 +296,36 @@ impl Pane {
 /// collapse with a button in the header, and can be dragged by the header elsewhere or out as a window.
 fn default_layout() -> Layout<Pane> {
     let tabs = |panels: Vec<Pane>| Box::new(Node::Tabs { panels, active: 0 });
-    let stack = |entries: Vec<(Pane, bool, Option<f32>)>| Box::new(Node::Stack { entries: entries.into_iter().map(|(panel, open, height)| StackEntry { panel, open, height }).collect() });
+    let stack = |entries: Vec<(Pane, bool, Option<f32>)>| {
+        Box::new(Node::Stack {
+            entries: entries
+                .into_iter()
+                .map(|(panel, open, height)| StackEntry {
+                    panel,
+                    open,
+                    height,
+                })
+                .collect(),
+        })
+    };
     Layout {
         root: Some(Node::Split {
             axis: SplitAxis::Horizontal,
             size: SplitSize::FixedFirst(280.0),
-            first: stack(vec![(Pane::Tools, true, Some(600.0)), (Pane::Project, true, Some(260.0)), (Pane::Library, false, None)]),
+            first: stack(vec![
+                (Pane::Tools, true, Some(600.0)),
+                (Pane::Project, true, Some(260.0)),
+                (Pane::Library, false, None),
+            ]),
             second: Box::new(Node::Split {
                 axis: SplitAxis::Horizontal,
                 size: SplitSize::FixedSecond(380.0),
                 first: tabs(vec![Pane::Model]),
-                second: stack(vec![(Pane::Structure, true, Some(300.0)), (Pane::Guides, false, Some(220.0)), (Pane::Properties, true, None)]),
+                second: stack(vec![
+                    (Pane::Structure, true, Some(300.0)),
+                    (Pane::Guides, false, Some(220.0)),
+                    (Pane::Properties, true, None),
+                ]),
             }),
         }),
         floating: Vec::new(),
@@ -240,7 +335,14 @@ fn default_layout() -> Layout<Pane> {
 /// Panes can't be closed (there'd be no way to bring them back), but they move and detach.
 fn permissions(p: &Pane) -> Permissions {
     // The center canvas has no tab strip and is fixed, as in cadcraft; the view is chosen in the top bar.
-    if *p == Pane::Model { Permissions::PROTECTED } else { Permissions { closable: false, ..Permissions::default() } }
+    if *p == Pane::Model {
+        Permissions::PROTECTED
+    } else {
+        Permissions {
+            closable: false,
+            ..Permissions::default()
+        }
+    }
 }
 
 /// A Bazis script with open windows.
@@ -281,15 +383,30 @@ fn script_control(ui: &mut egui::Ui, c: &Value, ev: &mut Vec<ScriptEvent>) {
             }
         }
         "Label" => {
-            ui.label(if caption.is_empty() { c["Text"].as_str().unwrap_or("") } else { caption });
+            ui.label(if caption.is_empty() {
+                c["Text"].as_str().unwrap_or("")
+            } else {
+                caption
+            });
         }
         "Button" | "ImageButton" => {
-            if ui.button(if caption.is_empty() { "Button" } else { caption }).clicked() {
+            if ui
+                .button(if caption.is_empty() {
+                    "Button"
+                } else {
+                    caption
+                })
+                .clicked()
+            {
                 ev.push(ScriptEvent::Click(id));
             }
         }
         "CheckBox" | "Bool" | "RadioButton" => {
-            let key = if c["Kind"] == "Bool" { "Value" } else { "Checked" };
+            let key = if c["Kind"] == "Bool" {
+                "Value"
+            } else {
+                "Checked"
+            };
             let mut v = c[key].as_bool().unwrap_or(false);
             if ui.checkbox(&mut v, caption).changed() {
                 ev.push(ScriptEvent::Change(id, key, json!(v)));
@@ -299,24 +416,46 @@ fn script_control(ui: &mut egui::Ui, c: &Value, ev: &mut Vec<ScriptEvent>) {
         "Number" => {
             ui.horizontal(|ui| {
                 ui.label(caption);
-                let key = if c.get("Value").is_some() { "Value" } else { "Text" };
-                let mut v = c[key].as_f64().or_else(|| c[key].as_str().and_then(|s| s.replace(',', ".").parse().ok())).unwrap_or(0.0);
+                let key = if c.get("Value").is_some() {
+                    "Value"
+                } else {
+                    "Text"
+                };
+                let mut v = c[key]
+                    .as_f64()
+                    .or_else(|| {
+                        c[key]
+                            .as_str()
+                            .and_then(|s| s.replace(',', ".").parse().ok())
+                    })
+                    .unwrap_or(0.0);
                 if crate::expr::add(ui, &mut v, |d| d.speed(1.0)).changed() {
                     ev.push(ScriptEvent::Change(id, "Value", json!(v)));
                 }
             });
         }
         "ComboBox" | "Combo" | "ListBox" => {
-            let items: Vec<String> = c["Items"].as_array().into_iter().flatten().map(|v| v.as_str().map_or(v.to_string(), str::to_string)).collect();
+            let items: Vec<String> = c["Items"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|v| v.as_str().map_or(v.to_string(), str::to_string))
+                .collect();
             let mut i = c["ItemIndex"].as_i64().unwrap_or(-1);
             ui.horizontal(|ui| {
                 ui.label(caption);
-                let shown = usize::try_from(i).ok().and_then(|k| items.get(k)).cloned().unwrap_or_default();
-                egui::ComboBox::from_id_salt(("script", id)).selected_text(shown).show_ui(ui, |ui| {
-                    for (k, it) in items.iter().enumerate() {
-                        ui.selectable_value(&mut i, k as i64, it);
-                    }
-                });
+                let shown = usize::try_from(i)
+                    .ok()
+                    .and_then(|k| items.get(k))
+                    .cloned()
+                    .unwrap_or_default();
+                egui::ComboBox::from_id_salt(("script", id))
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        for (k, it) in items.iter().enumerate() {
+                            ui.selectable_value(&mut i, k as i64, it);
+                        }
+                    });
             });
             if Some(i) != c["ItemIndex"].as_i64() {
                 ev.push(ScriptEvent::Change(id, "ItemIndex", json!(i)));
@@ -328,8 +467,14 @@ fn script_control(ui: &mut egui::Ui, c: &Value, ev: &mut Vec<ScriptEvent>) {
                 if !caption.is_empty() {
                     ui.label(caption);
                 }
-                let key = if c["Kind"] == "String" { "Value" } else { "Text" };
-                let mut t = c[key].as_str().map_or_else(|| c[key].to_string(), str::to_string);
+                let key = if c["Kind"] == "String" {
+                    "Value"
+                } else {
+                    "Text"
+                };
+                let mut t = c[key]
+                    .as_str()
+                    .map_or_else(|| c[key].to_string(), str::to_string);
                 if ui.text_edit_singleline(&mut t).changed() {
                     ev.push(ScriptEvent::Change(id, key, json!(t)));
                 }
@@ -349,12 +494,22 @@ struct Library {
     /// Folders already scanned (otherwise scan when the tab is shown).
     scanned: bool,
     /// Background folder scan in progress: the result arrives here (the window doesn't freeze on hundreds of models).
-    pending: Option<std::sync::mpsc::Receiver<(Vec<cabinetcraft_core::library::ModelInfo>, Vec<String>)>>,
+    pending: Option<
+        std::sync::mpsc::Receiver<(Vec<cabinetcraft_core::library::ModelInfo>, Vec<String>)>,
+    >,
 }
 
 impl Library {
     fn new(dirs: Vec<String>) -> Self {
-        let mut lib = Library { dirs, models: Vec::new(), errors: Vec::new(), search: String::new(), thumbs: Default::default(), scanned: false, pending: None };
+        let mut lib = Library {
+            dirs,
+            models: Vec::new(),
+            errors: Vec::new(),
+            search: String::new(),
+            thumbs: Default::default(),
+            scanned: false,
+            pending: None,
+        };
         // Right at startup, in the background, so everything is ready when the tab opens.
         lib.scan();
         lib
@@ -382,7 +537,9 @@ impl Library {
 
     /// Collect the background scan result if ready; true means still running.
     fn poll(&mut self) -> bool {
-        let Some(rx) = &self.pending else { return false };
+        let Some(rx) = &self.pending else {
+            return false;
+        };
         match rx.try_recv() {
             Ok((models, errors)) => {
                 (self.models, self.errors) = (models, errors);
@@ -411,10 +568,16 @@ fn decode_png(data: &[u8]) -> Option<egui::ColorImage> {
         png::ColorType::Rgba => px.to_vec(),
         png::ColorType::Rgb => px.chunks(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
         png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g, 255]).collect(),
-        png::ColorType::GrayscaleAlpha => px.chunks(2).flat_map(|c| [c[0], c[0], c[0], c[1]]).collect(),
+        png::ColorType::GrayscaleAlpha => px
+            .chunks(2)
+            .flat_map(|c| [c[0], c[0], c[0], c[1]])
+            .collect(),
         _ => return None,
     };
-    Some(egui::ColorImage::from_rgba_unmultiplied([info.width as usize, info.height as usize], &rgba))
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [info.width as usize, info.height as usize],
+        &rgba,
+    ))
 }
 
 /// What a click on the panel contour diagram does.
@@ -448,7 +611,13 @@ enum DoorType {
 }
 
 impl DoorType {
-    const ALL: [DoorType; 5] = [DoorType::Simple, DoorType::Double, DoorType::Overlay, DoorType::Inset, DoorType::Sliding];
+    const ALL: [DoorType; 5] = [
+        DoorType::Simple,
+        DoorType::Double,
+        DoorType::Overlay,
+        DoorType::Inset,
+        DoorType::Sliding,
+    ];
 
     fn label(self) -> &'static str {
         match self {
@@ -462,7 +631,11 @@ impl DoorType {
 
     /// `door.add` mounting: only the inset type sits inside the opening.
     fn mount(self) -> &'static str {
-        if self == DoorType::Inset { "inset" } else { "overlay" }
+        if self == DoorType::Inset {
+            "inset"
+        } else {
+            "overlay"
+        }
     }
 
     fn double(self) -> bool {
@@ -500,13 +673,25 @@ struct Sel {
 impl Sel {
     fn of(parts: &[Part], i: usize) -> Sel {
         let p = &parts[i];
-        let nth = parts[..i].iter().filter(|q| q.owner == p.owner && q.id == p.id).count();
-        Sel { owner: p.owner, id: p.id, nth }
+        let nth = parts[..i]
+            .iter()
+            .filter(|q| q.owner == p.owner && q.id == p.id)
+            .count();
+        Sel {
+            owner: p.owner,
+            id: p.id,
+            nth,
+        }
     }
 
     /// Index of the selected part in the current parts list.
     fn find(&self, parts: &[Part]) -> Option<usize> {
-        parts.iter().enumerate().filter(|(_, p)| p.owner == self.owner && p.id == self.id).nth(self.nth).map(|(i, _)| i)
+        parts
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.owner == self.owner && p.id == self.id)
+            .nth(self.nth)
+            .map(|(i, _)| i)
     }
 }
 
@@ -514,7 +699,11 @@ impl Sel {
 fn num(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
     let r = if r == 0.0 { 0.0 } else { r };
-    if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}")
+    }
 }
 
 /// Export kinds: (what, menu item).
@@ -549,8 +738,16 @@ fn render_options(
     view: settings::RenderView,
 ) -> cabinetcraft_cli::render::RenderOptions {
     cabinetcraft_cli::render::RenderOptions {
-        width: if settings.width >= 320 { settings.width } else { 2400 },
-        height: if settings.height >= 200 { settings.height } else { 1500 },
+        width: if settings.width >= 320 {
+            settings.width
+        } else {
+            2400
+        },
+        height: if settings.height >= 200 {
+            settings.height
+        } else {
+            1500
+        },
         view: if settings.custom_angle && view != settings::RenderView::Front {
             Some((settings.yaw, settings.pitch))
         } else {
@@ -571,17 +768,33 @@ fn render_options(
 
 /// Side panel: margin from the edges and scrolling.
 fn side(ui: &mut egui::Ui, id: &str, body: impl FnOnce(&mut egui::Ui)) {
-    egui::ScrollArea::vertical().id_salt(id).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Frame::new().inner_margin(egui::Margin { left: 10, right: 10, top: 6, bottom: 8 }).show(ui, body);
-    });
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Frame::new()
+                .inner_margin(egui::Margin {
+                    left: 10,
+                    right: 10,
+                    top: 6,
+                    bottom: 8,
+                })
+                .show(ui, body);
+        });
 }
 
 /// A free name: `base`, or if taken, "base (2)", "base (3)"…
 fn free_name(base: &str, taken: &[&str]) -> String {
     let base = base.trim();
-    let stem = base.rsplit_once(" (").filter(|(_, n)| n.trim_end_matches(')').parse::<u32>().is_ok()).map_or(base, |(s, _)| s);
+    let stem = base
+        .rsplit_once(" (")
+        .filter(|(_, n)| n.trim_end_matches(')').parse::<u32>().is_ok())
+        .map_or(base, |(s, _)| s);
     // From the stem each time: "Chipboard 16 (2)" left from another project becomes "Chipboard 16" again where that is free.
-    std::iter::once(stem.to_string()).chain((2..).map(|k| format!("{stem} ({k})"))).find(|n| !taken.contains(&n.as_str())).unwrap_or_default()
+    std::iter::once(stem.to_string())
+        .chain((2..).map(|k| format!("{stem} ({k})")))
+        .find(|n| !taken.contains(&n.as_str()))
+        .unwrap_or_default()
 }
 
 /// Right-click menu item (and the Delete key).
@@ -603,65 +816,119 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
     if part.id != 0 {
         return Ok(vec![("object.remove", json!({ "ids": [part.id] }))]);
     }
-    let (owner, role) = part.key.split_once(':').ok_or_else(|| format!("“{}” is not a part", part.key))?;
-    let id: u32 = owner.parse().map_err(|_| format!("“{}” is not a cabinet part", part.key))?;
+    let (owner, role) = part
+        .key
+        .split_once(':')
+        .ok_or_else(|| format!("“{}” is not a part", part.key))?;
+    let id: u32 = owner
+        .parse()
+        .map_err(|_| format!("“{}” is not a cabinet part", part.key))?;
     // Persistent element ids; before normalisation the ordinal is the id (element_ids).
     let index = |ids: &[u32], len: usize, uid: u32| -> Option<usize> {
-        ids.iter()
-            .position(|&x| x == uid)
-            .or_else(|| uid.checked_sub(1).map(|i| i as usize).filter(|&i| i < len && ids.get(i).copied().unwrap_or(0) == 0))
+        ids.iter().position(|&x| x == uid).or_else(|| {
+            uid.checked_sub(1)
+                .map(|i| i as usize)
+                .filter(|&i| i < len && ids.get(i).copied().unwrap_or(0) == 0)
+        })
     };
     if let Some(c) = project.cabinets.iter().find(|c| c.id == id) {
-        if let Some(uid) = role.strip_prefix("shelf:").and_then(|x| x.parse::<u32>().ok()) {
-            let i = index(&c.shelves.iter().map(|s| s.id).collect::<Vec<_>>(), c.shelves.len(), uid)
-                .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+        if let Some(uid) = role
+            .strip_prefix("shelf:")
+            .and_then(|x| x.parse::<u32>().ok())
+        {
+            let i = index(
+                &c.shelves.iter().map(|s| s.id).collect::<Vec<_>>(),
+                c.shelves.len(),
+                uid,
+            )
+            .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
             return Ok(vec![("shelf.remove", json!({ "cabinet": id, "index": i }))]);
         }
-        if let Some(uid) = role.strip_prefix("partition:").and_then(|x| x.parse::<u32>().ok()) {
-            let i = index(&c.partition_ids, c.partitions.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
-            return Ok(vec![("partition.remove", json!({ "cabinet": id, "index": i }))]);
+        if let Some(uid) = role
+            .strip_prefix("partition:")
+            .and_then(|x| x.parse::<u32>().ok())
+        {
+            let i = index(&c.partition_ids, c.partitions.len(), uid)
+                .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+            return Ok(vec![(
+                "partition.remove",
+                json!({ "cabinet": id, "index": i }),
+            )]);
         }
         if role.starts_with("door:") {
             if c.doors == 0 {
                 return Err(format!("“{}” is gone", part.panel.name));
             }
-            return Ok(vec![("cabinet.set", json!({ "id": id, "doors": c.doors - 1 }))]);
+            return Ok(vec![(
+                "cabinet.set",
+                json!({ "id": id, "doors": c.doors - 1 }),
+            )]);
         }
-        if let Some(uid) = role.strip_prefix("drawer:").and_then(|x| x.split(':').next()).and_then(|x| x.parse::<u32>().ok()) {
-            let i = index(&c.drawer_ids, c.drawers.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+        if let Some(uid) = role
+            .strip_prefix("drawer:")
+            .and_then(|x| x.split(':').next())
+            .and_then(|x| x.parse::<u32>().ok())
+        {
+            let i = index(&c.drawer_ids, c.drawers.len(), uid)
+                .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
             let mut drawers = c.drawers.clone();
             drawers.remove(i);
             let mut drawer_ids = c.drawer_ids.clone();
             if i < drawer_ids.len() {
                 drawer_ids.remove(i);
             }
-            return Ok(vec![("cabinet.set", json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }))]);
+            return Ok(vec![(
+                "cabinet.set",
+                json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }),
+            )]);
         }
-        return Err(format!("“{}” is the carcass: change the cabinet parameters", part.panel.name));
+        return Err(format!(
+            "“{}” is the carcass: change the cabinet parameters",
+            part.panel.name
+        ));
     }
     if let Some(c) = project.corners.iter().find(|c| c.id == id) {
-        if let Some(uid) = role.strip_prefix("shelf:").and_then(|x| x.parse::<u32>().ok()) {
-            let i = index(&c.shelf_ids, c.shelves.len(), uid).ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
+        if let Some(uid) = role
+            .strip_prefix("shelf:")
+            .and_then(|x| x.parse::<u32>().ok())
+        {
+            let i = index(&c.shelf_ids, c.shelves.len(), uid)
+                .ok_or_else(|| format!("“{}” is gone", part.panel.name))?;
             let mut shelves = c.shelves.clone();
             shelves.remove(i);
             let mut shelf_ids = c.shelf_ids.clone();
             if i < shelf_ids.len() {
                 shelf_ids.remove(i);
             }
-            return Ok(vec![("corner.set", json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }))]);
+            return Ok(vec![(
+                "corner.set",
+                json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }),
+            )]);
         }
-        return Err(format!("“{}” is a corner unit part: change the corner unit parameters", part.panel.name));
+        return Err(format!(
+            "“{}” is a corner unit part: change the corner unit parameters",
+            part.panel.name
+        ));
     }
     if project.countertops.iter().any(|c| c.id == id) {
         return Ok(vec![("countertop.remove", json!({ "id": id }))]);
     }
     if let Some(s) = project.sliding.iter().find(|s| s.id == id) {
         if role.starts_with("leaf:") && s.n > 1 {
-            return Ok(vec![("sliding_door.set", json!({ "id": id, "n": s.n - 1 }))]);
+            return Ok(vec![(
+                "sliding_door.set",
+                json!({ "id": id, "n": s.n - 1 }),
+            )]);
         }
-        return Err(format!("“{}” is the sliding door: change the sliding-door parameters", part.panel.name));
+        return Err(format!(
+            "“{}” is the sliding door: change the sliding-door parameters",
+            part.panel.name
+        ));
     }
-    Err(format!("“{}” is not a part of the project", part.panel.name))
+    Err(format!(
+        "“{}” is not a part of the project",
+        part.panel.name
+    ))
 }
 
 /// Fields of the new material / edge banding form.
@@ -822,7 +1089,11 @@ pub(crate) struct GuideTool {
 impl Default for App {
     fn default() -> Self {
         let settings = settings::Settings::load();
-        let installed: Vec<(String, theme::Tokens)> = settings.installed_themes.iter().map(|t| (t.id.clone(), t.tokens)).collect();
+        let installed: Vec<(String, theme::Tokens)> = settings
+            .installed_themes
+            .iter()
+            .map(|t| (t.id.clone(), t.tokens))
+            .collect();
         theme::init(&settings.theme, settings.custom_theme, &installed);
         i18n::set_language(&settings.language);
         let textures = textures::TextureLib::new(settings.texture_dirs.clone());
@@ -834,7 +1105,11 @@ impl Default for App {
             selection: Vec::new(),
             actions: ([0.0; 3], 'x', 90.0, 1),
             ctx_ctrl: false,
-            params: Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 },
+            params: Params {
+                sheet: (2800.0, 2070.0),
+                kerf: 4.0,
+                trim: 10.0,
+            },
             cuts: Vec::new(),
             card: 0,
             show_doors: true,
@@ -843,7 +1118,13 @@ impl Default for App {
             methods: false,
             method_list: Vec::new(),
             catalog: catalog::State::default(),
-            new_material: NewMaterial { name: crate::i18n::t("Chipboard 16"), thickness: 16.0, sheet: (2800.0, 2070.0), coef: 1.2, texture: None },
+            new_material: NewMaterial {
+                name: crate::i18n::t("Chipboard 16"),
+                thickness: 16.0,
+                sheet: (2800.0, 2070.0),
+                coef: 1.2,
+                texture: None,
+            },
             new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0),
             adding: (false, false),
             new_panel: ("vertical", 560.0, 720.0),
@@ -873,7 +1154,10 @@ impl Default for App {
             edging: (None, true, 0.0),
             contour_tool: (ContourTool::Edge, 50.0),
             groove: (4.0, 8.0, 16.0, false),
-            fastener_kind: cabinetcraft_core::fasteners::library().first().map(|d| d.name.clone()).unwrap_or_default(),
+            fastener_kind: cabinetcraft_core::fasteners::library()
+                .first()
+                .map(|d| d.name.clone())
+                .unwrap_or_default(),
             fastener_outside: false,
             library: Library::new(settings.library_dirs.clone()),
             script: None,
@@ -903,7 +1187,11 @@ impl Default for App {
             draw_material: None,
             open: (false, 0.0),
             open_cache: None,
-            views: [viewport::Viewport::with_view(0.0, 0.0, "Front"), viewport::Viewport::with_view(90.0, 0.0, "Left"), viewport::Viewport::with_view(0.0, 89.9, "Top")],
+            views: [
+                viewport::Viewport::with_view(0.0, 0.0, "Front"),
+                viewport::Viewport::with_view(90.0, 0.0, "Left"),
+                viewport::Viewport::with_view(0.0, 89.9, "Top"),
+            ],
         };
         app.refresh();
         app
@@ -913,15 +1201,24 @@ impl Default for App {
 impl App {
     fn open(&mut self, path: PathBuf) {
         // Documents that are not a part open in their own window.
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT)) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
+        {
             self.open_project(path);
             return;
         }
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::DRAWING_EXT)) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(design::DRAWING_EXT))
+        {
             self.open_drawing(path);
             return;
         }
-        if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::RENDER_EXT)) {
+        if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(design::RENDER_EXT))
+        {
             self.open_render(path);
             return;
         }
@@ -955,7 +1252,9 @@ impl App {
     /// unsaved changes instead of losing them silently.
     fn project_open_guard(&mut self) -> bool {
         if self.project.as_ref().is_some_and(|p| p.dirty) {
-            self.error = Some(crate::i18n::t("Save the open project before opening another one."));
+            self.error = Some(crate::i18n::t(
+                "Save the open project before opening another one.",
+            ));
             return false;
         }
         true
@@ -963,7 +1262,9 @@ impl App {
 
     fn drawing_open_guard(&mut self) -> bool {
         if self.drawing_doc.as_ref().is_some_and(|d| d.dirty) {
-            self.error = Some(crate::i18n::t("Save the open drawing before opening another one."));
+            self.error = Some(crate::i18n::t(
+                "Save the open drawing before opening another one.",
+            ));
             return false;
         }
         true
@@ -971,7 +1272,9 @@ impl App {
 
     fn render_open_guard(&mut self) -> bool {
         if self.render_doc.as_ref().is_some_and(|r| r.dirty) {
-            self.error = Some(crate::i18n::t("Save the open render before opening another one."));
+            self.error = Some(crate::i18n::t(
+                "Save the open render before opening another one.",
+            ));
             return false;
         }
         true
@@ -999,7 +1302,13 @@ impl App {
     }
 
     fn open_project_dialog(&mut self) {
-        if let Some(p) = rfd::FileDialog::new().add_filter(crate::i18n::t("CabinetCraft project"), &[design::PROJECT_EXT]).pick_file() {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter(
+                crate::i18n::t("CabinetCraft project"),
+                &[design::PROJECT_EXT],
+            )
+            .pick_file()
+        {
             self.open_project(p);
         }
     }
@@ -1060,7 +1369,14 @@ impl App {
         };
         match s.execute(cmd, &p) {
             Ok(r) => {
-                eprintln!("[command] {cmd} {p} → {}", if r.is_null() { "ok".into() } else { r.to_string() });
+                eprintln!(
+                    "[command] {cmd} {p} → {}",
+                    if r.is_null() {
+                        "ok".into()
+                    } else {
+                        r.to_string()
+                    }
+                );
                 if !matches!(cmd, "parts" | "check" | "project.get") {
                     self.dirty = true;
                 }
@@ -1080,7 +1396,11 @@ impl App {
     fn texture_window(&mut self, ctx: &egui::Context) {
         let current = match &self.textures.open_for {
             Some(textures::Target::New) => self.new_material.texture.clone(),
-            Some(textures::Target::Material(name)) => self.session.as_ref().and_then(|s| s.project.materials.iter().find(|m| &m.name == name)).and_then(|m| m.texture.clone()),
+            Some(textures::Target::Material(name)) => self
+                .session
+                .as_ref()
+                .and_then(|s| s.project.materials.iter().find(|m| &m.name == name))
+                .and_then(|m| m.texture.clone()),
             None => return,
         };
         let picked = self.textures.window(ctx, current.as_deref());
@@ -1092,7 +1412,9 @@ impl App {
         let path = path.map(|p| p.display().to_string());
         match target {
             textures::Target::New => self.new_material.texture = path,
-            textures::Target::Material(name) => self.exec("material.set", json!({ "name": name, "texture": path })),
+            textures::Target::Material(name) => {
+                self.exec("material.set", json!({ "name": name, "texture": path }))
+            }
         }
     }
 
@@ -1110,7 +1432,11 @@ impl App {
 
     /// "Model analysis": a window with the problems.
     fn analyze(&mut self) {
-        let project = self.session.as_ref().map(|s| s.project.clone()).unwrap_or_else(|| self.job.import());
+        let project = self
+            .session
+            .as_ref()
+            .map(|s| s.project.clone())
+            .unwrap_or_else(|| self.job.import());
         match design::analysis::analyze(&project) {
             Ok(p) => self.problems = Some(p),
             Err(e) => self.error = Some(e),
@@ -1120,7 +1446,9 @@ impl App {
     /// Pick and run a Bazis script.
     fn pick_script(&mut self) {
         if self.session.is_some()
-            && let Some(p) = rfd::FileDialog::new().add_filter("BAZIS-Script", &["js"]).pick_file()
+            && let Some(p) = rfd::FileDialog::new()
+                .add_filter("BAZIS-Script", &["js"])
+                .pick_file()
         {
             self.start_script(&p);
         }
@@ -1153,7 +1481,21 @@ impl App {
 
     fn open_dialog(&mut self) {
         // Parts in the new and the former extension, plus the Bazis models.
-        if let Some(p) = rfd::FileDialog::new().add_filter("CabinetCraft documents", &[design::PART_EXT, "dcraft", design::PROJECT_EXT, design::DRAWING_EXT, design::RENDER_EXT, "b3d", "fr3d"]).pick_file() {
+        if let Some(p) = rfd::FileDialog::new()
+            .add_filter(
+                "CabinetCraft documents",
+                &[
+                    design::PART_EXT,
+                    "dcraft",
+                    design::PROJECT_EXT,
+                    design::DRAWING_EXT,
+                    design::RENDER_EXT,
+                    "b3d",
+                    "fr3d",
+                ],
+            )
+            .pick_file()
+        {
             self.open(p);
         }
     }
@@ -1220,17 +1562,25 @@ impl App {
         if ask {
             // A double click queues two events. The first dialog is synchronous, so without this
             // guard the second event immediately opens another dialog after the first closes.
-            if self.save_as_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            if self
+                .save_as_at
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1))
+            {
                 return;
             }
             self.save_as_at = Some(std::time::Instant::now());
         }
         let mut path = match (&self.path, ask) {
             (Some(p), false) if design::is_part_file(p) => Some(p.clone()),
-            _ => rfd::FileDialog::new().add_filter("CabinetCraft part", &[design::PART_EXT]).set_file_name(format!("{}.{}", s.project.name, design::PART_EXT)).save_file(),
+            _ => rfd::FileDialog::new()
+                .add_filter("CabinetCraft part", &[design::PART_EXT])
+                .set_file_name(format!("{}.{}", s.project.name, design::PART_EXT))
+                .save_file(),
         };
         if let Some(p) = path.as_mut() {
-            if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(design::PART_EXT)) {
+            if p.extension()
+                .is_none_or(|e| !e.eq_ignore_ascii_case(design::PART_EXT))
+            {
                 p.set_extension(design::PART_EXT);
             }
             if let Err(e) = self.save_to(p.clone()) {
@@ -1244,7 +1594,10 @@ impl App {
     fn save_aux(&mut self, kind: AuxKind, ask: bool) {
         if ask {
             // A double click queues two events: the first dialog is synchronous, so the second one would open right after it closes.
-            if self.save_as_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1)) {
+            if self
+                .save_as_at
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(1))
+            {
                 return;
             }
             self.save_as_at = Some(std::time::Instant::now());
@@ -1270,15 +1623,33 @@ impl App {
             return;
         }
         let (filter, ext, current) = match kind {
-            AuxKind::Project => ("CabinetCraft project", design::PROJECT_EXT, self.project.as_ref().map(|s| s.path.clone())),
-            AuxKind::Drawing => ("CabinetCraft drawing", design::DRAWING_EXT, self.drawing_doc.as_ref().map(|s| s.path.clone())),
-            AuxKind::Render => ("CabinetCraft render", design::RENDER_EXT, self.render_doc.as_ref().map(|s| s.path.clone())),
+            AuxKind::Project => (
+                "CabinetCraft project",
+                design::PROJECT_EXT,
+                self.project.as_ref().map(|s| s.path.clone()),
+            ),
+            AuxKind::Drawing => (
+                "CabinetCraft drawing",
+                design::DRAWING_EXT,
+                self.drawing_doc.as_ref().map(|s| s.path.clone()),
+            ),
+            AuxKind::Render => (
+                "CabinetCraft render",
+                design::RENDER_EXT,
+                self.render_doc.as_ref().map(|s| s.path.clone()),
+            ),
         };
         let mut dialog = rfd::FileDialog::new().add_filter(filter, &[ext]);
-        if let Some(name) = current.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()) {
+        if let Some(name) = current
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .map(|n| n.to_string_lossy().into_owned())
+        {
             dialog = dialog.set_file_name(name);
         }
-        let Some(mut p) = dialog.save_file() else { return };
+        let Some(mut p) = dialog.save_file() else {
+            return;
+        };
         if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
             p.set_extension(ext);
         }
@@ -1320,10 +1691,14 @@ impl App {
 
     /// Write our project to a file; it becomes the tab's file.
     fn save_to(&mut self, p: PathBuf) -> Result<(), String> {
-        let s = self.session.as_mut().ok_or("The Bazis model is open read-only")?;
+        let s = self
+            .session
+            .as_mut()
+            .ok_or("The Bazis model is open read-only")?;
         // A part gets its stable id on the first save, so projects can track it across saves.
         s.project.ensure_uid();
-        cabinetcraft_core::write(&p, s.project.save()).map_err(|e| format!("{}: {e}", p.display()))?;
+        cabinetcraft_core::write(&p, s.project.save())
+            .map_err(|e| format!("{}: {e}", p.display()))?;
         self.status = format!("Saved: {}", p.display());
         self.dirty = false;
         chrome::remember(&p);
@@ -1348,11 +1723,7 @@ impl App {
                 Some("The Bazis model is read-only: use “Make editable”, then render".into());
             return;
         }
-        let Some(path) = self
-            .path
-            .clone()
-            .filter(|p| design::is_part_file(p))
-        else {
+        let Some(path) = self.path.clone().filter(|p| design::is_part_file(p)) else {
             self.error = Some("Save the part as a .cabprt file first, then render".into());
             return;
         };
@@ -1395,7 +1766,11 @@ impl App {
         } else {
             format!(
                 "Rendered 3 views: {}",
-                rendered.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+                rendered
+                    .iter()
+                    .map(|p| p.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             )
         };
     }
@@ -1430,30 +1805,49 @@ impl App {
             "smeta" => " estimate",
             _ => "",
         };
-        let Some(p) = rfd::FileDialog::new().add_filter(filter, &[ext]).set_file_name(format!("{}{}.{ext}", self.job.name, crate::i18n::t(suffix))).save_file() else {
+        let Some(p) = rfd::FileDialog::new()
+            .add_filter(filter, &[ext])
+            .set_file_name(format!("{}{}.{ext}", self.job.name, crate::i18n::t(suffix)))
+            .save_file()
+        else {
             return;
         };
         let job = &self.job;
         let sheet = self.params.sheet;
         let bytes = match what {
             "html" => job::document(job, &self.cuts).into_bytes(),
-            "xml" => cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| job.sheet(m, sheet)),
+            "xml" => cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| {
+                job.sheet(m, sheet)
+            }),
             "spec" => cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels)).into_bytes(),
-            "drawings_pdf" => match job::parts(job).and_then(|parts| cabinetcraft_core::pdf::from_svg_pages(&cabinetcraft_core::drawing::drawings(&parts, &job.name))) {
+            "drawings_pdf" => match job::parts(job).and_then(|parts| {
+                cabinetcraft_core::pdf::from_svg_pages(&cabinetcraft_core::drawing::drawings(
+                    &parts, &job.name,
+                ))
+            }) {
                 Ok(b) => b,
                 Err(e) => return self.error = Some(e),
             },
-            "cards_pdf" => match cabinetcraft_core::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
-                Ok(b) => b,
-                Err(e) => return self.error = Some(e),
-            },
+            "cards_pdf" => {
+                match cabinetcraft_core::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
+                    Ok(b) => b,
+                    Err(e) => return self.error = Some(e),
+                }
+            }
             "drawings" => match job::parts(job) {
-                Ok(parts) => cabinetcraft_core::report::document_html(&job.name, &cabinetcraft_core::drawing::drawings(&parts, &job.name), "").into_bytes(),
+                Ok(parts) => cabinetcraft_core::report::document_html(
+                    &job.name,
+                    &cabinetcraft_core::drawing::drawings(&parts, &job.name),
+                    "",
+                )
+                .into_bytes(),
                 Err(e) => return self.error = Some(e),
             },
             "obj" => {
                 // Two files: the model and its materials (.mtl) next to it.
-                let r = job::parts(job).and_then(|parts| cabinetcraft_core::obj::save(&p, &parts, job.project.as_ref(), &job.name));
+                let r = job::parts(job).and_then(|parts| {
+                    cabinetcraft_core::obj::save(&p, &parts, job.project.as_ref(), &job.name)
+                });
                 match r {
                     Ok(()) => self.status = format!("Saved: {}", p.display()),
                     Err(e) => self.error = Some(e),
@@ -1463,7 +1857,11 @@ impl App {
             "b3d" => match job.project.as_ref().map(cabinetcraft_core::export::b3d) {
                 Some(Ok(b)) => b,
                 Some(Err(e)) => return self.error = Some(e),
-                None => return self.error = Some("The Bazis model is read-only: use “Make editable”, then export".into()),
+                None => {
+                    return self.error = Some(
+                        "The Bazis model is read-only: use “Make editable”, then export".into(),
+                    );
+                }
             },
             _ => cabinetcraft_core::report::materials_csv(&job.estimate(1.2)).into_bytes(),
         };
@@ -1498,17 +1896,43 @@ impl eframe::App for App {
             ui.input_mut(|i| {
                 i.events.retain(|e| match e {
                     egui::Event::Text(t) => t.chars().filter(|&c| p.type_char(c)).count() == 0,
-                    egui::Event::Key { key: Key::Backspace, pressed, .. } => {
+                    egui::Event::Key {
+                        key: Key::Backspace,
+                        pressed,
+                        ..
+                    } => {
                         if *pressed {
                             p.typed.pop();
                         }
                         false
                     }
-                    egui::Event::Key { key: Key::Enter, pressed, .. } => {
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        pressed,
+                        ..
+                    } => {
                         enter |= *pressed;
                         false
                     }
-                    egui::Event::Key { key, modifiers, .. } => !(modifiers.is_none() || modifiers.shift_only()) || !matches!(key, Key::Num0 | Key::Num1 | Key::Num2 | Key::Num3 | Key::Num4 | Key::Num5 | Key::Num6 | Key::Num7 | Key::Num8 | Key::Num9 | Key::Minus | Key::Period | Key::Comma),
+                    egui::Event::Key { key, modifiers, .. } => {
+                        !(modifiers.is_none() || modifiers.shift_only())
+                            || !matches!(
+                                key,
+                                Key::Num0
+                                    | Key::Num1
+                                    | Key::Num2
+                                    | Key::Num3
+                                    | Key::Num4
+                                    | Key::Num5
+                                    | Key::Num6
+                                    | Key::Num7
+                                    | Key::Num8
+                                    | Key::Num9
+                                    | Key::Minus
+                                    | Key::Period
+                                    | Key::Comma
+                            )
+                    }
                     _ => true,
                 })
             });
@@ -1522,8 +1946,22 @@ impl eframe::App for App {
         }
         // Esc leaves the tool, and with no tool active, clears the selection.
         if !ctx.text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if self.fill.is_some() || self.modify.is_some() || self.fastening || self.ruler.is_some() || self.guiding.is_some() || self.drawing.is_some() {
-                (self.fill, self.modify, self.fastening, self.ruler, self.guiding, self.guide_drag, self.drawing) = (None, None, false, None, None, None, None);
+            if self.fill.is_some()
+                || self.modify.is_some()
+                || self.fastening
+                || self.ruler.is_some()
+                || self.guiding.is_some()
+                || self.drawing.is_some()
+            {
+                (
+                    self.fill,
+                    self.modify,
+                    self.fastening,
+                    self.ruler,
+                    self.guiding,
+                    self.guide_drag,
+                    self.drawing,
+                ) = (None, None, false, None, None, None, None);
             } else {
                 self.menu_apply(MenuAct::Deselect);
             }
@@ -1532,9 +1970,19 @@ impl eframe::App for App {
         // Without Ctrl/Alt only outside text fields; longer shortcuts first so "1" doesn't eat Alt+1.
         if self.key_capture.is_none() {
             let editing = ctx.text_edit_focused();
-            let mut list: Vec<(&str, egui::KeyboardShortcut)> = keys::ACTIONS.iter().filter_map(|(id, ..)| Some((*id, self.settings.shortcut(id)?))).collect();
+            let mut list: Vec<(&str, egui::KeyboardShortcut)> = keys::ACTIONS
+                .iter()
+                .filter_map(|(id, ..)| Some((*id, self.settings.shortcut(id)?)))
+                .collect();
             list.sort_by_key(|(_, sc)| std::cmp::Reverse(keys::weight(sc)));
-            let fired: Vec<&str> = list.into_iter().filter(|(_, sc)| (!editing || sc.modifiers.command || sc.modifiers.alt) && ui.input_mut(|i| i.consume_shortcut(sc))).map(|(id, _)| id).collect();
+            let fired: Vec<&str> = list
+                .into_iter()
+                .filter(|(_, sc)| {
+                    (!editing || sc.modifiers.command || sc.modifiers.alt)
+                        && ui.input_mut(|i| i.consume_shortcut(sc))
+                })
+                .map(|(id, _)| id)
+                .collect();
             for id in fired {
                 self.hotkey(id);
             }
@@ -1549,19 +1997,41 @@ impl eframe::App for App {
                     None => match &hover {
                         // Mouse over an icon: what it does.
                         Some(tip) => {
-                            ui.label(egui::RichText::new(format!("🛈 {tip}")).color(Color32::from_rgb(0xf5, 0xd0, 0x8a)));
+                            ui.label(
+                                egui::RichText::new(format!("🛈 {tip}"))
+                                    .color(Color32::from_rgb(0xf5, 0xd0, 0x8a)),
+                            );
                         }
                         None => {
-                            ui.label(egui::RichText::new(i18n::t(self.hint())).color(Color32::from_rgb(0x9f, 0xc8, 0xf5)));
+                            ui.label(
+                                egui::RichText::new(i18n::t(self.hint()))
+                                    .color(Color32::from_rgb(0x9f, 0xc8, 0xf5)),
+                            );
                         }
                     },
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     // Like cadcraft's status bar toggles: grid (F7) and drafting settings.
-                    if icons::button(ui, icons::Icon::Gear, 20.0, "Settings: language, grid", self.drafting).clicked() {
+                    if icons::button(
+                        ui,
+                        icons::Icon::Gear,
+                        20.0,
+                        "Settings: language, grid",
+                        self.drafting,
+                    )
+                    .clicked()
+                    {
                         self.drafting = !self.drafting;
                     }
-                    if icons::button(ui, icons::Icon::Grid, 20.0, "Grid (F7)", self.settings.grid.on).clicked() {
+                    if icons::button(
+                        ui,
+                        icons::Icon::Grid,
+                        20.0,
+                        "Grid (F7)",
+                        self.settings.grid.on,
+                    )
+                    .clicked()
+                    {
                         self.settings.grid.on = !self.settings.grid.on;
                         self.settings.save();
                     }
@@ -1572,67 +2042,127 @@ impl eframe::App for App {
             });
         });
         if self.start {
-            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.start_page(ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.start_page(ui));
         } else if let Some(kind) = self.aux_tab {
-            egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::current().panel())).show(ui, |ui| match kind {
-                AuxKind::Project => {
-                    if let Some(p) = &mut self.project {
-                        project::panel(ui, frame, p);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(theme::current().panel()))
+                .show(ui, |ui| match kind {
+                    AuxKind::Project => {
+                        if let Some(p) = &mut self.project {
+                            project::panel(ui, frame, p);
+                        }
                     }
-                }
-                AuxKind::Drawing => {
-                    if let Some(d) = &mut self.drawing_doc {
-                        draw_doc::panel(ui, d);
+                    AuxKind::Drawing => {
+                        if let Some(d) = &mut self.drawing_doc {
+                            draw_doc::panel(ui, d);
+                        }
                     }
-                }
-                AuxKind::Render => {
-                    if let Some(r) = &mut self.render_doc {
-                        render_doc::panel(ui, frame, r);
+                    AuxKind::Render => {
+                        if let Some(r) = &mut self.render_doc {
+                            render_doc::panel(ui, frame, r);
+                        }
                     }
-                }
-            });
+                });
         } else {
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(theme::current().chrome_dark())).show(ui, |ui| {
-            let layout = self.layout.clone();
-            // Palette colors as in cadcraft: headers lighter than the background, the active tab bluish.
-            let mut style = DockStyle::from_ui(ui);
-            style.min_pane = 96.0;
-            let t = theme::current();
-            (style.background, style.tab_background, style.active_background) = (t.panel(), t.chrome(), t.tab_active());
-            (style.text, style.inactive_text, style.accent) = (t.text(), t.text_dim(), t.accent());
-            style.border = Stroke::new(1.0, t.border());
-            let out = DockArea::new(egui::Id::new("dock")).show(ui, &layout, &style, |p| i18n::t(p.label()), permissions, |ui, pane| match pane {
-                Pane::Tools => side(ui, "tools", |ui| self.tools_panel(ui)),
-                // Canvas: the view chosen in the top bar.
-                Pane::Model | Pane::Parts | Pane::Cut => match self.view {
-                    Pane::Parts => egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| self.parts_table(ui)).inner,
-                    Pane::Cut => egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| self.cut_view(ui)).inner,
-                    _ => self.iso_view(ui, frame),
-                },
-                Pane::Structure => side(ui, "structure", |ui| self.structure_panel(ui)),
-                Pane::Project => side(ui, "project", |ui| self.project_panel(ui)),
-                Pane::Properties => side(ui, "props", |ui| self.properties_panel(ui)),
-                Pane::Library => egui::Frame::new().inner_margin(8).show(ui, |ui| self.library_panel(ui)).inner,
-                Pane::Guides => side(ui, "guides", |ui| self.guides_panel(ui)),
-            });
-            for a in out.actions {
-                if let Err(e) = self.layout.apply_with_permissions(a, permissions) {
-                    self.status = format!("Layout: {e:?}");
-                }
-            }
-        });
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE.fill(theme::current().chrome_dark()))
+                .show(ui, |ui| {
+                    let layout = self.layout.clone();
+                    // Palette colors as in cadcraft: headers lighter than the background, the active tab bluish.
+                    let mut style = DockStyle::from_ui(ui);
+                    style.min_pane = 96.0;
+                    let t = theme::current();
+                    (
+                        style.background,
+                        style.tab_background,
+                        style.active_background,
+                    ) = (t.panel(), t.chrome(), t.tab_active());
+                    (style.text, style.inactive_text, style.accent) =
+                        (t.text(), t.text_dim(), t.accent());
+                    style.border = Stroke::new(1.0, t.border());
+                    let out = DockArea::new(egui::Id::new("dock")).show(
+                        ui,
+                        &layout,
+                        &style,
+                        |p| i18n::t(p.label()),
+                        permissions,
+                        |ui, pane| match pane {
+                            Pane::Tools => side(ui, "tools", |ui| self.tools_panel(ui)),
+                            // Canvas: the view chosen in the top bar.
+                            Pane::Model | Pane::Parts | Pane::Cut => match self.view {
+                                Pane::Parts => {
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                        .show(ui, |ui| self.parts_table(ui))
+                                        .inner
+                                }
+                                Pane::Cut => {
+                                    egui::Frame::new()
+                                        .inner_margin(egui::Margin::symmetric(12, 8))
+                                        .show(ui, |ui| self.cut_view(ui))
+                                        .inner
+                                }
+                                _ => self.iso_view(ui, frame),
+                            },
+                            Pane::Structure => side(ui, "structure", |ui| self.structure_panel(ui)),
+                            Pane::Project => side(ui, "project", |ui| self.project_panel(ui)),
+                            Pane::Properties => side(ui, "props", |ui| self.properties_panel(ui)),
+                            Pane::Library => {
+                                egui::Frame::new()
+                                    .inner_margin(8)
+                                    .show(ui, |ui| self.library_panel(ui))
+                                    .inner
+                            }
+                            Pane::Guides => side(ui, "guides", |ui| self.guides_panel(ui)),
+                        },
+                    );
+                    for a in out.actions {
+                        if let Err(e) = self.layout.apply_with_permissions(a, permissions) {
+                            self.status = format!("Layout: {e:?}");
+                        }
+                    }
+                });
         }
         // Grid settings go to all model views.
         let g = self.settings.grid;
-        let guides = self.session.as_ref().map(|s| s.project.guides.clone()).unwrap_or_default();
+        let guides = self
+            .session
+            .as_ref()
+            .map(|s| s.project.guides.clone())
+            .unwrap_or_default();
         let fill = self.fill.as_ref().map(|t| viewport::FillGhost {
             plane: t.plane,
-            thickness: self.session.as_ref().and_then(|s| s.project.material(&t.material).ok()).map_or(16.0, |m| m.thickness),
+            thickness: self
+                .session
+                .as_ref()
+                .and_then(|s| s.project.material(&t.material).ok())
+                .map_or(16.0, |m| m.thickness),
             gaps: t.gaps,
         });
-        let dims: Vec<([f64; 3], [f64; 3])> = self.session.as_ref().map_or(Vec::new(), |s| s.project.cabinets.iter().map(|c| (c.position, [c.position[0] + c.width, c.position[1] + c.height, c.position[2] + c.depth])).collect());
+        let dims: Vec<([f64; 3], [f64; 3])> = self.session.as_ref().map_or(Vec::new(), |s| {
+            s.project
+                .cabinets
+                .iter()
+                .map(|c| {
+                    (
+                        c.position,
+                        [
+                            c.position[0] + c.width,
+                            c.position[1] + c.height,
+                            c.position[2] + c.depth,
+                        ],
+                    )
+                })
+                .collect()
+        });
         for v in std::iter::once(&mut self.viewport).chain(self.views.iter_mut()) {
-            v.grid = viewport::Grid { on: g.on, step: g.step, major: g.major };
+            v.grid = viewport::Grid {
+                on: g.on,
+                step: g.step,
+                major: g.major,
+            };
             v.ruler = self.ruler.clone();
             v.guides = guides.clone();
             v.guiding = self.guiding.is_some();
@@ -1646,9 +2176,21 @@ impl eframe::App for App {
         if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
             for candidate in &applied.themes {
                 let id = format!("installed:{}", candidate.name);
-                match self.settings.installed_themes.iter_mut().find(|t| t.id == id) {
+                match self
+                    .settings
+                    .installed_themes
+                    .iter_mut()
+                    .find(|t| t.id == id)
+                {
                     Some(theme) => theme.tokens = candidate.tokens,
-                    None => self.settings.installed_themes.push(settings::InstalledTheme { id, name: candidate.name.clone(), tokens: candidate.tokens }),
+                    None => self
+                        .settings
+                        .installed_themes
+                        .push(settings::InstalledTheme {
+                            id,
+                            name: candidate.name.clone(),
+                            tokens: candidate.tokens,
+                        }),
                 }
             }
             theme::set_current(applied.tokens);
@@ -1767,8 +2309,17 @@ impl App {
                 }
             });
         });
-        egui::Panel::top("menu").frame(egui::Frame::NONE.fill(theme::current().chrome()).inner_margin(egui::Margin::symmetric(6, 2))).show(ui, |ui| self.menu_bar(ui));
-        egui::Panel::top("doc_tabs").exact_size(26.0).frame(egui::Frame::NONE.fill(theme::current().chrome_dark())).show(ui, |ui| self.doc_tabs(ui));
+        egui::Panel::top("menu")
+            .frame(
+                egui::Frame::NONE
+                    .fill(theme::current().chrome())
+                    .inner_margin(egui::Margin::symmetric(6, 2)),
+            )
+            .show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("doc_tabs")
+            .exact_size(26.0)
+            .frame(egui::Frame::NONE.fill(theme::current().chrome_dark()))
+            .show(ui, |ui| self.doc_tabs(ui));
     }
 
     /// Hotkey action (`keys::ACTIONS`).
@@ -1810,12 +2361,20 @@ impl App {
                     "cam.front" => self.viewport.set_view(0.0, 0.0),
                     "cam.left" => self.viewport.set_view(90.0, 0.0),
                     "cam.top" => self.viewport.set_view(0.0, 89.9),
-                    "cam.iso" => self.viewport.set_view(viewport::Camera::AXON.0, viewport::Camera::AXON.1),
+                    "cam.iso" => self
+                        .viewport
+                        .set_view(viewport::Camera::AXON.0, viewport::Camera::AXON.1),
                     _ => self.viewport.refit(),
                 }
             }
             _ => {
-                let modes = ["mode.solid", "mode.hidden", "mode.wire", "mode.xray", "mode.textured"];
+                let modes = [
+                    "mode.solid",
+                    "mode.hidden",
+                    "mode.wire",
+                    "mode.xray",
+                    "mode.textured",
+                ];
                 if let Some(n) = modes.iter().position(|m| *m == id) {
                     self.viewport.mode = viewport::Mode::ALL[n].0;
                 }
@@ -1847,12 +2406,21 @@ impl App {
         // "Replace with…": in the selected objects if something is selected, otherwise in the whole project.
         let sel_ids = self.targets();
         // Card header: the name, and in the right corner a "…" menu with Delete and "Replace with ▸".
-        let header = |ui: &mut egui::Ui, cmds: &mut Cmds, name: &str, remove: (&'static str, &str), replace: &'static str, names: &[String]| {
+        let header = |ui: &mut egui::Ui,
+                      cmds: &mut Cmds,
+                      name: &str,
+                      remove: (&'static str, &str),
+                      replace: &'static str,
+                      names: &[String]| {
             ui.horizontal(|ui| {
                 ui.strong(name);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.menu_button("…", |ui| {
-                        let where_ = if sel_ids.is_empty() { "In the whole project" } else { "Only in the selected objects" };
+                        let where_ = if sel_ids.is_empty() {
+                            "In the whole project"
+                        } else {
+                            "Only in the selected objects"
+                        };
                         ui.menu_button(crate::i18n::t("Replace with"), |ui| {
                             ui.weak(crate::i18n::t(where_));
                             for n in names.iter().filter(|n| n.as_str() != name) {
@@ -1866,7 +2434,11 @@ impl App {
                                 }
                             }
                         });
-                        if ui.button(crate::i18n::t("Delete")).on_hover_text(crate::i18n::t(remove.1)).clicked() {
+                        if ui
+                            .button(crate::i18n::t("Delete"))
+                            .on_hover_text(crate::i18n::t(remove.1))
+                            .clicked()
+                        {
                             cmds.push((remove.0, json!({ "name": name })));
                             ui.close();
                         }
@@ -1876,7 +2448,8 @@ impl App {
                 });
             });
         };
-        let material_names: Vec<String> = project.materials.iter().map(|m| m.name.clone()).collect();
+        let material_names: Vec<String> =
+            project.materials.iter().map(|m| m.name.clone()).collect();
         let edge_names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
         // The library of this machine, to tell which project copies differ from it.
         let library_materials = design::catalog::load_materials();
@@ -2123,10 +2696,17 @@ impl App {
         for (cmd, p) in cmds {
             let added = self.exec_ret(cmd, p).is_some();
             // After adding via the form, use the next free name so the second add doesn't hit "already exists".
-            let Some(s) = self.session.as_ref().filter(|_| added) else { continue };
+            let Some(s) = self.session.as_ref().filter(|_| added) else {
+                continue;
+            };
             if cmd == "material.add" {
                 self.adding.0 = false;
-                let taken: Vec<&str> = s.project.materials.iter().map(|m| m.name.as_str()).collect();
+                let taken: Vec<&str> = s
+                    .project
+                    .materials
+                    .iter()
+                    .map(|m| m.name.as_str())
+                    .collect();
                 self.new_material.name = free_name(&self.new_material.name, &taken);
             } else if cmd == "edge.add" {
                 self.adding.1 = false;
@@ -2163,20 +2743,33 @@ impl App {
 
     /// The primary selected part.
     fn selected(&self) -> Option<usize> {
-        self.selection.last().and_then(|s| s.find(self.parts.as_ref().ok()?))
+        self.selection
+            .last()
+            .and_then(|s| s.find(self.parts.as_ref().ok()?))
     }
 
     fn selected_all(&self) -> Vec<usize> {
-        let Ok(parts) = &self.parts else { return Vec::new() };
-        self.selection.iter().filter_map(|s| s.find(parts)).collect()
+        let Ok(parts) = &self.parts else {
+            return Vec::new();
+        };
+        self.selection
+            .iter()
+            .filter_map(|s| s.find(parts))
+            .collect()
     }
 
     /// Objects to act on: a tree panel itself, a template part means the whole template.
     fn targets(&self) -> Vec<u32> {
-        let Ok(parts) = &self.parts else { return Vec::new() };
+        let Ok(parts) = &self.parts else {
+            return Vec::new();
+        };
         let mut ids: Vec<u32> = Vec::new();
         for i in self.selected_all() {
-            let id = if parts[i].id != 0 { parts[i].id } else { parts[i].owner };
+            let id = if parts[i].id != 0 {
+                parts[i].id
+            } else {
+                parts[i].owner
+            };
             if !ids.contains(&id) {
                 ids.push(id);
             }
@@ -2187,10 +2780,16 @@ impl App {
     /// Bounding box of the selection: (min, max).
     fn selection_bounds(&self) -> Option<([f64; 3], [f64; 3])> {
         let parts = self.parts.as_ref().ok()?;
-        self.selected_all().iter().map(|&i| &parts[i]).fold(None, |acc, p| {
-            let (lo, hi) = acc.unwrap_or(([f64::MAX; 3], [f64::MIN; 3]));
-            Some((std::array::from_fn(|k| lo[k].min(p.origin[k])), std::array::from_fn(|k| hi[k].max(p.origin[k] + p.size[k]))))
-        })
+        self.selected_all()
+            .iter()
+            .map(|&i| &parts[i])
+            .fold(None, |acc, p| {
+                let (lo, hi) = acc.unwrap_or(([f64::MAX; 3], [f64::MIN; 3]));
+                Some((
+                    std::array::from_fn(|k| lo[k].min(p.origin[k])),
+                    std::array::from_fn(|k| hi[k].max(p.origin[k] + p.size[k])),
+                ))
+            })
     }
 
     /// Fastener model mesh by source file (read once; if it fails to read, empty and drawn as a box).
@@ -2198,10 +2797,16 @@ impl App {
     fn leg_mesh(&mut self, h: f64) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
         // "\0" — no file path starts with it.
         let key = format!("\0leg {h}");
-        self.meshes.entry(key).or_insert_with(|| std::sync::Arc::new(design::leg_mesh(h))).clone()
+        self.meshes
+            .entry(key)
+            .or_insert_with(|| std::sync::Arc::new(design::leg_mesh(h)))
+            .clone()
     }
 
-    fn furniture_mesh(&mut self, source: &str) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
+    fn furniture_mesh(
+        &mut self,
+        source: &str,
+    ) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
         if let Some(m) = self.meshes.get(source) {
             return m.clone();
         }
@@ -2227,14 +2832,22 @@ impl App {
         } else if pr.countertops.iter().any(|c| c.id == id) {
             Some("countertop.explode")
         } else {
-            matches!(pr.objects.iter().find(|o| o.id() == id), Some(design::Object::Block(_))).then_some("block.explode")
+            matches!(
+                pr.objects.iter().find(|o| o.id() == id),
+                Some(design::Object::Block(_))
+            )
+            .then_some("block.explode")
         }
     }
 
     /// Objects that Delete removes: selected parts or the selected furniture.
     fn delete_targets(&self) -> Vec<u32> {
         let ids = self.targets();
-        if ids.is_empty() { self.furniture_sel.into_iter().collect() } else { ids }
+        if ids.is_empty() {
+            self.furniture_sel.into_iter().collect()
+        } else {
+            ids
+        }
     }
 
     /// Right-click menu items; returns the chosen one.
@@ -2247,10 +2860,23 @@ impl App {
             ui.label(crate::i18n::t("Nothing selected"));
             return None;
         }
-        if ui.add_enabled(editable && !del.is_empty(), egui::Button::new(crate::i18n::t(format!("Delete ({})", del.len()))).shortcut_text("Del")).clicked() {
+        if ui
+            .add_enabled(
+                editable && !del.is_empty(),
+                egui::Button::new(crate::i18n::t(format!("Delete ({})", del.len())))
+                    .shortcut_text("Del"),
+            )
+            .clicked()
+        {
             act = Some(MenuAct::Delete);
         }
-        if ui.add_enabled(editable && !ids.is_empty(), egui::Button::new(crate::i18n::t("Group into block"))).clicked() {
+        if ui
+            .add_enabled(
+                editable && !ids.is_empty(),
+                egui::Button::new(crate::i18n::t("Group into block")),
+            )
+            .clicked()
+        {
             act = Some(MenuAct::Block);
         }
         let explodable = ids.iter().any(|&id| self.explode_cmd(id).is_some());
@@ -2258,14 +2884,30 @@ impl App {
             act = Some(MenuAct::Explode);
         }
         ui.menu_button(crate::i18n::t("Guide line at the edge"), |ui| {
-            for (axis, high, label) in [(0, false, "Left edge"), (0, true, "Right edge"), (1, false, "Bottom edge"), (1, true, "Top edge"), (2, false, "Back edge"), (2, true, "Front edge")] {
-                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t(label))).clicked() {
+            for (axis, high, label) in [
+                (0, false, "Left edge"),
+                (0, true, "Right edge"),
+                (1, false, "Bottom edge"),
+                (1, true, "Top edge"),
+                (2, false, "Back edge"),
+                (2, true, "Front edge"),
+            ] {
+                if ui
+                    .add_enabled(editable, egui::Button::new(crate::i18n::t(label)))
+                    .clicked()
+                {
                     act = Some(MenuAct::Guide(axis, high));
                 }
             }
         });
         ui.separator();
-        if ui.button(crate::i18n::t("Select the same material")).on_hover_text(crate::i18n::t("Every part made of the material of the clicked one")).clicked() {
+        if ui
+            .button(crate::i18n::t("Select the same material"))
+            .on_hover_text(crate::i18n::t(
+                "Every part made of the material of the clicked one",
+            ))
+            .clicked()
+        {
             act = Some(MenuAct::SameMaterial);
         }
         if ui.button(crate::i18n::t("Clear selection")).clicked() {
@@ -2295,8 +2937,12 @@ impl App {
         };
         let mut refused: Vec<String> = Vec::new();
         for key in keys {
-            let (Some(s), Ok(parts)) = (&self.session, &self.parts) else { return };
-            let Some(part) = parts.iter().find(|p| p.key == key) else { continue };
+            let (Some(s), Ok(parts)) = (&self.session, &self.parts) else {
+                return;
+            };
+            let Some(part) = parts.iter().find(|p| p.key == key) else {
+                continue;
+            };
             match delete_cmds(&s.project, part) {
                 Ok(cmds) => {
                     for (cmd, p) in cmds {
@@ -2348,14 +2994,24 @@ impl App {
                 self.furniture_sel = None;
             }
             MenuAct::Guide(axis, high) => {
-                let Some((lo, hi)) = self.selection_bounds() else { return };
+                let Some((lo, hi)) = self.selection_bounds() else {
+                    return;
+                };
                 let at = if high { hi[axis] } else { lo[axis] };
-                self.exec("guide.add", json!({ "axis": (["x", "y", "z"][axis]), "at": (at * 10.0).round() / 10.0 }));
+                self.exec(
+                    "guide.add",
+                    json!({ "axis": (["x", "y", "z"][axis]), "at": (at * 10.0).round() / 10.0 }),
+                );
             }
             MenuAct::SameMaterial => {
                 let Ok(parts) = &self.parts else { return };
-                let Some(m) = self.selected().map(|i| parts[i].panel.material.clone()) else { return };
-                self.selection = (0..parts.len()).filter(|&i| parts[i].panel.material == m).map(|i| Sel::of(parts, i)).collect();
+                let Some(m) = self.selected().map(|i| parts[i].panel.material.clone()) else {
+                    return;
+                };
+                self.selection = (0..parts.len())
+                    .filter(|&i| parts[i].panel.material == m)
+                    .map(|i| Sel::of(parts, i))
+                    .collect();
                 self.furniture_sel = None;
             }
         }
@@ -2391,7 +3047,11 @@ impl App {
         });
         if let (Some(ids), Ok(parts)) = (pick, &self.parts) {
             // Analysis may have run on an imported copy, so select by part numbers of the current model.
-            self.selection = ids.into_iter().filter(|&i| i < parts.len()).map(|i| Sel::of(parts, i)).collect();
+            self.selection = ids
+                .into_iter()
+                .filter(|&i| i < parts.len())
+                .map(|i| Sel::of(parts, i))
+                .collect();
         }
         if !open {
             self.problems = None;
@@ -2406,16 +3066,36 @@ impl App {
             Err(e) => return self.error = Some(e),
         };
         let dir = path.parent().map(PathBuf::from).unwrap_or_default();
-        let selection = self.selection.iter().map(|x| (x.owner, x.id, x.nth)).collect();
-        let opts = script::Options { sandbox: dir.clone(), script_dir: dir, selection, ..Default::default() };
+        let selection = self
+            .selection
+            .iter()
+            .map(|x| (x.owner, x.id, x.nth))
+            .collect();
+        let opts = script::Options {
+            sandbox: dir.clone(),
+            script_dir: dir,
+            selection,
+            ..Default::default()
+        };
         let mut rt = script::Runtime::start(s, &source, opts);
-        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let win = if rt.error.is_none() && !rt.forms().is_empty() {
-            ScriptWin { name, rt: Some(rt), done: None }
+            ScriptWin {
+                name,
+                rt: Some(rt),
+                done: None,
+            }
         } else {
             let Some(s) = &mut self.session else { return };
             let r = rt.finish(s);
-            ScriptWin { name, rt: None, done: Some(r) }
+            ScriptWin {
+                name,
+                rt: None,
+                done: Some(r),
+            }
         };
         self.script = Some(win);
         self.refresh();
@@ -2427,33 +3107,48 @@ impl App {
         let mut open = true;
         let (mut apply, mut cancel) = (false, false);
         let mut events = Vec::new();
-        egui::Window::new(crate::i18n::t(format!("Script: {}", win.name))).open(&mut open).default_width(420.0).show(ctx, |ui| {
-            if let Some(rt) = &mut win.rt {
-                for f in rt.forms() {
-                    ui.heading(f["Caption"].as_str().unwrap_or("Script window"));
-                    script_control(ui, &f, &mut events);
-                    ui.separator();
+        egui::Window::new(crate::i18n::t(format!("Script: {}", win.name)))
+            .open(&mut open)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                if let Some(rt) = &mut win.rt {
+                    for f in rt.forms() {
+                        ui.heading(f["Caption"].as_str().unwrap_or("Script window"));
+                        script_control(ui, &f, &mut events);
+                        ui.separator();
+                    }
+                    for l in rt.log() {
+                        ui.label(crate::i18n::t(l));
+                    }
+                    if let Some(e) = &rt.error {
+                        ui.colored_label(Color32::from_rgb(200, 40, 40), e);
+                    }
+                    ui.horizontal(|ui| {
+                        apply = ui
+                            .button(crate::i18n::t("Apply"))
+                            .on_hover_text(crate::i18n::t(
+                                "Script changes into the model (one undo step)",
+                            ))
+                            .clicked();
+                        cancel = ui.button(crate::i18n::t("Undo")).clicked();
+                    });
+                } else if let Some(r) = &win.done {
+                    for l in &r.log {
+                        ui.label(crate::i18n::t(l));
+                    }
+                    match &r.error {
+                        Some(e) => ui.colored_label(
+                            Color32::from_rgb(200, 40, 40),
+                            format!(
+                                "{}\n{}",
+                                crate::i18n::t(format!("Error: {e}")),
+                                crate::i18n::t("The model was not changed.")
+                            ),
+                        ),
+                        None => ui.label(crate::i18n::t(format!("Done. Changes: {}.", r.changes))),
+                    };
                 }
-                for l in rt.log() {
-                    ui.label(crate::i18n::t(l));
-                }
-                if let Some(e) = &rt.error {
-                    ui.colored_label(Color32::from_rgb(200, 40, 40), e);
-                }
-                ui.horizontal(|ui| {
-                    apply = ui.button(crate::i18n::t("Apply")).on_hover_text(crate::i18n::t("Script changes into the model (one undo step)")).clicked();
-                    cancel = ui.button(crate::i18n::t("Undo")).clicked();
-                });
-            } else if let Some(r) = &win.done {
-                for l in &r.log {
-                    ui.label(crate::i18n::t(l));
-                }
-                match &r.error {
-                    Some(e) => ui.colored_label(Color32::from_rgb(200, 40, 40), format!("{}\n{}", crate::i18n::t(format!("Error: {e}")), crate::i18n::t("The model was not changed."))),
-                    None => ui.label(crate::i18n::t(format!("Done. Changes: {}.", r.changes))),
-                };
-            }
-        });
+            });
         if let Some(rt) = &mut win.rt {
             for e in events {
                 match e {
@@ -2483,14 +3178,26 @@ impl App {
         }
         let loading = self.library.poll();
         let mut changed = false;
-        egui::CollapsingHeader::new(crate::i18n::t(format!("Hardware folders ({})", self.library.dirs.len()))).default_open(self.library.dirs.is_empty()).show(ui, |ui| {
+        egui::CollapsingHeader::new(crate::i18n::t(format!(
+            "Hardware folders ({})",
+            self.library.dirs.len()
+        )))
+        .default_open(self.library.dirs.is_empty())
+        .show(ui, |ui| {
             let mut remove = None;
             for (i, d) in self.library.dirs.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    if ui.small_button("×").on_hover_text(crate::i18n::t("Remove the folder from the library (files are not deleted)")).clicked() {
+                    if ui
+                        .small_button("×")
+                        .on_hover_text(crate::i18n::t(
+                            "Remove the folder from the library (files are not deleted)",
+                        ))
+                        .clicked()
+                    {
                         remove = Some(i);
                     }
-                    ui.add(egui::Label::new(d.as_str()).truncate()).on_hover_text(d.as_str());
+                    ui.add(egui::Label::new(d.as_str()).truncate())
+                        .on_hover_text(d.as_str());
                 });
             }
             if let Some(i) = remove {
@@ -2507,7 +3214,11 @@ impl App {
                         changed = true;
                     }
                 }
-                if ui.button(crate::i18n::t("Refresh")).on_hover_text(crate::i18n::t("Rescan the folders (after adding files)")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Refresh"))
+                    .on_hover_text(crate::i18n::t("Rescan the folders (after adding files)"))
+                    .clicked()
+                {
                     self.library.scan();
                 }
             });
@@ -2531,35 +3242,67 @@ impl App {
                 ui.spinner();
                 ui.label(crate::i18n::t("Reading hardware folders…"));
             });
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
         let roots: Vec<PathBuf> = self.library.dirs.iter().map(PathBuf::from).collect();
-        let place = library::show(ui, &roots, &self.library.models, &mut self.library.thumbs, editable, &self.library.search);
+        let place = library::show(
+            ui,
+            &roots,
+            &self.library.models,
+            &mut self.library.thumbs,
+            editable,
+            &self.library.search,
+        );
         if let Some(p) = place {
-            self.exec("furniture.add", json!({ "path": p, "position": [right, 0, 0] }));
+            self.exec(
+                "furniture.add",
+                json!({ "path": p, "position": [right, 0, 0] }),
+            );
         }
     }
 
     /// Properties of the selected furniture: position, holes, deletion.
     fn furniture_properties(&mut self, ui: &mut egui::Ui, id: u32) {
         let Some(s) = &self.session else { return };
-        let Some((f, fr)) = design::furniture(&s.project).into_iter().find(|(f, _)| f.id == id) else {
+        let Some((f, fr)) = design::furniture(&s.project)
+            .into_iter()
+            .find(|(f, _)| f.id == id)
+        else {
             self.furniture_sel = None;
             return;
         };
-        let lost = design::furniture_lost_holes(&s.project).into_iter().find(|(n, _)| *n == f.name).map_or(0, |x| x.1);
+        let lost = design::furniture_lost_holes(&s.project)
+            .into_iter()
+            .find(|(n, _)| *n == f.name)
+            .map_or(0, |x| x.1);
         let mut cmds: Cmds = Vec::new();
         ui.heading(crate::i18n::t(format!("Hardware “{}”", f.name)));
         editors::props(ui, "furn", |ui| {
             editors::caption(ui, "Type");
-            editors::value_box(ui, if f.kind.is_empty() { "—".to_string() } else { f.kind.clone() });
+            editors::value_box(
+                ui,
+                if f.kind.is_empty() {
+                    "—".to_string()
+                } else {
+                    f.kind.clone()
+                },
+            );
             ui.end_row();
             editors::caption(ui, "File");
             editors::value_box(ui, f.source.clone());
             ui.end_row();
             editors::caption(ui, "Size");
-            editors::value_box(ui, format!("{:.0} × {:.0} × {:.0} mm", f.hi[0] - f.lo[0], f.hi[1] - f.lo[1], f.hi[2] - f.lo[2]));
+            editors::value_box(
+                ui,
+                format!(
+                    "{:.0} × {:.0} × {:.0} mm",
+                    f.hi[0] - f.lo[0],
+                    f.hi[1] - f.lo[1],
+                    f.hi[2] - f.lo[2]
+                ),
+            );
             ui.end_row();
             editors::caption(ui, "Holes");
             editors::value_box(ui, format!("{} (missed panels: {lost})", f.holes.len()));
@@ -2572,7 +3315,10 @@ impl App {
             ui.end_row();
         });
         if lost > 0 {
-            ui.colored_label(Color32::from_rgb(200, 40, 40), crate::i18n::t("Some holes hang in the air: push the model against a panel."));
+            ui.colored_label(
+                Color32::from_rgb(200, 40, 40),
+                crate::i18n::t("Some holes hang in the air: push the model against a panel."),
+            );
         }
         let (_, axis, angle, _) = &mut self.actions;
         ui.horizontal(|ui| {
@@ -2594,8 +3340,18 @@ impl App {
     }
 
     /// "Fasteners": between two selected panels, on all joints of the selected ones; this panel's fasteners.
-    fn fastener_panel(&mut self, ui: &mut egui::Ui, project: &Project, panel: u32, cmds: &mut Cmds) {
-        let panels: Vec<u32> = self.targets().into_iter().filter(|id| project.panels().iter().any(|p| p.id == *id)).collect();
+    fn fastener_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        panel: u32,
+        cmds: &mut Cmds,
+    ) {
+        let panels: Vec<u32> = self
+            .targets()
+            .into_iter()
+            .filter(|id| project.panels().iter().any(|p| p.id == *id))
+            .collect();
         egui::CollapsingHeader::new(crate::i18n::t("Fasteners")).default_open(panels.len() >= 2).show(ui, |ui| {
             let names = editors::fastener_names(project);
             if let Some(Some(v)) = editors::choose(ui, "fast_kind", Some(&self.fastener_kind), &names, false) {
@@ -2630,7 +3386,11 @@ impl App {
         let n = self.selected_all().len();
         let what = match (self.furniture_sel, self.selected(), &self.parts) {
             (Some(_), _, _) => crate::i18n::t("Hardware"),
-            (None, Some(i), Ok(parts)) if n == 1 => format!("{} {}", parts[i].panel.pos, parts[i].panel.name).trim().to_string(),
+            (None, Some(i), Ok(parts)) if n == 1 => {
+                format!("{} {}", parts[i].panel.pos, parts[i].panel.name)
+                    .trim()
+                    .to_string()
+            }
             (None, Some(_), _) => crate::i18n::t(format!("Parts selected: {n}")),
             _ => crate::i18n::t("Nothing selected"),
         };
@@ -2655,23 +3415,54 @@ impl App {
             editors::value_box(ui, panel::material_name(&p.material).to_string());
             ui.end_row();
             editors::caption(ui, "Cut size");
-            editors::value_box(ui, format!("{} × {} × {} mm", num(l), num(w), num(p.thickness)));
+            editors::value_box(
+                ui,
+                format!("{} × {} × {} mm", num(l), num(w), num(p.thickness)),
+            );
             ui.end_row();
             editors::caption(ui, "Size in project");
-            editors::value_box(ui, format!("{} × {} × {} mm", num(part.size[0]), num(part.size[1]), num(part.size[2])));
+            editors::value_box(
+                ui,
+                format!(
+                    "{} × {} × {} mm",
+                    num(part.size[0]),
+                    num(part.size[1]),
+                    num(part.size[2])
+                ),
+            );
             ui.end_row();
             editors::caption(ui, "Bounding box origin");
-            editors::value_box(ui, format!("X {} Y {} Z {}", num(part.origin[0]), num(part.origin[1]), num(part.origin[2])));
+            editors::value_box(
+                ui,
+                format!(
+                    "X {} Y {} Z {}",
+                    num(part.origin[0]),
+                    num(part.origin[1]),
+                    num(part.origin[2])
+                ),
+            );
             ui.end_row();
             editors::caption(ui, "Edge banding");
             let edges: Vec<String> = [Side::L1, Side::L2, Side::W1, Side::W2]
                 .iter()
                 .filter_map(|&sd| {
-                    let t = p.edges.iter().filter(|e| p.side(e) == sd).map(|e| e.thickness).fold(0.0, f64::max);
+                    let t = p
+                        .edges
+                        .iter()
+                        .filter(|e| p.side(e) == sd)
+                        .map(|e| e.thickness)
+                        .fold(0.0, f64::max);
                     (t > 0.0).then(|| format!("{sd:?} {}", num(t)))
                 })
                 .collect();
-            editors::value_box(ui, if edges.is_empty() { i18n::t("none") } else { edges.join(", ") });
+            editors::value_box(
+                ui,
+                if edges.is_empty() {
+                    i18n::t("none")
+                } else {
+                    edges.join(", ")
+                },
+            );
             ui.end_row();
             editors::caption(ui, "Holes");
             editors::value_box(ui, p.holes.len().to_string());
@@ -2679,7 +3470,9 @@ impl App {
         });
         ui.separator();
         let Some(s) = &self.session else {
-            ui.weak(crate::i18n::t("The Bazis model is read-only. “Make editable” is in the top bar."));
+            ui.weak(crate::i18n::t(
+                "The Bazis model is read-only. “Make editable” is in the top bar.",
+            ));
             return;
         };
         let project = s.project.clone();
@@ -2688,7 +3481,10 @@ impl App {
         // The selected part comes first: its own overrides, then the cabinet or panel it comes from.
         if part.id == 0 {
             let edit = project.part_edits.iter().find(|e| e.key == part.key);
-            let short = |k: &str| k.split_once(':').map_or_else(|| k.to_string(), |(_, r)| r.to_string());
+            let short = |k: &str| {
+                k.split_once(':')
+                    .map_or_else(|| k.to_string(), |(_, r)| r.to_string())
+            };
             ui.heading(crate::i18n::t("Part"));
             let current_offset = edit.map_or([0.0; 3], |e| e.offset);
             let mut offset = current_offset;
@@ -2697,43 +3493,80 @@ impl App {
                 let mut done = false;
                 for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
                     ui.label(*axis);
-                    let r = ui.add(egui::DragValue::new(&mut offset[k]).speed(1.0).range(-5000.0..=5000.0).suffix(" mm"));
+                    let r = ui.add(
+                        egui::DragValue::new(&mut offset[k])
+                            .speed(1.0)
+                            .range(-5000.0..=5000.0)
+                            .suffix(" mm"),
+                    );
                     done |= r.drag_stopped() || (r.changed() && !r.dragged());
                 }
                 if done && offset != current_offset {
                     cmds.push(("part.set", json!({ "key": part.key, "offset": offset })));
                 }
-                if current_offset != [0.0; 3] && ui.small_button(crate::i18n::t("Reset")).clicked() {
+                if current_offset != [0.0; 3] && ui.small_button(crate::i18n::t("Reset")).clicked()
+                {
                     cmds.push(("part.set", json!({ "key": part.key, "offset": null })));
                 }
             });
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::t("Material"));
                 let current = crate::panel::material_name(&part.panel.material);
-                if let Some(pick) = editors::choose_material(ui, ("part_material", &part.key), Some(current), &project, true) {
-                    if pick.import && let Some(name) = &pick.name {
+                if let Some(pick) = editors::choose_material(
+                    ui,
+                    ("part_material", &part.key),
+                    Some(current),
+                    &project,
+                    true,
+                ) {
+                    if pick.import
+                        && let Some(name) = &pick.name
+                    {
                         cmds.push(("material.use", json!({ "name": name })));
                     }
-                    cmds.push(("part.set", json!({ "key": part.key, "material": pick.name })));
+                    cmds.push((
+                        "part.set",
+                        json!({ "key": part.key, "material": pick.name }),
+                    ));
                 }
-                if edit.and_then(|e| e.material.as_ref()).is_some() && ui.small_button(crate::i18n::t("Reset")).clicked() {
+                if edit.and_then(|e| e.material.as_ref()).is_some()
+                    && ui.small_button(crate::i18n::t("Reset")).clicked()
+                {
                     cmds.push(("part.set", json!({ "key": part.key, "material": null })));
                 }
             });
             let (edge, clip, allowance) = &mut self.edging;
             if edge.is_none() {
-                *edge = part.panel.edges.first().map(|e| panel::material_name(&e.material).to_string()).or_else(|| project.edges.first().map(|e| e.name.clone()));
+                *edge = part
+                    .panel
+                    .edges
+                    .first()
+                    .map(|e| panel::material_name(&e.material).to_string())
+                    .or_else(|| project.edges.first().map(|e| e.name.clone()));
             }
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::t("Edge banding"));
-                if let Some(pick) = editors::choose_edge(ui, ("part_edge", &part.key), edge.as_deref(), &project, false) {
-                    if pick.import && let Some(name) = &pick.name {
+                if let Some(pick) = editors::choose_edge(
+                    ui,
+                    ("part_edge", &part.key),
+                    edge.as_deref(),
+                    &project,
+                    false,
+                ) {
+                    if pick.import
+                        && let Some(name) = &pick.name
+                    {
                         cmds.push(("edge.use", json!({ "name": name })));
                     }
                     *edge = pick.name;
                 }
                 ui.checkbox(clip, crate::i18n::t("Trim"));
-                crate::expr::add(ui, allowance, |d| d.range(0.0..=10.0).speed(0.1).prefix(crate::i18n::t("allowance ")).suffix(crate::i18n::t(" mm")));
+                crate::expr::add(ui, allowance, |d| {
+                    d.range(0.0..=10.0)
+                        .speed(0.1)
+                        .prefix(crate::i18n::t("allowance "))
+                        .suffix(crate::i18n::t(" mm"))
+                });
             });
             if part.panel.segs.len() == 4 {
                 let mut banded: Vec<usize> = part.panel.edges.iter().map(|e| e.segment).collect();
@@ -2752,11 +3585,19 @@ impl App {
                         }
                     }
                 });
-                if next != banded && let Some(name) = edge.clone().or_else(|| project.edges.first().map(|e| e.name.clone())) {
+                if next != banded
+                    && let Some(name) = edge
+                        .clone()
+                        .or_else(|| project.edges.first().map(|e| e.name.clone()))
+                {
                     cmds.push(("part.set", json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } })));
                 }
             }
-            if edit.and_then(|e| e.edges.as_ref()).is_some() && ui.small_button(crate::i18n::t("Template banding")).clicked() {
+            if edit.and_then(|e| e.edges.as_ref()).is_some()
+                && ui
+                    .small_button(crate::i18n::t("Template banding"))
+                    .clicked()
+            {
                 cmds.push(("part.set", json!({ "key": part.key, "edges": null })));
             }
             let joints = project.carcass_joints(&part.key);
@@ -2788,9 +3629,17 @@ impl App {
                     let mut d = delta;
                     ui.horizontal(|ui| {
                         ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
-                        let r = ui.add(egui::DragValue::new(&mut d).speed(0.1).range(-100.0..=100.0).suffix(" mm"));
+                        let r = ui.add(
+                            egui::DragValue::new(&mut d)
+                                .speed(0.1)
+                                .range(-100.0..=100.0)
+                                .suffix(" mm"),
+                        );
                         if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta {
-                            cmds.push(("oversize.set", json!({ "part": row.a, "reference": row.b, "delta": d })));
+                            cmds.push((
+                                "oversize.set",
+                                json!({ "part": row.a, "reference": row.b, "delta": d }),
+                            ));
                         }
                     });
                 }
@@ -2801,7 +3650,15 @@ impl App {
                     Ok(_) => crate::i18n::t("The part goes; the parts it holds go with it"),
                     Err(e) => e.clone(),
                 };
-                if ui.add_enabled(target.is_ok(), egui::Button::new(crate::i18n::t("Delete part")).shortcut_text("Del")).on_disabled_hover_text(hover.clone()).on_hover_text(hover).clicked() {
+                if ui
+                    .add_enabled(
+                        target.is_ok(),
+                        egui::Button::new(crate::i18n::t("Delete part")).shortcut_text("Del"),
+                    )
+                    .on_disabled_hover_text(hover.clone())
+                    .on_hover_text(hover)
+                    .clicked()
+                {
                     delete_part = true;
                 }
             });
@@ -2811,15 +3668,34 @@ impl App {
             ui.heading(crate::i18n::t(format!("Cabinet “{}”", c.name)));
             // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
             let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-            let vars = vec![(["W", bazis("alias.W")], c.width, "width"), (["H", bazis("alias.H")], c.height, "height"), (["D", bazis("alias.D")], c.depth, "depth"), (["P", bazis("alias.P")], c.plinth, "plinth"), (["T", bazis("alias.T")], t, "material thickness")];
+            let vars = vec![
+                (["W", bazis("alias.W")], c.width, "width"),
+                (["H", bazis("alias.H")], c.height, "height"),
+                (["D", bazis("alias.D")], c.depth, "depth"),
+                (["P", bazis("alias.P")], c.plinth, "plinth"),
+                (["T", bazis("alias.T")], t, "material thickness"),
+            ];
             expr::with_vars(vars, || editors::cabinet_editor(ui, &project, c, &mut cmds));
-            if ui.button(crate::i18n::t("Explode into panels")).on_hover_text(crate::i18n::t("Parts become separate panels of a block; cabinet parameters stop applying")).clicked() {
+            if ui
+                .button(crate::i18n::t("Explode into panels"))
+                .on_hover_text(crate::i18n::t(
+                    "Parts become separate panels of a block; cabinet parameters stop applying",
+                ))
+                .clicked()
+            {
                 cmds.push(("cabinet.explode", json!({ "id": c.id })));
             }
         } else if let Some(c) = project.corners.iter().find(|c| c.id == part.owner) {
             ui.heading(crate::i18n::t(format!("Corner unit “{}”", c.name)));
             let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-            let vars = vec![(["W", bazis("alias.W")], c.width_x, "wing X"), (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"), (["H", bazis("alias.H")], c.height, "height"), (["D", bazis("alias.D")], c.depth, "depth"), (["P", bazis("alias.P")], c.plinth, "plinth"), (["T", bazis("alias.T")], t, "material thickness")];
+            let vars = vec![
+                (["W", bazis("alias.W")], c.width_x, "wing X"),
+                (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
+                (["H", bazis("alias.H")], c.height, "height"),
+                (["D", bazis("alias.D")], c.depth, "depth"),
+                (["P", bazis("alias.P")], c.plinth, "plinth"),
+                (["T", bazis("alias.T")], t, "material thickness"),
+            ];
             expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
         } else if let Some(c) = project.countertops.iter().find(|c| c.id == part.owner) {
             ui.heading(crate::i18n::t(format!("Countertop “{}”", c.name)));
@@ -2827,8 +3703,20 @@ impl App {
         } else if let Some(fp) = project.panels().into_iter().find(|f| f.id == part.id) {
             self.fastener_panel(ui, &project, fp.id, &mut cmds);
             ui.heading(crate::i18n::t("Panel"));
-            let vars = vec![(["L", bazis("alias.L")], p.size.0, "length"), (["W", bazis("alias.W")], p.size.1, "width"), (["T", bazis("alias.T")], p.thickness, "thickness")];
-            expr::with_vars(vars, || editors::panel_editor(ui, &project, fp, (p.size.0, p.size.1, p.thickness), &mut cmds));
+            let vars = vec![
+                (["L", bazis("alias.L")], p.size.0, "length"),
+                (["W", bazis("alias.W")], p.size.1, "width"),
+                (["T", bazis("alias.T")], p.thickness, "thickness"),
+            ];
+            expr::with_vars(vars, || {
+                editors::panel_editor(
+                    ui,
+                    &project,
+                    fp,
+                    (p.size.0, p.size.1, p.thickness),
+                    &mut cmds,
+                )
+            });
             ui.separator();
             ui.heading(crate::i18n::t("Edge facing"));
             let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
@@ -2838,55 +3726,105 @@ impl App {
             }
             let (edge, clip, allowance) = &mut self.edging;
             // The choice is kept for the window; a banding of another project (tab) that the library doesn't have is not offered here.
-            if edge.as_ref().is_none_or(|e| !names.contains(e) && !library_edges.iter().any(|l| &l.name == e)) {
+            if edge
+                .as_ref()
+                .is_none_or(|e| !names.contains(e) && !library_edges.iter().any(|l| &l.name == e))
+            {
                 *edge = names.first().cloned();
             }
             ui.horizontal(|ui| {
-                if let Some(p) = editors::choose_edge(ui, "edging", edge.as_deref(), &project, false) {
+                if let Some(p) =
+                    editors::choose_edge(ui, "edging", edge.as_deref(), &project, false)
+                {
                     // A library banding is copied into the project first: the parts use their own copies.
-                    if p.import && let Some(name) = &p.name {
+                    if p.import
+                        && let Some(name) = &p.name
+                    {
                         cmds.push(("edge.use", json!({ "name": name })));
                     }
                     *edge = p.name;
                 }
-                ui.checkbox(clip, crate::i18n::t("Trim")).on_hover_text(crate::i18n::t("Blank reduced by the banding thickness: the part size is finished size"));
-                crate::expr::add(ui, allowance, |d| d.range(0.0..=10.0).speed(0.1).prefix(crate::i18n::t("allowance ")).suffix(crate::i18n::t(" mm")));
+                ui.checkbox(clip, crate::i18n::t("Trim"))
+                    .on_hover_text(crate::i18n::t(
+                        "Blank reduced by the banding thickness: the part size is finished size",
+                    ));
+                crate::expr::add(ui, allowance, |d| {
+                    d.range(0.0..=10.0)
+                        .speed(0.1)
+                        .prefix(crate::i18n::t("allowance "))
+                        .suffix(crate::i18n::t(" mm"))
+                });
             });
             ui.separator();
             ui.heading(crate::i18n::t("Contour"));
             let (tool, size) = &mut self.contour_tool;
             ui.horizontal(|ui| {
-                for (t, label) in [(ContourTool::Edge, "Edge banding"), (ContourTool::Round, "Fillet"), (ContourTool::Chamfer, "Chamfer"), (ContourTool::Hole, "Cut-out"), (ContourTool::Groove, "Groove")] {
+                for (t, label) in [
+                    (ContourTool::Edge, "Edge banding"),
+                    (ContourTool::Round, "Fillet"),
+                    (ContourTool::Chamfer, "Chamfer"),
+                    (ContourTool::Hole, "Cut-out"),
+                    (ContourTool::Groove, "Groove"),
+                ] {
                     ui.selectable_value(tool, t, crate::i18n::t(label));
                 }
                 if !matches!(*tool, ContourTool::Edge | ContourTool::Groove) {
-                    let label = match tool { ContourTool::Round => "R ", ContourTool::Chamfer => "leg", _ => "radius" };
-                    crate::expr::add(ui, size, |d| d.range(1.0..=2000.0).prefix(label).suffix(crate::i18n::t(" mm")));
+                    let label = match tool {
+                        ContourTool::Round => "R ",
+                        ContourTool::Chamfer => "leg",
+                        _ => "radius",
+                    };
+                    crate::expr::add(ui, size, |d| {
+                        d.range(1.0..=2000.0)
+                            .prefix(label)
+                            .suffix(crate::i18n::t(" mm"))
+                    });
                 }
             });
             if *tool == ContourTool::Groove {
                 let (width, depth, offset, front) = &mut self.groove;
                 ui.horizontal(|ui| {
-                    crate::expr::add(ui, width, |d| d.range(1.0..=50.0).prefix(crate::i18n::t("width ")).suffix(crate::i18n::t(" mm")));
-                    crate::expr::add(ui, depth, |d| d.range(1.0..=50.0).prefix(crate::i18n::t("depth ")).suffix(crate::i18n::t(" mm")));
-                    crate::expr::add(ui, offset, |d| d.range(0.0..=2000.0).prefix(crate::i18n::t("from the edge ")).suffix(crate::i18n::t(" mm")));
+                    crate::expr::add(ui, width, |d| {
+                        d.range(1.0..=50.0)
+                            .prefix(crate::i18n::t("width "))
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                    crate::expr::add(ui, depth, |d| {
+                        d.range(1.0..=50.0)
+                            .prefix(crate::i18n::t("depth "))
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                    crate::expr::add(ui, offset, |d| {
+                        d.range(0.0..=2000.0)
+                            .prefix(crate::i18n::t("from the edge "))
+                            .suffix(crate::i18n::t(" mm"))
+                    });
                     ui.checkbox(front, crate::i18n::t("front face"));
                 });
             }
             ui.weak(crate::i18n::t(match tool {
-                ContourTool::Groove => "Click a straight edge: the groove runs along it, the whole length.",
+                ContourTool::Groove => {
+                    "Click a straight edge: the groove runs along it, the whole length."
+                }
                 ContourTool::Edge => "Click an edge to apply or remove the chosen banding.",
-                ContourTool::Round | ContourTool::Chamfer => "Click a vertex to fillet or chamfer the corner.",
+                ContourTool::Round | ContourTool::Chamfer => {
+                    "Click a vertex to fillet or chamfer the corner."
+                }
                 ContourTool::Hole => "Click inside the panel for a round cut-out centred there.",
             }));
             if fp.segs.len() == 4 {
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::t("Size:"));
                     let (mut a, mut b) = (p.size.0, p.size.1);
-                    let ra = crate::expr::add(ui, &mut a, |d| d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm")));
+                    let ra = crate::expr::add(ui, &mut a, |d| {
+                        d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                    });
                     ui.label("×");
-                    let rb = crate::expr::add(ui, &mut b, |d| d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm")));
-                    let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
+                    let rb = crate::expr::add(ui, &mut b, |d| {
+                        d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                    });
+                    let done =
+                        |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
                     if (done(&ra) || done(&rb)) && (a, b) != p.size {
                         cmds.push(("panel.resize", json!({ "id": fp.id, "size": [a, b] })));
                     }
@@ -2905,13 +3843,27 @@ impl App {
             if let Some(c) = editors::contour_view(ui, &fp.segs, &fp.edges, 260.0) {
                 match (tool, c.segment, c.vertex) {
                     (ContourTool::Edge, Some(i), _) => {
-                        let same = fp.edges.iter().any(|e| e.segment == i && edge.as_deref().is_some_and(|n| panel::material_name(&e.material) == n));
+                        let same = fp.edges.iter().any(|e| {
+                            e.segment == i
+                                && edge
+                                    .as_deref()
+                                    .is_some_and(|n| panel::material_name(&e.material) == n)
+                        });
                         let edge = if same { None } else { edge.clone() };
                         cmds.push(("panel.edge", json!({ "id": fp.id, "segments": [i], "edge": edge, "clip": clip, "allowance": allowance })));
                     }
-                    (ContourTool::Round, _, Some(v)) => cmds.push(("panel.corner", json!({ "id": fp.id, "at": v, "radius": size }))),
-                    (ContourTool::Chamfer, _, Some(v)) => cmds.push(("panel.corner", json!({ "id": fp.id, "at": v, "chamfer": size }))),
-                    (ContourTool::Hole, _, _) => cmds.push(("panel.cutout", json!({ "id": fp.id, "center": c.point, "radius": size }))),
+                    (ContourTool::Round, _, Some(v)) => cmds.push((
+                        "panel.corner",
+                        json!({ "id": fp.id, "at": v, "radius": size }),
+                    )),
+                    (ContourTool::Chamfer, _, Some(v)) => cmds.push((
+                        "panel.corner",
+                        json!({ "id": fp.id, "at": v, "chamfer": size }),
+                    )),
+                    (ContourTool::Hole, _, _) => cmds.push((
+                        "panel.cutout",
+                        json!({ "id": fp.id, "center": c.point, "radius": size }),
+                    )),
                     (ContourTool::Groove, Some(i), _) => {
                         let (width, depth, offset, front) = self.groove;
                         cmds.push(("panel.groove", json!({ "id": fp.id, "segment": i, "width": width, "depth": depth, "offset": offset, "face": if front { "front" } else { "back" } })));
@@ -2921,7 +3873,12 @@ impl App {
             }
             for (i, g) in fp.grooves.iter().enumerate() {
                 ui.horizontal(|ui| {
-                    ui.label(format!("{} {}×{}", g.name, num(g.across[1] - g.across[0]), num(g.z[1] - g.z[0])));
+                    ui.label(format!(
+                        "{} {}×{}",
+                        g.name,
+                        num(g.across[1] - g.across[0]),
+                        num(g.z[1] - g.z[0])
+                    ));
                     if ui.small_button(crate::i18n::t("delete")).clicked() {
                         cmds.push(("panel.groove_remove", json!({ "id": fp.id, "index": i })));
                     }
@@ -2942,24 +3899,54 @@ impl App {
         let Some(t) = &self.fill else { return };
         let (cmd, args) = match t.plane {
             // Sliding doors are a separate system in front of the opening, not a hinged leaf.
-            "door" if t.door == DoorType::Sliding => ("sliding_door.add", json!({
-                "at": at, "material": t.material, "edge": t.edge, "n": 2, "tracks": 2, "overlap": 50
-            })),
-            "door" => ("door.add", json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge })),
+            "door" if t.door == DoorType::Sliding => (
+                "sliding_door.add",
+                json!({
+                    "at": at, "material": t.material, "edge": t.edge, "n": 2, "tracks": 2, "overlap": 50
+                }),
+            ),
+            "door" => (
+                "door.add",
+                json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge }),
+            ),
             "drawers" => {
                 // "auto" (in either language) or 0 — an auto front.
                 let auto = crate::i18n::t("auto").to_lowercase();
-                let heights: Vec<f64> = t.heights.split_whitespace().filter_map(|v| if v.to_lowercase() == "auto" || v.to_lowercase() == auto { Some(0.0) } else { v.replace(',', ".").parse().ok() }).collect();
-                ("drawers.add", json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights }))
+                let heights: Vec<f64> = t
+                    .heights
+                    .split_whitespace()
+                    .filter_map(|v| {
+                        if v.to_lowercase() == "auto" || v.to_lowercase() == auto {
+                            Some(0.0)
+                        } else {
+                            v.replace(',', ".").parse().ok()
+                        }
+                    })
+                    .collect();
+                (
+                    "drawers.add",
+                    json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights }),
+                )
             }
-            plane => ("panel.fill", json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps })),
+            plane => (
+                "panel.fill",
+                json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps }),
+            ),
         };
         self.exec(cmd, args);
     }
 
     /// The "Open doors and drawers" icon (O): they swing and slide out smoothly; what they hit turns red.
     fn open_toggle(&mut self, ui: &mut egui::Ui) {
-        if icons::button(ui, icons::Icon::OpenFronts, 26.0, "Open doors and drawers (O): see that nothing hits — parts that do turn red", self.open.0).clicked() {
+        if icons::button(
+            ui,
+            icons::Icon::OpenFronts,
+            26.0,
+            "Open doors and drawers (O): see that nothing hits — parts that do turn red",
+            self.open.0,
+        )
+        .clicked()
+        {
             self.open.0 = !self.open.0;
         }
     }
@@ -2972,23 +3959,53 @@ impl App {
         if *f != goal && self.screenshot.is_none() {
             // Half a second from closed to open.
             let step = ctx.input(|i| i.stable_dt).min(0.1) * 2.0;
-            *f = if goal > *f { (*f + step).min(1.0) } else { (*f - step).max(0.0) };
+            *f = if goal > *f {
+                (*f + step).min(1.0)
+            } else {
+                (*f - step).max(0.0)
+            };
             ctx.request_repaint();
         }
         let f = *f;
         let opening = match &self.parts {
             Ok(parts) if f > 0.0 => {
-                if self.open_cache.as_ref().is_none_or(|c| c.revision != self.revision) {
+                if self
+                    .open_cache
+                    .as_ref()
+                    .is_none_or(|c| c.revision != self.revision)
+                {
                     let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
-                    let hinges: Vec<[f64; 3]> = self.session.as_ref().map(|s| design::furniture(&s.project).into_iter().filter(|(fu, _)| fu.kind == hinge).map(|(_, fr)| fr.origin).collect()).unwrap_or_default();
+                    let hinges: Vec<[f64; 3]> = self
+                        .session
+                        .as_ref()
+                        .map(|s| {
+                            design::furniture(&s.project)
+                                .into_iter()
+                                .filter(|(fu, _)| fu.kind == hinge)
+                                .map(|(_, fr)| fr.origin)
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     let motions = design::motion::motions(parts, &hinges);
                     let mut clash = vec![false; parts.len()];
                     for i in design::motion::clashes(parts, &motions) {
                         clash[i] = true;
                     }
-                    self.open_cache = Some(viewport::Opening { revision: self.revision, motions: std::sync::Arc::new(motions), f, f_doors: None, f_drawers: None, clash: std::sync::Arc::new(clash) });
+                    self.open_cache = Some(viewport::Opening {
+                        revision: self.revision,
+                        motions: std::sync::Arc::new(motions),
+                        f,
+                        f_doors: None,
+                        f_drawers: None,
+                        clash: std::sync::Arc::new(clash),
+                    });
                 }
-                self.open_cache.clone().map(|o| viewport::Opening { f, f_doors: None, f_drawers: None, ..o })
+                self.open_cache.clone().map(|o| viewport::Opening {
+                    f,
+                    f_doors: None,
+                    f_drawers: None,
+                    ..o
+                })
             }
             _ => None,
         };
@@ -2999,7 +4016,15 @@ impl App {
 
     /// The "Show doors and fronts" icon.
     fn doors_toggle(&mut self, ui: &mut egui::Ui) {
-        if icons::button(ui, icons::Icon::Doors, 26.0, "Doors and fronts: show or hide (hide to look inside)", self.show_doors).clicked() {
+        if icons::button(
+            ui,
+            icons::Icon::Doors,
+            26.0,
+            "Doors and fronts: show or hide (hide to look inside)",
+            self.show_doors,
+        )
+        .clicked()
+        {
             self.show_doors = !self.show_doors;
             self.revision += 1;
         }
@@ -3012,29 +4037,70 @@ impl App {
             ui.add_space(8.0);
             self.viewport.toolbar(ui);
             ui.separator();
-            if icons::button(ui, icons::Icon::Quad, 26.0, "4 views: front, left, top and axonometric", self.quad).clicked() {
+            if icons::button(
+                ui,
+                icons::Icon::Quad,
+                26.0,
+                "4 views: front, left, top and axonometric",
+                self.quad,
+            )
+            .clicked()
+            {
                 self.quad = !self.quad;
             }
             self.doors_toggle(ui);
             self.open_toggle(ui);
         });
         // Shared mode, furniture boxes and "Show all" for all views.
-        let list = self.session.as_ref().map(|s| design::furniture(&s.project)).unwrap_or_default();
+        let list = self
+            .session
+            .as_ref()
+            .map(|s| design::furniture(&s.project))
+            .unwrap_or_default();
         let boxes: Vec<viewport::FurnView> = list
             .into_iter()
             .map(|(f, frame)| {
-                let mesh = if f.source.is_empty() && f.kind == cabinetcraft_core::i18n::bazis("library.leg") { self.leg_mesh(f.hi[1]) } else { self.furniture_mesh(&f.source) };
-                viewport::FurnView { id: f.id, frame, lo: f.lo, hi: f.hi, selected: self.furniture_sel == Some(f.id), mesh }
+                let mesh = if f.source.is_empty()
+                    && f.kind == cabinetcraft_core::i18n::bazis("library.leg")
+                {
+                    self.leg_mesh(f.hi[1])
+                } else {
+                    self.furniture_mesh(&f.source)
+                };
+                viewport::FurnView {
+                    id: f.id,
+                    frame,
+                    lo: f.lo,
+                    hi: f.hi,
+                    selected: self.furniture_sel == Some(f.id),
+                    mesh,
+                }
             })
             .collect();
         let refit = self.viewport.needs_fit();
         // Material textures: full name "Name\rArticle" → image and tile.
-        let textures: Vec<(String, String, [f64; 2])> = self.session.as_ref().map(|s| {
-            s.project.materials.iter().filter_map(|m| {
-                let full = if m.article.is_empty() { m.name.clone() } else { format!("{}\r{}", m.name, m.article) };
-                Some((full, m.texture.clone()?, m.texture_size.unwrap_or([1000.0, 1000.0])))
-            }).collect()
-        }).unwrap_or_default();
+        let textures: Vec<(String, String, [f64; 2])> = self
+            .session
+            .as_ref()
+            .map(|s| {
+                s.project
+                    .materials
+                    .iter()
+                    .filter_map(|m| {
+                        let full = if m.article.is_empty() {
+                            m.name.clone()
+                        } else {
+                            format!("{}\r{}", m.name, m.article)
+                        };
+                        Some((
+                            full,
+                            m.texture.clone()?,
+                            m.texture_size.unwrap_or([1000.0, 1000.0]),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         self.viewport.textures = textures.clone();
         for v in &mut self.views {
             v.mode = self.viewport.mode;
@@ -3055,38 +4121,84 @@ impl App {
         let doors = self.show_doors;
         let selected = self.selected_all();
         // Parts hidden with the eye icon, by address in the list (the closure receives the part itself).
-        let hidden: std::collections::HashSet<*const Part> = self.hidden_parts().into_iter().map(|i| &parts[i] as *const Part).collect();
-        let skip = |p: &Part| hidden.contains(&(p as *const Part)) || (!doors && matches!(p.kind, design::Kind::Door | design::Kind::Drawer | design::Kind::Sliding));
+        let hidden: std::collections::HashSet<*const Part> = self
+            .hidden_parts()
+            .into_iter()
+            .map(|i| &parts[i] as *const Part)
+            .collect();
+        let skip = |p: &Part| {
+            hidden.contains(&(p as *const Part))
+                || (!doors
+                    && matches!(
+                        p.kind,
+                        design::Kind::Door | design::Kind::Drawer | design::Kind::Sliding
+                    ))
+        };
         let mut clicks = Vec::new();
         if self.quad {
             // As in Bazis: front | left, top | axonometric.
             let r = ui.available_rect_before_wrap();
             let (w, h) = (r.width() / 2.0, r.height() / 2.0);
-            let cell = |i: usize, j: usize| egui::Rect::from_min_size(r.min + Vec2::new(i as f32 * w, j as f32 * h), Vec2::new(w, h)).shrink(1.0);
+            let cell = |i: usize, j: usize| {
+                egui::Rect::from_min_size(
+                    r.min + Vec2::new(i as f32 * w, j as f32 * h),
+                    Vec2::new(w, h),
+                )
+                .shrink(1.0)
+            };
             let cells: [Option<egui::Rect>; 4] = match self.quad_max {
                 Some(k) => std::array::from_fn(|i| (i == k).then(|| r.shrink(1.0))),
                 None => [cell(0, 0), cell(1, 0), cell(0, 1), cell(1, 1)].map(Some),
             };
             for (v, c) in self.views.iter_mut().zip(cells) {
                 if let Some(c) = c {
-                    clicks.push(ui.scope_builder(egui::UiBuilder::new().max_rect(c), |ui| v.show(ui, frame, parts, self.revision, &selected, skip)).inner);
+                    clicks.push(
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(c), |ui| {
+                            v.show(ui, frame, parts, self.revision, &selected, skip)
+                        })
+                        .inner,
+                    );
                 }
             }
             if let Some(c) = cells[3] {
-                clicks.push(ui.scope_builder(egui::UiBuilder::new().max_rect(c), |ui| self.viewport.show(ui, frame, parts, self.revision, &selected, skip)).inner);
+                clicks.push(
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(c), |ui| {
+                        self.viewport
+                            .show(ui, frame, parts, self.revision, &selected, skip)
+                    })
+                    .inner,
+                );
             }
             // Button in the view corner: maximize to the whole area / restore the four views.
             for (i, c) in cells.iter().enumerate() {
                 let Some(c) = c else { continue };
-                let b = egui::Rect::from_min_size(c.right_top() + Vec2::new(-28.0, 4.0), Vec2::splat(24.0));
-                let (text, tip) = if self.quad_max.is_some() { ("🗗", "Back to four windows") } else { ("🗖", "Maximize this window") };
-                if ui.put(b, egui::Button::new(text)).on_hover_text(crate::i18n::t(tip)).clicked() {
-                    self.quad_max = if self.quad_max.is_some() { None } else { Some(i) };
+                let b = egui::Rect::from_min_size(
+                    c.right_top() + Vec2::new(-28.0, 4.0),
+                    Vec2::splat(24.0),
+                );
+                let (text, tip) = if self.quad_max.is_some() {
+                    ("🗗", "Back to four windows")
+                } else {
+                    ("🗖", "Maximize this window")
+                };
+                if ui
+                    .put(b, egui::Button::new(text))
+                    .on_hover_text(crate::i18n::t(tip))
+                    .clicked()
+                {
+                    self.quad_max = if self.quad_max.is_some() {
+                        None
+                    } else {
+                        Some(i)
+                    };
                 }
             }
             ui.allocate_rect(r, egui::Sense::hover());
         } else {
-            clicks.push(self.viewport.show(ui, frame, parts, self.revision, &selected, skip));
+            clicks.push(
+                self.viewport
+                    .show(ui, frame, parts, self.revision, &selected, skip),
+            );
         }
         let mut act = None;
         for (c, mut resp) in clicks {
@@ -3114,7 +4226,12 @@ impl App {
                     }
                 }
                 viewport::Click::Resize(lo, hi) => {
-                    if let Some(id) = self.parts.as_ref().ok().and_then(|p| self.selected_all().first().map(|&i| p[i].id)) {
+                    if let Some(id) = self
+                        .parts
+                        .as_ref()
+                        .ok()
+                        .and_then(|p| self.selected_all().first().map(|&i| p[i].id))
+                    {
                         self.exec("panel.box", json!({ "id": id, "lo": lo, "hi": hi }));
                     }
                 }
@@ -3127,9 +4244,16 @@ impl App {
                 viewport::Click::Furniture(id, right) => {
                     // A cabinet's leg carries the cabinet's id: the click selects the whole cabinet.
                     // Never as hardware: Delete would then remove the whole cabinet.
-                    if self.session.as_ref().is_some_and(|s| s.project.cabinets.iter().any(|c| c.id == id)) {
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.project.cabinets.iter().any(|c| c.id == id))
+                    {
                         if let Ok(parts) = &self.parts {
-                            self.selection = (0..parts.len()).filter(|&i| parts[i].owner == id).map(|i| Sel::of(parts, i)).collect();
+                            self.selection = (0..parts.len())
+                                .filter(|&i| parts[i].owner == id)
+                                .map(|i| Sel::of(parts, i))
+                                .collect();
                         }
                         self.furniture_sel = None;
                     } else if !right || self.furniture_sel != Some(id) {
@@ -3138,9 +4262,21 @@ impl App {
                         self.furniture_sel = Some(id);
                     }
                 }
-                c @ (viewport::Click::GuideAdd(..) | viewport::Click::GuideCatch(_) | viewport::Click::GuideAt(..)) => self.guide_click(c),
-                viewport::Click::GuideSet(i, at) => self.exec("guide.set", json!({ "index": i, "at": at })),
-                viewport::Click::ToolCancel => (self.guiding, self.guide_drag, self.guide_place, self.fill, self.drawing) = (None, None, None, None, None),
+                c @ (viewport::Click::GuideAdd(..)
+                | viewport::Click::GuideCatch(_)
+                | viewport::Click::GuideAt(..)) => self.guide_click(c),
+                viewport::Click::GuideSet(i, at) => {
+                    self.exec("guide.set", json!({ "index": i, "at": at }))
+                }
+                viewport::Click::ToolCancel => {
+                    (
+                        self.guiding,
+                        self.guide_drag,
+                        self.guide_place,
+                        self.fill,
+                        self.drawing,
+                    ) = (None, None, None, None, None)
+                }
                 viewport::Click::Fill(at) => self.fill_at(at),
                 viewport::Click::Draw(plane, size, position) => self.draw_at(plane, size, position),
                 viewport::Click::None => {}
@@ -3156,26 +4292,45 @@ impl App {
 
     fn parts_table(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::both().show(ui, |ui| {
-            egui::Grid::new("parts").striped(true).num_columns(10).show(ui, |ui| {
-                for h in ["№", "Item name", "Material", "Length", "Width", "Thickness", "L1", "L2", "W1", "W2"] {
-                    ui.strong(h);
-                }
-                ui.end_row();
-                for (i, p) in self.job.panels.iter().enumerate() {
-                    let (l, w) = p.cut_size();
-                    ui.label(self.job.number(i));
-                    ui.label(&p.name);
-                    ui.label(panel::material_name(&p.material));
-                    ui.label(num(l));
-                    ui.label(num(w));
-                    ui.label(num(p.thickness));
-                    for sd in [Side::L1, Side::L2, Side::W1, Side::W2] {
-                        let t = p.edges.iter().filter(|e| p.side(e) == sd).map(|e| e.thickness).fold(0.0, f64::max);
-                        ui.label(if t > 0.0 { num(t) } else { String::new() });
+            egui::Grid::new("parts")
+                .striped(true)
+                .num_columns(10)
+                .show(ui, |ui| {
+                    for h in [
+                        "№",
+                        "Item name",
+                        "Material",
+                        "Length",
+                        "Width",
+                        "Thickness",
+                        "L1",
+                        "L2",
+                        "W1",
+                        "W2",
+                    ] {
+                        ui.strong(h);
                     }
                     ui.end_row();
-                }
-            });
+                    for (i, p) in self.job.panels.iter().enumerate() {
+                        let (l, w) = p.cut_size();
+                        ui.label(self.job.number(i));
+                        ui.label(&p.name);
+                        ui.label(panel::material_name(&p.material));
+                        ui.label(num(l));
+                        ui.label(num(w));
+                        ui.label(num(p.thickness));
+                        for sd in [Side::L1, Side::L2, Side::W1, Side::W2] {
+                            let t = p
+                                .edges
+                                .iter()
+                                .filter(|e| p.side(e) == sd)
+                                .map(|e| e.thickness)
+                                .fold(0.0, f64::max);
+                            ui.label(if t > 0.0 { num(t) } else { String::new() });
+                        }
+                        ui.end_row();
+                    }
+                });
         });
     }
 
@@ -3184,23 +4339,32 @@ impl App {
         // In our own project, sheet, kerf and trim belong to each material; the general numbers are only needed
         // for a Bazis model whose materials have no sheet.
         if self.session.is_some() {
-            ui.weak(crate::i18n::t("Sheet, kerf and trim are set per material: “Project” panel → “Materials”."));
+            ui.weak(crate::i18n::t(
+                "Sheet, kerf and trim are set per material: “Project” panel → “Materials”.",
+            ));
         } else {
-        ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("Sheet for the Bazis model materials"));
-            crate::expr::add(ui, &mut self.params.sheet.0, |d| d.range(500.0..=6000.0));
-            ui.label("×");
-            crate::expr::add(ui, &mut self.params.sheet.1, |d| d.range(500.0..=6000.0));
-            ui.label(crate::i18n::t("Kerf"));
-            crate::expr::add(ui, &mut self.params.kerf, |d| d.range(0.0..=10.0).speed(0.1));
-            ui.label(crate::i18n::t("Sheet trim"));
-            crate::expr::add(ui, &mut self.params.trim, |d| d.range(0.0..=50.0));
-        });
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Sheet for the Bazis model materials"));
+                crate::expr::add(ui, &mut self.params.sheet.0, |d| d.range(500.0..=6000.0));
+                ui.label("×");
+                crate::expr::add(ui, &mut self.params.sheet.1, |d| d.range(500.0..=6000.0));
+                ui.label(crate::i18n::t("Kerf"));
+                crate::expr::add(ui, &mut self.params.kerf, |d| {
+                    d.range(0.0..=10.0).speed(0.1)
+                });
+                ui.label(crate::i18n::t("Sheet trim"));
+                crate::expr::add(ui, &mut self.params.trim, |d| d.range(0.0..=50.0));
+            });
         }
         if self.params != before {
             self.refresh();
         }
-        let sheets: Vec<(usize, usize)> = self.cuts.iter().enumerate().flat_map(|(m, c)| (0..c.layout.sheets.len()).map(move |k| (m, k))).collect();
+        let sheets: Vec<(usize, usize)> = self
+            .cuts
+            .iter()
+            .enumerate()
+            .flat_map(|(m, c)| (0..c.layout.sheets.len()).map(move |k| (m, k)))
+            .collect();
         if sheets.is_empty() {
             ui.label(crate::i18n::t("No parts to cut."));
             return;
@@ -3215,34 +4379,76 @@ impl App {
         });
         for c in &self.cuts {
             for &id in &c.layout.too_big {
-                ui.colored_label(Color32::RED, crate::i18n::t(format!("Does not fit the sheet: No. {} “{}”", self.job.number(id), self.job.panels[id].name)));
+                ui.colored_label(
+                    Color32::RED,
+                    crate::i18n::t(format!(
+                        "Does not fit the sheet: No. {} “{}”",
+                        self.job.number(id),
+                        self.job.panels[id].name
+                    )),
+                );
             }
         }
         let (m, k) = sheets[self.card];
         let cut = &self.cuts[m];
         let sheet = &cut.layout.sheets[k];
-        ui.label(crate::i18n::t(format!("Parts on sheet: {}, usage {:.1}%", sheet.parts.len(), sheet.usage(&cut.params) * 100.0)));
+        ui.label(crate::i18n::t(format!(
+            "Parts on sheet: {}, usage {:.1}%",
+            sheet.parts.len(),
+            sheet.usage(&cut.params) * 100.0
+        )));
         let (resp, painter) = ui.allocate_painter(ui.available_size(), egui::Sense::hover());
         let (sw, sh) = cut.params.sheet;
         let area = resp.rect.shrink(20.0);
         let kx = ((area.width() as f64) / sw).min((area.height() as f64) / sh) as f32;
         let to = |x: f64, y: f64| area.left_top() + Vec2::new(x as f32 * kx, y as f32 * kx);
-        painter.rect(Rect::from_min_size(to(0.0, 0.0), Vec2::new(sw as f32 * kx, sh as f32 * kx)), 0.0, Color32::from_rgb(250, 225, 225), Stroke::new(1.0, Color32::BLACK), StrokeKind::Inside);
+        painter.rect(
+            Rect::from_min_size(to(0.0, 0.0), Vec2::new(sw as f32 * kx, sh as f32 * kx)),
+            0.0,
+            Color32::from_rgb(250, 225, 225),
+            Stroke::new(1.0, Color32::BLACK),
+            StrokeKind::Inside,
+        );
         for f in &sheet.free {
             if f.w.min(f.h) >= 200.0 && f.w.max(f.h) >= 300.0 {
-                let r = Rect::from_min_size(to(f.x, f.y), Vec2::new(f.w as f32 * kx, f.h as f32 * kx));
-                painter.rect(r, 0.0, Color32::from_rgb(215, 220, 250), Stroke::new(0.5, Color32::GRAY), StrokeKind::Inside);
-                painter.text(r.center(), egui::Align2::CENTER_CENTER, crate::i18n::t(format!("Offcut {:.0}×{:.0}", f.w, f.h)), egui::FontId::proportional(11.0), Color32::from_rgb(40, 40, 140));
+                let r =
+                    Rect::from_min_size(to(f.x, f.y), Vec2::new(f.w as f32 * kx, f.h as f32 * kx));
+                painter.rect(
+                    r,
+                    0.0,
+                    Color32::from_rgb(215, 220, 250),
+                    Stroke::new(0.5, Color32::GRAY),
+                    StrokeKind::Inside,
+                );
+                painter.text(
+                    r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    crate::i18n::t(format!("Offcut {:.0}×{:.0}", f.w, f.h)),
+                    egui::FontId::proportional(11.0),
+                    Color32::from_rgb(40, 40, 140),
+                );
             }
         }
         for d in &sheet.parts {
             let r = Rect::from_min_size(to(d.x, d.y), Vec2::new(d.w as f32 * kx, d.h as f32 * kx));
-            painter.rect(r, 0.0, Color32::WHITE, Stroke::new(1.0, Color32::from_rgb(220, 0, 0)), StrokeKind::Inside);
+            painter.rect(
+                r,
+                0.0,
+                Color32::WHITE,
+                Stroke::new(1.0, Color32::from_rgb(220, 0, 0)),
+                StrokeKind::Inside,
+            );
             let l = job::label(&self.job, d.id);
             let text = format!("{} {}\n{:.0}×{:.0}", l.num, l.name, l.size.0, l.size.1);
             let size = (r.height().min(r.width()) / 4.0).clamp(8.0, 14.0);
             // A long name must not spill onto neighbouring parts.
-            painter.with_clip_rect(r).text(r.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(size), Color32::BLACK);
+            painter.with_clip_rect(r).text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                text,
+                egui::FontId::proportional(size),
+                Color32::BLACK,
+            );
         }
     }
 
@@ -3339,7 +4545,9 @@ impl App {
 
     /// `--screenshot file.png`: after a few frames save the window and exit.
     fn take_screenshot(&mut self, ctx: &egui::Context) {
-        let Some(path) = self.screenshot.clone() else { return };
+        let Some(path) = self.screenshot.clone() else {
+            return;
+        };
         self.frames += 1;
         if self.frames == self.shot_frames {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
@@ -3362,7 +4570,11 @@ impl App {
 
 fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String> {
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), img.size[0] as u32, img.size[1] as u32);
+    let mut enc = png::Encoder::new(
+        std::io::BufWriter::new(file),
+        img.size[0] as u32,
+        img.size[1] as u32,
+    );
     enc.set_color(png::ColorType::Rgba);
     enc.set_depth(png::BitDepth::Eight);
     let mut w = enc.write_header().map_err(|e| e.to_string())?;
@@ -3372,20 +4584,38 @@ fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::{Project, Session, delete_cmds, design, free_name, json, render_options, render_path};
+    use super::{
+        Project, Session, delete_cmds, design, free_name, json, render_options, render_path,
+    };
     use crate::settings::{RenderSettings, RenderView};
 
     #[test]
     fn render_outputs_use_view_suffixes() {
         let project = std::path::Path::new("/tmp/kitchen.cabprt");
-        assert_eq!(render_path(project, ""), project.with_file_name("kitchen.png"));
-        assert_eq!(render_path(project, "-front"), project.with_file_name("kitchen-front.png"));
-        assert_eq!(render_path(project, "-detail"), project.with_file_name("kitchen-detail.png"));
+        assert_eq!(
+            render_path(project, ""),
+            project.with_file_name("kitchen.png")
+        );
+        assert_eq!(
+            render_path(project, "-front"),
+            project.with_file_name("kitchen-front.png")
+        );
+        assert_eq!(
+            render_path(project, "-detail"),
+            project.with_file_name("kitchen-detail.png")
+        );
     }
 
     #[test]
     fn render_options_follow_the_dialog() {
-        let s = RenderSettings { shadows: false, ceiling: false, custom_angle: true, yaw: 12.0, pitch: 8.0, ..Default::default() };
+        let s = RenderSettings {
+            shadows: false,
+            ceiling: false,
+            custom_angle: true,
+            yaw: 12.0,
+            pitch: 8.0,
+            ..Default::default()
+        };
         let orbit = render_options(&s, RenderView::ThreeQuarter);
         assert!(!orbit.shadows);
         assert!(!orbit.ceiling);
@@ -3399,25 +4629,47 @@ mod tests {
     #[test]
     fn free_name_skips_taken() {
         assert_eq!(free_name("MDF 16", &["Chipboard 16"]), "MDF 16");
-        assert_eq!(free_name("Chipboard 16", &["Chipboard 16"]), "Chipboard 16 (2)");
-        assert_eq!(free_name("Chipboard 16 (2)", &["Chipboard 16", "Chipboard 16 (2)"]), "Chipboard 16 (3)");
-        assert_eq!(free_name(" Chipboard 16 ", &["Chipboard 16", "Chipboard 16 (2)"]), "Chipboard 16 (3)");
+        assert_eq!(
+            free_name("Chipboard 16", &["Chipboard 16"]),
+            "Chipboard 16 (2)"
+        );
+        assert_eq!(
+            free_name("Chipboard 16 (2)", &["Chipboard 16", "Chipboard 16 (2)"]),
+            "Chipboard 16 (3)"
+        );
+        assert_eq!(
+            free_name(" Chipboard 16 ", &["Chipboard 16", "Chipboard 16 (2)"]),
+            "Chipboard 16 (3)"
+        );
         // A number left from another project goes away where the plain name is free.
         assert_eq!(free_name("Chipboard 16 (2)", &[]), "Chipboard 16");
     }
 
     fn wardrobe_project() -> Project {
         let mut s = Session::new(Project::new("Wardrobe"));
-        s.execute("material.add", &json!({ "name": "Chipboard White 16", "article": "W980", "thickness": 16 })).unwrap();
-        s.execute("edge.add", &json!({ "name": "PVC 0.4 white", "thickness": 0.4, "width": 19 })).unwrap();
+        s.execute(
+            "material.add",
+            &json!({ "name": "Chipboard White 16", "article": "W980", "thickness": 16 }),
+        )
+        .unwrap();
+        s.execute(
+            "edge.add",
+            &json!({ "name": "PVC 0.4 white", "thickness": 0.4, "width": 19 }),
+        )
+        .unwrap();
         let id = s
             .execute("cabinet.add", &json!({ "width": 800, "height": 2000, "depth": 600, "material": "Chipboard White 16",
                 "edge": "PVC 0.4 white", "plinth": 80, "doors": 2 }))
             .unwrap()["id"]
             .as_u64()
             .unwrap();
-        s.execute("partition.add", &json!({ "cabinet": id, "x": 392 })).unwrap();
-        s.execute("shelf.add", &json!({ "cabinet": id, "height": 400, "section": 0 })).unwrap();
+        s.execute("partition.add", &json!({ "cabinet": id, "x": 392 }))
+            .unwrap();
+        s.execute(
+            "shelf.add",
+            &json!({ "cabinet": id, "height": 400, "section": 0 }),
+        )
+        .unwrap();
         s.project
     }
 
@@ -3426,19 +4678,32 @@ mod tests {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
         let id = project.cabinets[0].id;
-        let shelf = parts.iter().find(|p| p.key.starts_with(&format!("{id}:shelf:"))).unwrap();
+        let shelf = parts
+            .iter()
+            .find(|p| p.key.starts_with(&format!("{id}:shelf:")))
+            .unwrap();
         let cmds = delete_cmds(&project, shelf).unwrap();
         assert_eq!(cmds[0].0, "shelf.remove");
         assert_eq!(cmds[0].1["cabinet"], json!(id));
         assert_eq!(cmds[0].1["index"], json!(0));
-        let partition = parts.iter().find(|p| p.key.starts_with(&format!("{id}:partition:"))).unwrap();
+        let partition = parts
+            .iter()
+            .find(|p| p.key.starts_with(&format!("{id}:partition:")))
+            .unwrap();
         let cmds = delete_cmds(&project, partition).unwrap();
         assert_eq!(cmds[0].0, "partition.remove");
         assert_eq!(cmds[0].1["index"], json!(0));
-        let door = parts.iter().find(|p| p.key == format!("{id}:door:0")).unwrap();
+        let door = parts
+            .iter()
+            .find(|p| p.key == format!("{id}:door:0"))
+            .unwrap();
         let cmds = delete_cmds(&project, door).unwrap();
         assert_eq!(cmds[0].0, "cabinet.set");
-        assert_eq!(cmds[0].1["doors"], json!(1), "one door goes, the cabinet stays");
+        assert_eq!(
+            cmds[0].1["doors"],
+            json!(1),
+            "one door goes, the cabinet stays"
+        );
     }
 
     #[test]
@@ -3446,7 +4711,10 @@ mod tests {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
         let id = project.cabinets[0].id;
-        let side = parts.iter().find(|p| p.key == format!("{id}:left-side")).unwrap();
+        let side = parts
+            .iter()
+            .find(|p| p.key == format!("{id}:left-side"))
+            .unwrap();
         let err = delete_cmds(&project, side).unwrap_err();
         assert!(err.contains("carcass"), "the carcass is refused: {err}");
         let mut s = Session::new(project);
@@ -3456,7 +4724,10 @@ mod tests {
             .as_u64()
             .unwrap();
         let parts = design::build(&s.project).unwrap();
-        let tree = parts.iter().find(|p| p.id == pid as u32).expect("the free panel is a part");
+        let tree = parts
+            .iter()
+            .find(|p| p.id == pid as u32)
+            .expect("the free panel is a part");
         let cmds = delete_cmds(&s.project, tree).unwrap();
         assert_eq!(cmds[0].0, "object.remove");
         assert_eq!(cmds[0].1["ids"], json!([pid]));

@@ -12,7 +12,10 @@ thread_local! {
 }
 
 /// Formula variables for the duration of `body` (cabinet editor: width, height…).
-pub fn with_vars<R>(vars: Vec<([&'static str; 2], f64, &'static str)>, body: impl FnOnce() -> R) -> R {
+pub fn with_vars<R>(
+    vars: Vec<([&'static str; 2], f64, &'static str)>,
+    body: impl FnOnce() -> R,
+) -> R {
     VARS.with(|v| *v.borrow_mut() = vars);
     let r = body();
     VARS.with(|v| v.borrow_mut().clear());
@@ -29,7 +32,12 @@ fn substitute(input: &str) -> Option<String> {
         }
         let w = word.to_lowercase();
         if w != "mm" && w != cabinetcraft_core::i18n::bazis("unit.mm") {
-            let value = VARS.with(|v| v.borrow().iter().find(|(names, _, _)| names.iter().any(|n| n.to_lowercase() == w)).map(|(_, x, _)| *x))?;
+            let value = VARS.with(|v| {
+                v.borrow()
+                    .iter()
+                    .find(|(names, _, _)| names.iter().any(|n| n.to_lowercase() == w))
+                    .map(|(_, x, _)| *x)
+            })?;
             out.push_str(&format!("({value})"));
         }
         word.clear();
@@ -50,11 +58,22 @@ fn substitute(input: &str) -> Option<String> {
 /// Hint for a numeric field: what can be typed.
 fn formula_help() -> String {
     // The primary name is English, the Russian one is in parentheses as an alias: "W (<ru>) — width (800)".
-    let vars = VARS.with(|v| v.borrow().iter().map(|(names, x, what)| {
-        let alias = if names.len() > 1 { format!(" ({})", names[1..].join(", ")) } else { String::new() };
-        format!("{}{alias} — {} ({x})", names[0], crate::i18n::t(what))
-    }).collect::<Vec<_>>());
-    let mut s = crate::i18n::t("Click to type a number or a formula: 600-4, (800-36)/2. Drag left or right to change.");
+    let vars = VARS.with(|v| {
+        v.borrow()
+            .iter()
+            .map(|(names, x, what)| {
+                let alias = if names.len() > 1 {
+                    format!(" ({})", names[1..].join(", "))
+                } else {
+                    String::new()
+                };
+                format!("{}{alias} — {} ({x})", names[0], crate::i18n::t(what))
+            })
+            .collect::<Vec<_>>()
+    });
+    let mut s = crate::i18n::t(
+        "Click to type a number or a formula: 600-4, (800-36)/2. Drag left or right to change.",
+    );
     if !vars.is_empty() {
         s.push('\n');
         s.push_str(&crate::i18n::t("In a formula you can use: "));
@@ -195,24 +214,31 @@ pub fn eval_math_expression(input: &str) -> Option<f64> {
 /// `DragValue` that understands expressions.
 pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> egui::DragValue<'_> {
     // At most two decimals: calculation tails (118.00000000000786) aren't shown, the value is unchanged.
-    egui::DragValue::new(value).custom_parser(eval_math_expression).max_decimals(2)
+    egui::DragValue::new(value)
+        .custom_parser(eval_math_expression)
+        .max_decimals(2)
 }
 
 /// A numeric field that can be dragged with the mouse even if its value is re-read from the project every frame:
 /// while dragging, the intermediate number is kept in egui memory and used instead of the project value.
 /// Without this the per-frame mouse delta was lost and the field "wouldn't drag". The caller sends the command on release.
-pub fn add<N: egui::emath::Numeric + Send + Sync + 'static>(ui: &mut egui::Ui, value: &mut N, style: impl FnOnce(egui::DragValue<'_>) -> egui::DragValue<'_>) -> egui::Response {
+pub fn add<N: egui::emath::Numeric + Send + Sync + 'static>(
+    ui: &mut egui::Ui,
+    value: &mut N,
+    style: impl FnOnce(egui::DragValue<'_>) -> egui::DragValue<'_>,
+) -> egui::Response {
     let id = ui.next_auto_id().with("drag_in_progress");
     if let Some(v) = ui.data(|d| d.get_temp::<N>(id)) {
         *value = v;
     }
     // Wider field so typing a formula is comfortable.
-    let r = ui.scope(|ui| {
-        let w = ui.spacing().interact_size.x.max(80.0);
-        ui.spacing_mut().interact_size.x = w;
-        ui.add(style(drag(value)))
-    })
-    .inner;
+    let r = ui
+        .scope(|ui| {
+            let w = ui.spacing().interact_size.x.max(80.0);
+            ui.spacing_mut().interact_size.x = w;
+            ui.add(style(drag(value)))
+        })
+        .inner;
     let r = r.on_hover_text(formula_help());
     if r.dragged() {
         ui.data_mut(|d| d.insert_temp(id, *value));
@@ -231,7 +257,13 @@ mod tests {
         assert_eq!(eval_math_expression("600+100"), Some(700.0));
         assert_eq!(eval_math_expression("600-4"), Some(596.0));
         assert_eq!(eval_math_expression("600 mm + 100"), Some(700.0));
-        assert_eq!(eval_math_expression(&format!("600 {} + 100", cabinetcraft_core::i18n::bazis("unit.mm"))), Some(700.0));
+        assert_eq!(
+            eval_math_expression(&format!(
+                "600 {} + 100",
+                cabinetcraft_core::i18n::bazis("unit.mm")
+            )),
+            Some(700.0)
+        );
         assert_eq!(eval_math_expression("(800 - 36) / 2"), Some(382.0));
         assert_eq!(eval_math_expression("1,5*2"), Some(3.0));
         assert_eq!(eval_math_expression("10/0"), None);
@@ -245,29 +277,61 @@ mod tests {
         let ctx = egui::Context::default();
         let mut field_rect = egui::Rect::NOTHING;
         let mut committed = None;
-        let frame = |events: Vec<egui::Event>, field_rect: &mut egui::Rect, committed: &mut Option<f64>| {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0))), events, ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let mut v = 10.0f64;
-                    let r = add(ui, &mut v, |d| d.speed(1.0));
-                    *field_rect = r.rect;
-                    if r.drag_stopped() {
-                        *committed = Some(v);
-                    }
+        let frame =
+            |events: Vec<egui::Event>, field_rect: &mut egui::Rect, committed: &mut Option<f64>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 200.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let mut v = 10.0f64;
+                        let r = add(ui, &mut v, |d| d.speed(1.0));
+                        *field_rect = r.rect;
+                        if r.drag_stopped() {
+                            *committed = Some(v);
+                        }
+                    });
                 });
-            });
-            out.textures_delta.clear();
-        };
+                out.textures_delta.clear();
+            };
         frame(vec![], &mut field_rect, &mut committed);
         let start = field_rect.center();
-        let press = |pressed| egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        frame(vec![egui::Event::PointerMoved(start), press(true)], &mut field_rect, &mut committed);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: start,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(
+            vec![egui::Event::PointerMoved(start), press(true)],
+            &mut field_rect,
+            &mut committed,
+        );
         for k in 1..=6 {
-            frame(vec![egui::Event::PointerMoved(start + egui::vec2(10.0 * k as f32, 0.0))], &mut field_rect, &mut committed);
+            frame(
+                vec![egui::Event::PointerMoved(
+                    start + egui::vec2(10.0 * k as f32, 0.0),
+                )],
+                &mut field_rect,
+                &mut committed,
+            );
         }
         let end = start + egui::vec2(60.0, 0.0);
-        frame(vec![egui::Event::PointerButton { pos: end, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], &mut field_rect, &mut committed);
+        frame(
+            vec![egui::Event::PointerButton {
+                pos: end,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            &mut field_rect,
+            &mut committed,
+        );
         let v = committed.expect("drag finished");
         assert!((v - 70.0).abs() < 2.0, "got {v}, expected about 70");
     }
@@ -275,13 +339,26 @@ mod tests {
     /// Editor variables via Russian aliases (`<ru>/2`, `<ru>-100`, lowercase too); an unknown word is an error.
     #[test]
     fn variables_in_formulas() {
-        let (w, t, mm) = (cabinetcraft_core::i18n::bazis("alias.W"), cabinetcraft_core::i18n::bazis("alias.T"), cabinetcraft_core::i18n::bazis("unit.mm"));
-        with_vars(vec![(["W", w], 800.0, "width"), (["T", t], 16.0, "thickness")], || {
-            assert_eq!(eval_math_expression(&format!("{w}/2")), Some(400.0));
-            assert_eq!(eval_math_expression(&format!("{}-2*{t}", w.to_lowercase())), Some(768.0));
-            assert_eq!(eval_math_expression(&format!("(W - T) / 2 {mm}")), Some(392.0));
-            assert_eq!(eval_math_expression("Q+1"), None);
-        });
+        let (w, t, mm) = (
+            cabinetcraft_core::i18n::bazis("alias.W"),
+            cabinetcraft_core::i18n::bazis("alias.T"),
+            cabinetcraft_core::i18n::bazis("unit.mm"),
+        );
+        with_vars(
+            vec![(["W", w], 800.0, "width"), (["T", t], 16.0, "thickness")],
+            || {
+                assert_eq!(eval_math_expression(&format!("{w}/2")), Some(400.0));
+                assert_eq!(
+                    eval_math_expression(&format!("{}-2*{t}", w.to_lowercase())),
+                    Some(768.0)
+                );
+                assert_eq!(
+                    eval_math_expression(&format!("(W - T) / 2 {mm}")),
+                    Some(392.0)
+                );
+                assert_eq!(eval_math_expression("Q+1"), None);
+            },
+        );
         // Outside the editor there are no letters.
         assert_eq!(eval_math_expression(&format!("{w}/2")), None);
     }

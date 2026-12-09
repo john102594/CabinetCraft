@@ -218,7 +218,11 @@ struct Tag {
 }
 
 fn unescape(s: &str) -> String {
-    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+    s.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
 }
 
 /// Parses a tag `<name a="v" …>` from the slice between `<` and `>`.
@@ -236,14 +240,23 @@ fn tag(body: &str) -> Tag {
         attrs.insert(key, unescape(&after[..end]));
         rest = &after[end + 1..];
     }
-    Tag { name, attrs, close, self_closing }
+    Tag {
+        name,
+        attrs,
+        close,
+        self_closing,
+    }
 }
 
 fn color(v: &str) -> Option<[f32; 3]> {
     let h = v.strip_prefix('#')?;
     let p = |s: &str| u8::from_str_radix(s, 16).ok().map(|x| x as f32 / 255.0);
     match h.len() {
-        3 => Some([p(&h[0..1].repeat(2))?, p(&h[1..2].repeat(2))?, p(&h[2..3].repeat(2))?]),
+        3 => Some([
+            p(&h[0..1].repeat(2))?,
+            p(&h[1..2].repeat(2))?,
+            p(&h[2..3].repeat(2))?,
+        ]),
         6 => Some([p(&h[0..2])?, p(&h[2..4])?, p(&h[4..6])?]),
         _ => None,
     }
@@ -260,12 +273,24 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
     let mut i = 0;
     while let Some(start) = svg[i..].find('<') {
         let start = i + start;
-        let Some(end) = svg[start..].find('>') else { break };
+        let Some(end) = svg[start..].find('>') else {
+            break;
+        };
         let end = start + end;
         let t = tag(&svg[start + 1..end]);
         i = end + 1;
-        let inherited = |k: &str, t: &Tag, stack: &[BTreeMap<String, String>]| t.attrs.get(k).cloned().or_else(|| stack.iter().rev().find_map(|m| m.get(k).cloned()));
-        let f = |k: &str| t.attrs.get(k).and_then(|v| v.trim_end_matches("mm").parse::<f32>().ok()).unwrap_or(0.0);
+        let inherited = |k: &str, t: &Tag, stack: &[BTreeMap<String, String>]| {
+            t.attrs
+                .get(k)
+                .cloned()
+                .or_else(|| stack.iter().rev().find_map(|m| m.get(k).cloned()))
+        };
+        let f = |k: &str| {
+            t.attrs
+                .get(k)
+                .and_then(|v| v.trim_end_matches("mm").parse::<f32>().ok())
+                .unwrap_or(0.0)
+        };
         match (t.name.as_str(), t.close) {
             ("defs", false) => in_defs = !t.self_closing,
             ("defs", true) => in_defs = false,
@@ -280,39 +305,103 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
             }
             ("rect", false) => {
                 let (x, y) = (f("x"), f("y"));
-                let w = t.attrs.get("width").and_then(|v| v.trim_end_matches("mm").parse().ok()).unwrap_or(297.0);
-                let h = t.attrs.get("height").and_then(|v| v.trim_end_matches("mm").parse().ok()).unwrap_or(210.0);
+                let w = t
+                    .attrs
+                    .get("width")
+                    .and_then(|v| v.trim_end_matches("mm").parse().ok())
+                    .unwrap_or(297.0);
+                let h = t
+                    .attrs
+                    .get("height")
+                    .and_then(|v| v.trim_end_matches("mm").parse().ok())
+                    .unwrap_or(210.0);
                 let r = format!("{:.2} {:.2} {:.2} {:.2} re", px(x), py(y + h), w * K, h * K);
-                let fill = t.attrs.get("fill").cloned().unwrap_or_else(|| "#000".into());
+                let fill = t
+                    .attrs
+                    .get("fill")
+                    .cloned()
+                    .unwrap_or_else(|| "#000".into());
                 if let Some(c) = color(&fill) {
                     out += &format!("{:.3} {:.3} {:.3} rg {r} f\n", c[0], c[1], c[2]);
                 } else if fill.starts_with("url(#") {
                     // 45° hatching with 2 mm spacing, clipped to the rectangle (like a pattern in SVG).
-                    let c = if fill.contains("offcut") { [0.2, 0.2, 0.8] } else { [0.9, 0.2, 0.2] };
-                    out += &format!("q {r} W n {:.3} {:.3} {:.3} RG {:.2} w\n", c[0], c[1], c[2], 0.25 * K);
+                    let c = if fill.contains("offcut") {
+                        [0.2, 0.2, 0.8]
+                    } else {
+                        [0.9, 0.2, 0.2]
+                    };
+                    out += &format!(
+                        "q {r} W n {:.3} {:.3} {:.3} RG {:.2} w\n",
+                        c[0],
+                        c[1],
+                        c[2],
+                        0.25 * K
+                    );
                     let mut s = -h;
                     while s < w {
-                        out += &format!("{:.2} {:.2} m {:.2} {:.2} l\n", px(x + s), py(y + h), px(x + s + h), py(y));
+                        out += &format!(
+                            "{:.2} {:.2} m {:.2} {:.2} l\n",
+                            px(x + s),
+                            py(y + h),
+                            px(x + s + h),
+                            py(y)
+                        );
                         s += 2.0 * std::f32::consts::SQRT_2;
                     }
                     out += "S Q\n";
                 }
                 if let Some(c) = t.attrs.get("stroke").and_then(|v| color(v)) {
-                    out += &format!("{:.3} {:.3} {:.3} RG {:.2} w {r} S\n", c[0], c[1], c[2], f("stroke-width").max(0.1) * K);
+                    out += &format!(
+                        "{:.3} {:.3} {:.3} RG {:.2} w {r} S\n",
+                        c[0],
+                        c[1],
+                        c[2],
+                        f("stroke-width").max(0.1) * K
+                    );
                 }
             }
             ("line" | "polyline", false) => {
                 let pts: Vec<(f32, f32)> = if t.name == "line" {
                     vec![(f("x1"), f("y1")), (f("x2"), f("y2"))]
                 } else {
-                    t.attrs.get("points").map(|p| p.split_whitespace().filter_map(|xy| { let (a, b) = xy.split_once(',')?; Some((a.parse().ok()?, b.parse().ok()?)) }).collect()).unwrap_or_default()
+                    t.attrs
+                        .get("points")
+                        .map(|p| {
+                            p.split_whitespace()
+                                .filter_map(|xy| {
+                                    let (a, b) = xy.split_once(',')?;
+                                    Some((a.parse().ok()?, b.parse().ok()?))
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 };
-                let Some(c) = t.attrs.get("stroke").and_then(|v| color(v)) else { continue };
+                let Some(c) = t.attrs.get("stroke").and_then(|v| color(v)) else {
+                    continue;
+                };
                 if pts.len() < 2 {
                     continue;
                 }
-                let dash = t.attrs.get("stroke-dasharray").map(|d| format!("[{}] 0 d", d.split_whitespace().map(|v| format!("{:.2}", v.parse::<f32>().unwrap_or(1.0) * K)).collect::<Vec<_>>().join(" "))).unwrap_or_else(|| "[] 0 d".into());
-                out += &format!("{:.3} {:.3} {:.3} RG {:.2} w {dash}\n", c[0], c[1], c[2], f("stroke-width").max(0.1) * K);
+                let dash = t
+                    .attrs
+                    .get("stroke-dasharray")
+                    .map(|d| {
+                        format!(
+                            "[{}] 0 d",
+                            d.split_whitespace()
+                                .map(|v| format!("{:.2}", v.parse::<f32>().unwrap_or(1.0) * K))
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        )
+                    })
+                    .unwrap_or_else(|| "[] 0 d".into());
+                out += &format!(
+                    "{:.3} {:.3} {:.3} RG {:.2} w {dash}\n",
+                    c[0],
+                    c[1],
+                    c[2],
+                    f("stroke-width").max(0.1) * K
+                );
                 out += &format!("{:.2} {:.2} m", px(pts[0].0), py(pts[0].1));
                 for p in &pts[1..] {
                     out += &format!(" {:.2} {:.2} l", px(p.0), py(p.1));
@@ -324,7 +413,15 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
                     let l = (dx * dx + dy * dy).sqrt().max(1e-6);
                     let (ux, uy) = (dx / l, dy / l);
                     let (bx, by) = (tip.0 - ux * 1.6, tip.1 - uy * 1.6);
-                    format!("{:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l f\n", px(tip.0), py(tip.1), px(bx - uy * 0.45), py(by + ux * 0.45), px(bx + uy * 0.45), py(by - ux * 0.45))
+                    format!(
+                        "{:.2} {:.2} m {:.2} {:.2} l {:.2} {:.2} l f\n",
+                        px(tip.0),
+                        py(tip.1),
+                        px(bx - uy * 0.45),
+                        py(by + ux * 0.45),
+                        px(bx + uy * 0.45),
+                        py(by - ux * 0.45)
+                    )
                 };
                 out += &format!("{:.3} {:.3} {:.3} rg\n", c[0], c[1], c[2]);
                 if t.attrs.contains_key("marker-start") {
@@ -339,17 +436,45 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
                 let m = 0.5523 * r;
                 let path = format!(
                     "{:.2} {cy:.2} m {:.2} {:.2} {:.2} {:.2} {cx:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {cy:.2} c {:.2} {:.2} {:.2} {:.2} {cx:.2} {:.2} c {:.2} {:.2} {:.2} {:.2} {:.2} {cy:.2} c",
-                    cx + r, cx + r, cy + m, cx + m, cy + r, cy + r, cx - m, cy + r, cx - r, cy + m, cx - r, cx - r, cy - m, cx - m, cy - r, cy - r, cx + m, cy - r, cx + r, cy - m, cx + r
+                    cx + r,
+                    cx + r,
+                    cy + m,
+                    cx + m,
+                    cy + r,
+                    cy + r,
+                    cx - m,
+                    cy + r,
+                    cx - r,
+                    cy + m,
+                    cx - r,
+                    cx - r,
+                    cy - m,
+                    cx - m,
+                    cy - r,
+                    cy - r,
+                    cx + m,
+                    cy - r,
+                    cx + r,
+                    cy - m,
+                    cx + r
                 );
                 if let Some(c) = t.attrs.get("fill").and_then(|v| color(v)) {
                     out += &format!("{:.3} {:.3} {:.3} rg {path} f\n", c[0], c[1], c[2]);
                 }
                 if let Some(c) = t.attrs.get("stroke").and_then(|v| color(v)) {
-                    out += &format!("{:.3} {:.3} {:.3} RG {:.2} w {path} S\n", c[0], c[1], c[2], f("stroke-width").max(0.1) * K);
+                    out += &format!(
+                        "{:.3} {:.3} {:.3} RG {:.2} w {path} S\n",
+                        c[0],
+                        c[1],
+                        c[2],
+                        f("stroke-width").max(0.1) * K
+                    );
                 }
             }
             ("text", false) if !t.self_closing => {
-                let Some(close) = svg[i..].find("</text>") else { continue };
+                let Some(close) = svg[i..].find("</text>") else {
+                    continue;
+                };
                 let body = unescape(&svg[i..i + close]);
                 i += close + "</text>".len();
                 let size = f("font-size").max(0.5) * K;
@@ -362,15 +487,40 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
                     _ => 0.0,
                 };
                 // dominant-baseline="middle": baseline is a third of the font size lower.
-                let down = if t.attrs.get("dominant-baseline").is_some_and(|v| v == "middle") { size * 0.35 } else { 0.0 };
-                let fill = t.attrs.get("fill").and_then(|v| color(v)).unwrap_or([0.0; 3]);
+                let down = if t
+                    .attrs
+                    .get("dominant-baseline")
+                    .is_some_and(|v| v == "middle")
+                {
+                    size * 0.35
+                } else {
+                    0.0
+                };
+                let fill = t
+                    .attrs
+                    .get("fill")
+                    .and_then(|v| color(v))
+                    .unwrap_or([0.0; 3]);
                 let (x, y) = (px(f("x")), py(f("y")));
                 // rotate(a cx cy): PDF Y axis points up — the angle flips sign.
-                let angle = t.attrs.get("transform").and_then(|tr| tr.strip_prefix("rotate(")).and_then(|r| r.split_whitespace().next()).and_then(|a| a.parse::<f32>().ok()).unwrap_or(0.0);
+                let angle = t
+                    .attrs
+                    .get("transform")
+                    .and_then(|tr| tr.strip_prefix("rotate("))
+                    .and_then(|r| r.split_whitespace().next())
+                    .and_then(|a| a.parse::<f32>().ok())
+                    .unwrap_or(0.0);
                 let (s, c) = (-angle.to_radians()).sin_cos();
                 let (ox, oy) = (x + c * shift + s * down, y + s * shift - c * down);
                 let hex = font.encode_hex_gids(&body);
-                out += &format!("BT /{} {size:.2} Tf {:.3} {:.3} {:.3} rg {c:.4} {s:.4} {:.4} {c:.4} {ox:.2} {oy:.2} Tm {hex} Tj ET\n", if is_bold { "F2" } else { "F1" }, fill[0], fill[1], fill[2], -s);
+                out += &format!(
+                    "BT /{} {size:.2} Tf {:.3} {:.3} {:.3} rg {c:.4} {s:.4} {:.4} {c:.4} {ox:.2} {oy:.2} Tm {hex} Tj ET\n",
+                    if is_bold { "F2" } else { "F1" },
+                    fill[0],
+                    fill[1],
+                    fill[2],
+                    -s
+                );
             }
             _ => {}
         }
@@ -382,7 +532,10 @@ fn page(svg: &str, reg: &mut PdfTrueTypeFont, bold: &mut PdfTrueTypeFont) -> Str
 pub fn from_svg_pages(pages: &[String]) -> Result<Vec<u8>, String> {
     let mut reg = PdfTrueTypeFont::load(REGULAR)?;
     let mut bold = PdfTrueTypeFont::load(BOLD).or_else(|_| PdfTrueTypeFont::load(REGULAR))?;
-    let streams: Vec<Vec<u8>> = pages.iter().map(|p| page(p, &mut reg, &mut bold).into_bytes()).collect();
+    let streams: Vec<Vec<u8>> = pages
+        .iter()
+        .map(|p| page(p, &mut reg, &mut bold).into_bytes())
+        .collect();
     let total_pages = streams.len();
     let first_page_obj_id = 13usize;
     let total_objects = first_page_obj_id + total_pages * 2 - 1;
@@ -395,22 +548,58 @@ pub fn from_svg_pages(pages: &[String]) -> Result<Vec<u8>, String> {
         pdf.extend_from_slice(body);
         pdf.extend_from_slice(b"\nendobj\n");
     };
-    let write_stream_obj = |pdf: &mut Vec<u8>, offsets: &mut [usize], id: usize, extra_dict: &str, data: &[u8]| {
-        offsets[id] = pdf.len();
-        pdf.extend_from_slice(format!("{id} 0 obj\n<< /Length {} {extra_dict} >>\nstream\n", data.len()).as_bytes());
-        pdf.extend_from_slice(data);
-        pdf.extend_from_slice(b"\nendstream\nendobj\n");
-    };
-    write_obj(&mut pdf, &mut offsets, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
-    let kids: Vec<String> = (0..total_pages).map(|i| format!("{} 0 R", first_page_obj_id + i * 2)).collect();
-    write_obj(&mut pdf, &mut offsets, 2, format!("<< /Type /Pages /Kids [ {} ] /Count {total_pages} >>", kids.join(" ")).as_bytes());
+    let write_stream_obj =
+        |pdf: &mut Vec<u8>, offsets: &mut [usize], id: usize, extra_dict: &str, data: &[u8]| {
+            offsets[id] = pdf.len();
+            pdf.extend_from_slice(
+                format!(
+                    "{id} 0 obj\n<< /Length {} {extra_dict} >>\nstream\n",
+                    data.len()
+                )
+                .as_bytes(),
+            );
+            pdf.extend_from_slice(data);
+            pdf.extend_from_slice(b"\nendstream\nendobj\n");
+        };
+    write_obj(
+        &mut pdf,
+        &mut offsets,
+        1,
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+    );
+    let kids: Vec<String> = (0..total_pages)
+        .map(|i| format!("{} 0 R", first_page_obj_id + i * 2))
+        .collect();
+    write_obj(
+        &mut pdf,
+        &mut offsets,
+        2,
+        format!(
+            "<< /Type /Pages /Kids [ {} ] /Count {total_pages} >>",
+            kids.join(" ")
+        )
+        .as_bytes(),
+    );
     let mut write_font_family = |base_id: usize, font_name: &str, ttf: &PdfTrueTypeFont| {
-        let (cid_id, desc_id, touni_id, file_id) = (base_id + 1, base_id + 2, base_id + 3, base_id + 4);
+        let (cid_id, desc_id, touni_id, file_id) =
+            (base_id + 1, base_id + 2, base_id + 3, base_id + 4);
         write_obj(&mut pdf, &mut offsets, base_id, format!("<< /Type /Font /Subtype /Type0 /BaseFont /{font_name} /Encoding /Identity-H /DescendantFonts [ {cid_id} 0 R ] /ToUnicode {touni_id} 0 R >>").as_bytes());
         write_obj(&mut pdf, &mut offsets, cid_id, format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{font_name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {desc_id} 0 R /CIDToGIDMap /Identity /DW 600 /W {} >>", ttf.build_widths_array()).as_bytes());
         write_obj(&mut pdf, &mut offsets, desc_id, format!("<< /Type /FontDescriptor /FontName /{font_name} /Flags 32 /FontBBox [-500 -300 1500 1000] /ItalicAngle 0 /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 /FontFile2 {file_id} 0 R >>").as_bytes());
-        write_stream_obj(&mut pdf, &mut offsets, touni_id, "", &ttf.build_tounicode_cmap());
-        write_stream_obj(&mut pdf, &mut offsets, file_id, &format!("/Length1 {}", ttf.raw_bytes.len()), &ttf.raw_bytes);
+        write_stream_obj(
+            &mut pdf,
+            &mut offsets,
+            touni_id,
+            "",
+            &ttf.build_tounicode_cmap(),
+        );
+        write_stream_obj(
+            &mut pdf,
+            &mut offsets,
+            file_id,
+            &format!("/Length1 {}", ttf.raw_bytes.len()),
+            &ttf.raw_bytes,
+        );
     };
     write_font_family(3, "DowelCraftRegular", &reg);
     write_font_family(8, "DowelCraftBold", &bold);
@@ -425,7 +614,13 @@ pub fn from_svg_pages(pages: &[String]) -> Result<Vec<u8>, String> {
     for off in &offsets[1..=total_objects] {
         pdf.extend_from_slice(format!("{off:010} 00000 n \r\n").as_bytes());
     }
-    pdf.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n", total_objects + 1).as_bytes());
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+            total_objects + 1
+        )
+        .as_bytes(),
+    );
     Ok(pdf)
 }
 
@@ -436,10 +631,19 @@ mod tests {
     #[test]
     fn svg_page_becomes_pdf() {
         // Cyrillic on purpose: checks that non-Latin glyphs are embedded.
-        let svg = concat!(r##"<svg viewBox="0 0 297 210"><g font-weight="bold"><text x="10" y="12" font-size="6">"##, "\u{417}\u{430}\u{43a}\u{430}\u{437} \u{ab}1\u{bb}", r##"</text></g><rect x="10" y="20" width="50" height="30" fill="url(#waste)" stroke="#000" stroke-width="0.3"/><line x1="0" y1="0" x2="10" y2="0" stroke="#000" stroke-width="0.2" marker-end="url(#a)"/><circle cx="5" cy="5" r="2" fill="none" stroke="#000"/><text x="50" y="50" font-size="3" text-anchor="middle" transform="rotate(-90 50 50)">500</text></svg>"##);
-        let Ok(pdf) = from_svg_pages(&[svg.to_string(), svg.to_string()]) else { return }; // no system font — nothing to check
+        let svg = concat!(
+            r##"<svg viewBox="0 0 297 210"><g font-weight="bold"><text x="10" y="12" font-size="6">"##,
+            "\u{417}\u{430}\u{43a}\u{430}\u{437} \u{ab}1\u{bb}",
+            r##"</text></g><rect x="10" y="20" width="50" height="30" fill="url(#waste)" stroke="#000" stroke-width="0.3"/><line x1="0" y1="0" x2="10" y2="0" stroke="#000" stroke-width="0.2" marker-end="url(#a)"/><circle cx="5" cy="5" r="2" fill="none" stroke="#000"/><text x="50" y="50" font-size="3" text-anchor="middle" transform="rotate(-90 50 50)">500</text></svg>"##
+        );
+        let Ok(pdf) = from_svg_pages(&[svg.to_string(), svg.to_string()]) else {
+            return;
+        }; // no system font — nothing to check
         assert!(pdf.starts_with(b"%PDF-1.4") && pdf.ends_with(b"%%EOF\n"));
         let s = String::from_utf8_lossy(&pdf);
-        assert!(s.contains("/Count 2") && s.contains("BT /F2 17.01 Tf") && s.contains(" re W n"), "bold text and hatching");
+        assert!(
+            s.contains("/Count 2") && s.contains("BT /F2 17.01 Tf") && s.contains(" re W n"),
+            "bold text and hatching"
+        );
     }
 }

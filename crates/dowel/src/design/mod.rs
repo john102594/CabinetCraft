@@ -15,19 +15,19 @@ use crate::panel::{BlockInfo, Edge, Hole, Panel, Texture};
 
 pub use crate::view::{Face, FrontRect, bounds, front_view, iso_view};
 
+pub mod actions;
+pub mod analysis;
 pub mod catalog;
 mod commands;
 pub mod fill;
-pub mod methods;
-pub mod shape;
-pub mod actions;
 pub mod fronts;
-pub mod analysis;
+pub mod methods;
 pub mod motion;
+pub mod shape;
 pub mod sliding;
 pub use commands::{COMMANDS, Session};
-pub use sliding::SlidingSystem;
 pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
+pub use sliding::SlidingSystem;
 
 /// Part document extension: one parametric product (cabinet, corner unit, countertop).
 pub const PART_EXT: &str = "cabprt";
@@ -40,7 +40,8 @@ pub const RENDER_EXT: &str = "cabredr";
 
 /// A part document. Files saved before the rename (`.dcraft`) are read as parts too.
 pub fn is_part_file(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| e.eq_ignore_ascii_case(PART_EXT) || e.eq_ignore_ascii_case("dcraft"))
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(PART_EXT) || e.eq_ignore_ascii_case("dcraft"))
 }
 
 /// Former name of [`is_part_file`], kept for adapters that still call it a project.
@@ -247,10 +248,24 @@ pub(crate) fn front_heights(heights: &[f64], space: f64, gaps: f64) -> Result<Ve
     let left = space - gaps - heights.iter().sum::<f64>();
     let each = (left / auto as f64).floor();
     if each < 100.0 {
-        return Err(format!("auto drawer fronts: {left:.0} mm left for {auto} of them, at least 100 mm each is needed"));
+        return Err(format!(
+            "auto drawer fronts: {left:.0} mm left for {auto} of them, at least 100 mm each is needed"
+        ));
     }
     let top = heights.iter().rposition(|&h| h == 0.0).unwrap_or(0);
-    Ok(heights.iter().enumerate().map(|(i, &h)| if h > 0.0 { h } else if i == top { left - each * (auto - 1) as f64 } else { each }).collect())
+    Ok(heights
+        .iter()
+        .enumerate()
+        .map(|(i, &h)| {
+            if h > 0.0 {
+                h
+            } else if i == top {
+                left - each * (auto - 1) as f64
+            } else {
+                each
+            }
+        })
+        .collect())
 }
 
 /// Groove for a back panel.
@@ -418,7 +433,11 @@ impl Object {
 
 /// Thickness of a tree panel (from its material).
 fn panels_thickness(p: &Project, id: u32) -> Result<f64, String> {
-    let fp = p.panels().into_iter().find(|f| f.id == id).ok_or_else(|| format!("no panel {id}"))?;
+    let fp = p
+        .panels()
+        .into_iter()
+        .find(|f| f.id == id)
+        .ok_or_else(|| format!("no panel {id}"))?;
     Ok(p.material(&fp.material)?.thickness)
 }
 
@@ -619,7 +638,10 @@ mod axis_name {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<usize, D::Error> {
         let name = String::deserialize(d)?;
-        ["x", "y", "z"].iter().position(|a| a.eq_ignore_ascii_case(&name)).ok_or_else(|| D::Error::custom(format!("axis must be x, y or z, not “{name}”")))
+        ["x", "y", "z"]
+            .iter()
+            .position(|a| a.eq_ignore_ascii_case(&name))
+            .ok_or_else(|| D::Error::custom(format!("axis must be x, y or z, not “{name}”")))
     }
 }
 
@@ -667,7 +689,11 @@ impl Project {
 
     /// The project's fastener library.
     pub fn defs(&self) -> Vec<crate::fasteners::Def> {
-        if self.fastener_defs.is_empty() { crate::fasteners::library() } else { self.fastener_defs.clone() }
+        if self.fastener_defs.is_empty() {
+            crate::fasteners::library()
+        } else {
+            self.fastener_defs.clone()
+        }
     }
 
     /// Fastener by name (without article number or full).
@@ -681,8 +707,15 @@ impl Project {
     pub fn load(json: &str) -> Result<Self, String> {
         let v: Value = serde_json::from_str(json).map_err(|e| format!("project: {e}"))?;
         let format = v.get("format").and_then(Value::as_str).unwrap_or_default();
-        if format == FORMAT_V1 && v.get("panels").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
-            return Err("an old-format project with parts from a Bazis model: import the model again".into());
+        if format == FORMAT_V1
+            && v.get("panels")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty())
+        {
+            return Err(
+                "an old-format project with parts from a Bazis model: import the model again"
+                    .into(),
+            );
         }
         if format != FORMAT && format != FORMAT_OLD_NAME && format != FORMAT_V1 {
             return Err(format!("project: unknown format “{format}”"));
@@ -700,15 +733,27 @@ impl Project {
     fn rename_legacy_fasteners(&mut self) {
         let legacy: std::collections::HashMap<&str, String> = crate::fasteners::library()
             .into_iter()
-            .filter_map(|d| Some((Some(crate::i18n::bazis(&format!("fastener.{}", d.name))).filter(|o| !o.is_empty())?, d.name)))
+            .filter_map(|d| {
+                Some((
+                    Some(crate::i18n::bazis(&format!("fastener.{}", d.name)))
+                        .filter(|o| !o.is_empty())?,
+                    d.name,
+                ))
+            })
             .collect();
         let rename = |k: &mut String| {
             if let Some(n) = legacy.get(k.as_str()) {
                 *k = n.clone();
             }
         };
-        self.cabinets.iter_mut().filter_map(|c| c.fastener.as_mut()).for_each(rename);
-        self.corners.iter_mut().filter_map(|c| c.fastener.as_mut()).for_each(rename);
+        self.cabinets
+            .iter_mut()
+            .filter_map(|c| c.fastener.as_mut())
+            .for_each(rename);
+        self.corners
+            .iter_mut()
+            .filter_map(|c| c.fastener.as_mut())
+            .for_each(rename);
         self.fasteners.iter_mut().for_each(|f| rename(&mut f.kind));
         // A project that ever ran fastener.def keeps the whole catalogue, built-in names and parts of combined kinds included.
         for d in &mut self.fastener_defs {
@@ -731,7 +776,14 @@ impl Project {
         let t = self.countertops.iter().map(|c| c.id);
         let f = self.fasteners.iter().map(|f| f.id);
         let s = self.sliding.iter().map(|s| s.id);
-        c.chain(k).chain(t).chain(f).chain(s).chain([max_id(&self.objects)]).max().unwrap_or(0) + 1
+        c.chain(k)
+            .chain(t)
+            .chain(f)
+            .chain(s)
+            .chain([max_id(&self.objects)])
+            .max()
+            .unwrap_or(0)
+            + 1
     }
 
     pub fn save(&self) -> String {
@@ -749,11 +801,21 @@ impl Project {
     /// key survives inserting or removing another element. Ids are unique within their own template.
     pub fn normalize_part_ids(&mut self) {
         for c in &mut self.cabinets {
-            let mut next = 1 + c.partition_ids.iter().chain(c.drawer_ids.iter()).chain(c.shelves.iter().map(|s| &s.id)).copied().max().unwrap_or(0);
+            let mut next = 1 + c
+                .partition_ids
+                .iter()
+                .chain(c.drawer_ids.iter())
+                .chain(c.shelves.iter().map(|s| &s.id))
+                .copied()
+                .max()
+                .unwrap_or(0);
             sync_ids(&mut c.partition_ids, c.partitions.len(), &mut next);
             sync_ids(&mut c.drawer_ids, c.drawers.len(), &mut next);
             for s in &mut c.shelves {
-                if s.id == 0 { s.id = next; next += 1; }
+                if s.id == 0 {
+                    s.id = next;
+                    next += 1;
+                }
             }
         }
         for c in &mut self.corners {
@@ -765,8 +827,14 @@ impl Project {
     /// Whether `a` runs over `b` at their joint: an explicit per-part override wins over the method rule.
     /// `None` — no explicit relation between the pair, so the caller applies the method default.
     pub fn priority_over(&self, a: &str, b: &str) -> Option<bool> {
-        let over = self.part_edits.iter().any(|e| e.key == a && e.priority_over.iter().any(|k| k == b));
-        let under = self.part_edits.iter().any(|e| e.key == b && e.priority_over.iter().any(|k| k == a));
+        let over = self
+            .part_edits
+            .iter()
+            .any(|e| e.key == a && e.priority_over.iter().any(|k| k == b));
+        let under = self
+            .part_edits
+            .iter()
+            .any(|e| e.key == b && e.priority_over.iter().any(|k| k == a));
         match (over, under) {
             (true, false) => Some(true),
             (false, true) => Some(false),
@@ -776,9 +844,15 @@ impl Project {
 
     /// The carcass joints of a part, if it is a side, top or bottom of a cabinet.
     pub fn carcass_joints(&self, part: &str) -> Vec<JointRow> {
-        let Some((owner, role)) = part.split_once(':') else { return Vec::new() };
-        let Ok(id) = owner.parse::<u32>() else { return Vec::new() };
-        let Some(c) = self.cabinets.iter().find(|c| c.id == id) else { return Vec::new() };
+        let Some((owner, role)) = part.split_once(':') else {
+            return Vec::new();
+        };
+        let Ok(id) = owner.parse::<u32>() else {
+            return Vec::new();
+        };
+        let Some(c) = self.cabinets.iter().find(|c| c.id == id) else {
+            return Vec::new();
+        };
         let priority = c
             .method
             .as_ref()
@@ -798,9 +872,19 @@ impl Project {
                 let other = format!("{owner}:{other_role}");
                 let explicit = self.priority_over(part, &other);
                 let sides_win = priority == Priority::Sides;
-                let part_wins = explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
-                let winner = if part_wins { part.to_string() } else { other.clone() };
-                JointRow { a: part.to_string(), b: other, winner, explicit: explicit.is_some() }
+                let part_wins =
+                    explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
+                let winner = if part_wins {
+                    part.to_string()
+                } else {
+                    other.clone()
+                };
+                JointRow {
+                    a: part.to_string(),
+                    b: other,
+                    winner,
+                    explicit: explicit.is_some(),
+                }
             })
             .collect()
     }
@@ -825,7 +909,8 @@ impl Project {
             })
         }
         let objects = &self.objects;
-        self.fasteners.retain(|f| exists(objects, f.a) && exists(objects, f.b));
+        self.fasteners
+            .retain(|f| exists(objects, f.a) && exists(objects, f.b));
     }
 
     /// Stable content hash, used by projects to notice that a source part changed.
@@ -842,12 +927,20 @@ impl Project {
     }
 
     pub fn material(&self, name: &str) -> Result<&Material, String> {
-        self.materials.iter().find(|m| m.name == name).ok_or_else(|| format!("no material “{name}”"))
+        self.materials
+            .iter()
+            .find(|m| m.name == name)
+            .ok_or_else(|| format!("no material “{name}”"))
     }
 
     fn edge(&self, name: &Option<String>) -> Result<Option<&EdgeMaterial>, String> {
         name.as_ref()
-            .map(|n| self.edges.iter().find(|e| &e.name == n).ok_or_else(|| format!("no edge banding “{n}”")))
+            .map(|n| {
+                self.edges
+                    .iter()
+                    .find(|e| &e.name == n)
+                    .ok_or_else(|| format!("no edge banding “{n}”"))
+            })
             .transpose()
     }
 }
@@ -856,8 +949,15 @@ impl Project {
 fn new_uid() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    format!("{nanos:032x}-{:x}-{:x}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    format!(
+        "{nanos:032x}-{:x}-{:x}",
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    )
 }
 
 /// FNV-1a 64: a small, stable content hash without a dependency.
@@ -873,7 +973,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// Name and article number in Bazis format `Name\rArticle`.
 /// Material as panels carry it: `Name\rArticle`, or just the name.
 pub fn full(name: &str, article: &str) -> String {
-    if article.is_empty() { name.into() } else { format!("{name}\r{article}") }
+    if article.is_empty() {
+        name.into()
+    } else {
+        format!("{name}\r{article}")
+    }
 }
 
 /// Purpose of a Bazis part by its name — only for coloring on views.
@@ -894,7 +998,12 @@ pub fn guess_kind(p: &Panel) -> Kind {
 /// Project from Bazis model parts: boards become tree panels with their exact position, Bazis blocks become blocks.
 /// Materials come from those encountered (default sheet size and coefficient). Boards without a position are skipped.
 /// `blocks` and `panel_block` are the block structure from [`crate::panel::Extract`].
-pub fn import(name: &str, panels: &[Panel], blocks: &[BlockInfo], panel_block: &[Option<usize>]) -> Project {
+pub fn import(
+    name: &str,
+    panels: &[Panel],
+    blocks: &[BlockInfo],
+    panel_block: &[Option<usize>],
+) -> Project {
     let mut p = Project::new(name);
     // (Bazis material, thickness) → project material name. One material in different thicknesses becomes different materials.
     let mut seen: Vec<((&str, f64), String)> = Vec::new();
@@ -906,11 +1015,18 @@ pub fn import(name: &str, panels: &[Panel], blocks: &[BlockInfo], panel_block: &
     for (i, src) in panels.iter().enumerate() {
         let Some(frame) = src.frame else { continue };
         let (mat_name, article) = src.material.split_once('\r').unwrap_or((&src.material, ""));
-        let key = match seen.iter().find(|(k, _)| *k == (src.material.as_str(), src.thickness)) {
+        let key = match seen
+            .iter()
+            .find(|(k, _)| *k == (src.material.as_str(), src.thickness))
+        {
             Some((_, name)) => name.clone(),
             None => {
                 let taken = p.materials.iter().any(|m| m.name == mat_name);
-                let key = if taken { format!("{mat_name} ({})", src.thickness) } else { mat_name.to_string() };
+                let key = if taken {
+                    format!("{mat_name} ({})", src.thickness)
+                } else {
+                    mat_name.to_string()
+                };
                 p.materials.push(Material {
                     name: key.clone(),
                     article: article.into(),
@@ -949,9 +1065,17 @@ pub fn import(name: &str, panels: &[Panel], blocks: &[BlockInfo], panel_block: &
                 None => {
                     let slot = kids.len();
                     kids.push(Vec::new());
-                    block_ids.push((next_block, blocks.get(bi).map(|x| x.name.clone()).unwrap_or_default()));
+                    block_ids.push((
+                        next_block,
+                        blocks.get(bi).map(|x| x.name.clone()).unwrap_or_default(),
+                    ));
                     next_block += 1;
-                    kids[parent].push(Object::Block(Block { id: 0, name: String::new(), frame: Frame::IDENTITY, children: Vec::new() }));
+                    kids[parent].push(Object::Block(Block {
+                        id: 0,
+                        name: String::new(),
+                        frame: Frame::IDENTITY,
+                        children: Vec::new(),
+                    }));
                     made.push((bi, slot));
                     // Store the slot number in the placeholder id; the name and children are filled in during assembly.
                     if let Some(Object::Block(stub)) = kids[parent].last_mut() {
@@ -983,7 +1107,12 @@ pub fn import(name: &str, panels: &[Panel], blocks: &[BlockInfo], panel_block: &
                 Object::Block(stub) => {
                     let s = stub.id as usize;
                     let (id, name) = ids[s].clone();
-                    Object::Block(Block { id, name, frame: Frame::IDENTITY, children: assemble(s, kids, ids) })
+                    Object::Block(Block {
+                        id,
+                        name,
+                        frame: Frame::IDENTITY,
+                        children: assemble(s, kids, ids),
+                    })
                 }
                 panel => panel,
             })
@@ -1028,8 +1157,18 @@ pub struct Part {
 impl Part {
     /// Positioned part: the bounding box is computed from the position, contour and thickness.
     pub(crate) fn new(owner: u32, kind: Kind, panel: Panel) -> Result<Part, String> {
-        let (lo, hi) = panel.bounds().ok_or_else(|| format!("part “{}” has no position", panel.name))?;
-        Ok(Part { owner, id: 0, key: String::new(), kind, panel, origin: lo, size: std::array::from_fn(|k| hi[k] - lo[k]) })
+        let (lo, hi) = panel
+            .bounds()
+            .ok_or_else(|| format!("part “{}” has no position", panel.name))?;
+        Ok(Part {
+            owner,
+            id: 0,
+            key: String::new(),
+            kind,
+            panel,
+            origin: lo,
+            size: std::array::from_fn(|k| hi[k] - lo[k]),
+        })
     }
 
     /// Sets the stable key of a generated part.
@@ -1049,12 +1188,23 @@ impl Part {
     /// Generator part given by a bounding box: the plane is determined by the axis along which the thickness runs.
     /// Front — contour X→X, Y→Y, thickness towards the viewer; horizontal — X→X, Y→+Z (front edge is the contour
     /// top), thickness down; vertical — X→+Z (front edge is the right one), Y→Y, thickness to the left.
-    fn placed(owner: u32, kind: Kind, mut panel: Panel, origin: [f64; 3], size: [f64; 3]) -> Result<Part, String> {
+    fn placed(
+        owner: u32,
+        kind: Kind,
+        mut panel: Panel,
+        origin: [f64; 3],
+        size: [f64; 3],
+    ) -> Result<Part, String> {
         panel.frame = Some(place(&panel, origin, size)?);
         let part = Part::new(owner, kind, panel)?;
-        let same = (0..3).all(|k| (part.origin[k] - origin[k]).abs() < 1e-6 && (part.size[k] - size[k]).abs() < 1e-6);
+        let same = (0..3).all(|k| {
+            (part.origin[k] - origin[k]).abs() < 1e-6 && (part.size[k] - size[k]).abs() < 1e-6
+        });
         if !same {
-            return Err(format!("part “{}”: the position does not match the box {origin:?} {size:?}", part.panel.name));
+            return Err(format!(
+                "part “{}”: the position does not match the box {origin:?} {size:?}",
+                part.panel.name
+            ));
         }
         Ok(part)
     }
@@ -1072,7 +1222,10 @@ fn place(panel: &Panel, o: [f64; 3], size: [f64; 3]) -> Result<Frame, String> {
     } else if eq(size[0], t) && eq(size[2], sx) && eq(size[1], sy) {
         Ok(Frame::new([o[0] + t, o[1], o[2]], z, y))
     } else {
-        Err(format!("part “{}” {sx}×{sy}×{t} does not fit the box {size:?}", panel.name))
+        Err(format!(
+            "part “{}” {sx}×{sy}×{t} does not fit the box {size:?}",
+            panel.name
+        ))
     }
 }
 
@@ -1097,7 +1250,11 @@ const RIGHT: usize = 3;
 /// Persistent ids for a template list, falling back to ordinals when they were never assigned.
 /// Keeps `build` total for a project that has not been normalised yet.
 fn element_ids(ids: &[u32], len: usize) -> Vec<u32> {
-    if ids.len() == len { ids.to_vec() } else { (1..=len as u32).collect() }
+    if ids.len() == len {
+        ids.to_vec()
+    } else {
+        (1..=len as u32).collect()
+    }
 }
 
 /// A persistent id, or the ordinal when the element has none yet.
@@ -1105,14 +1262,43 @@ fn uid_or(id: u32, ordinal: usize) -> u32 {
     if id != 0 { id } else { ordinal as u32 + 1 }
 }
 
-fn rect(name: &str, mat: &Material, sx: f64, sy: f64, texture: Texture, edged: &[usize], edge: Option<&EdgeMaterial>) -> Panel {
-    poly(name, mat, &[[sx, 0.0], [0.0, 0.0], [0.0, sy], [sx, sy]], texture, edged, edge)
+fn rect(
+    name: &str,
+    mat: &Material,
+    sx: f64,
+    sy: f64,
+    texture: Texture,
+    edged: &[usize],
+    edge: Option<&EdgeMaterial>,
+) -> Panel {
+    poly(
+        name,
+        mat,
+        &[[sx, 0.0], [0.0, 0.0], [0.0, sy], [sx, sy]],
+        texture,
+        edged,
+        edge,
+    )
 }
 
 /// Board with a polygonal contour: segment i runs from vertex i to i+1. Bounding box from (0, 0).
-fn poly(name: &str, mat: &Material, pts: &[[f64; 2]], texture: Texture, edged: &[usize], edge: Option<&EdgeMaterial>) -> Panel {
-    let segs: Vec<Seg> = (0..pts.len()).map(|i| Seg::Line { a: pts[i], b: pts[(i + 1) % pts.len()] }).collect();
-    let size = pts.iter().fold((0.0, 0.0), |s: (f64, f64), p| (s.0.max(p[0]), s.1.max(p[1])));
+fn poly(
+    name: &str,
+    mat: &Material,
+    pts: &[[f64; 2]],
+    texture: Texture,
+    edged: &[usize],
+    edge: Option<&EdgeMaterial>,
+) -> Panel {
+    let segs: Vec<Seg> = (0..pts.len())
+        .map(|i| Seg::Line {
+            a: pts[i],
+            b: pts[(i + 1) % pts.len()],
+        })
+        .collect();
+    let size = pts.iter().fold((0.0, 0.0), |s: (f64, f64), p| {
+        (s.0.max(p[0]), s.1.max(p[1]))
+    });
     let edges = edge
         .map(|e| {
             edged
@@ -1155,7 +1341,11 @@ fn sync_ids(ids: &mut Vec<u32>, len: usize, next: &mut u32) {
         if cur == 0 || !seen.insert(cur) {
             let id = *next;
             *next += 1;
-            if i < ids.len() { ids[i] = id; } else { ids.push(id); }
+            if i < ids.len() {
+                ids[i] = id;
+            } else {
+                ids.push(id);
+            }
         }
     }
 }
@@ -1197,7 +1387,10 @@ fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
     }
     let mut graph: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for e in edits {
-        graph.entry(e.key.as_str()).or_default().extend(e.priority_over.iter().map(String::as_str));
+        graph
+            .entry(e.key.as_str())
+            .or_default()
+            .extend(e.priority_over.iter().map(String::as_str));
     }
     let mut marks = BTreeMap::new();
     let mut path = Vec::new();
@@ -1210,7 +1403,9 @@ fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
 /// Applies the per-part overrides in order: translation, material (with its thickness), then edge banding.
 fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Result<(), String> {
     for edit in edits {
-        let Some(i) = parts.iter().position(|part| part.key == edit.key) else { continue };
+        let Some(i) = parts.iter().position(|part| part.key == edit.key) else {
+            continue;
+        };
         if edit.offset.iter().any(|d| *d != 0.0) {
             let Some(frame) = parts[i].panel.frame.as_mut() else {
                 return Err(format!("part “{}” has no position", edit.key));
@@ -1228,11 +1423,14 @@ fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Resu
                 panel.thickness = m.thickness;
                 let axis = (0..3)
                     .find(|&k| panel.frame.is_some_and(|f| f.z[k].abs() > 0.5))
-                    .ok_or_else(|| format!("part “{}” is not aligned with the project axes", edit.key))?;
+                    .ok_or_else(|| {
+                        format!("part “{}” is not aligned with the project axes", edit.key)
+                    })?;
                 let mut size = parts[i].size;
                 size[axis] = m.thickness;
-                let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, parts[i].origin, size)
-                    .map_err(|e| format!("material of “{}”: {e}", edit.key))?;
+                let mut part =
+                    Part::placed(parts[i].owner, parts[i].kind, panel, parts[i].origin, size)
+                        .map_err(|e| format!("material of “{}”: {e}", edit.key))?;
                 part.id = parts[i].id;
                 part.key = parts[i].key.clone();
                 parts[i] = part;
@@ -1249,8 +1447,16 @@ fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Resu
             if !(0.0..=50.0).contains(&set.allowance) {
                 return Err(format!("edge allowance {} mm outside 0…50", set.allowance));
             }
-            if let Some(&bad) = set.segments.iter().find(|&&s| s >= parts[i].panel.segs.len()) {
-                return Err(format!("part “{}” has {} edges, there is no edge {bad}", edit.key, parts[i].panel.segs.len()));
+            if let Some(&bad) = set
+                .segments
+                .iter()
+                .find(|&&s| s >= parts[i].panel.segs.len())
+            {
+                return Err(format!(
+                    "part “{}” has {} edges, there is no edge {bad}",
+                    edit.key,
+                    parts[i].panel.segs.len()
+                ));
             }
             parts[i].panel.edges = set
                 .segments
@@ -1277,29 +1483,45 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
             if o.delta == 0.0 {
                 continue;
             }
-            let Some(i) = parts.iter().position(|p| p.key == edit.key) else { continue };
-            let Some(j) = parts.iter().position(|p| p.key == o.reference) else { continue };
+            let Some(i) = parts.iter().position(|p| p.key == edit.key) else {
+                continue;
+            };
+            let Some(j) = parts.iter().position(|p| p.key == o.reference) else {
+                continue;
+            };
             if i == j {
                 return Err(format!("part “{}” is its own oversize reference", edit.key));
             }
             let (po, ps) = (parts[i].origin, parts[i].size);
             let (ro, rs) = (parts[j].origin, parts[j].size);
-            let center = |o: [f64; 3], s: [f64; 3]| std::array::from_fn::<f64, 3, _>(|k| o[k] + s[k] / 2.0);
+            let center =
+                |o: [f64; 3], s: [f64; 3]| std::array::from_fn::<f64, 3, _>(|k| o[k] + s[k] / 2.0);
             let (pc, rc) = (center(po, ps), center(ro, rs));
-            let frame = parts[i].panel.frame.ok_or_else(|| format!("part “{}” has no position", edit.key))?;
+            let frame = parts[i]
+                .panel
+                .frame
+                .ok_or_else(|| format!("part “{}” has no position", edit.key))?;
             // The two axes of the panel plane; the third one is the thickness, which an oversize never changes.
             let axes: Vec<usize> = (0..3)
-                .filter(|&k| (frame.x[k].abs() - 1.0).abs() < 1e-9 || (frame.y[k].abs() - 1.0).abs() < 1e-9)
+                .filter(|&k| {
+                    (frame.x[k].abs() - 1.0).abs() < 1e-9 || (frame.y[k].abs() - 1.0).abs() < 1e-9
+                })
                 .collect();
             if axes.len() != 2 {
-                return Err(format!("part “{}” is not aligned with the project axes", edit.key));
+                return Err(format!(
+                    "part “{}” is not aligned with the project axes",
+                    edit.key
+                ));
             }
             let axis = axes
                 .into_iter()
                 .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
                 .expect("two axes");
             if (rc[axis] - pc[axis]).abs() < 1e-9 {
-                return Err(format!("oversize: “{}” is not beside “{}”", o.reference, edit.key));
+                return Err(format!(
+                    "oversize: “{}” is not beside “{}”",
+                    o.reference, edit.key
+                ));
             }
             let mut origin = po;
             let mut size = ps;
@@ -1309,7 +1531,10 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
                 origin[axis] -= o.delta;
             }
             if size[axis] <= 0.0 {
-                return Err(format!("oversize {} mm leaves “{}” with no size", o.delta, edit.key));
+                return Err(format!(
+                    "oversize {} mm leaves “{}” with no size",
+                    o.delta, edit.key
+                ));
             }
             let local = if frame.x[axis].abs() > 0.5 { 0 } else { 1 };
             let mut ls = parts[i].panel.size;
@@ -1343,13 +1568,21 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
         corner(p, c, &mut parts).map_err(|e| format!("corner unit {} “{}”: {e}", c.id, c.name))?;
     }
     for o in &p.objects {
-        objects(p, o.id(), std::slice::from_ref(o), &Frame::IDENTITY, &mut parts)?;
+        objects(
+            p,
+            o.id(),
+            std::slice::from_ref(o),
+            &Frame::IDENTITY,
+            &mut parts,
+        )?;
     }
     for ct in &p.countertops {
-        countertop(p, ct, &mut parts).map_err(|e| format!("countertop {} “{}”: {e}", ct.id, ct.name))?;
+        countertop(p, ct, &mut parts)
+            .map_err(|e| format!("countertop {} “{}”: {e}", ct.id, ct.name))?;
     }
     for s in &p.sliding {
-        sliding::build(p, s, &mut parts).map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
+        sliding::build(p, s, &mut parts)
+            .map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
     }
     apply_part_edits(&mut parts, p, &p.part_edits)?;
     apply_oversizes(&mut parts, &p.part_edits)?;
@@ -1365,20 +1598,42 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
 
 /// Fastener points and joints: (fastener name, joint, points). For templates — by their fasteners parameter,
 /// for tree panels — by the `fasteners` instances. A joint that no longer exists is skipped (analysis will report it).
-pub fn fastener_joints(p: &Project, parts: &[Part]) -> Result<Vec<(crate::fasteners::Def, crate::fasteners::Joint, Vec<f64>)>, String> {
+pub fn fastener_joints(
+    p: &Project,
+    parts: &[Part],
+) -> Result<Vec<(crate::fasteners::Def, crate::fasteners::Joint, Vec<f64>)>, String> {
     use crate::fasteners::{joints, positions};
     let mut out = Vec::new();
-    let templates = p.cabinets.iter().map(|c| (c.id, &c.fastener)).chain(p.corners.iter().map(|c| (c.id, &c.fastener)));
+    let templates = p
+        .cabinets
+        .iter()
+        .map(|c| (c.id, &c.fastener))
+        .chain(p.corners.iter().map(|c| (c.id, &c.fastener)));
     for (owner, fastener) in templates {
         let Some(name) = fastener else { continue };
         let main = p.def(name)?;
         let shelf = p.def("Shelf support 5").ok();
         // Drawer boxes, back panels and fronts get no cabinet fasteners.
         let ids: Vec<usize> = (0..parts.len())
-            .filter(|&i| parts[i].owner == owner && parts[i].kind == Kind::Body && !parts[i].panel.name.to_lowercase().contains(&crate::i18n::t("drawer")))
+            .filter(|&i| {
+                parts[i].owner == owner
+                    && parts[i].kind == Kind::Body
+                    && !parts[i]
+                        .panel
+                        .name
+                        .to_lowercase()
+                        .contains(&crate::i18n::t("drawer"))
+            })
             .collect();
         for j in joints(parts, &ids) {
-            let def = match (&shelf, parts[j.b].panel.name.to_lowercase().contains(&crate::i18n::t("Shelf").to_lowercase())) {
+            let def = match (
+                &shelf,
+                parts[j.b]
+                    .panel
+                    .name
+                    .to_lowercase()
+                    .contains(&crate::i18n::t("Shelf").to_lowercase()),
+            ) {
                 (Some(s), true) => s.clone(),
                 _ => main.clone(),
             };
@@ -1389,12 +1644,21 @@ pub fn fastener_joints(p: &Project, parts: &[Part]) -> Result<Vec<(crate::fasten
     for f in &p.fasteners {
         let def = p.def(&f.kind)?;
         let find = |id: u32| parts.iter().position(|q| q.id == id);
-        let (Some(a), Some(b)) = (find(f.a), find(f.b)) else { continue };
-        let Some(mut j) = crate::fasteners::joint(parts, a, b).or_else(|| crate::fasteners::joint(parts, b, a)) else { continue };
+        let (Some(a), Some(b)) = (find(f.a), find(f.b)) else {
+            continue;
+        };
+        let Some(mut j) =
+            crate::fasteners::joint(parts, a, b).or_else(|| crate::fasteners::joint(parts, b, a))
+        else {
+            continue;
+        };
         if f.outside {
             j.inward = -j.inward;
         }
-        let at = f.positions.clone().unwrap_or_else(|| positions(&def, j.length));
+        let at = f
+            .positions
+            .clone()
+            .unwrap_or_else(|| positions(&def, j.length));
         out.push((def, j, at));
     }
     Ok(out)
@@ -1407,7 +1671,11 @@ fn drill(p: &Project, parts: &mut [Part]) -> Result<(), String> {
         for s in at {
             for (i, h) in crate::fasteners::holes(&def, parts, &j, s)? {
                 // A spare shelf-support hole can fall on one already drilled (shelves a multiple of 32 mm apart).
-                let same = |o: &crate::panel::Hole| (0..3).all(|k| (o.pos[k] - h.pos[k]).abs() < 1e-6 && (o.dir[k] - h.dir[k]).abs() < 1e-9) && o.diameter == h.diameter;
+                let same = |o: &crate::panel::Hole| {
+                    (0..3).all(|k| {
+                        (o.pos[k] - h.pos[k]).abs() < 1e-6 && (o.dir[k] - h.dir[k]).abs() < 1e-9
+                    }) && o.diameter == h.diameter
+                };
                 match parts[i].panel.holes.iter_mut().find(|o| same(o)) {
                     Some(o) => o.depth = o.depth.max(h.depth),
                     None => parts[i].panel.holes.push(h),
@@ -1432,7 +1700,12 @@ pub fn furniture(p: &Project) -> Vec<(Furniture, Frame)> {
     }
     let mut out = Vec::new();
     walk(&p.objects, &Frame::IDENTITY, &mut out);
-    out.extend(p.cabinets.iter().filter(|c| c.legs && c.plinth > 0.0).flat_map(legs));
+    out.extend(
+        p.cabinets
+            .iter()
+            .filter(|c| c.legs && c.plinth > 0.0)
+            .flat_map(legs),
+    );
     out.extend(sliding::models(p));
     out
 }
@@ -1443,7 +1716,11 @@ pub fn leg_mesh(h: f64) -> Vec<crate::panel::Tri> {
     const N: usize = 16;
     let (foot, plate) = (15.0f64.min(h / 3.0), 20.0f64.min(h / 3.0));
     let mut out = Vec::new();
-    for (r, y0, y1) in [(25.0, 0.0, foot), (16.0, foot, h - plate), (30.0, h - plate, h)] {
+    for (r, y0, y1) in [
+        (25.0, 0.0, foot),
+        (16.0, foot, h - plate),
+        (30.0, h - plate, h),
+    ] {
         let at = |k: usize, y: f64| {
             let t = std::f64::consts::TAU * k as f64 / N as f64;
             [(r * t.cos()) as f32, y as f32, (r * t.sin()) as f32]
@@ -1451,7 +1728,12 @@ pub fn leg_mesh(h: f64) -> Vec<crate::panel::Tri> {
         let (c0, c1) = ([0.0, y0 as f32, 0.0], [0.0, y1 as f32, 0.0]);
         for k in 0..N {
             // Counter-clockwise seen from outside: normals point out.
-            out.extend([[at(k, y0), at(k, y1), at(k + 1, y1)], [at(k, y0), at(k + 1, y1), at(k + 1, y0)], [c0, at(k, y0), at(k + 1, y0)], [c1, at(k + 1, y1), at(k, y1)]]);
+            out.extend([
+                [at(k, y0), at(k, y1), at(k + 1, y1)],
+                [at(k, y0), at(k + 1, y1), at(k + 1, y0)],
+                [c0, at(k, y0), at(k + 1, y0)],
+                [c1, at(k + 1, y1), at(k, y1)],
+            ]);
         }
     }
     out
@@ -1462,7 +1744,11 @@ pub fn leg_mesh(h: f64) -> Vec<crate::panel::Tri> {
 fn legs(c: &Cabinet) -> Vec<(Furniture, Frame)> {
     const R: f64 = 30.0;
     let (ix, iz) = ((c.width / 4.0).min(50.0), (c.depth / 4.0).min(50.0));
-    let xs = if c.width > 1000.0 { vec![ix, c.width / 2.0, c.width - ix] } else { vec![ix, c.width - ix] };
+    let xs = if c.width > 1000.0 {
+        vec![ix, c.width / 2.0, c.width - ix]
+    } else {
+        vec![ix, c.width - ix]
+    };
     let o = c.position;
     xs.iter()
         .flat_map(|&x| [iz, c.depth - iz].map(|z| (x, z)))
@@ -1477,20 +1763,36 @@ fn legs(c: &Cabinet) -> Vec<(Furniture, Frame)> {
                 lo: [-R, 0.0, -R],
                 hi: [R, c.plinth, R],
             };
-            (leg, Frame { origin: [o[0] + x, o[1], o[2] + z], ..Frame::IDENTITY })
+            (
+                leg,
+                Frame {
+                    origin: [o[0] + x, o[1], o[2] + z],
+                    ..Frame::IDENTITY
+                },
+            )
         })
         .collect()
 }
 
 /// Drills hardware holes into parts; returns the number of holes that found no panel (per hardware item).
 fn furniture_drill(p: &Project, parts: &mut [Part]) -> Vec<(String, usize)> {
-    let mut panels: Vec<Panel> = parts.iter().map(|q| Panel { holes: Vec::new(), ..q.panel.clone() }).collect();
+    let mut panels: Vec<Panel> = parts
+        .iter()
+        .map(|q| Panel {
+            holes: Vec::new(),
+            ..q.panel.clone()
+        })
+        .collect();
     let mut lost = Vec::new();
     for (f, fr) in furniture(p) {
         let world: Vec<crate::panel::WorldHole> = f
             .holes
             .iter()
-            .map(|h| crate::panel::WorldHole { pos: fr.apply(h.pos), dir: fr.dir(h.dir), ..*h })
+            .map(|h| crate::panel::WorldHole {
+                pos: fr.apply(h.pos),
+                dir: fr.dir(h.dir),
+                ..*h
+            })
             .collect();
         let n = crate::panel::assign(&mut panels, &world);
         if n > 0 {
@@ -1505,7 +1807,9 @@ fn furniture_drill(p: &Project, parts: &mut [Part]) -> Vec<(String, usize)> {
 
 /// Hardware holes that hit no panel: (hardware, count) — for model analysis.
 pub fn furniture_lost_holes(p: &Project) -> Vec<(String, usize)> {
-    let Ok(mut parts) = build(p) else { return Vec::new() };
+    let Ok(mut parts) = build(p) else {
+        return Vec::new();
+    };
     parts.iter_mut().for_each(|q| q.panel.holes.clear());
     furniture_drill(p, &mut parts)
 }
@@ -1514,10 +1818,16 @@ pub fn furniture_lost_holes(p: &Project) -> Vec<(String, usize)> {
 pub fn hardware(p: &Project) -> Result<Vec<(String, usize)>, String> {
     let parts = build(p)?;
     let mut out: Vec<(String, usize)> = Vec::new();
-    let fasteners = fastener_joints(p, &parts)?.into_iter().flat_map(|(def, _, at)| {
-        let per: Vec<(String, usize)> = if def.items.is_empty() { vec![(def.name, 1)] } else { def.items };
-        per.into_iter().map(move |(name, k)| (name, k * at.len()))
-    });
+    let fasteners = fastener_joints(p, &parts)?
+        .into_iter()
+        .flat_map(|(def, _, at)| {
+            let per: Vec<(String, usize)> = if def.items.is_empty() {
+                vec![(def.name, 1)]
+            } else {
+                def.items
+            };
+            per.into_iter().map(move |(name, k)| (name, k * at.len()))
+        });
     let items = fasteners.chain(furniture(p).into_iter().map(|(f, _)| (f.name, 1)));
     for (name, n) in items {
         match out.iter_mut().find(|(k, _)| *k == name) {
@@ -1531,37 +1841,68 @@ pub fn hardware(p: &Project) -> Result<Vec<(String, usize)>, String> {
 
 /// Fasteners whose joint is gone (panels moved apart or deleted): instance ids and the reason.
 pub fn hanging_fasteners(p: &Project) -> Vec<(u32, String)> {
-    let Ok(parts) = build(p) else { return Vec::new() };
+    let Ok(parts) = build(p) else {
+        return Vec::new();
+    };
     p.fasteners
         .iter()
         .filter_map(|f| {
             let find = |id: u32| parts.iter().position(|q| q.id == id);
             match (find(f.a), find(f.b)) {
-                (Some(a), Some(b)) if crate::fasteners::joint(&parts, a, b).or_else(|| crate::fasteners::joint(&parts, b, a)).is_some() => None,
-                (Some(_), Some(_)) => Some((f.id, format!("“{}” {}: panels {} and {} no longer join", f.kind, f.id, f.a, f.b))),
-                _ => Some((f.id, format!("“{}” {}: no panel {} or {}", f.kind, f.id, f.a, f.b))),
+                (Some(a), Some(b))
+                    if crate::fasteners::joint(&parts, a, b)
+                        .or_else(|| crate::fasteners::joint(&parts, b, a))
+                        .is_some() =>
+                {
+                    None
+                }
+                (Some(_), Some(_)) => Some((
+                    f.id,
+                    format!(
+                        "“{}” {}: panels {} and {} no longer join",
+                        f.kind, f.id, f.a, f.b
+                    ),
+                )),
+                _ => Some((
+                    f.id,
+                    format!("“{}” {}: no panel {} or {}", f.kind, f.id, f.a, f.b),
+                )),
             }
         })
         .collect()
 }
 
 /// Subtree panels in project coordinates.
-fn objects(p: &Project, owner: u32, list: &[Object], parent: &Frame, out: &mut Vec<Part>) -> Result<(), String> {
+fn objects(
+    p: &Project,
+    owner: u32,
+    list: &[Object],
+    parent: &Frame,
+    out: &mut Vec<Part>,
+) -> Result<(), String> {
     for o in list {
         match o {
             Object::Block(b) => {
-                b.frame.check().map_err(|e| format!("block {} “{}”: {e}", b.id, b.name))?;
+                b.frame
+                    .check()
+                    .map_err(|e| format!("block {} “{}”: {e}", b.id, b.name))?;
                 objects(p, owner, &b.children, &parent.then(&b.frame), out)?;
             }
             // Hardware yields no parts; its holes are drilled by `drill`.
-            Object::Furniture(f) => f.frame.check().map_err(|e| format!("hardware {} “{}”: {e}", f.id, f.name))?,
+            Object::Furniture(f) => f
+                .frame
+                .check()
+                .map_err(|e| format!("hardware {} “{}”: {e}", f.id, f.name))?,
             Object::Panel(fp) => {
                 let err = |e: String| format!("part {} “{}”: {e}", fp.id, fp.name);
                 let m = p.material(&fp.material).map_err(err)?;
                 fp.frame.check().map_err(err)?;
-                let (lo, hi) = crate::contour::bounds(&fp.segs).ok_or_else(|| err("empty contour".into()))?;
+                let (lo, hi) =
+                    crate::contour::bounds(&fp.segs).ok_or_else(|| err("empty contour".into()))?;
                 if lo[0].abs() > 1e-6 || lo[1].abs() > 1e-6 {
-                    return Err(err(format!("the contour box must start at (0, 0), it starts at {lo:?}")));
+                    return Err(err(format!(
+                        "the contour box must start at (0, 0), it starts at {lo:?}"
+                    )));
                 }
                 let panel = Panel {
                     name: fp.name.clone(),
@@ -1577,7 +1918,11 @@ fn objects(p: &Project, owner: u32, list: &[Object], parent: &Frame, out: &mut V
                     holes: fp.holes.clone(),
                     grooves: fp.grooves.clone(),
                 };
-                out.push(Part { id: fp.id, key: format!("tree:{}", fp.id), ..Part::new(owner, fp.kind, panel)? });
+                out.push(Part {
+                    id: fp.id,
+                    key: format!("tree:{}", fp.id),
+                    ..Part::new(owner, fp.kind, panel)?
+                });
             }
         }
     }
@@ -1591,30 +1936,50 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     let (w, h, d) = (c.width, c.height, c.depth);
     // Manufacturing method: the project keeps the copies, so a missing name is an error, not a silent default.
     let method = match &c.method {
-        Some(name) => Some(p.methods.iter().find(|m| &m.name == name).ok_or_else(|| format!("method “{name}” is not in the project: use method.use first"))?),
+        Some(name) => Some(p.methods.iter().find(|m| &m.name == name).ok_or_else(|| {
+            format!("method “{name}” is not in the project: use method.use first")
+        })?),
         None => None,
     };
     let priority = method.map_or(Priority::Sides, |m| m.priority);
     let dr = method.map_or_else(DrawerRule::default, |m| m.drawers);
-    let go = c.gola.then(|| method.and_then(|m| m.gola).unwrap_or_default());
+    let go = c
+        .gola
+        .then(|| method.and_then(|m| m.gola).unwrap_or_default());
     // Door gap, and the wider gap between drawer fronts that a gola profile needs.
     let g = c.door_gap;
     let dg = go.map_or(g, |go| go.gap);
     let inner_w = w - 2.0 * t;
     let inner_h = h - c.plinth - 2.0 * t;
     if !(t > 0.0 && d > 0.0 && inner_w > 0.0 && inner_h > 0.0 && c.plinth >= 0.0) {
-        return Err(format!("size {w}×{h}×{d} with {t} mm boards and a {} mm plinth leaves no inner space", c.plinth));
+        return Err(format!(
+            "size {w}×{h}×{d} with {t} mm boards and a {} mm plinth leaves no inner space",
+            c.plinth
+        ));
     }
     let o = c.position;
-    let mut add = |kind: Kind, role: &str, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-        let part = Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?;
+    let mut add = |kind: Kind,
+                   role: &str,
+                   panel: Panel,
+                   origin: [f64; 3],
+                   size: [f64; 3]|
+     -> Result<(), String> {
+        let part = Part::placed(
+            c.id,
+            kind,
+            panel,
+            [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
+            size,
+        )?;
         out.push(part.with_key(format!("{}:{role}", c.id)));
         Ok(())
     };
     // Vertical parts: contour X — depth (from the back edge to the front edge), Y — height, grain along the height.
-    let vertical = |name: &str, height: f64| rect(name, m, d, height, Texture::Vertical, &[RIGHT], edge);
+    let vertical =
+        |name: &str, height: f64| rect(name, m, d, height, Texture::Vertical, &[RIGHT], edge);
     // Horizontal: X — length, Y — depth (front edge is the contour top), grain along the length.
-    let horizontal = |name: &str, length: f64| rect(name, m, length, d, Texture::Horizontal, &[TOP], edge);
+    let horizontal =
+        |name: &str, length: f64| rect(name, m, length, d, Texture::Horizontal, &[TOP], edge);
 
     // A back panel in grooves: where the grooves are and where the inner space (shelves, partitions, drawers) begins.
     let back_material = c.back.as_ref().map(|n| p.material(n)).transpose()?;
@@ -1622,10 +1987,20 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         (Some(g), Some(bm)) => {
             let width = g.width.unwrap_or(bm.thickness + BackGroove::PLAY);
             if width < bm.thickness {
-                return Err(format!("back panel groove: {width} mm is narrower than the {} mm back panel", bm.thickness));
+                return Err(format!(
+                    "back panel groove: {width} mm is narrower than the {} mm back panel",
+                    bm.thickness
+                ));
             }
-            if !(g.offset >= 0.0 && g.depth > BackGroove::PLAY && g.depth < t && g.offset + width < d) {
-                return Err(format!("back panel groove: offset {} mm and depth {} mm do not fit {t} mm boards {d} mm deep", g.offset, g.depth));
+            if !(g.offset >= 0.0
+                && g.depth > BackGroove::PLAY
+                && g.depth < t
+                && g.offset + width < d)
+            {
+                return Err(format!(
+                    "back panel groove: offset {} mm and depth {} mm do not fit {t} mm boards {d} mm deep",
+                    g.offset, g.depth
+                ));
             }
             Some((g, width))
         }
@@ -1637,16 +2012,33 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     let grooved = |mut panel: Panel, along_y: bool, inner_back: bool| {
         if let Some((g, width)) = groove {
             let (sx, sy) = panel.size;
-            let path = if along_y { [[g.offset + width, 0.0], [g.offset + width, sy]] } else { [[0.0, g.offset], [sx, g.offset]] };
-            let z = if inner_back { [0.0, g.depth] } else { [t - g.depth, t] };
-            panel.grooves.push(crate::panel::Groove { name: crate::i18n::t("Back panel groove"), path, across: [0.0, width], z });
+            let path = if along_y {
+                [[g.offset + width, 0.0], [g.offset + width, sy]]
+            } else {
+                [[0.0, g.offset], [sx, g.offset]]
+            };
+            let z = if inner_back {
+                [0.0, g.depth]
+            } else {
+                [t - g.depth, t]
+            };
+            panel.grooves.push(crate::panel::Groove {
+                name: crate::i18n::t("Back panel groove"),
+                path,
+                across: [0.0, width],
+                z,
+            });
         }
         panel
     };
 
     // Sides: the frame puts a vertical part's back face (Z = 0) towards +X — inside for the left one.
     // Priority decides who runs the full height: the sides, or the top and the bottom.
-    let (sy, sh) = if c.legs { (c.plinth, h - c.plinth) } else { (0.0, h) };
+    let (sy, sh) = if c.legs {
+        (c.plinth, h - c.plinth)
+    } else {
+        (0.0, h)
+    };
     // Per-joint priority: an explicit override on either part wins over the method rule.
     let joint = |a: &str, b: &str| {
         p.priority_over(&format!("{}:{a}", c.id), &format!("{}:{b}", c.id))
@@ -1655,8 +2047,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     let (top_left, top_right) = (joint("top", "left-side"), joint("top", "right-side"));
     let (bottom_left, bottom_right) = (joint("bottom", "left-side"), joint("bottom", "right-side"));
     // The top and the bottom cover the sides they win over; each side stops at the panel above and below.
-    let bottom = (if bottom_left { 0.0 } else { t }, if bottom_right { w } else { w - t });
-    let top = (if top_left { 0.0 } else { t }, if top_right { w } else { w - t });
+    let bottom = (
+        if bottom_left { 0.0 } else { t },
+        if bottom_right { w } else { w - t },
+    );
+    let top = (
+        if top_left { 0.0 } else { t },
+        if top_right { w } else { w - t },
+    );
     let (left_y, left_h) = (
         if bottom_left { c.plinth + t } else { sy },
         (if top_left { h - t } else { sy + sh }) - (if bottom_left { c.plinth + t } else { sy }),
@@ -1668,30 +2066,84 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     if left_h <= 1e-6 || right_h <= 1e-6 {
         return Err("the joint priority leaves a side with no height".into());
     }
-    add(Kind::Body, "left-side", grooved(vertical("Left side", left_h), true, true), [0.0, left_y, 0.0], [t, left_h, d])?;
-    add(Kind::Body, "right-side", grooved(vertical("Right side", right_h), true, false), [w - t, right_y, 0.0], [t, right_h, d])?;
+    add(
+        Kind::Body,
+        "left-side",
+        grooved(vertical("Left side", left_h), true, true),
+        [0.0, left_y, 0.0],
+        [t, left_h, d],
+    )?;
+    add(
+        Kind::Body,
+        "right-side",
+        grooved(vertical("Right side", right_h), true, false),
+        [w - t, right_y, 0.0],
+        [t, right_h, d],
+    )?;
     // Horizontal parts have their back face up — inside for the bottom.
-    add(Kind::Body, "bottom", grooved(horizontal("Bottom", bottom.1 - bottom.0), false, true), [bottom.0, c.plinth, 0.0], [bottom.1 - bottom.0, t, d])?;
-    add(Kind::Body, "top", grooved(horizontal("Top panel", top.1 - top.0), false, false), [top.0, h - t, 0.0], [top.1 - top.0, t, d])?;
+    add(
+        Kind::Body,
+        "bottom",
+        grooved(horizontal("Bottom", bottom.1 - bottom.0), false, true),
+        [bottom.0, c.plinth, 0.0],
+        [bottom.1 - bottom.0, t, d],
+    )?;
+    add(
+        Kind::Body,
+        "top",
+        grooved(horizontal("Top panel", top.1 - top.0), false, false),
+        [top.0, h - t, 0.0],
+        [top.1 - top.0, t, d],
+    )?;
     // Partitions and shelves stop at a grooved back panel.
     let inner_d = d - back_z;
-    let vertical = |name: &str, height: f64| rect(name, m, inner_d, height, Texture::Vertical, &[RIGHT], edge);
-    let horizontal = |name: &str, length: f64| rect(name, m, length, inner_d, Texture::Horizontal, &[TOP], edge);
+    let vertical =
+        |name: &str, height: f64| rect(name, m, inner_d, height, Texture::Vertical, &[RIGHT], edge);
+    let horizontal =
+        |name: &str, length: f64| rect(name, m, length, inner_d, Texture::Horizontal, &[TOP], edge);
     if c.plinth > 0.0 && !c.legs {
-        add(Kind::Body, "plinth", rect("Plinth", m, inner_w, c.plinth, Texture::Horizontal, &[], None), [t, 0.0, d - t], [inner_w, c.plinth, t])?;
+        add(
+            Kind::Body,
+            "plinth",
+            rect(
+                "Plinth",
+                m,
+                inner_w,
+                c.plinth,
+                Texture::Horizontal,
+                &[],
+                None,
+            ),
+            [t, 0.0, d - t],
+            [inner_w, c.plinth, t],
+        )?;
     }
 
     // Partitions and the sections between them.
-    let mut xs: Vec<(f64, u32)> = c.partitions.iter().copied().zip(element_ids(&c.partition_ids, c.partitions.len())).collect();
+    let mut xs: Vec<(f64, u32)> = c
+        .partitions
+        .iter()
+        .copied()
+        .zip(element_ids(&c.partition_ids, c.partitions.len()))
+        .collect();
     xs.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut sections = Vec::new();
     let mut left = t;
     for &(x, uid) in &xs {
         if x < left || x + t > w - t {
-            return Err(format!("a partition at {x} mm does not fit (free from {left} to {} mm)", w - 2.0 * t));
+            return Err(format!(
+                "a partition at {x} mm does not fit (free from {left} to {} mm)",
+                w - 2.0 * t
+            ));
         }
         sections.push((left, x - left));
-        add(Kind::Body, &format!("partition:{uid}"), vertical("Partition", inner_h), [x, c.plinth + t, back_z], [t, inner_h, inner_d])?;
+        add(
+            Kind::Body,
+            &format!("partition:{uid}"),
+            vertical("Partition", inner_h),
+            [x, c.plinth + t, back_z],
+            [t, inner_h, inner_d],
+        )?;
         left = x + t;
     }
     sections.push((left, w - t - left));
@@ -1699,18 +2151,27 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         return Err(format!("the partitions leave a section {sw} mm wide"));
     }
 
-    let &(dsx, dsw) = sections
-        .get(c.drawer_section)
-        .ok_or_else(|| format!("drawers: no section {} (there are {})", c.drawer_section, sections.len()))?;
+    let &(dsx, dsw) = sections.get(c.drawer_section).ok_or_else(|| {
+        format!(
+            "drawers: no section {} (there are {})",
+            c.drawer_section,
+            sections.len()
+        )
+    })?;
     // Drawer runner length is a multiple of 50 mm; the drawer zone top is above the top front, measured from the top of the bottom.
-    let drawer_depth = c.drawer_depth.unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
+    let drawer_depth = c
+        .drawer_depth
+        .unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
     // Fronts with height 0 ("Auto") share what is left of the cabinet front; with doors there is no fixed space for them.
     let drawers = if c.drawers.contains(&0.0) {
         if c.doors > 0 {
             return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
         }
         // With a gola the top front also leaves the door-like opening under the top panel for its profile.
-        let space = match go { Some(go) => h - t - c.plinth - dg - (go.strip - go.lip), None => h - c.plinth - 2.0 * dg };
+        let space = match go {
+            Some(go) => h - t - c.plinth - dg - (go.strip - go.lip),
+            None => h - c.plinth - 2.0 * dg,
+        };
         front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
     } else {
         c.drawers.clone()
@@ -1725,12 +2186,24 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
         if s.height < 0.0 || s.height + t > inner_h {
-            return Err(format!("a shelf at {} mm does not fit (inside is {inner_h} mm)", s.height));
+            return Err(format!(
+                "a shelf at {} mm does not fit (inside is {inner_h} mm)",
+                s.height
+            ));
         }
         if s.section == c.drawer_section && s.height < drawer_zone {
-            return Err(format!("a shelf at {} mm falls into the drawer zone (up to {drawer_zone} mm)", s.height));
+            return Err(format!(
+                "a shelf at {} mm falls into the drawer zone (up to {drawer_zone} mm)",
+                s.height
+            ));
         }
-        add(Kind::Body, &format!("shelf:{}", uid_or(s.id, si)), horizontal("Shelf", sw), [sx, c.plinth + t + s.height, back_z], [sw, t, inner_d])?;
+        add(
+            Kind::Body,
+            &format!("shelf:{}", uid_or(s.id, si)),
+            horizontal("Shelf", sw),
+            [sx, c.plinth + t + s.height, back_z],
+            [sw, t, inner_d],
+        )?;
     }
 
     match (back_material, groove) {
@@ -1738,12 +2211,28 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         (Some(bm), Some((g, width))) => {
             let into = g.depth - BackGroove::PLAY;
             let (bw, bh) = (inner_w + 2.0 * into, inner_h + 2.0 * into);
-            let at = [t - into, c.plinth + t - into, g.offset + (width - bm.thickness) / 2.0];
-            add(Kind::Back, "back", rect("Back panel", bm, bw, bh, Texture::Default, &[], None), at, [bw, bh, bm.thickness])?;
+            let at = [
+                t - into,
+                c.plinth + t - into,
+                g.offset + (width - bm.thickness) / 2.0,
+            ];
+            add(
+                Kind::Back,
+                "back",
+                rect("Back panel", bm, bw, bh, Texture::Default, &[], None),
+                at,
+                [bw, bh, bm.thickness],
+            )?;
         }
         (Some(bm), None) => {
             let bh = h - c.plinth;
-            add(Kind::Back, "back", rect("Back panel", bm, w, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [w, bh, bm.thickness])?;
+            add(
+                Kind::Back,
+                "back",
+                rect("Back panel", bm, w, bh, Texture::Default, &[], None),
+                [0.0, c.plinth, -bm.thickness],
+                [w, bh, bm.thickness],
+            )?;
         }
         (None, _) => {}
     }
@@ -1755,8 +2244,16 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     // Drawers: fronts bottom to top with gap dg, box for ball-bearing drawer runners (13 mm per side).
     let mut front_y = c.plinth + if drawers.is_empty() { g } else { dg };
     // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
-    let fx0 = if c.drawer_section == 0 { 0.0 } else { dsx - t / 2.0 };
-    let fx1 = if c.drawer_section + 1 == sections.len() { w } else { dsx + dsw + t / 2.0 };
+    let fx0 = if c.drawer_section == 0 {
+        0.0
+    } else {
+        dsx - t / 2.0
+    };
+    let fx1 = if c.drawer_section + 1 == sections.len() {
+        w
+    } else {
+        dsx + dsw + t / 2.0
+    };
     // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
     let fw = fx1 - fx0 - 2.0 * g;
     let dids = element_ids(&c.drawer_ids, drawers.len());
@@ -1773,43 +2270,125 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let floor = if i == 0 { c.plinth + t } else { front_y - g };
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
         let gola_below = go.is_some() && i > 0;
-        let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0) + if gola_below { go.map_or(0.0, |go| go.strip - go.gap - go.lip) } else { 0.0 };
+        let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0)
+            + if gola_below {
+                go.map_or(0.0, |go| go.strip - go.gap - go.lip)
+            } else {
+                0.0
+            };
         // Every front has a profile above it: in the gap, or the one under the top panel.
         let bh = hf - dr.top - lift - go.map_or(0.0, |go| go.lip);
         if !(hf > 0.0 && fw > 0.0 && bw > 2.0 * t && bh >= 60.0 && bd >= 250.0 && bd <= inner_d) {
-            return Err(format!("drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required", i + 1));
+            return Err(format!(
+                "drawer {} (front {hf} mm, box {bw:.0}×{bh:.0}×{bd:.0}) cannot be built: a front ≥ 100 mm and depth ≥ 250 mm are required",
+                i + 1
+            ));
         }
-        let facade = rect("Drawer front", dm, fw, hf, Texture::Horizontal, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Drawer, &format!("drawer:{duid}:front"), facade, [fx0 + g, front_y, d], [fw, hf, dm.thickness])?;
+        let facade = rect(
+            "Drawer front",
+            dm,
+            fw,
+            hf,
+            Texture::Horizontal,
+            &[BOTTOM, LEFT, TOP, RIGHT],
+            edge,
+        );
+        add(
+            Kind::Drawer,
+            &format!("drawer:{duid}:front"),
+            facade,
+            [fx0 + g, front_y, d],
+            [fw, hf, dm.thickness],
+        )?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
-        add(Kind::Body, &format!("drawer:{duid}:side-left"), side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
-        add(Kind::Body, &format!("drawer:{duid}:side-right"), side("Drawer side"), [bx + bw - t, by, bz], [t, bh, bd])?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:side-left"),
+            side("Drawer side"),
+            [bx, by, bz],
+            [t, bh, bd],
+        )?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:side-right"),
+            side("Drawer side"),
+            [bx + bw - t, by, bz],
+            [t, bh, bd],
+        )?;
         let wall = |name| rect(name, m, bw - 2.0 * t, bh, Texture::Horizontal, &[TOP], edge);
-        add(Kind::Body, &format!("drawer:{duid}:wall-front"), wall("Drawer front wall"), [bx + t, by, d - t], [bw - 2.0 * t, bh, t])?;
-        add(Kind::Body, &format!("drawer:{duid}:wall-back"), wall("Drawer back wall"), [bx + t, by, bz], [bw - 2.0 * t, bh, t])?;
-        add(Kind::Body, &format!("drawer:{duid}:bottom"), rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None), [bx, by - bm.thickness, bz], [bw, bm.thickness, bd])?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:wall-front"),
+            wall("Drawer front wall"),
+            [bx + t, by, d - t],
+            [bw - 2.0 * t, bh, t],
+        )?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:wall-back"),
+            wall("Drawer back wall"),
+            [bx + t, by, bz],
+            [bw - 2.0 * t, bh, t],
+        )?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:bottom"),
+            rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None),
+            [bx, by - bm.thickness, bz],
+            [bw, bm.thickness, bd],
+        )?;
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
         if let Some(go) = go.filter(|_| i + 1 < drawers.len()) {
             let lip = front_y + hf - go.lip;
-            add(Kind::Body, &format!("drawer:{duid}:gola-floor"), rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
-            add(Kind::Body, &format!("drawer:{duid}:gola-back"), rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
+            add(
+                Kind::Body,
+                &format!("drawer:{duid}:gola-floor"),
+                rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge),
+                [dsx, lip - t, d - go.strip],
+                [dsw, t, go.strip],
+            )?;
+            add(
+                Kind::Body,
+                &format!("drawer:{duid}:gola-back"),
+                rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge),
+                [dsx, lip, d - go.setback - t],
+                [dsw, go.strip, t],
+            )?;
         }
         front_y += hf + dg;
     }
     // The same profile above the top drawer, under the top panel.
     if let Some(go) = go.filter(|_| !drawers.is_empty()) {
         let lip = (front_y - dg) - go.lip;
-        add(Kind::Body, "gola-top-floor", rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge), [dsx, lip - t, d - go.strip], [dsw, t, go.strip])?;
-        add(Kind::Body, "gola-top-back", rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge), [dsx, lip, d - go.setback - t], [dsw, go.strip, t])?;
+        add(
+            Kind::Body,
+            "gola-top-floor",
+            rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge),
+            [dsx, lip - t, d - go.strip],
+            [dsw, t, go.strip],
+        )?;
+        add(
+            Kind::Body,
+            "gola-top-back",
+            rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge),
+            [dsx, lip, d - go.setback - t],
+            [dsw, go.strip, t],
+        )?;
     }
 
     if c.doors > 0 {
         let n = c.doors as f64;
         // The door rule comes from the method; without one the cabinet keeps its own overhang.
-        let rule = method.map_or(DoorRule { bottom: c.door_overhang, ..Default::default() }, |m| m.doors);
+        let rule = method.map_or(
+            DoorRule {
+                bottom: c.door_overhang,
+                ..Default::default()
+            },
+            |m| m.doors,
+        );
         let (ex, ey) = match rule.mount {
             Mount::Overlay => (0.0, 0.0),
             Mount::Half => (t / 2.0, 0.0),
@@ -1818,7 +2397,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let left = ex + g - rule.side;
         let right = w - ex - g + rule.side;
         // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
-        let bottom = if rule.mount == Mount::Inset && c.drawers.is_empty() { c.plinth + t + g - rule.bottom } else { front_y - rule.bottom };
+        let bottom = if rule.mount == Mount::Inset && c.drawers.is_empty() {
+            c.plinth + t + g - rule.bottom
+        } else {
+            front_y - rule.bottom
+        };
         // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
         let top = match go {
             Some(go) => h - t - go.strip + go.lip,
@@ -1828,22 +2411,54 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         if !(dw > 0.0 && dh > 0.0) {
             return Err(format!("{} doors with a {g} mm gap do not fit", c.doors));
         }
-        let z = if rule.mount == Mount::Inset { d - dm.thickness } else { d };
+        let z = if rule.mount == Mount::Inset {
+            d - dm.thickness
+        } else {
+            d
+        };
         for i in 0..c.doors {
             let x = left + i as f64 * (dw + g);
-            let door = rect("Door", dm, dw, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-            add(Kind::Door, &format!("door:{i}"), door, [x, bottom, z], [dw, dh, dm.thickness])?;
+            let door = rect(
+                "Door",
+                dm,
+                dw,
+                dh,
+                Texture::Vertical,
+                &[BOTTOM, LEFT, TOP, RIGHT],
+                edge,
+            );
+            add(
+                Kind::Door,
+                &format!("door:{i}"),
+                door,
+                [x, bottom, z],
+                [dw, dh, dm.thickness],
+            )?;
         }
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
         // sides and under the top panel.
         if let Some(go) = go {
             let ceiling = h - t;
             let floor = ceiling - go.strip;
-            add(Kind::Body, "gola-door-floor", rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge), [t, floor - t, d - go.strip], [inner_w, t, go.strip])?;
-            add(Kind::Body, "gola-door-back", rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge), [t, floor, d - go.setback - t], [inner_w, go.strip, t])?;
+            add(
+                Kind::Body,
+                "gola-door-floor",
+                rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge),
+                [t, floor - t, d - go.strip],
+                [inner_w, t, go.strip],
+            )?;
+            add(
+                Kind::Body,
+                "gola-door-back",
+                rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge),
+                [t, floor, d - go.setback - t],
+                [inner_w, go.strip, t],
+            )?;
         }
     } else if front_y > h + 1e-6 {
-        return Err(format!("drawers are higher than the cabinet: fronts up to {front_y} mm with a height of {h} mm"));
+        return Err(format!(
+            "drawers are higher than the cabinet: fronts up to {front_y} mm with a height of {h} mm"
+        ));
     }
     Ok(())
 }
@@ -1856,38 +2471,133 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
     let (ax, bz) = (c.width_x - t, c.width_z - t);
     let inner_h = h - c.plinth - 2.0 * t;
     if !(ax >= d + 100.0 && bz >= d + 100.0 && inner_h > 0.0 && c.plinth >= 0.0) {
-        return Err(format!("the wings {}×{} must be at least 100 mm more than depth {d} plus the board; inner height {inner_h} mm", c.width_x, c.width_z));
+        return Err(format!(
+            "the wings {}×{} must be at least 100 mm more than depth {d} plus the board; inner height {inner_h} mm",
+            c.width_x, c.width_z
+        ));
     }
     let o = c.position;
-    let mut add = |kind: Kind, role: &str, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-        let part = Part::placed(c.id, kind, panel, [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]], size)?;
+    let mut add = |kind: Kind,
+                   role: &str,
+                   panel: Panel,
+                   origin: [f64; 3],
+                   size: [f64; 3]|
+     -> Result<(), String> {
+        let part = Part::placed(
+            c.id,
+            kind,
+            panel,
+            [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
+            size,
+        )?;
         out.push(part.with_key(format!("{}:{role}", c.id)));
         Ok(())
     };
     // L-shaped horizontals in plan (X, Z): front edges form the inner corner (segments 3 and 4).
     // shortcut: on views an L-part is drawn as its bounding box (a square); exact 3D needs polyhedra.
-    let l_shape = |name| poly(name, m, &[[ax, 0.0], [0.0, 0.0], [0.0, bz], [d, bz], [d, d], [ax, d]], Texture::Horizontal, &[3, 4], edge);
+    let l_shape = |name| {
+        poly(
+            name,
+            m,
+            &[[ax, 0.0], [0.0, 0.0], [0.0, bz], [d, bz], [d, d], [ax, d]],
+            Texture::Horizontal,
+            &[3, 4],
+            edge,
+        )
+    };
     let side = |name| rect(name, m, d, h, Texture::Vertical, &[RIGHT], edge);
-    add(Kind::Body, "wing-x-side", side("Wing X side"), [ax, 0.0, 0.0], [t, h, d])?;
-    add(Kind::Body, "wing-z-side", side("Wing Z side"), [0.0, 0.0, bz], [d, h, t])?;
-    add(Kind::Body, "bottom", l_shape("Corner bottom"), [0.0, c.plinth, 0.0], [ax, t, bz])?;
-    add(Kind::Body, "top", l_shape("Corner top"), [0.0, h - t, 0.0], [ax, t, bz])?;
+    add(
+        Kind::Body,
+        "wing-x-side",
+        side("Wing X side"),
+        [ax, 0.0, 0.0],
+        [t, h, d],
+    )?;
+    add(
+        Kind::Body,
+        "wing-z-side",
+        side("Wing Z side"),
+        [0.0, 0.0, bz],
+        [d, h, t],
+    )?;
+    add(
+        Kind::Body,
+        "bottom",
+        l_shape("Corner bottom"),
+        [0.0, c.plinth, 0.0],
+        [ax, t, bz],
+    )?;
+    add(
+        Kind::Body,
+        "top",
+        l_shape("Corner top"),
+        [0.0, h - t, 0.0],
+        [ax, t, bz],
+    )?;
     let sids = element_ids(&c.shelf_ids, c.shelves.len());
     for (si, &sh) in c.shelves.iter().enumerate() {
         if sh < 0.0 || sh + t > inner_h {
-            return Err(format!("a shelf at {sh} mm does not fit (inside is {inner_h} mm)"));
+            return Err(format!(
+                "a shelf at {sh} mm does not fit (inside is {inner_h} mm)"
+            ));
         }
-        add(Kind::Body, &format!("shelf:{}", sids[si]), l_shape("Corner shelf"), [0.0, c.plinth + t + sh, 0.0], [ax, t, bz])?;
+        add(
+            Kind::Body,
+            &format!("shelf:{}", sids[si]),
+            l_shape("Corner shelf"),
+            [0.0, c.plinth + t + sh, 0.0],
+            [ax, t, bz],
+        )?;
     }
     if c.plinth > 0.0 {
-        add(Kind::Body, "plinth-x", rect("Plinth", m, ax - d + t, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d - t], [ax - d + t, c.plinth, t])?;
-        add(Kind::Body, "plinth-z", rect("Plinth", m, bz - d, c.plinth, Texture::Horizontal, &[], None), [d - t, 0.0, d], [t, c.plinth, bz - d])?;
+        add(
+            Kind::Body,
+            "plinth-x",
+            rect(
+                "Plinth",
+                m,
+                ax - d + t,
+                c.plinth,
+                Texture::Horizontal,
+                &[],
+                None,
+            ),
+            [d - t, 0.0, d - t],
+            [ax - d + t, c.plinth, t],
+        )?;
+        add(
+            Kind::Body,
+            "plinth-z",
+            rect(
+                "Plinth",
+                m,
+                bz - d,
+                c.plinth,
+                Texture::Horizontal,
+                &[],
+                None,
+            ),
+            [d - t, 0.0, d],
+            [t, c.plinth, bz - d],
+        )?;
     }
     if let Some(name) = &c.back {
         let bm = p.material(name)?;
         let bh = h - c.plinth;
-        add(Kind::Back, "back-x", rect("Back panel", bm, c.width_x, bh, Texture::Default, &[], None), [0.0, c.plinth, -bm.thickness], [c.width_x, bh, bm.thickness])?;
-        add(Kind::Back, "back-z", rect("Back panel", bm, c.width_z, bh, Texture::Default, &[], None), [-bm.thickness, c.plinth, 0.0], [bm.thickness, bh, c.width_z])?;
+        add(
+            Kind::Back,
+            "back-x",
+            rect("Back panel", bm, c.width_x, bh, Texture::Default, &[], None),
+            [0.0, c.plinth, -bm.thickness],
+            [c.width_x, bh, bm.thickness],
+        )?;
+        add(
+            Kind::Back,
+            "back-z",
+            rect("Back panel", bm, c.width_z, bh, Texture::Default, &[], None),
+            [-bm.thickness, c.plinth, 0.0],
+            [bm.thickness, bh, c.width_z],
+        )?;
     }
     if c.doors {
         let dm = match &c.door_material {
@@ -1896,13 +2606,38 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         };
         let dh = h - c.plinth - 2.0 * g;
         // The X-wing door starts past the Z-wing door so they don't collide in the inner corner.
-        let (dwx, dwz) = (c.width_x - d - dm.thickness - 2.0 * g, c.width_z - d - 2.0 * g);
+        let (dwx, dwz) = (
+            c.width_x - d - dm.thickness - 2.0 * g,
+            c.width_z - d - 2.0 * g,
+        );
         if !(dwx > 0.0 && dwz > 0.0 && dh > 0.0) {
             return Err("the doors do not fit".into());
         }
-        let door = |w| rect("Door", dm, w, dh, Texture::Vertical, &[BOTTOM, LEFT, TOP, RIGHT], edge);
-        add(Kind::Door, "door-x", door(dwx), [d + dm.thickness + g, c.plinth + g, d], [dwx, dh, dm.thickness])?;
-        add(Kind::Door, "door-z", door(dwz), [d, c.plinth + g, d + g], [dm.thickness, dh, dwz])?;
+        let door = |w| {
+            rect(
+                "Door",
+                dm,
+                w,
+                dh,
+                Texture::Vertical,
+                &[BOTTOM, LEFT, TOP, RIGHT],
+                edge,
+            )
+        };
+        add(
+            Kind::Door,
+            "door-x",
+            door(dwx),
+            [d + dm.thickness + g, c.plinth + g, d],
+            [dwx, dh, dm.thickness],
+        )?;
+        add(
+            Kind::Door,
+            "door-z",
+            door(dwz),
+            [d, c.plinth + g, d + g],
+            [dm.thickness, dh, dwz],
+        )?;
     }
     Ok(())
 }
@@ -1913,10 +2648,30 @@ const RAIL_GAP: f64 = 13.0;
 fn countertop(p: &Project, ct: &Countertop, out: &mut Vec<Part>) -> Result<(), String> {
     let m = p.material(&ct.material)?;
     if !(ct.length > 0.0 && ct.depth > 0.0) {
-        return Err(format!("size {}×{} must be greater than zero", ct.length, ct.depth));
+        return Err(format!(
+            "size {}×{} must be greater than zero",
+            ct.length, ct.depth
+        ));
     }
-    let panel = rect("Countertop", m, ct.length, ct.depth, Texture::Horizontal, &[TOP], p.edge(&ct.edge)?);
-    out.push(Part::placed(ct.id, Kind::Body, panel, ct.position, [ct.length, m.thickness, ct.depth])?.with_key(format!("{}:countertop", ct.id)));
+    let panel = rect(
+        "Countertop",
+        m,
+        ct.length,
+        ct.depth,
+        Texture::Horizontal,
+        &[TOP],
+        p.edge(&ct.edge)?,
+    );
+    out.push(
+        Part::placed(
+            ct.id,
+            Kind::Body,
+            panel,
+            ct.position,
+            [ct.length, m.thickness, ct.depth],
+        )?
+        .with_key(format!("{}:countertop", ct.id)),
+    );
     Ok(())
 }
 

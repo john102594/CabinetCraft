@@ -16,7 +16,10 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(test: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-documents-{test}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "cabinetcraft-documents-{test}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Scratch(dir)
@@ -40,8 +43,16 @@ impl Drop for Scratch {
 /// Saves a part with one cabinet at `path`; returns the path.
 fn write_part(path: &Path, name: &str, width: f64) -> PathBuf {
     let mut s = Session::new(Project::new(name));
-    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "price": 25.0})).unwrap();
-    s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
+    s.execute(
+        "material.add",
+        &json!({"name": "Board", "thickness": 18.0, "price": 25.0}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1}),
+    )
+    .unwrap();
     s.project.ensure_uid();
     cabinetcraft_core::write(path, s.project.save()).unwrap();
     path.to_path_buf()
@@ -76,7 +87,9 @@ fn project_round_trip_keeps_instances_and_metadata() {
 
     let mut a = Assembly::new("Kitchen", "García");
     a.notes = "Matte white fronts".into();
-    let id = a.add(&file, Some("Tall unit"), [1200.0, 0.0, 0.0], 90.0).unwrap();
+    let id = a
+        .add(&file, Some("Tall unit"), [1200.0, 0.0, 0.0], 90.0)
+        .unwrap();
     let built = a.instance(id).unwrap().parts().unwrap().len();
 
     let project_file = scratch.file("kitchen.cabprj");
@@ -114,11 +127,19 @@ fn instance_overrides_are_isolated_from_the_part_file() {
 
     let mut a = Assembly::new("Kitchen", "García");
     let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-    assembly::execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0, "door_material": "Board"})).unwrap();
+    assembly::execute(
+        &mut a,
+        "instance.set",
+        &json!({"id": id, "width": 500.0, "door_material": "Board"}),
+    )
+    .unwrap();
 
     let i = a.instance(id).unwrap();
     assert_eq!(i.overrides.width, Some(500.0));
-    assert_eq!(i.overrides.materials.get("door").map(String::as_str), Some("Board"));
+    assert_eq!(
+        i.overrides.materials.get("door").map(String::as_str),
+        Some("Board")
+    );
     let resolved = i.resolved().unwrap();
     assert_eq!(resolved.cabinets[0].width, 500.0);
     assert_eq!(resolved.cabinets[0].door_material.as_deref(), Some("Board"));
@@ -127,7 +148,10 @@ fn instance_overrides_are_isolated_from_the_part_file() {
     let disk = Project::load(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(disk.cabinets[0].width, 600.0);
     assert_eq!(disk.cabinets[0].door_material, None);
-    assert_eq!(disk, i.snapshot, "the embedded snapshot is the untouched source");
+    assert_eq!(
+        disk, i.snapshot,
+        "the embedded snapshot is the untouched source"
+    );
 }
 
 #[test]
@@ -153,9 +177,16 @@ fn source_change_is_detected_and_synced() {
     assert_eq!(a.source_status()[0].state, SourceState::Current);
 
     let i = a.instance(id).unwrap();
-    assert_eq!(i.snapshot.cabinets[0].width, 650.0, "the snapshot follows the file");
+    assert_eq!(
+        i.snapshot.cabinets[0].width, 650.0,
+        "the snapshot follows the file"
+    );
     assert_eq!(i.source.hash, i.snapshot.content_hash());
-    assert_eq!(i.overrides.width, Some(500.0), "the instance override survives the sync");
+    assert_eq!(
+        i.overrides.width,
+        Some(500.0),
+        "the instance override survives the sync"
+    );
     assert_eq!(i.resolved().unwrap().cabinets[0].width, 500.0);
 }
 
@@ -180,12 +211,21 @@ fn room_walls_and_floor_build_parts() {
     assert_eq!(parts.len(), 3);
     assert!(parts.iter().all(|p| !p.panel.name.is_empty()));
     assert_eq!(parts.iter().filter(|p| p.owner == a.walls[0].id).count(), 2);
-    assert_eq!(parts.iter().filter(|p| p.owner == a.floors[0].id).count(), 1);
+    assert_eq!(
+        parts.iter().filter(|p| p.owner == a.floors[0].id).count(),
+        1
+    );
 
     let (lo, hi) = a.bounds().unwrap().unwrap();
-    assert!(hi[0] >= 4000.0 && hi[2] >= 2500.0, "bounds cover the room in plan: {lo:?}–{hi:?}");
+    assert!(
+        hi[0] >= 4000.0 && hi[2] >= 2500.0,
+        "bounds cover the room in plan: {lo:?}–{hi:?}"
+    );
     assert!(hi[1] >= 2500.0, "the walls stand 2500 mm high: {hi:?}");
-    assert!(lo[1] <= -80.0 + 1e-6, "the floor goes 80 mm below its top: {lo:?}");
+    assert!(
+        lo[1] <= -80.0 + 1e-6,
+        "the floor goes 80 mm below its top: {lo:?}"
+    );
 }
 
 #[test]
@@ -202,9 +242,17 @@ fn cut_history_and_budget() {
     assert!(!groups.is_empty());
     assert_eq!(groups.iter().map(|g| g.qty).sum::<usize>(), built);
     assert!(groups.iter().any(|g| g.length > 400.0));
-    assert!(groups.iter().all(|g| g.material == "Board" && g.thickness == 18.0));
+    assert!(
+        groups
+            .iter()
+            .all(|g| g.material == "Board" && g.thickness == 18.0)
+    );
 
-    let params = Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 };
+    let params = Params {
+        sheet: (2800.0, 2070.0),
+        kerf: 4.0,
+        trim: 10.0,
+    };
     let run = a.cut_run("Nesting 1", params).unwrap();
     assert_eq!(a.cut.selected, Some(run));
     assert_eq!(a.cut.runs.len(), 1);
@@ -220,9 +268,17 @@ fn cut_history_and_budget() {
     assert!(runs[0]["usage"].as_f64().unwrap() > 0.0);
 
     let b = a.budget().unwrap();
-    let boards: Vec<_> = b.rows.iter().filter(|r| r.kind == budget::Kind::Board).collect();
+    let boards: Vec<_> = b
+        .rows
+        .iter()
+        .filter(|r| r.kind == budget::Kind::Board)
+        .collect();
     assert!(!boards.is_empty(), "the estimate has board rows");
-    assert!(boards.iter().all(|r| r.qty > 0.0 && r.price == 25.0 && r.total > 0.0));
+    assert!(
+        boards
+            .iter()
+            .all(|r| r.qty > 0.0 && r.price == 25.0 && r.total > 0.0)
+    );
     assert!(b.total > 0.0);
 }
 
@@ -238,7 +294,13 @@ fn library_indexes_searches_and_metadata() {
     assert_eq!(stats.parts, 2);
     assert_eq!(stats.projects, 0);
 
-    let found = index.search(&Search { text: "base".into(), limit: 10, ..Default::default() }).unwrap();
+    let found = index
+        .search(&Search {
+            text: "base".into(),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].name, "Base 600");
     assert_eq!(found[0].width, Some(600.0));
@@ -246,7 +308,9 @@ fn library_indexes_searches_and_metadata() {
 
     let categories = vec!["Kitchen base".to_string()];
     let tags = vec!["60 cm".to_string()];
-    let entry = index.set_metadata(&base, &categories, &tags, "A base unit").unwrap();
+    let entry = index
+        .set_metadata(&base, &categories, &tags, "A base unit")
+        .unwrap();
     assert_eq!(entry.categories, categories);
     assert_eq!(entry.description, "A base unit");
 
@@ -257,14 +321,38 @@ fn library_indexes_searches_and_metadata() {
     assert_eq!(stored.description, "A base unit");
     assert!(!stored.uid.is_empty());
 
-    let by_text = index.search(&Search { text: "kitchen 600".into(), limit: 10, ..Default::default() }).unwrap();
+    let by_text = index
+        .search(&Search {
+            text: "kitchen 600".into(),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(by_text.len(), 1);
     assert_eq!(by_text[0].name, "Base 600");
-    let by_category = index.search(&Search { category: Some("Kitchen base".into()), limit: 10, ..Default::default() }).unwrap();
+    let by_category = index
+        .search(&Search {
+            category: Some("Kitchen base".into()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(by_category.len(), 1);
-    let by_tag = index.search(&Search { tag: Some("60 cm".into()), limit: 10, ..Default::default() }).unwrap();
+    let by_tag = index
+        .search(&Search {
+            tag: Some("60 cm".into()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
     assert_eq!(by_tag.len(), 1);
-    let no_match = index.search(&Search { category: Some("Closet".into()), limit: 10, ..Default::default() }).unwrap();
+    let no_match = index
+        .search(&Search {
+            category: Some("Closet".into()),
+            limit: 10,
+            ..Default::default()
+        })
+        .unwrap();
     assert!(no_match.is_empty());
 
     // A deleted file disappears from the next reindex.

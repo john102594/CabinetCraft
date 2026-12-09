@@ -7,11 +7,11 @@ use cabinetcraft_core::assembly;
 use cabinetcraft_core::b3d::{self, Node};
 use cabinetcraft_core::design::{self, Project, Session};
 use cabinetcraft_core::drawing_doc;
+use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::job::{self, Job};
 use cabinetcraft_core::nest::Params;
 use cabinetcraft_core::panel;
 use cabinetcraft_core::partlib::{self, Search};
-use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::render_doc;
 use cabinetcraft_core::report;
 
@@ -85,12 +85,37 @@ fn usage() -> String {
 
 /// Commands handled here (the first argument of `cabinetcraft`); anything else opens the window.
 pub fn is_command(name: &str) -> bool {
-    matches!(name, "spec" | "cut" | "smeta" | "raskroy" | "dump" | "import" | "b3d" | "obj" | "render" | "script" | "check" | "drawings" | "design" | "project" | "library" | "drawing" | "renderdoc" | "help" | "--help" | "-h")
+    matches!(
+        name,
+        "spec"
+            | "cut"
+            | "smeta"
+            | "raskroy"
+            | "dump"
+            | "import"
+            | "b3d"
+            | "obj"
+            | "render"
+            | "script"
+            | "check"
+            | "drawings"
+            | "design"
+            | "project"
+            | "library"
+            | "drawing"
+            | "renderdoc"
+            | "help"
+            | "--help"
+            | "-h"
+    )
 }
 
 /// Run a command: `args` without the program name.
 pub fn main(args: &[String]) -> ExitCode {
-    if matches!(args.first().map(String::as_str), Some("help" | "--help" | "-h")) {
+    if matches!(
+        args.first().map(String::as_str),
+        Some("help" | "--help" | "-h")
+    ) {
         println!("{}", usage());
         return ExitCode::SUCCESS;
     }
@@ -104,19 +129,35 @@ pub fn main(args: &[String]) -> ExitCode {
 }
 
 fn opt<'a>(args: &'a [String], key: &str) -> Option<&'a str> {
-    args.iter().position(|a| a == key).and_then(|i| args.get(i + 1)).map(String::as_str)
+    args.iter()
+        .position(|a| a == key)
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
 }
 
 fn num(args: &[String], key: &str) -> Result<Option<f64>, String> {
-    opt(args, key).map(|v| v.replace(',', ".").parse().map_err(|_| t(format!("{key}: not a number “{v}”")))).transpose()
+    opt(args, key)
+        .map(|v| {
+            v.replace(',', ".")
+                .parse()
+                .map_err(|_| t(format!("{key}: not a number “{v}”")))
+        })
+        .transpose()
 }
 
 fn sheet_arg(args: &[String]) -> Result<Option<(f64, f64)>, String> {
-    let Some(s) = opt(args, "--sheet") else { return Ok(None) };
+    let Some(s) = opt(args, "--sheet") else {
+        return Ok(None);
+    };
     // Bazis users may type the Russian letter for "x".
     let s = s.replace(cabinetcraft_core::i18n::bazis("times"), "x");
-    let (a, b) = s.split_once(['x', '*']).ok_or_else(|| t("--sheet: LENGTHxWIDTH is required"))?;
-    Ok(Some((a.parse().map_err(|_| t("--sheet: length"))?, b.parse().map_err(|_| t("--sheet: width"))?)))
+    let (a, b) = s
+        .split_once(['x', '*'])
+        .ok_or_else(|| t("--sheet: LENGTHxWIDTH is required"))?;
+    Ok(Some((
+        a.parse().map_err(|_| t("--sheet: length"))?,
+        b.parse().map_err(|_| t("--sheet: width"))?,
+    )))
 }
 
 const DEFAULT_SHEET: (f64, f64) = (2800.0, 2070.0);
@@ -148,34 +189,73 @@ fn run(args: &[String]) -> Result<(), String> {
             let job = Job::open(Path::new(path))?;
             let mut p = job.import();
             p.ensure_uid();
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension(design::PART_EXT));
-            cabinetcraft_core::write(&out, p.save()).map_err(|e| format!("{}: {e}", out.display()))?;
-            println!("{}", t(format!("parts {}, materials {} → {}", p.panels().len(), p.materials.len(), out.display())));
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension(design::PART_EXT));
+            cabinetcraft_core::write(&out, p.save())
+                .map_err(|e| format!("{}: {e}", out.display()))?;
+            println!(
+                "{}",
+                t(format!(
+                    "parts {}, materials {} → {}",
+                    p.panels().len(),
+                    p.materials.len(),
+                    out.display()
+                ))
+            );
             return Ok(());
         }
         "b3d" => {
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
             let project = cabinetcraft_core::design::Project::load(&text)?;
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("b3d"));
-            cabinetcraft_core::write(&out, cabinetcraft_core::export::b3d(&project)?).map_err(|e| format!("{}: {e}", out.display()))?;
-            println!("{}", t(format!("parts {} → {}", cabinetcraft_core::design::build(&project)?.len(), out.display())));
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("b3d"));
+            cabinetcraft_core::write(&out, cabinetcraft_core::export::b3d(&project)?)
+                .map_err(|e| format!("{}: {e}", out.display()))?;
+            println!(
+                "{}",
+                t(format!(
+                    "parts {} → {}",
+                    cabinetcraft_core::design::build(&project)?.len(),
+                    out.display()
+                ))
+            );
             return Ok(());
         }
         "script" => {
             let js = args.get(2).ok_or_else(|| t("a script file is required"))?;
             let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-            let mut s = cabinetcraft_core::design::Session::new(cabinetcraft_core::design::Project::load(&text)?);
+            let mut s = cabinetcraft_core::design::Session::new(
+                cabinetcraft_core::design::Project::load(&text)?,
+            );
             let js_path = Path::new(js);
             let dir = js_path.parent().map(PathBuf::from).unwrap_or_default();
-            let r = script::run(&mut s, &script::read_script(js_path)?, script::Options { sandbox: dir.clone(), script_dir: dir, ..Default::default() });
+            let r = script::run(
+                &mut s,
+                &script::read_script(js_path)?,
+                script::Options {
+                    sandbox: dir.clone(),
+                    script_dir: dir,
+                    ..Default::default()
+                },
+            );
             r.log.iter().for_each(|l| println!("{l}"));
             if let Some(e) = r.error {
                 return Err(t(format!("script: {e} (the project is unchanged)")));
             }
             if r.changes > 0 {
-                cabinetcraft_core::write(path, s.project.save()).map_err(|e| format!("{path}: {e}"))?;
+                cabinetcraft_core::write(path, s.project.save())
+                    .map_err(|e| format!("{path}: {e}"))?;
             }
-            println!("{}", t(format!("changes: {}, dialogs: {}", r.changes, r.forms.len())));
+            println!(
+                "{}",
+                t(format!(
+                    "changes: {}, dialogs: {}",
+                    r.changes,
+                    r.forms.len()
+                ))
+            );
             return Ok(());
         }
         "render" => {
@@ -269,19 +349,41 @@ fn run(args: &[String]) -> Result<(), String> {
         "obj" => {
             let job = Job::open(Path::new(path))?;
             let parts = cabinetcraft_core::job::parts(&job)?;
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("obj"));
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("obj"));
             cabinetcraft_core::obj::save(&out, &parts, job.project.as_ref(), &job.name)?;
-            println!("{}", t(format!("parts {} → {}", parts.len(), out.display())));
+            println!(
+                "{}",
+                t(format!("parts {} → {}", parts.len(), out.display()))
+            );
             return Ok(());
         }
         "drawings" => {
             let job = Job::open(Path::new(path))?;
             let parts = cabinetcraft_core::job::parts(&job)?;
             let pages = cabinetcraft_core::drawing::drawings(&parts, &job.name);
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("drawings.html"));
-            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { cabinetcraft_core::pdf::from_svg_pages(&pages)? } else { report::document_html(&t(format!("{} — drawings", job.name)), &pages, "").into_bytes() };
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("drawings.html"));
+            let data = if out
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            {
+                cabinetcraft_core::pdf::from_svg_pages(&pages)?
+            } else {
+                report::document_html(&t(format!("{} — drawings", job.name)), &pages, "")
+                    .into_bytes()
+            };
             cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
-            println!("{}", t(format!("sheets {} → {}", parts.len().min(1) + cabinetcraft_core::panel::spec(&job.panels).len(), out.display())));
+            println!(
+                "{}",
+                t(format!(
+                    "sheets {} → {}",
+                    parts.len().min(1) + cabinetcraft_core::panel::spec(&job.panels).len(),
+                    out.display()
+                ))
+            );
             return Ok(());
         }
         "check" => {
@@ -297,7 +399,10 @@ fn run(args: &[String]) -> Result<(), String> {
         "dump" => {
             let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
             let file = b3d::parse(&data).map_err(|e| format!("{path}: {e}"))?;
-            let depth = args.get(2).and_then(|d| d.parse().ok()).unwrap_or(usize::MAX);
+            let depth = args
+                .get(2)
+                .and_then(|d| d.parse().ok())
+                .unwrap_or(usize::MAX);
             for s in &file.sections {
                 dump(s, 0, depth);
             }
@@ -307,7 +412,14 @@ fn run(args: &[String]) -> Result<(), String> {
     }
     let job = Job::open(Path::new(path))?;
     if !job.skipped.is_empty() {
-        eprintln!("{}", t(format!("boards skipped, contour not understood: {} ({})", job.skipped.len(), job.skipped.join(", "))));
+        eprintln!(
+            "{}",
+            t(format!(
+                "boards skipped, contour not understood: {} ({})",
+                job.skipped.len(),
+                job.skipped.join(", ")
+            ))
+        );
     }
     let sheet = sheet_arg(args)?;
     let sheet_for = |m: &str| sheet.unwrap_or_else(|| job.sheet(m, DEFAULT_SHEET));
@@ -320,31 +432,85 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "raskroy" => {
             let xml = cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, sheet_for);
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("xml"));
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("xml"));
             cabinetcraft_core::write(&out, xml).map_err(|e| format!("{}: {e}", out.display()))?;
             let holes: usize = job.panels.iter().map(|p| p.holes.len()).sum();
-            println!("{}", t(format!("parts {}, drilling holes {holes} → {}", job.panels.len(), out.display())));
+            println!(
+                "{}",
+                t(format!(
+                    "parts {}, drilling holes {holes} → {}",
+                    job.panels.len(),
+                    out.display()
+                ))
+            );
             if job.holes_lost > 0 {
-                eprintln!("  {}", t(format!("fastener holes without a board (not exported): {}", job.holes_lost)));
+                eprintln!(
+                    "  {}",
+                    t(format!(
+                        "fastener holes without a board (not exported): {}",
+                        job.holes_lost
+                    ))
+                );
             }
         }
         "cut" => {
-            let (kerf, trim) = (num(args, "--kerf")?.unwrap_or(4.0), num(args, "--trim")?.unwrap_or(10.0));
-            let cuts = job::cut(&job, |m| Params { sheet: sheet_for(m), ..job.params(m, Params { sheet: DEFAULT_SHEET, kerf, trim }) });
+            let (kerf, trim) = (
+                num(args, "--kerf")?.unwrap_or(4.0),
+                num(args, "--trim")?.unwrap_or(10.0),
+            );
+            let cuts = job::cut(&job, |m| Params {
+                sheet: sheet_for(m),
+                ..job.params(
+                    m,
+                    Params {
+                        sheet: DEFAULT_SHEET,
+                        kerf,
+                        trim,
+                    },
+                )
+            });
             for c in &cuts {
                 let n: usize = c.layout.sheets.iter().map(|s| s.parts.len()).sum();
-                println!("{}", t(format!("{}: parts {n}, sheets {}", panel::material_name(&c.material), c.layout.sheets.len())));
+                println!(
+                    "{}",
+                    t(format!(
+                        "{}: parts {n}, sheets {}",
+                        panel::material_name(&c.material),
+                        c.layout.sheets.len()
+                    ))
+                );
                 for (k, s) in c.layout.sheets.iter().enumerate() {
-                    println!("  {}", t(format!("map {}: {:.1}%", k + 1, s.usage(&c.params) * 100.0)));
+                    println!(
+                        "  {}",
+                        t(format!("map {}: {:.1}%", k + 1, s.usage(&c.params) * 100.0))
+                    );
                 }
                 for &id in &c.layout.too_big {
                     let (l, w) = job.panels[id].cut_size();
-                    eprintln!("  {}", t(format!("does not fit a sheet: No. {} “{}” {l:.0}x{w:.0}", job.number(id), job.panels[id].name)));
+                    eprintln!(
+                        "  {}",
+                        t(format!(
+                            "does not fit a sheet: No. {} “{}” {l:.0}x{w:.0}",
+                            job.number(id),
+                            job.panels[id].name
+                        ))
+                    );
                 }
             }
-            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(path).with_extension("html"));
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("html"));
             // .pdf — cutting maps as PDF (no browser), otherwise HTML with the maps and "Panels for production".
-            let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")) { cabinetcraft_core::pdf::from_svg_pages(&job::cards(&job, &cuts))? } else { job::document(&job, &cuts).into_bytes() };
+            let data = if out
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+            {
+                cabinetcraft_core::pdf::from_svg_pages(&job::cards(&job, &cuts))?
+            } else {
+                job::document(&job, &cuts).into_bytes()
+            };
             cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("→ {}", out.display());
         }
@@ -362,16 +528,21 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
         }
         return Ok(());
     }
-    let cmd = rest.first().ok_or_else(|| t("a command is required, see cabinetcraft design --help"))?;
+    let cmd = rest
+        .first()
+        .ok_or_else(|| t("a command is required, see cabinetcraft design --help"))?;
     let params: serde_json::Value = match rest.get(1) {
         Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
         None => serde_json::json!({}),
     };
     let project = match std::fs::read_to_string(path) {
         Ok(text) => Project::load(&text)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Project::new(&Path::new(path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Project::new(
+            &Path::new(path)
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ),
         Err(e) => return Err(format!("{path}: {e}")),
     };
     let mut s = Session::new(project);
@@ -390,7 +561,9 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
 /// Project document `.cabprj`: several placed parts, the room and the manufacturing workspace.
 fn project_cmd(rest: &[String]) -> Result<(), String> {
     let Some(first) = rest.first() else {
-        return Err(t("project: a file is required, see cabinetcraft project --help"));
+        return Err(t(
+            "project: a file is required, see cabinetcraft project --help",
+        ));
     };
     if matches!(first.as_str(), "--help" | "-h") {
         println!("{}", t("Project commands:"));
@@ -403,9 +576,13 @@ fn project_cmd(rest: &[String]) -> Result<(), String> {
         return project_new(&rest[1..]);
     }
     if design::is_part_file(Path::new(first)) {
-        return Err(t(format!("{first}: this is a part file, use cabinetcraft design")));
+        return Err(t(format!(
+            "{first}: this is a part file, use cabinetcraft design"
+        )));
     }
-    let cmd = rest.get(1).ok_or_else(|| t("a command is required, see cabinetcraft project --help"))?;
+    let cmd = rest
+        .get(1)
+        .ok_or_else(|| t("a command is required, see cabinetcraft project --help"))?;
     let params: serde_json::Value = match rest.get(2) {
         Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
         None => serde_json::json!({}),
@@ -413,7 +590,9 @@ fn project_cmd(rest: &[String]) -> Result<(), String> {
     let text = match std::fs::read_to_string(first) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(t(format!("{first}: no such project; create it with cabinetcraft project new {first} --name <project>")));
+            return Err(t(format!(
+                "{first}: no such project; create it with cabinetcraft project new {first} --name <project>"
+            )));
         }
         Err(e) => return Err(format!("{first}: {e}")),
     };
@@ -431,10 +610,17 @@ fn project_cmd(rest: &[String]) -> Result<(), String> {
 
 /// A new empty project document; the extension is always `.cabprj`.
 fn project_new(rest: &[String]) -> Result<(), String> {
-    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("project new: a file name is required"))?;
+    let file = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("project new: a file name is required"))?;
     let mut out = PathBuf::from(file);
     out.set_extension(design::PROJECT_EXT);
-    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| {
+        out.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     if name.is_empty() {
         return Err(t("project new: --name is required"));
     }
@@ -448,7 +634,9 @@ fn project_new(rest: &[String]) -> Result<(), String> {
 /// Drawing document `.cabdraw`: sheets with orthographic views, dimensions and a title block.
 fn drawing_cmd(rest: &[String]) -> Result<(), String> {
     let Some(first) = rest.first() else {
-        return Err(t("drawing: a file is required, see cabinetcraft drawing --help"));
+        return Err(t(
+            "drawing: a file is required, see cabinetcraft drawing --help",
+        ));
     };
     match first.as_str() {
         "help" | "--help" | "-h" => {
@@ -461,7 +649,9 @@ fn drawing_cmd(rest: &[String]) -> Result<(), String> {
         "new" => drawing_new(&rest[1..]),
         "export" => drawing_export(&rest[1..]),
         file => {
-            let cmd = rest.get(1).ok_or_else(|| t("a command is required, see cabinetcraft drawing --help"))?;
+            let cmd = rest
+                .get(1)
+                .ok_or_else(|| t("a command is required, see cabinetcraft drawing --help"))?;
             let params: serde_json::Value = match rest.get(2) {
                 Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
                 None => serde_json::json!({}),
@@ -483,11 +673,19 @@ fn drawing_cmd(rest: &[String]) -> Result<(), String> {
 
 /// A new empty drawing; the extension is always `.cabdraw`.
 fn drawing_new(rest: &[String]) -> Result<(), String> {
-    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("drawing new: a file name is required"))?;
-    let source = opt(rest, "--source").ok_or_else(|| t("drawing new: --source <part.cabprt|project.cabprj> is required"))?;
+    let file = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("drawing new: a file name is required"))?;
+    let source = opt(rest, "--source")
+        .ok_or_else(|| t("drawing new: --source <part.cabprt|project.cabprj> is required"))?;
     let mut out = PathBuf::from(file);
     out.set_extension(design::DRAWING_EXT);
-    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| {
+        out.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     if name.is_empty() {
         return Err(t("drawing new: --name is required"));
     }
@@ -499,11 +697,19 @@ fn drawing_new(rest: &[String]) -> Result<(), String> {
 
 /// SVG of one sheet or HTML of all of them.
 fn drawing_export(rest: &[String]) -> Result<(), String> {
-    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("drawing export: a file name is required"))?;
+    let file = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("drawing export: a file name is required"))?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let doc = drawing_doc::Drawing::load(&text)?;
-    let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("svg"));
-    let data = if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("html")) {
+    let out = opt(rest, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(file).with_extension("svg"));
+    let data = if out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("html"))
+    {
         doc.html()?
     } else {
         let sheet = match opt(rest, "--sheet") {
@@ -524,7 +730,9 @@ fn drawing_export(rest: &[String]) -> Result<(), String> {
 /// Render document `.cabredr`: the camera, lights and output settings behind a render.
 fn render_doc_cmd(rest: &[String]) -> Result<(), String> {
     let Some(first) = rest.first() else {
-        return Err(t("renderdoc: a file is required, see cabinetcraft renderdoc --help"));
+        return Err(t(
+            "renderdoc: a file is required, see cabinetcraft renderdoc --help",
+        ));
     };
     match first.as_str() {
         "help" | "--help" | "-h" => {
@@ -535,14 +743,23 @@ fn render_doc_cmd(rest: &[String]) -> Result<(), String> {
             Ok(())
         }
         "new" => render_doc_new(&rest[1..]),
-        "settings" => render_doc_settings(rest.get(1).ok_or_else(|| t("renderdoc settings: a file is required"))?),
-        "render" => render_doc_render(rest.get(1).ok_or_else(|| t("renderdoc render: a file is required"))?, &rest[2..]),
+        "settings" => render_doc_settings(
+            rest.get(1)
+                .ok_or_else(|| t("renderdoc settings: a file is required"))?,
+        ),
+        "render" => render_doc_render(
+            rest.get(1)
+                .ok_or_else(|| t("renderdoc render: a file is required"))?,
+            &rest[2..],
+        ),
         file => match rest.get(1).map(String::as_str) {
             Some("settings") => render_doc_settings(file),
             Some("render") => render_doc_render(file, &rest[2..]),
             Some(cmd) => {
                 let params: serde_json::Value = match rest.get(2) {
-                    Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
+                    Some(j) => {
+                        serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?
+                    }
                     None => serde_json::json!({}),
                 };
                 let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
@@ -550,25 +767,36 @@ fn render_doc_cmd(rest: &[String]) -> Result<(), String> {
                 let before = doc.clone();
                 let out = render_doc::execute(&mut doc, cmd, &params)?;
                 if doc != before {
-                    cabinetcraft_core::write(file, doc.save()).map_err(|e| format!("{file}: {e}"))?;
+                    cabinetcraft_core::write(file, doc.save())
+                        .map_err(|e| format!("{file}: {e}"))?;
                 }
                 if !out.is_null() {
                     println!("{}", serde_json::to_string_pretty(&out).unwrap_or_default());
                 }
                 Ok(())
             }
-            None => Err(t("a command is required, see cabinetcraft renderdoc --help")),
+            None => Err(t(
+                "a command is required, see cabinetcraft renderdoc --help",
+            )),
         },
     }
 }
 
 /// A new render document for the given source; the extension is always `.cabredr`.
 fn render_doc_new(rest: &[String]) -> Result<(), String> {
-    let file = rest.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("renderdoc new: a file name is required"))?;
-    let source = opt(rest, "--source").ok_or_else(|| t("renderdoc new: --source <part.cabprt|project.cabprj> is required"))?;
+    let file = rest
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("renderdoc new: a file name is required"))?;
+    let source = opt(rest, "--source")
+        .ok_or_else(|| t("renderdoc new: --source <part.cabprt|project.cabprj> is required"))?;
     let mut out = PathBuf::from(file);
     out.set_extension(design::RENDER_EXT);
-    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| out.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
+    let name = opt(rest, "--name").map(str::to_string).unwrap_or_else(|| {
+        out.file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    });
     if name.is_empty() {
         return Err(t("renderdoc new: --name is required"));
     }
@@ -582,7 +810,10 @@ fn render_doc_new(rest: &[String]) -> Result<(), String> {
 fn render_doc_settings(file: &str) -> Result<(), String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let doc = render_doc::RenderDoc::load(&text)?;
-    println!("{}", serde_json::to_string_pretty(&doc.settings()).unwrap_or_default());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&doc.settings()).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -599,14 +830,19 @@ fn render_doc_render(file: &str, rest: &[String]) -> Result<(), String> {
         ceiling: doc.ceiling,
         front: false,
         detail: false,
-        target: target.iter().any(|v| *v != 0.0).then(|| target.map(|v| v as f32)),
+        target: target
+            .iter()
+            .any(|v| *v != 0.0)
+            .then(|| target.map(|v| v as f32)),
         zoom: doc.camera.zoom.map(|z| z as f32),
         supersample: None,
         // The document is the source of truth: the same fraction the GUI tab shows.
         open_doors: doc.open_doors as f32,
         open_drawers: doc.open_drawers as f32,
     };
-    let out = opt(rest, "-o").map(PathBuf::from).unwrap_or_else(|| Path::new(file).with_extension("png"));
+    let out = opt(rest, "-o")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(file).with_extension("png"));
     render::run_source(Path::new(&doc.source), &out, &options)?;
     println!("→ {}", out.display());
     Ok(())
@@ -626,16 +862,30 @@ fn library_cmd(rest: &[String]) -> Result<(), String> {
         "help" | "--help" | "-h" => {
             println!("{}", t("Part library commands:"));
             for (name, help) in [
-                ("reindex [dir ...]", "index parts and projects for search (default: the saved roots)"),
-                ("search <text> [--category C] [--tag T] [--material M] [--kind part|project] [--limit N]", "find parts and projects"),
-                ("tag <file.cabprt> [--categories a,b] [--tags x,y] [--description text]", "write the library facets into the part file"),
-                ("roots [dir ...]", "list the indexed directories, or set them"),
+                (
+                    "reindex [dir ...]",
+                    "index parts and projects for search (default: the saved roots)",
+                ),
+                (
+                    "search <text> [--category C] [--tag T] [--material M] [--kind part|project] [--limit N]",
+                    "find parts and projects",
+                ),
+                (
+                    "tag <file.cabprt> [--categories a,b] [--tags x,y] [--description text]",
+                    "write the library facets into the part file",
+                ),
+                (
+                    "roots [dir ...]",
+                    "list the indexed directories, or set them",
+                ),
             ] {
                 println!("  {name}\n      {}", t(help));
             }
             Ok(())
         }
-        other => Err(t(format!("library: unknown command “{other}”: reindex, search, tag or roots"))),
+        other => Err(t(format!(
+            "library: unknown command “{other}”: reindex, search, tag or roots"
+        ))),
     }
 }
 
@@ -644,29 +894,45 @@ fn library_reindex(dirs: &[String]) -> Result<(), String> {
     let roots = if dirs.is_empty() {
         let saved = partlib::roots();
         if saved.is_empty() {
-            return Err(t("library reindex: no roots saved yet — give a directory: cabinetcraft library reindex <dir>"));
+            return Err(t(
+                "library reindex: no roots saved yet — give a directory: cabinetcraft library reindex <dir>",
+            ));
         }
         saved
     } else {
-        let list = dirs.iter().map(|d| library_dir(d)).collect::<Result<Vec<_>, _>>()?;
+        let list = dirs
+            .iter()
+            .map(|d| library_dir(d))
+            .collect::<Result<Vec<_>, _>>()?;
         partlib::set_roots(&list)?;
         list
     };
     let mut index = partlib::Index::open()?;
     let stats = index.reindex(&roots)?;
-    println!("{}", t(format!("indexed: parts {}, projects {}, skipped {}, removed {}", stats.parts, stats.projects, stats.skipped, stats.removed)));
+    println!(
+        "{}",
+        t(format!(
+            "indexed: parts {}, projects {}, skipped {}, removed {}",
+            stats.parts, stats.projects, stats.skipped, stats.removed
+        ))
+    );
     Ok(())
 }
 
 fn library_search(args: &[String]) -> Result<(), String> {
-    let text = args.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("library search: a search text is required"))?;
+    let text = args
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("library search: a search text is required"))?;
     let kind = match opt(args, "--kind") {
         Some(k @ ("part" | "project")) => Some(k.to_string()),
         Some(k) => return Err(t(format!("--kind: part or project is required, not “{k}”"))),
         None => None,
     };
     let limit = match opt(args, "--limit") {
-        Some(v) => v.parse::<usize>().map_err(|_| t(format!("--limit: not a number “{v}”")))?,
+        Some(v) => v
+            .parse::<usize>()
+            .map_err(|_| t(format!("--limit: not a number “{v}”")))?,
         None => 200,
     };
     let query = Search {
@@ -690,7 +956,10 @@ fn library_search(args: &[String]) -> Result<(), String> {
 
 /// Writes the library facets into a part file; facets without a flag keep their current value.
 fn library_tag(args: &[String]) -> Result<(), String> {
-    let file = args.first().filter(|a| !a.starts_with("--")).ok_or_else(|| t("library tag: a part file is required"))?;
+    let file = args
+        .first()
+        .filter(|a| !a.starts_with("--"))
+        .ok_or_else(|| t("library tag: a part file is required"))?;
     let path = Path::new(file);
     if !design::is_part_file(path) {
         return Err(t(format!("{file}: a part file (.cabprt) is required")));
@@ -705,7 +974,9 @@ fn library_tag(args: &[String]) -> Result<(), String> {
         Some(v) => split_list(v),
         None => part.tags.clone(),
     };
-    let description = opt(args, "--description").map(str::to_string).unwrap_or_else(|| part.description.clone());
+    let description = opt(args, "--description")
+        .map(str::to_string)
+        .unwrap_or_else(|| part.description.clone());
     let mut index = partlib::Index::open()?;
     let entry = index.set_metadata(path, &categories, &tags, &description)?;
     println!("{}", entry_line(&entry));
@@ -717,14 +988,20 @@ fn library_roots(args: &[String]) -> Result<(), String> {
     if args.is_empty() {
         let roots = partlib::roots();
         if roots.is_empty() {
-            println!("{}", t("no library roots: add one with cabinetcraft library roots <dir>"));
+            println!(
+                "{}",
+                t("no library roots: add one with cabinetcraft library roots <dir>")
+            );
         }
         for r in roots {
             println!("{}", r.display());
         }
         return Ok(());
     }
-    let list = args.iter().map(|d| library_dir(d)).collect::<Result<Vec<_>, _>>()?;
+    let list = args
+        .iter()
+        .map(|d| library_dir(d))
+        .collect::<Result<Vec<_>, _>>()?;
     partlib::set_roots(&list)?;
     for r in &list {
         println!("{}", r.display());
@@ -758,14 +1035,23 @@ fn entry_line(e: &partlib::Entry) -> String {
 
 /// Comma-separated list: trimmed, empty items dropped.
 fn split_list(text: &str) -> Vec<String> {
-    text.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect()
+    text.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
 }
 
 fn dump(n: &Node, depth: usize, max: usize) {
     if depth > max {
         return;
     }
-    println!("{}{} {}", "  ".repeat(depth), n.name, panel::describe(&n.value));
+    println!(
+        "{}{} {}",
+        "  ".repeat(depth),
+        n.name,
+        panel::describe(&n.value)
+    );
     for c in &n.children {
         dump(c, depth + 1, max);
     }

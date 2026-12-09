@@ -53,7 +53,11 @@ pub struct Overrides {
 
 impl Overrides {
     pub fn is_empty(&self) -> bool {
-        self.cabinet.is_none() && self.width.is_none() && self.height.is_none() && self.depth.is_none() && self.materials.is_empty()
+        self.cabinet.is_none()
+            && self.width.is_none()
+            && self.height.is_none()
+            && self.depth.is_none()
+            && self.materials.is_empty()
     }
 }
 
@@ -81,7 +85,11 @@ impl Instance {
         let o = &self.overrides;
         if !o.is_empty() {
             let idx = match o.cabinet {
-                Some(id) => p.cabinets.iter().position(|c| c.id == id).ok_or_else(|| format!("no cabinet {id} in “{}”", self.name))?,
+                Some(id) => p
+                    .cabinets
+                    .iter()
+                    .position(|c| c.id == id)
+                    .ok_or_else(|| format!("no cabinet {id} in “{}”", self.name))?,
                 None => 0,
             };
             if p.cabinets.is_empty() {
@@ -99,7 +107,11 @@ impl Instance {
                             return Err(format!("no material “{name}” in “{}”", self.name));
                         }
                     }
-                    other => return Err(format!("unknown component “{other}”: use body, door, back or edge")),
+                    other => {
+                        return Err(format!(
+                            "unknown component “{other}”: use body, door, back or edge"
+                        ));
+                    }
                 }
             }
             let c = &mut p.cabinets[idx];
@@ -151,17 +163,29 @@ impl Instance {
 
     /// Overall bounding box of the instance, from its built parts.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(self.parts()?.iter().map(|p| (p.origin, add(p.origin, p.size)))))
+        Ok(union(
+            self.parts()?
+                .iter()
+                .map(|p| (p.origin, add(p.origin, p.size))),
+        ))
     }
 
     /// Materials this instance can use for component overrides (the snapshot's copies).
     pub fn materials(&self) -> Vec<String> {
-        self.snapshot.materials.iter().map(|m| m.name.clone()).collect()
+        self.snapshot
+            .materials
+            .iter()
+            .map(|m| m.name.clone())
+            .collect()
     }
 
     /// Cabinets in the snapshot, for choosing the override target.
     pub fn cabinets(&self) -> Vec<(u32, String)> {
-        self.snapshot.cabinets.iter().map(|c| (c.id, c.name.clone())).collect()
+        self.snapshot
+            .cabinets
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
     }
 }
 
@@ -263,14 +287,23 @@ impl Assembly {
     }
 
     /// Adds a part from a `.cabprt` (or `.dcraft`) file as a frozen snapshot.
-    pub fn add(&mut self, path: &std::path::Path, name: Option<&str>, position: [f64; 3], rotation: f64) -> Result<u32, String> {
+    pub fn add(
+        &mut self,
+        path: &std::path::Path,
+        name: Option<&str>,
+        position: [f64; 3],
+        rotation: f64,
+    ) -> Result<u32, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut part = Project::load(&text)?;
         // The hash is of the file as it is on disk, before the snapshot gets a id of its own.
         let hash = part.content_hash();
         part.ensure_uid();
         let id = self.next_id();
-        let name = name.map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| part.name.clone());
+        let name = name
+            .map(str::to_string)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| part.name.clone());
         if name.is_empty() {
             return Err("the part has no name; give one".into());
         }
@@ -291,20 +324,44 @@ impl Assembly {
     }
 
     /// One part inserted with its snapshot already loaded (used by the GUI and MCP).
-    pub fn add_snapshot(&mut self, mut part: Project, source: Source, name: Option<&str>, position: [f64; 3], rotation: f64) -> u32 {
+    pub fn add_snapshot(
+        &mut self,
+        mut part: Project,
+        source: Source,
+        name: Option<&str>,
+        position: [f64; 3],
+        rotation: f64,
+    ) -> u32 {
         part.ensure_uid();
         let id = self.next_id();
-        let name = name.map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| part.name.clone());
-        self.instances.push(Instance { id, name, source, snapshot: part, position, rotation, overrides: Overrides::default() });
+        let name = name
+            .map(str::to_string)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| part.name.clone());
+        self.instances.push(Instance {
+            id,
+            name,
+            source,
+            snapshot: part,
+            position,
+            rotation,
+            overrides: Overrides::default(),
+        });
         id
     }
 
     pub fn instance(&self, id: u32) -> Result<&Instance, String> {
-        self.instances.iter().find(|i| i.id == id).ok_or_else(|| format!("no instance {id}"))
+        self.instances
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("no instance {id}"))
     }
 
     pub fn instance_mut(&mut self, id: u32) -> Result<&mut Instance, String> {
-        self.instances.iter_mut().find(|i| i.id == id).ok_or_else(|| format!("no instance {id}"))
+        self.instances
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("no instance {id}"))
     }
 
     /// All parts in project coordinates: instances, walls and floors.
@@ -324,7 +381,11 @@ impl Assembly {
 
     /// Bounding box of everything in the project.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(self.parts()?.iter().map(|p| (p.origin, add(p.origin, p.size)))))
+        Ok(union(
+            self.parts()?
+                .iter()
+                .map(|p| (p.origin, add(p.origin, p.size))),
+        ))
     }
 
     /// Compares each embedded snapshot with its source file.
@@ -375,14 +436,17 @@ impl Assembly {
             .instances
             .iter()
             .map(|i| {
-                let (lo, hi) = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+                let (lo, hi) = i
+                    .bounds()?
+                    .ok_or_else(|| format!("“{}” has no parts", i.name))?;
                 Ok((i.id, i.name.clone(), lo, hi))
             })
             .collect::<Result<_, String>>()?;
         let mut out = Vec::new();
         for (k, a) in bounds.iter().enumerate() {
             for b in &bounds[k + 1..] {
-                let overlap = (0..3).all(|j| a.2[j] < b.3[j] - tolerance && b.2[j] < a.3[j] - tolerance);
+                let overlap =
+                    (0..3).all(|j| a.2[j] < b.3[j] - tolerance && b.2[j] < a.3[j] - tolerance);
                 if overlap {
                     out.push(format!("“{}” and “{}” overlap", a.1, b.1));
                 }
@@ -403,9 +467,14 @@ impl Assembly {
             return Err("the project has no parts to cut".into());
         }
         let sheets = crate::cut::sheet_map(&self.materials()?, params);
-        Ok(crate::cut::run(&mut self.cut, &groups, params, &sheets, name))
+        Ok(crate::cut::run(
+            &mut self.cut,
+            &groups,
+            params,
+            &sheets,
+            name,
+        ))
     }
-
 
     /// Converts the whole project (instances, walls and floors) into a free-panel part document.
     /// It is the bridge for exporters and the render helper, which take one part project.
@@ -446,7 +515,10 @@ impl Assembly {
                     gloss: 0.0,
                 });
             }
-            let frame = part.panel.frame.ok_or_else(|| format!("part “{}” has no position", part.panel.name))?;
+            let frame = part
+                .panel
+                .frame
+                .ok_or_else(|| format!("part “{}” has no position", part.panel.name))?;
             let id = p.next_id();
             p.objects.push(design::Object::Panel(design::FreePanel {
                 id,
@@ -501,15 +573,28 @@ impl Assembly {
             }
         }
         let sheets = self.cut.selected_run().map_or(0, |r| r.sheets());
-        Ok(crate::budget::build(&parts, &materials, &edges, &hardware, sheets, &self.prices))
+        Ok(crate::budget::build(
+            &parts,
+            &materials,
+            &edges,
+            &hardware,
+            sheets,
+            &self.prices,
+        ))
     }
 
     pub fn wall_mut(&mut self, id: u32) -> Result<&mut Wall, String> {
-        self.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| format!("no wall {id}"))
+        self.walls
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| format!("no wall {id}"))
     }
 
     pub fn floor_mut(&mut self, id: u32) -> Result<&mut Floor, String> {
-        self.floors.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no floor {id}"))
+        self.floors
+            .iter_mut()
+            .find(|f| f.id == id)
+            .ok_or_else(|| format!("no floor {id}"))
     }
 }
 
@@ -564,16 +649,27 @@ fn source_status(i: &Instance) -> SourceStatus {
             },
         }
     };
-    SourceStatus { instance: i.id, name: i.name.clone(), path: i.source.path.clone(), state }
+    SourceStatus {
+        instance: i.id,
+        name: i.name.clone(),
+        path: i.source.path.clone(),
+        state,
+    }
 }
 
 /// A wall as one panel per segment: length × height, thickness across.
 fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
     if w.points.len() < 2 {
-        return Err(format!("wall {} “{}”: at least two points are needed", w.id, w.name));
+        return Err(format!(
+            "wall {} “{}”: at least two points are needed",
+            w.id, w.name
+        ));
     }
     if w.height <= 0.0 || w.thickness <= 0.0 {
-        return Err(format!("wall {} “{}”: height and thickness must be positive", w.id, w.name));
+        return Err(format!(
+            "wall {} “{}”: height and thickness must be positive",
+            w.id, w.name
+        ));
     }
     let mut out = Vec::new();
     for (k, pair) in w.points.windows(2).enumerate() {
@@ -605,28 +701,53 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
 }
 
 fn wall_name(w: &Wall, k: usize) -> String {
-    if w.name.is_empty() { format!("Wall {}", w.id) } else if w.points.len() > 2 { format!("{} {k}", w.name) } else { w.name.clone() }
+    if w.name.is_empty() {
+        format!("Wall {}", w.id)
+    } else if w.points.len() > 2 {
+        format!("{} {k}", w.name)
+    } else {
+        w.name.clone()
+    }
 }
 
 /// Floor panel: the polygon in plan, thickness downward from `top`.
 fn floor_part(f: &Floor) -> Result<Part, String> {
     if f.points.len() < 3 {
-        return Err(format!("floor {} “{}”: at least three points are needed", f.id, f.name));
+        return Err(format!(
+            "floor {} “{}”: at least three points are needed",
+            f.id, f.name
+        ));
     }
     if f.thickness <= 0.0 {
-        return Err(format!("floor {} “{}”: thickness must be positive", f.id, f.name));
+        return Err(format!(
+            "floor {} “{}”: thickness must be positive",
+            f.id, f.name
+        ));
     }
-    let (minx, minz) = f.points.iter().fold((f64::MAX, f64::MAX), |(x, z), p| (x.min(p[0]), z.min(p[1])));
-    let (maxx, maxz) = f.points.iter().fold((f64::MIN, f64::MIN), |(x, z), p| (x.max(p[0]), z.max(p[1])));
+    let (minx, minz) = f
+        .points
+        .iter()
+        .fold((f64::MAX, f64::MAX), |(x, z), p| (x.min(p[0]), z.min(p[1])));
+    let (maxx, maxz) = f
+        .points
+        .iter()
+        .fold((f64::MIN, f64::MIN), |(x, z), p| (x.max(p[0]), z.max(p[1])));
     let segs = (0..f.points.len())
         .map(|k| {
             let a = [f.points[k][0] - minx, f.points[k][1] - minz];
             let b = f.points[(k + 1) % f.points.len()];
-            crate::contour::Seg::Line { a, b: [b[0] - minx, b[1] - minz] }
+            crate::contour::Seg::Line {
+                a,
+                b: [b[0] - minx, b[1] - minz],
+            }
         })
         .collect();
     let panel = Panel {
-        name: if f.name.is_empty() { format!("Floor {}", f.id) } else { f.name.clone() },
+        name: if f.name.is_empty() {
+            format!("Floor {}", f.id)
+        } else {
+            f.name.clone()
+        },
         pos: String::new(),
         designation: String::new(),
         material: f.material.clone(),
@@ -636,7 +757,11 @@ fn floor_part(f: &Floor) -> Result<Part, String> {
         texture: Texture::Default,
         edges: Vec::new(),
         // X → X, Y → Z; the thickness (Z) then points down.
-        frame: Some(Frame::new([minx, f.top, minz], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+        frame: Some(Frame::new(
+            [minx, f.top, minz],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )),
         holes: Vec::new(),
         grooves: Vec::new(),
     };
@@ -646,10 +771,22 @@ fn floor_part(f: &Floor) -> Result<Part, String> {
 fn rect_segs(w: f64, h: f64) -> Vec<crate::contour::Seg> {
     use crate::contour::Seg;
     vec![
-        Seg::Line { a: [0.0, 0.0], b: [w, 0.0] },
-        Seg::Line { a: [w, 0.0], b: [w, h] },
-        Seg::Line { a: [w, h], b: [0.0, h] },
-        Seg::Line { a: [0.0, h], b: [0.0, 0.0] },
+        Seg::Line {
+            a: [0.0, 0.0],
+            b: [w, 0.0],
+        },
+        Seg::Line {
+            a: [w, 0.0],
+            b: [w, h],
+        },
+        Seg::Line {
+            a: [w, h],
+            b: [0.0, h],
+        },
+        Seg::Line {
+            a: [0.0, h],
+            b: [0.0, 0.0],
+        },
     ]
 }
 
@@ -661,7 +798,10 @@ fn union(it: impl Iterator<Item = ([f64; 3], [f64; 3])>) -> Option<Bounds> {
     it.fold(None, |acc, (lo, hi)| {
         Some(match acc {
             None => (lo, hi),
-            Some((a, b)) => (std::array::from_fn(|k| a[k].min(lo[k])), std::array::from_fn(|k| b[k].max(hi[k]))),
+            Some((a, b)) => (
+                std::array::from_fn(|k| a[k].min(lo[k])),
+                std::array::from_fn(|k| b[k].max(hi[k])),
+            ),
         })
     })
 }
@@ -697,10 +837,18 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"name": p.name, "client": p.client}))
         }
         "instance.add" => {
-            let path = args.get("path").and_then(Value::as_str).ok_or("path is required")?;
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or("path is required")?;
             let pos = vec3(args.get("position")).unwrap_or([0.0; 3]);
             let rot = args.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
-            let id = p.add(std::path::Path::new(path), args.get("name").and_then(Value::as_str), pos, rot)?;
+            let id = p.add(
+                std::path::Path::new(path),
+                args.get("name").and_then(Value::as_str),
+                pos,
+                rot,
+            )?;
             Ok(json!({"id": id}))
         }
         "instance.set" => {
@@ -728,7 +876,12 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if let Some(v) = args.get("depth").and_then(Value::as_f64) {
                 i.overrides.depth = Some(v);
             }
-            for (key, component) in [("material", "body"), ("door_material", "door"), ("back_material", "back"), ("edge", "edge")] {
+            for (key, component) in [
+                ("material", "body"),
+                ("door_material", "door"),
+                ("back_material", "back"),
+                ("edge", "edge"),
+            ] {
                 if let Some(v) = args.get(key).and_then(Value::as_str) {
                     i.overrides.materials.insert(component.into(), v.into());
                 }
@@ -783,7 +936,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             let side = args.get("side").and_then(Value::as_str).unwrap_or("right");
             let gap = args.get("gap").and_then(Value::as_f64).unwrap_or(0.0);
-            let (alo, ahi) = p.instance(id)?.bounds()?.ok_or("the instance has no parts")?;
+            let (alo, ahi) = p
+                .instance(id)?
+                .bounds()?
+                .ok_or("the instance has no parts")?;
             let (blo, bhi) = p.instance(to)?.bounds()?.ok_or("the target has no parts")?;
             let (dx, dz) = match side {
                 "left" => (blo[0] - gap - ahi[0], 0.0),
@@ -813,7 +969,11 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"id": id, "updated": true}))
         }
         "instance.sync_all" => {
-            let n = p.sync_all(args.get("only_changed").and_then(Value::as_bool).unwrap_or(true))?;
+            let n = p.sync_all(
+                args.get("only_changed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            )?;
             Ok(json!({"updated": n}))
         }
         "instance.status" => {
@@ -831,11 +991,19 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             p.walls.push(Wall {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 points,
                 height,
                 thickness,
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 base: args.get("base").and_then(Value::as_f64).unwrap_or(0.0),
             });
             Ok(json!({"id": id}))
@@ -878,10 +1046,18 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             p.floors.push(Floor {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 points,
                 thickness,
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 top: args.get("top").and_then(Value::as_f64).unwrap_or(0.0),
             });
             Ok(json!({"id": id}))
@@ -918,8 +1094,14 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         "project.validate" => {
             let collisions = p.collisions(1.0)?;
             let status = p.source_status();
-            let changed: Vec<u32> = status.iter().filter(|s| s.state == SourceState::Changed).map(|s| s.instance).collect();
-            Ok(json!({"collisions": collisions, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}))
+            let changed: Vec<u32> = status
+                .iter()
+                .filter(|s| s.state == SourceState::Changed)
+                .map(|s| s.instance)
+                .collect();
+            Ok(
+                json!({"collisions": collisions, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}),
+            )
         }
         "cut.plan" => {
             let groups = p.cut_groups()?;
@@ -931,7 +1113,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "cut.run" => {
             let params = params_arg(args);
-            let name = args.get("name").and_then(Value::as_str).unwrap_or("Cut run");
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Cut run");
             let id = p.cut_run(name, params)?;
             let run = p.cut.get(id).ok_or("the run disappeared")?;
             Ok(run.summary())
@@ -954,7 +1139,17 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "cut.refresh" => {
             let groups = p.cut_groups()?;
-            let sheets = crate::cut::sheet_map(&p.materials()?, p.cut.runs.first().map_or(crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }, |r| r.params));
+            let sheets = crate::cut::sheet_map(
+                &p.materials()?,
+                p.cut.runs.first().map_or(
+                    crate::nest::Params {
+                        sheet: (2800.0, 2070.0),
+                        kerf: 4.0,
+                        trim: 10.0,
+                    },
+                    |r| r.params,
+                ),
+            );
             p.cut.refresh(&groups, &sheets);
             Ok(json!({"runs": p.cut.runs.len()}))
         }
@@ -964,14 +1159,23 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "budget.set_price" => {
             let kind = budget_kind(args)?;
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
-            let price = args.get("price").and_then(Value::as_f64).ok_or("price is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
+            let price = args
+                .get("price")
+                .and_then(Value::as_f64)
+                .ok_or("price is required")?;
             p.prices.insert(crate::budget::key(kind, name), price);
             Ok(json!({"prices": p.prices}))
         }
         "budget.clear_price" => {
             let kind = budget_kind(args)?;
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
             p.prices.remove(&crate::budget::key(kind, name));
             Ok(json!({"prices": p.prices}))
         }
@@ -996,17 +1200,29 @@ fn u32_arg(v: &Value, key: &str) -> Result<u32, String> {
 }
 
 fn f64_arg(v: &Value, key: &str) -> Result<f64, String> {
-    v.get(key).and_then(Value::as_f64).ok_or_else(|| format!("{key} is required"))
+    v.get(key)
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("{key} is required"))
 }
 
 fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
     let a = v?.as_array()?;
-    (a.len() == 3).then(|| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)])
+    (a.len() == 3).then(|| {
+        [
+            a[0].as_f64().unwrap_or(0.0),
+            a[1].as_f64().unwrap_or(0.0),
+            a[2].as_f64().unwrap_or(0.0),
+        ]
+    })
 }
 
 fn params_arg(v: &Value) -> crate::nest::Params {
     let sheet = v.get("sheet").and_then(Value::as_array).and_then(|a| {
-        if a.len() == 2 { Some((a[0].as_f64()?, a[1].as_f64()?)) } else { None }
+        if a.len() == 2 {
+            Some((a[0].as_f64()?, a[1].as_f64()?))
+        } else {
+            None
+        }
     });
     crate::nest::Params {
         sheet: sheet.unwrap_or((2800.0, 2070.0)),
@@ -1026,11 +1242,22 @@ fn budget_kind(v: &Value) -> Result<crate::budget::Kind, String> {
 }
 
 fn points_arg(v: &Value, key: &str) -> Result<Vec<[f64; 2]>, String> {
-    let a = v.get(key).and_then(Value::as_array).ok_or_else(|| format!("{key} is required"))?;
+    let a = v
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{key} is required"))?;
     a.iter()
         .map(|p| {
-            let p = p.as_array().filter(|p| p.len() == 2).ok_or_else(|| format!("{key}: every point is [x, z]"))?;
-            Ok([p[0].as_f64().ok_or_else(|| format!("{key}: not a number"))?, p[1].as_f64().ok_or_else(|| format!("{key}: not a number"))?])
+            let p = p
+                .as_array()
+                .filter(|p| p.len() == 2)
+                .ok_or_else(|| format!("{key}: every point is [x, z]"))?;
+            Ok([
+                p[0].as_f64()
+                    .ok_or_else(|| format!("{key}: not a number"))?,
+                p[1].as_f64()
+                    .ok_or_else(|| format!("{key}: not a number"))?,
+            ])
         })
         .collect()
 }
@@ -1038,31 +1265,64 @@ fn points_arg(v: &Value, key: &str) -> Result<Vec<[f64; 2]>, String> {
 /// Commands of a project document, for `--help` and MCP.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("project.get", "the whole project document as JSON"),
-    ("project.metadata", "{name?, client?, notes?} — project title, client and notes"),
-    ("instance.add", "{path, name?, position?: [x,y,z], rotation?} — place a .cabprt as a frozen snapshot"),
-    ("instance.set", "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one"),
+    (
+        "project.metadata",
+        "{name?, client?, notes?} — project title, client and notes",
+    ),
+    (
+        "instance.add",
+        "{path, name?, position?: [x,y,z], rotation?} — place a .cabprt as a frozen snapshot",
+    ),
+    (
+        "instance.set",
+        "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one",
+    ),
     ("instance.reset", "{id} — drop every override"),
-    ("instance.join", "{id, to, side: left|right|back|front, gap?: mm} — align an instance against another one"),
+    (
+        "instance.join",
+        "{id, to, side: left|right|back|front, gap?: mm} — align an instance against another one",
+    ),
     ("instance.remove", "{id}"),
-    ("instance.sync", "{id} — update the snapshot from its source part, keeping overrides"),
+    (
+        "instance.sync",
+        "{id} — update the snapshot from its source part, keeping overrides",
+    ),
     ("instance.sync_all", "{only_changed?: true}"),
     ("instance.status", "— embedded snapshot vs source file"),
-    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?}"),
-    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?}"),
+    (
+        "wall.add",
+        "{points: [[x,z],…], height, thickness, material?, name?, base?}",
+    ),
+    (
+        "wall.set",
+        "{id, points?, height?, thickness?, material?, name?, base?}",
+    ),
     ("wall.remove", "{id}"),
-    ("floor.add", "{points: [[x,z],…], thickness, material?, name?, top?}"),
-    ("floor.set", "{id, points?, thickness?, material?, name?, top?}"),
+    (
+        "floor.add",
+        "{points: [[x,z],…], thickness, material?, name?, top?}",
+    ),
+    (
+        "floor.set",
+        "{id, points?, thickness?, material?, name?, top?}",
+    ),
     ("floor.remove", "{id}"),
     ("project.validate", "— overlaps and changed sources"),
     ("project.info", "— counts and bounds"),
     ("cut.plan", "— consolidated cut list"),
-    ("cut.run", "{name?, sheet?: [length, width], kerf?, trim?} → run summary"),
+    (
+        "cut.run",
+        "{name?, sheet?: [length, width], kerf?, trim?} → run summary",
+    ),
     ("cut.history", "— runs and the selected one"),
     ("cut.select", "{id}"),
     ("cut.remove", "{id}"),
     ("cut.refresh", "— re-nest kept runs after the parts changed"),
     ("budget.get", "— boards, edges and hardware with prices"),
-    ("budget.set_price", "{kind: board|edge|hardware, name, price}"),
+    (
+        "budget.set_price",
+        "{kind: board|edge|hardware, name, price}",
+    ),
     ("budget.clear_price", "{kind, name}"),
 ];
 
@@ -1072,7 +1332,10 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-project-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "cabinetcraft-project-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1081,7 +1344,11 @@ mod tests {
     /// A valid part file with one 600 mm base cabinet.
     fn part(dir: &std::path::Path, width: f64) -> std::path::PathBuf {
         let mut s = crate::design::Session::new(Project::new("Base 600"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "price": 25.0})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Board", "thickness": 18.0, "price": 25.0}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
         let file = dir.join("base.cabprt");
         crate::write(&file, s.project.save()).unwrap();
@@ -1094,7 +1361,12 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "García");
         let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0, "door_material": "Board"})).unwrap();
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": id, "width": 500.0, "door_material": "Board"}),
+        )
+        .unwrap();
         let resolved = a.instance(id).unwrap().resolved().unwrap();
         assert_eq!(resolved.cabinets[0].width, 500.0);
         // The file on disk still has 600.
@@ -1112,7 +1384,14 @@ mod tests {
         let before = a.instance(id).unwrap().overrides.clone();
         assert!(execute(&mut a, "instance.set", &json!({"id": id, "width": -10.0})).is_err());
         assert_eq!(a.instance(id).unwrap().overrides, before);
-        assert!(execute(&mut a, "instance.set", &json!({"id": id, "door_material": "Nope"})).is_err());
+        assert!(
+            execute(
+                &mut a,
+                "instance.set",
+                &json!({"id": id, "door_material": "Nope"})
+            )
+            .is_err()
+        );
         assert_eq!(a.instance(id).unwrap().overrides, before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1158,26 +1437,54 @@ mod tests {
         execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0})).unwrap();
         let groups = a.cut_groups().unwrap();
         assert!(groups.iter().any(|g| g.length > 400.0 && g.qty > 0));
-        let run = a.cut_run("Try 1", crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }).unwrap();
+        let run = a
+            .cut_run(
+                "Try 1",
+                crate::nest::Params {
+                    sheet: (2800.0, 2070.0),
+                    kerf: 4.0,
+                    trim: 10.0,
+                },
+            )
+            .unwrap();
         assert_eq!(a.cut.selected, Some(run));
         let b = a.budget().unwrap();
-        assert!(b.rows.iter().any(|r| r.kind == crate::budget::Kind::Board && r.qty > 0.0));
+        assert!(
+            b.rows
+                .iter()
+                .any(|r| r.kind == crate::budget::Kind::Board && r.qty > 0.0)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
 
     #[test]
     fn cut_nests_each_material_on_its_own_sheet() {
         let dir = scratch("materials");
         let mut s = crate::design::Session::new(Project::new("Two materials"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "sheet": [2800.0, 2070.0], "price": 25.0})).unwrap();
-        s.execute("material.add", &json!({"name": "Door", "thickness": 18.0, "sheet": [2400.0, 1200.0], "price": 40.0})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Board", "thickness": 18.0, "sheet": [2800.0, 2070.0], "price": 25.0}),
+        )
+        .unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Door", "thickness": 18.0, "sheet": [2400.0, 1200.0], "price": 40.0}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1, "door_material": "Door"})).unwrap();
         let file = dir.join("two.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         let mut a = Assembly::new("Kitchen", "");
         a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        a.cut_run("Materials", crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }).unwrap();
+        a.cut_run(
+            "Materials",
+            crate::nest::Params {
+                sheet: (2800.0, 2070.0),
+                kerf: 4.0,
+                trim: 10.0,
+            },
+        )
+        .unwrap();
         let run = a.cut.selected_run().unwrap();
         assert_eq!(run.boards.len(), 2);
         let board = run.boards.iter().find(|b| b.material == "Board").unwrap();
@@ -1187,8 +1494,6 @@ mod tests {
         assert!(door.parts() > 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-
 
     #[test]
     fn project_converts_to_a_part_project_for_exporters() {
@@ -1210,7 +1515,12 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [900.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "instance.join", &json!({"id": right, "to": left, "side": "right", "gap": 0.0})).unwrap();
+        execute(
+            &mut a,
+            "instance.join",
+            &json!({"id": right, "to": left, "side": "right", "gap": 0.0}),
+        )
+        .unwrap();
         let (llo, lhi) = a.instance(left).unwrap().bounds().unwrap().unwrap();
         let (rlo, _) = a.instance(right).unwrap().bounds().unwrap().unwrap();
         assert!((rlo[0] - lhi[0]).abs() < 0.01 && llo[0] == 0.0);
@@ -1246,4 +1556,3 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
-

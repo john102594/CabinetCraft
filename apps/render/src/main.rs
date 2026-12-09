@@ -25,8 +25,7 @@ fn main() {
                 && (*i == 0
                     || !matches!(
                         args[i - 1].as_str(),
-                        "-o"
-                            | "--width"
+                        "-o" | "--width"
                             | "--height"
                             | "--view"
                             | "--ss"
@@ -70,7 +69,10 @@ fn main() {
                 _ => fail("--view: expected yaw,pitch in degrees, for example 38,22"),
             }
         }
-        None if detail => View { yaw: 24.0, pitch: 10.0 },
+        None if detail => View {
+            yaw: 24.0,
+            pitch: 10.0,
+        },
         None => View::default(),
     };
     let target = value("--target").map(|v| {
@@ -126,7 +128,12 @@ fn main() {
         Ok(report) => {
             eprintln!(
                 "parts {}, triangles {}, materials {}, textures {}, bounds {:?}..{:?}",
-                report.parts, report.triangles, report.materials, report.textures, report.bounds.0, report.bounds.1
+                report.parts,
+                report.triangles,
+                report.materials,
+                report.textures,
+                report.bounds.0,
+                report.bounds.1
             );
             println!("{}", output.display());
         }

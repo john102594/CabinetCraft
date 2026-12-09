@@ -26,7 +26,12 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Camera { yaw: 35.0, pitch: 20.0, target: [0.0; 3], zoom: None }
+        Camera {
+            yaw: 35.0,
+            pitch: 20.0,
+            target: [0.0; 3],
+            zoom: None,
+        }
     }
 }
 
@@ -133,7 +138,15 @@ impl RenderDoc {
             shadows: true,
             ceiling: true,
             background: default_background(),
-            lights: vec![Light { id: 1, name: "Sun".into(), kind: LightKind::Sun, at: [-0.4, -0.8, -0.35], intensity: 1.0, color: default_color(), shadows: true }],
+            lights: vec![Light {
+                id: 1,
+                name: "Sun".into(),
+                kind: LightKind::Sun,
+                at: [-0.4, -0.8, -0.35],
+                intensity: 1.0,
+                color: default_color(),
+                shadows: true,
+            }],
             open_doors: 0.0,
             open_drawers: 0.0,
             materials: BTreeMap::new(),
@@ -171,14 +184,20 @@ impl RenderDoc {
         }
         for l in &self.lights {
             if !(0.0..=10.0).contains(&l.intensity) {
-                return Err(format!("light “{}”: intensity must be between 0 and 10", l.name));
+                return Err(format!(
+                    "light “{}”: intensity must be between 0 and 10",
+                    l.name
+                ));
             }
         }
         Ok(())
     }
 
     pub fn light_mut(&mut self, id: u32) -> Result<&mut Light, String> {
-        self.lights.iter_mut().find(|l| l.id == id).ok_or_else(|| format!("no light {id}"))
+        self.lights
+            .iter_mut()
+            .find(|l| l.id == id)
+            .ok_or_else(|| format!("no light {id}"))
     }
 
     fn next_light(&self) -> u32 {
@@ -263,7 +282,10 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
                 c.target = v;
             }
             if args.get("zoom").is_some() {
-                c.zoom = args.get("zoom").and_then(Value::as_f64).filter(|z| *z > 0.0);
+                c.zoom = args
+                    .get("zoom")
+                    .and_then(Value::as_f64)
+                    .filter(|z| *z > 0.0);
             }
             r.validate()?;
             Ok(json!({"camera": r.camera}))
@@ -272,21 +294,32 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
             let id = r.next_light();
             r.lights.push(Light {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or("Light").into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Light")
+                    .into(),
                 kind: match args.get("kind").and_then(Value::as_str) {
                     Some("point") => LightKind::Point,
                     _ => LightKind::Sun,
                 },
                 at: args.get("at").and_then(vec3).unwrap_or([0.0; 3]),
                 intensity: args.get("intensity").and_then(Value::as_f64).unwrap_or(1.0),
-                color: args.get("color").and_then(vec3_u8).unwrap_or_else(default_color),
+                color: args
+                    .get("color")
+                    .and_then(vec3_u8)
+                    .unwrap_or_else(default_color),
                 shadows: args.get("shadows").and_then(Value::as_bool).unwrap_or(true),
             });
             r.validate()?;
             Ok(json!({"id": id}))
         }
         "light.set" => {
-            let id = args.get("id").and_then(Value::as_u64).map(|v| v as u32).ok_or("id is required")?;
+            let id = args
+                .get("id")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32)
+                .ok_or("id is required")?;
             let l = r.light_mut(id)?;
             if let Some(v) = args.get("name").and_then(Value::as_str) {
                 l.name = v.into();
@@ -307,7 +340,11 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"id": id}))
         }
         "light.remove" => {
-            let id = args.get("id").and_then(Value::as_u64).map(|v| v as u32).ok_or("id is required")?;
+            let id = args
+                .get("id")
+                .and_then(Value::as_u64)
+                .map(|v| v as u32)
+                .ok_or("id is required")?;
             let n = r.lights.len();
             r.lights.retain(|l| l.id != id);
             if r.lights.len() == n {
@@ -316,13 +353,22 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"removed": id}))
         }
         "material.set" => {
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
-            let to = args.get("value").and_then(Value::as_str).ok_or("value is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
+            let to = args
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or("value is required")?;
             r.materials.insert(name.into(), to.into());
             Ok(json!({"materials": r.materials}))
         }
         "material.remove" => {
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
             r.materials.remove(name);
             Ok(json!({"materials": r.materials}))
         }
@@ -332,23 +378,50 @@ fn execute_on(r: &mut RenderDoc, command: &str, args: &Value) -> Result<Value, S
 
 fn vec3(v: &Value) -> Option<[f64; 3]> {
     let a = v.as_array()?;
-    (a.len() == 3).then(|| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)])
+    (a.len() == 3).then(|| {
+        [
+            a[0].as_f64().unwrap_or(0.0),
+            a[1].as_f64().unwrap_or(0.0),
+            a[2].as_f64().unwrap_or(0.0),
+        ]
+    })
 }
 
 fn vec3_u8(v: &Value) -> Option<[u8; 3]> {
     let a = v.as_array()?;
-    (a.len() == 3).then(|| [a[0].as_u64().unwrap_or(255) as u8, a[1].as_u64().unwrap_or(255) as u8, a[2].as_u64().unwrap_or(255) as u8])
+    (a.len() == 3).then(|| {
+        [
+            a[0].as_u64().unwrap_or(255) as u8,
+            a[1].as_u64().unwrap_or(255) as u8,
+            a[2].as_u64().unwrap_or(255) as u8,
+        ]
+    })
 }
 
 pub const COMMANDS: &[(&str, &str)] = &[
     ("render.get", "the whole render document as JSON"),
     ("render.settings", "compact settings for a backend"),
-    ("render.set", "{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1}"),
-    ("camera.set", "{yaw?, pitch?, target?: [x,y,z], zoom?: relative factor, 1 fits | null}"),
-    ("light.add", "{name?, kind: sun|point, at?: [x,y,z], intensity?, color?: [r,g,b], shadows?} → {id}"),
-    ("light.set", "{id, name?, at?, intensity?, color?, shadows?}"),
+    (
+        "render.set",
+        "{name?, source?, width?, height?, preset?, shadows?, ceiling?, background?: [r,g,b], open_doors?: 0…1, open_drawers?: 0…1}",
+    ),
+    (
+        "camera.set",
+        "{yaw?, pitch?, target?: [x,y,z], zoom?: relative factor, 1 fits | null}",
+    ),
+    (
+        "light.add",
+        "{name?, kind: sun|point, at?: [x,y,z], intensity?, color?: [r,g,b], shadows?} → {id}",
+    ),
+    (
+        "light.set",
+        "{id, name?, at?, intensity?, color?, shadows?}",
+    ),
     ("light.remove", "{id}"),
-    ("material.set", "{name, value} — texture path or colour override"),
+    (
+        "material.set",
+        "{name, value} — texture path or colour override",
+    ),
     ("material.remove", "{name}"),
 ];
 
@@ -359,17 +432,40 @@ mod tests {
     #[test]
     fn round_trip_and_lights() {
         let mut r = RenderDoc::new("Studio", "part.cabprt");
-        execute(&mut r, "render.set", &json!({"width": 1200, "height": 900, "preset": "wall-floor"})).unwrap();
-        execute(&mut r, "camera.set", &json!({"yaw": 45.0, "pitch": 15.0, "zoom": 2.0})).unwrap();
-        execute(&mut r, "light.add", &json!({"name": "Fill", "kind": "point", "at": [0, 2000, 0], "intensity": 0.4})).unwrap();
-        execute(&mut r, "material.set", &json!({"name": "Board", "value": "oak.png"})).unwrap();
+        execute(
+            &mut r,
+            "render.set",
+            &json!({"width": 1200, "height": 900, "preset": "wall-floor"}),
+        )
+        .unwrap();
+        execute(
+            &mut r,
+            "camera.set",
+            &json!({"yaw": 45.0, "pitch": 15.0, "zoom": 2.0}),
+        )
+        .unwrap();
+        execute(
+            &mut r,
+            "light.add",
+            &json!({"name": "Fill", "kind": "point", "at": [0, 2000, 0], "intensity": 0.4}),
+        )
+        .unwrap();
+        execute(
+            &mut r,
+            "material.set",
+            &json!({"name": "Board", "value": "oak.png"}),
+        )
+        .unwrap();
         let text = r.save();
         let back = RenderDoc::load(&text).unwrap();
         assert_eq!(back.width, 1200);
         assert_eq!(back.preset, "wall-floor");
         assert_eq!(back.camera.yaw, 45.0);
         assert_eq!(back.lights.len(), 2);
-        assert_eq!(back.materials.get("Board").map(String::as_str), Some("oak.png"));
+        assert_eq!(
+            back.materials.get("Board").map(String::as_str),
+            Some("oak.png")
+        );
         let mut changed = back.clone();
         assert!(execute(&mut changed, "render.set", &json!({"width": 100})).is_err());
         assert_eq!(changed.width, 1200);
@@ -378,8 +474,17 @@ mod tests {
     #[test]
     fn opening_round_trips_validates_and_old_files_load_closed() {
         let mut r = RenderDoc::new("Open", "part.cabprt");
-        assert_eq!((r.open_doors, r.open_drawers), (0.0, 0.0), "a new document renders closed");
-        execute(&mut r, "render.set", &json!({"open_doors": 0.9, "open_drawers": 0.5})).unwrap();
+        assert_eq!(
+            (r.open_doors, r.open_drawers),
+            (0.0, 0.0),
+            "a new document renders closed"
+        );
+        execute(
+            &mut r,
+            "render.set",
+            &json!({"open_doors": 0.9, "open_drawers": 0.5}),
+        )
+        .unwrap();
         assert_eq!((r.open_doors, r.open_drawers), (0.9, 0.5));
         assert_eq!(r.settings()["open_doors"], 0.9);
         assert_eq!(r.settings()["open_drawers"], 0.5);
