@@ -51,6 +51,8 @@ pub struct State {
     /// Further instances selected with Ctrl+click; `selected` stays the primary one.
     selected_more: Vec<u32>,
     error: Option<String>,
+    /// Positive result of the last check.
+    notice: Option<String>,
     status: Vec<SourceStatus>,
     plan: Vec<PlanItem>,
     groups: Vec<Group>,
@@ -109,6 +111,7 @@ impl State {
             selected: None,
             selected_more: Vec::new(),
             error: None,
+            notice: None,
             status: Vec::new(),
             plan: Vec::new(),
             groups: Vec::new(),
@@ -1122,6 +1125,22 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
             if ui.button(crate::i18n::t("Save")).clicked() {
                 state.save();
             }
+            if ui.button(crate::i18n::t("Check clearances")).on_hover_text(crate::i18n::t("Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way")).clicked() {
+                match state.doc.clearance(1.0) {
+                    Ok(v) if v.is_empty() => {
+                        state.notice = Some(crate::i18n::t("No clearance problems"));
+                        state.error = None;
+                    }
+                    Ok(v) => {
+                        state.error = Some(v.join(" · "));
+                        state.notice = None;
+                    }
+                    Err(e) => {
+                        state.error = Some(e);
+                        state.notice = None;
+                    }
+                }
+            }
             let statuses: Vec<String> = state.status.iter().filter(|s| s.state != SourceState::Current).map(|s| format!("{}: {}", s.name, s.state.as_str())).collect();
             if !statuses.is_empty() {
                 ui.colored_label(Color32::from_rgb(220, 170, 70), statuses.join(" · "));
@@ -1131,6 +1150,8 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
     ui.separator();
     if let Some(e) = &state.error {
         ui.colored_label(Color32::from_rgb(230, 100, 100), e);
+    } else if let Some(n) = &state.notice {
+        ui.colored_label(Color32::from_rgb(120, 190, 120), n);
     }
     match state.tab {
         Tab::Instances => state.instances(ui, frame),

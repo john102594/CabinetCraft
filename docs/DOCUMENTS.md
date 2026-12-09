@@ -256,10 +256,10 @@ commands yet.
 | `instance.array` | `{id, rows?, cols?, dx, dz}` — grid of copies, 1…20 per axis |
 | `instance.move_group` | `{group, delta: [x,y,z]}` — move every member of a group |
 | `instance.separate` | `{id, from, axis?: x\|z, gap?}` — push an overlapping instance off another along the smaller floor overlap |
-| `project.validate` | axis-aligned overlaps, changed sources and counts |
+| `project.validate` | axis-aligned overlaps, door and drawer clearances, changed sources and counts |
 | `project.info` | counts, groups, ceiling/run parts and overall bounds |
 
-`project.validate` uses the bounding box of each instance's built parts and reports pairs that overlap
+`project.validate` uses the bounding box of each instance's built parts and reports pairs that overlap; it also reports a door that cannot swing or a drawer that cannot pull out because a wall or another instance is in the way (a conservative square of the door width in front of it)
 on all three axes, with a tolerance in mm. It is a first check, not a clearance or door-travel test.
 
 ## Drawing document (`.cabdraw`)

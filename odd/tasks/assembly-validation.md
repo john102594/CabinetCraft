@@ -19,13 +19,16 @@ produce one finding; a clear layout produces none.
 
 | ID | Spec | Route | Status |
 |---|---|---|---|
-| T1 | Door swing and drawer pull geometry in core | inline | todo |
-| T2 | Validation command and report | inline | todo |
-| T3 | Project UI surface | inline | todo |
-| T4 | Tests, docs, commit | inline | todo |
+| T1 | Door swing and drawer pull geometry in core | inline | done |
+| T2 | Validation command and report | inline | done |
+| T3 | Project UI surface | inline | done |
+| T4 | Tests, docs, commit | inline | done |
 
 ## Log
 
+Evidence: `cargo test -p cabinetcraft-core --lib assembly::tests` 36/36, including a door against
+a wall, a drawer against a wall, a clean layout and two facing instances. `project.validate` returns
+`clearance`; the project window has Check clearances.
 L1 (2026-12-08, verbatim): "Dale implementa la 1 y 2 ojo que hay otra sesión corriendo unas mejoras
 que no afecten no se si lo trabajas en un nuevo worktree y cuando lo termines recuerda arrancar con la
 tercera feature"

@@ -1360,3 +1360,6 @@ New hinge	Новая петля
 Hinge model	Модель петли
 Runner model	Модель направляющей
 Handle model	Модель ручки
+Check clearances	Проверить зазоры
+Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way	Двери, которые не открываются, и ящики, которые не выдвигаются, потому что мешает стена или другой предмет
+No clearance problems	Проблем с зазорами нет

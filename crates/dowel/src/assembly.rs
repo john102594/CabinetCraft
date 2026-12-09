@@ -537,7 +537,8 @@ impl Assembly {
         Ok(out)
     }
 
-    /// Consolidated cut list of every part, walls and floors included.
+    
+/// Consolidated cut list of every part, walls and floors included.
     pub fn cut_groups(&self) -> Result<Vec<crate::cut::Group>, String> {
         Ok(crate::cut::consolidated(&self.parts()?))
     }
@@ -1731,9 +1732,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "project.validate" => {
             let collisions = p.collisions(1.0)?;
+            let clearance = p.clearance(1.0)?;
             let status = p.source_status();
             let changed: Vec<u32> = status.iter().filter(|s| s.state == SourceState::Changed).map(|s| s.instance).collect();
-            Ok(json!({"collisions": collisions, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}))
+            Ok(json!({"collisions": collisions, "clearance": clearance, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}))
         }
         "cut.plan" => {
             let groups = p.cut_groups()?;
@@ -2066,7 +2068,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("group.list", "— groups with their members"),
     ("run.countertop", "{group, material, thickness?: 30, overhang?: 0, name?} — countertop over the group bounds; a repeated call replaces it"),
     ("run.plinth", "{group, material, height?, name?} — continuous plinth below the group bounds; a repeated call replaces it"),
-    ("project.validate", "— overlaps and changed sources"),
+    ("project.validate", "— overlaps, door and drawer clearances, and changed sources"),
     ("project.info", "— counts, groups and bounds"),
     ("cut.plan", "— consolidated cut list"),
     ("cut.run", "{name?, sheet?: [length, width], kerf?, trim?} → run summary"),
@@ -2078,6 +2080,109 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("budget.set_price", "{kind: board|edge|hardware, name, price}"),
     ("budget.clear_price", "{kind, name}"),
 ];
+
+/// Rotates a box around Y and moves it to project coordinates.
+fn rotate_bounds(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], degrees: f64) -> ([f64; 3], [f64; 3]) {
+    let a = degrees.to_radians();
+    let (s, c) = (a.sin(), a.cos());
+    let rot = |v: [f64; 3]| [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+    let mut out_lo = [f64::MAX; 3];
+    let mut out_hi = [f64::MIN; 3];
+    for x in [lo[0], hi[0]] {
+        for y in [lo[1], hi[1]] {
+            for z in [lo[2], hi[2]] {
+                let p = add(rot([x, y, z]), origin);
+                for k in 0..3 {
+                    out_lo[k] = out_lo[k].min(p[k]);
+                    out_hi[k] = out_hi[k].max(p[k]);
+                }
+            }
+        }
+    }
+    (out_lo, out_hi)
+}
+
+/// Boxes of a wall segment in project coordinates, one per segment.
+fn wall_boxes(w: &Wall) -> Vec<(String, [f64; 3], [f64; 3])> {
+    let name = if w.name.is_empty() { format!("Wall {}", w.id) } else { w.name.clone() };
+    let half = w.thickness / 2.0;
+    w.points
+        .windows(2)
+        .map(|pair| {
+            let (a, b) = (pair[0], pair[1]);
+            let lo = [a[0].min(b[0]) - half, w.base, a[1].min(b[1]) - half];
+            let hi = [a[0].max(b[0]) + half, w.base + w.height, a[1].max(b[1]) + half];
+            (name.clone(), lo, hi)
+        })
+        .collect()
+}
+
+/// Two axis-aligned boxes overlap by more than `tolerance`.
+fn boxes_overlap(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3], tolerance: f64) -> bool {
+    (0..3).all(|j| a[j] < d[j] - tolerance && c[j] < b[j] - tolerance)
+}
+
+impl Instance {
+    /// Door swing and drawer pull boxes, in project coordinates: (what, lower corner, upper corner).
+    pub fn clearance_boxes(&self) -> Result<Vec<(String, [f64; 3], [f64; 3])>, String> {
+        let p = self.resolved()?;
+        let mut out = Vec::new();
+        for c in &p.cabinets {
+            let fronts = crate::design::fronts::list(&p, c).map_err(|e| format!("“{}”: {e}", self.name))?;
+            let drawer_depth = c.drawer_depth.unwrap_or(((c.depth - 10.0) / 50.0).floor() * 50.0).max(250.0);
+            for f in fronts {
+                let (label, lo, hi) = match f.kind {
+                    design::FrontKind::Door => (
+                        format!("the {:.0} mm door", f.w),
+                        add([f.x, f.y, f.z], c.position),
+                        add([f.x + f.w, f.y + f.h, f.z + f.w], c.position),
+                    ),
+                    design::FrontKind::Drawer => (
+                        format!("the {:.0} mm drawer", f.h),
+                        add([f.x, f.y, f.z], c.position),
+                        add([f.x + f.w, f.y + f.h, f.z + drawer_depth], c.position),
+                    ),
+                };
+                let (lo, hi) = rotate_bounds(lo, hi, self.position, self.rotation);
+                out.push((label, lo, hi));
+            }
+        }
+        Ok(out)
+    }
+}
+
+impl Assembly {
+    /// Doors that cannot swing and drawers that cannot pull out, because a wall or another
+    /// instance is in the way. Conservative: a door needs a square of its width in front.
+    pub fn clearance(&self, tolerance: f64) -> Result<Vec<String>, String> {
+        let walls: Vec<(String, [f64; 3], [f64; 3])> = self.walls.iter().filter(|w| w.visible).flat_map(wall_boxes).collect();
+        let bounds: Vec<(u32, String, [f64; 3], [f64; 3])> = self
+            .instances
+            .iter()
+            .filter(|i| i.visible)
+            .map(|i| {
+                let (lo, hi) = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+                Ok((i.id, i.name.clone(), lo, hi))
+            })
+            .collect::<Result<_, String>>()?;
+        let mut out = Vec::new();
+        for i in self.instances.iter().filter(|i| i.visible) {
+            for (label, lo, hi) in i.clearance_boxes()? {
+                for (name, wlo, whi) in &walls {
+                    if boxes_overlap(lo, hi, *wlo, *whi, tolerance) {
+                        out.push(format!("“{}”: {label} cannot open — “{name}” is in the way", i.name));
+                    }
+                }
+                for (id, name, blo, bhi) in &bounds {
+                    if *id != i.id && boxes_overlap(lo, hi, *blo, *bhi, tolerance) {
+                        out.push(format!("“{}”: {label} cannot open — “{name}” is in the way", i.name));
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2987,5 +3092,56 @@ mod tests {
         assert!(a.collisions(1.0).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
+#[test]
+fn a_door_against_a_wall_cannot_open() {
+    let dir = scratch("clear-door");
+    let file = part(&dir, 600.0);
+    let mut a = Assembly::new("Kitchen", "");
+    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+    execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
+    let found = a.clearance(1.0).unwrap();
+    assert!(found.iter().any(|f| f.contains("door") && f.contains("Wall")), "{found:?}");
+    let report = execute(&mut a, "project.validate", &json!({})).unwrap();
+    assert!(!report["clearance"].as_array().unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
+#[test]
+fn a_drawer_against_a_wall_cannot_pull_out() {
+    let dir = scratch("clear-drawer");
+    let mut s = design::Session::new(Project::new("Drawers"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [200.0], "drawer_depth": 500.0})).unwrap();
+    let file = dir.join("drawers.cabprt");
+    crate::write(&file, s.project.save()).unwrap();
+    let mut a = Assembly::new("Kitchen", "");
+    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+    execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
+    let found = a.clearance(1.0).unwrap();
+    assert!(found.iter().any(|f| f.contains("drawer")), "{found:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_clear_layout_has_no_clearance_findings() {
+    let dir = scratch("clear-ok");
+    let file = part(&dir, 600.0);
+    let mut a = Assembly::new("Kitchen", "");
+    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+    assert!(a.clearance(1.0).unwrap().is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_door_opening_into_another_instance_is_reported() {
+    let dir = scratch("clear-instance");
+    let file = part(&dir, 600.0);
+    let mut a = Assembly::new("Kitchen", "");
+    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+    a.add(&file, Some("Front cabinet"), [600.0, 0.0, 1200.0], 180.0).unwrap();
+    let found = a.clearance(1.0).unwrap();
+    assert!(found.iter().any(|f| f.contains("door") && f.contains("Front cabinet")), "{found:?}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+}

@@ -1429,3 +1429,6 @@ New hinge	Bisagra nueva
 Hinge model	Modelo de bisagra
 Runner model	Modelo de guía
 Handle model	Modelo de tirador
+Check clearances	Comprobar holguras
+Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way	Puertas que no pueden abrir y cajones que no pueden salir porque hay una pared u otro mueble en el medio
+No clearance problems	Sin problemas de holguras
