@@ -1766,6 +1766,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         )?;
     }
 
+    // With doors and a gola the profile lies under the top panel: the partitions and the shelves
+    // stop below it, like they stop at a grooved back panel.
+    let gola_top = if c.doors > 0 { go.map_or(0.0, |g| g.strip) } else { 0.0 };
+    // The gola floor is a board of its own under the top: the partitions and the shelves end below it.
+    let inner_top = inner_h - if gola_top > 0.0 { gola_top + t } else { 0.0 };
     // Partitions and the sections between them.
     let sections = fronts::sections(c, t)?;
     let mut xs = c.partitions.clone();
@@ -1773,9 +1778,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     for &x in &xs {
         add(
             Kind::Body,
-            vertical("Partition", inner_h),
+            vertical("Partition", inner_top),
             [x, c.plinth + t, back_z],
-            [t, inner_h, inner_d],
+            [t, inner_top, inner_d],
         )?;
     }
 
@@ -1802,10 +1807,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let &(sx, sw) = sections
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
-        if s.height < 0.0 || s.height + t > inner_h {
+        if s.height < 0.0 || s.height + t > inner_top {
             return Err(format!(
-                "a shelf at {} mm does not fit (inside is {inner_h} mm)",
-                s.height
+                "a shelf at {} mm does not fit (inside is {} mm)",
+                s.height,
+                inner_top
             ));
         }
         if s.section == c.drawer_section && s.height < drawer_zone {
