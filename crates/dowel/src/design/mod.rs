@@ -167,6 +167,9 @@ fn is_default_handle_length(v: &f64) -> bool {
 /// its bottom face is above the top face of the bottom, mm.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Shelf {
+    /// Persistent id: keeps the part key stable when another shelf is inserted before this one.
+    #[serde(default)]
+    pub id: u32,
     #[serde(default)]
     pub section: usize,
     pub height: f64,
@@ -248,6 +251,9 @@ pub struct Cabinet {
     /// Left faces of partitions from the cabinet's left edge, mm.
     #[serde(default)]
     pub partitions: Vec<f64>,
+    /// Persistent ids parallel to `partitions`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partition_ids: Vec<u32>,
     #[serde(default)]
     pub shelves: Vec<Shelf>,
     /// Number of doors across the width; 0 — open cabinet.
@@ -262,6 +268,9 @@ pub struct Cabinet {
     /// Drawers: front heights bottom to top, mm. Doors cover the height above them.
     #[serde(default)]
     pub drawers: Vec<f64>,
+    /// Persistent ids parallel to `drawers`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawer_ids: Vec<u32>,
     /// Drawer runner length (box depth), mm; none — cabinet depth rounded down to 50 mm.
     #[serde(default)]
     pub drawer_depth: Option<f64>,
@@ -410,6 +419,9 @@ pub struct Corner {
     /// Shelf heights above the top of the bottom, mm.
     #[serde(default)]
     pub shelves: Vec<f64>,
+    /// Persistent ids parallel to `shelves`; assigned on load and kept in sync by the commands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shelf_ids: Vec<u32>,
     /// Doors on both wings.
     #[serde(default)]
     pub doors: bool,
@@ -612,6 +624,81 @@ pub struct Project {
     /// Estimate price overrides: `board:Name`, `edge:Name`, `hardware:Name`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub prices: std::collections::BTreeMap<String, f64>,
+    /// Per-part edits keyed by [`Part::key`]. Stale entries are pruned after every successful build.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub part_edits: Vec<PartEdit>,
+}
+
+/// A per-part edit keyed by [`Part::key`]. Every field is optional: an edit carries only what changed.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct PartEdit {
+    /// The part this edit applies to.
+    pub key: String,
+    /// Parts this one runs over at their joint, overriding the manufacturing method.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub priority_over: Vec<String>,
+    /// Signed size changes relative to other parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub oversize: Vec<Oversize>,
+    /// Translation of the built part, mm.
+    #[serde(default, skip_serializing_if = "is_zero_offset")]
+    pub offset: [f64; 3],
+    /// Material override for this part: a name from `Project.materials`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<String>,
+    /// Edge banding override for this part.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edges: Option<EdgeSet>,
+}
+
+fn is_zero_offset(v: &[f64; 3]) -> bool {
+    v.iter().all(|d| *d == 0.0)
+}
+
+impl PartEdit {
+    /// Nothing left to apply: the entry can be dropped.
+    pub fn is_empty(&self) -> bool {
+        self.priority_over.is_empty()
+            && self.oversize.is_empty()
+            && is_zero_offset(&self.offset)
+            && self.material.is_none()
+            && self.edges.is_none()
+    }
+}
+
+/// Edge banding override: the banded contour segments and the banding to use.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct EdgeSet {
+    /// Edge banding name from `Project.edges`.
+    pub material: String,
+    /// Contour segment indices: 0 bottom, 1 left, 2 top, 3 right for a rectangle.
+    #[serde(default)]
+    pub segments: Vec<usize>,
+    /// Trim the blank by the banding thickness.
+    #[serde(default)]
+    pub clip: bool,
+    /// Jointing allowance, mm.
+    #[serde(default)]
+    pub allowance: f64,
+}
+
+/// One carcass joint of a part: the two keys, which one runs outside, and whether the choice is explicit.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct JointRow {
+    pub a: String,
+    pub b: String,
+    pub winner: String,
+    pub explicit: bool,
+}
+
+/// A signed size change of one part relative to another, in mm: the edge that faces the reference moves,
+/// the opposite edge stays. Positive grows, negative shrinks.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Oversize {
+    /// The part whose edge the delta is measured against.
+    pub reference: String,
+    pub delta: f64,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -682,6 +769,7 @@ impl Project {
             sliding: Vec::new(),
             cut: crate::cut::History::default(),
             prices: std::collections::BTreeMap::new(),
+            part_edits: Vec::new(),
         }
     }
 
@@ -752,7 +840,9 @@ impl Project {
         let mut p: Project = serde_json::from_value(v).map_err(|e| format!("project: {e}"))?;
         p.format = FORMAT.into();
         p.rename_legacy_fasteners();
-        build(&p)?;
+        p.normalize_part_ids();
+        let parts = build(&p)?;
+        p.prune_part_edits(&parts);
         Ok(p)
     }
 
@@ -822,6 +912,122 @@ impl Project {
         if self.uid.is_empty() {
             self.uid = new_uid();
         }
+    }
+
+    /// Assigns persistent ids to the template list elements (partitions, shelves, drawer fronts) so a part
+    /// key survives inserting or removing another element. Ids are unique within their own template.
+    pub fn normalize_part_ids(&mut self) {
+        for c in &mut self.cabinets {
+            let mut next = 1 + c
+                .partition_ids
+                .iter()
+                .chain(c.drawer_ids.iter())
+                .chain(c.shelves.iter().map(|s| &s.id))
+                .copied()
+                .max()
+                .unwrap_or(0);
+            sync_ids(&mut c.partition_ids, c.partitions.len(), &mut next);
+            sync_ids(&mut c.drawer_ids, c.drawers.len(), &mut next);
+            for s in &mut c.shelves {
+                if s.id == 0 {
+                    s.id = next;
+                    next += 1;
+                }
+            }
+        }
+        for c in &mut self.corners {
+            let mut next = 1 + c.shelf_ids.iter().copied().max().unwrap_or(0);
+            sync_ids(&mut c.shelf_ids, c.shelves.len(), &mut next);
+        }
+    }
+
+    /// Whether `a` runs over `b` at their joint: an explicit per-part override wins over the method rule.
+    /// `None` — no explicit relation between the pair, so the caller applies the method default.
+    pub fn priority_over(&self, a: &str, b: &str) -> Option<bool> {
+        let over = self
+            .part_edits
+            .iter()
+            .any(|e| e.key == a && e.priority_over.iter().any(|k| k == b));
+        let under = self
+            .part_edits
+            .iter()
+            .any(|e| e.key == b && e.priority_over.iter().any(|k| k == a));
+        match (over, under) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        }
+    }
+
+    /// The carcass joints of a part, if it is a side, top or bottom of a cabinet.
+    pub fn carcass_joints(&self, part: &str) -> Vec<JointRow> {
+        let Some((owner, role)) = part.split_once(':') else {
+            return Vec::new();
+        };
+        let Ok(id) = owner.parse::<u32>() else {
+            return Vec::new();
+        };
+        let Some(c) = self.cabinets.iter().find(|c| c.id == id) else {
+            return Vec::new();
+        };
+        let priority = c
+            .method
+            .as_ref()
+            .and_then(|name| self.methods.iter().find(|m| &m.name == name))
+            .map_or(Priority::Sides, |m| m.priority);
+        let part_is_side = matches!(role, "left-side" | "right-side");
+        let others: &[&str] = if part_is_side {
+            &["top", "bottom"]
+        } else if matches!(role, "top" | "bottom") {
+            &["left-side", "right-side"]
+        } else {
+            &[]
+        };
+        others
+            .iter()
+            .map(|&other_role| {
+                let other = format!("{owner}:{other_role}");
+                let explicit = self.priority_over(part, &other);
+                let sides_win = priority == Priority::Sides;
+                let part_wins =
+                    explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
+                let winner = if part_wins {
+                    part.to_string()
+                } else {
+                    other.clone()
+                };
+                JointRow {
+                    a: part.to_string(),
+                    b: other,
+                    winner,
+                    explicit: explicit.is_some(),
+                }
+            })
+            .collect()
+    }
+
+    /// Drops edits whose part no longer exists, and references to missing parts.
+    pub fn prune_part_edits(&mut self, parts: &[Part]) {
+        let keys: std::collections::BTreeSet<&str> = parts.iter().map(|p| p.key.as_str()).collect();
+        self.part_edits.retain(|e| keys.contains(e.key.as_str()));
+        for e in &mut self.part_edits {
+            e.priority_over.retain(|k| keys.contains(k.as_str()));
+            e.oversize.retain(|o| keys.contains(o.reference.as_str()));
+        }
+        self.part_edits.retain(|e| !e.is_empty());
+    }
+
+    /// Drops fasteners whose panels are gone: deleting a part takes its fasteners with it.
+    pub fn prune_fasteners(&mut self) {
+        fn exists(objects: &[Object], id: u32) -> bool {
+            objects.iter().any(|o| match o {
+                Object::Block(b) => b.id == id || exists(&b.children, id),
+                _ => o.id() == id,
+            })
+        }
+        let objects = &self.objects;
+        self.fasteners
+            .retain(|f| exists(objects, f.a) && exists(objects, f.b));
     }
 
     /// Stable content hash, used by projects to notice that a source part changed.
@@ -1054,6 +1260,9 @@ pub struct Part {
     pub owner: u32,
     /// Object tree panel id; 0 — a template part (cabinet etc.) or a Bazis model part.
     pub id: u32,
+    /// Stable identity of the part: `<owner>:<role>` for template parts, `tree:<id>` for tree panels.
+    /// Survives rebuilds and list inserts, so a per-part edit keeps pointing at the same board.
+    pub key: String,
     pub kind: Kind,
     pub panel: Panel,
     /// Bounding box min corner, mm.
@@ -1071,11 +1280,18 @@ impl Part {
         Ok(Part {
             owner,
             id: 0,
+            key: String::new(),
             kind,
             panel,
             origin: lo,
             size: std::array::from_fn(|k| hi[k] - lo[k]),
         })
+    }
+
+    /// Sets the stable key of a generated part.
+    pub(crate) fn with_key(mut self, key: String) -> Self {
+        self.key = key;
+        self
     }
 
     /// Recomputes the bounding box from the panel frame; used after moving or rotating a part.
@@ -1148,6 +1364,21 @@ const LEFT: usize = 1;
 const TOP: usize = 2;
 const RIGHT: usize = 3;
 
+/// Persistent ids for a template list, falling back to ordinals when they were never assigned.
+/// Keeps `build` total for a project that has not been normalised yet.
+fn element_ids(ids: &[u32], len: usize) -> Vec<u32> {
+    if ids.len() == len {
+        ids.to_vec()
+    } else {
+        (1..=len as u32).collect()
+    }
+}
+
+/// A persistent id, or the ordinal when the element has none yet.
+fn uid_or(id: u32, ordinal: usize) -> u32 {
+    if id != 0 { id } else { ordinal as u32 + 1 }
+}
+
 fn rect(
     name: &str,
     mat: &Material,
@@ -1218,8 +1449,234 @@ fn poly(
     }
 }
 
+/// Keeps an id vector the same length as its values, filling missing or repeated ids from `next`.
+fn sync_ids(ids: &mut Vec<u32>, len: usize, next: &mut u32) {
+    ids.truncate(len);
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..len {
+        let cur = ids.get(i).copied().unwrap_or(0);
+        if cur == 0 || !seen.insert(cur) {
+            let id = *next;
+            *next += 1;
+            if i < ids.len() {
+                ids[i] = id;
+            } else {
+                ids.push(id);
+            }
+        }
+    }
+}
+
+/// Rejects contradictory priority overrides: a cycle leaves the joint order undefined.
+fn check_priority_cycles(edits: &[PartEdit]) -> Result<(), String> {
+    use std::collections::BTreeMap;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        Open,
+        Done,
+    }
+    fn visit<'a>(
+        node: &'a str,
+        graph: &BTreeMap<&'a str, Vec<&'a str>>,
+        marks: &mut BTreeMap<&'a str, Mark>,
+        path: &mut Vec<&'a str>,
+    ) -> Result<(), String> {
+        match marks.get(node) {
+            Some(Mark::Done) => return Ok(()),
+            Some(Mark::Open) => {
+                let at = path.iter().position(|n| *n == node).unwrap_or(0);
+                let mut chain: Vec<&str> = path[at..].to_vec();
+                chain.push(node);
+                return Err(format!("priority cycle: {}", chain.join(" → ")));
+            }
+            None => {}
+        }
+        marks.insert(node, Mark::Open);
+        path.push(node);
+        if let Some(next) = graph.get(node) {
+            for &n in next {
+                visit(n, graph, marks, path)?;
+            }
+        }
+        path.pop();
+        marks.insert(node, Mark::Done);
+        Ok(())
+    }
+    let mut graph: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for e in edits {
+        graph
+            .entry(e.key.as_str())
+            .or_default()
+            .extend(e.priority_over.iter().map(String::as_str));
+    }
+    let mut marks = BTreeMap::new();
+    let mut path = Vec::new();
+    for &node in graph.keys() {
+        visit(node, &graph, &mut marks, &mut path)?;
+    }
+    Ok(())
+}
+
+/// Applies the per-part overrides in order: translation, material (with its thickness), then edge banding.
+fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits {
+        let Some(i) = parts.iter().position(|part| part.key == edit.key) else {
+            continue;
+        };
+        if edit.offset.iter().any(|d| *d != 0.0) {
+            let Some(frame) = parts[i].panel.frame.as_mut() else {
+                return Err(format!("part “{}” has no position", edit.key));
+            };
+            for (k, d) in edit.offset.iter().enumerate() {
+                frame.origin[k] += d;
+            }
+            parts[i].reposition();
+        }
+        if let Some(name) = &edit.material {
+            let m = p.material(name)?;
+            let mut panel = parts[i].panel.clone();
+            panel.material = full(&m.name, &m.article);
+            if (panel.thickness - m.thickness).abs() > 1e-9 {
+                panel.thickness = m.thickness;
+                let axis = (0..3)
+                    .find(|&k| panel.frame.is_some_and(|f| f.z[k].abs() > 0.5))
+                    .ok_or_else(|| {
+                        format!("part “{}” is not aligned with the project axes", edit.key)
+                    })?;
+                let mut size = parts[i].size;
+                size[axis] = m.thickness;
+                let mut part =
+                    Part::placed(parts[i].owner, parts[i].kind, panel, parts[i].origin, size)
+                        .map_err(|e| format!("material of “{}”: {e}", edit.key))?;
+                part.id = parts[i].id;
+                part.key = parts[i].key.clone();
+                parts[i] = part;
+            } else {
+                parts[i].panel = panel;
+            }
+        }
+        if let Some(set) = &edit.edges {
+            let e = p
+                .edges
+                .iter()
+                .find(|e| e.name == set.material)
+                .ok_or_else(|| format!("no edge banding “{}”", set.material))?;
+            if !(0.0..=50.0).contains(&set.allowance) {
+                return Err(format!("edge allowance {} mm outside 0…50", set.allowance));
+            }
+            if let Some(&bad) = set
+                .segments
+                .iter()
+                .find(|&&s| s >= parts[i].panel.segs.len())
+            {
+                return Err(format!(
+                    "part “{}” has {} edges, there is no edge {bad}",
+                    edit.key,
+                    parts[i].panel.segs.len()
+                ));
+            }
+            parts[i].panel.edges = set
+                .segments
+                .iter()
+                .map(|&segment| Edge {
+                    material: full(&e.name, &e.article),
+                    thickness: e.thickness,
+                    width: e.width,
+                    allowance: set.allowance,
+                    clip: set.clip,
+                    segment,
+                })
+                .collect();
+        }
+    }
+    Ok(())
+}
+
+/// Applies the signed oversizes: the edge of the part that faces the reference moves by `delta` mm, the
+/// opposite edge stays. An oversize changes the part in its own plane, never across its thickness.
+fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits {
+        for o in &edit.oversize {
+            if o.delta == 0.0 {
+                continue;
+            }
+            let Some(i) = parts.iter().position(|p| p.key == edit.key) else {
+                continue;
+            };
+            let Some(j) = parts.iter().position(|p| p.key == o.reference) else {
+                continue;
+            };
+            if i == j {
+                return Err(format!("part “{}” is its own oversize reference", edit.key));
+            }
+            let (po, ps) = (parts[i].origin, parts[i].size);
+            let (ro, rs) = (parts[j].origin, parts[j].size);
+            let center =
+                |o: [f64; 3], s: [f64; 3]| std::array::from_fn::<f64, 3, _>(|k| o[k] + s[k] / 2.0);
+            let (pc, rc) = (center(po, ps), center(ro, rs));
+            let frame = parts[i]
+                .panel
+                .frame
+                .ok_or_else(|| format!("part “{}” has no position", edit.key))?;
+            // The two axes of the panel plane; the third one is the thickness, which an oversize never changes.
+            let axes: Vec<usize> = (0..3)
+                .filter(|&k| {
+                    (frame.x[k].abs() - 1.0).abs() < 1e-9 || (frame.y[k].abs() - 1.0).abs() < 1e-9
+                })
+                .collect();
+            if axes.len() != 2 {
+                return Err(format!(
+                    "part “{}” is not aligned with the project axes",
+                    edit.key
+                ));
+            }
+            let axis = axes
+                .into_iter()
+                .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
+                .expect("two axes");
+            if (rc[axis] - pc[axis]).abs() < 1e-9 {
+                return Err(format!(
+                    "oversize: “{}” is not beside “{}”",
+                    o.reference, edit.key
+                ));
+            }
+            let mut origin = po;
+            let mut size = ps;
+            size[axis] += o.delta;
+            // The edge facing the reference moves; the opposite one stays.
+            if rc[axis] < pc[axis] {
+                origin[axis] -= o.delta;
+            }
+            if size[axis] <= 0.0 {
+                return Err(format!(
+                    "oversize {} mm leaves “{}” with no size",
+                    o.delta, edit.key
+                ));
+            }
+            let local = if frame.x[axis].abs() > 0.5 { 0 } else { 1 };
+            let mut ls = parts[i].panel.size;
+            if local == 0 {
+                ls.0 = size[axis];
+            } else {
+                ls.1 = size[axis];
+            }
+            let segs = shape::resize(&parts[i].panel.segs, [ls.0, ls.1])
+                .map_err(|e| format!("oversize of “{}”: {e}", edit.key))?;
+            let mut panel = parts[i].panel.clone();
+            panel.segs = segs;
+            panel.size = ls;
+            let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, origin, size)?;
+            part.id = parts[i].id;
+            part.key = parts[i].key.clone();
+            parts[i] = part;
+        }
+    }
+    Ok(())
+}
+
 /// Builds the parts of all cabinets. Error if the parameters don't yield a valid product.
 pub fn build(p: &Project) -> Result<Vec<Part>, String> {
+    check_priority_cycles(&p.part_edits)?;
     let mut parts = Vec::new();
     for c in &p.cabinets {
         cabinet(p, c, &mut parts).map_err(|e| format!("cabinet {} “{}”: {e}", c.id, c.name))?;
@@ -1244,6 +1701,8 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
         sliding::build(p, s, &mut parts)
             .map_err(|e| format!("sliding doors {} “{}”: {e}", s.id, s.name))?;
     }
+    apply_part_edits(&mut parts, p, &p.part_edits)?;
+    apply_oversizes(&mut parts, &p.part_edits)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.
     for (i, part) in parts.iter_mut().enumerate() {
@@ -1591,6 +2050,7 @@ fn objects(
                 };
                 out.push(Part {
                     id: fp.id,
+                    key: format!("tree:{}", fp.id),
                     ..Part::new(owner, fp.kind, panel)?
                 });
             }
@@ -1634,17 +2094,22 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         ));
     }
     let o = c.position;
-    let mut add =
-        |kind: Kind, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-            out.push(Part::placed(
-                c.id,
-                kind,
-                panel,
-                [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
-                size,
-            )?);
-            Ok(())
-        };
+    let mut add = |kind: Kind,
+                   role: &str,
+                   panel: Panel,
+                   origin: [f64; 3],
+                   size: [f64; 3]|
+     -> Result<(), String> {
+        let part = Part::placed(
+            c.id,
+            kind,
+            panel,
+            [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
+            size,
+        )?;
+        out.push(part.with_key(format!("{}:{role}", c.id)));
+        Ok(())
+    };
     // Vertical parts: contour X — depth (from the back edge to the front edge), Y — height, grain along the height.
     let vertical =
         |name: &str, height: f64| rect(name, m, d, height, Texture::Vertical, &[RIGHT], edge);
@@ -1710,38 +2175,61 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     } else {
         (0.0, h)
     };
-    let (bw2, bh2, bx2, by2) = match priority {
-        Priority::Sides => (inner_w, t, t, c.plinth),
-        Priority::TopBottom => (w, t, 0.0, c.plinth),
+    // Per-joint priority: an explicit override on either part wins over the method rule.
+    let joint = |a: &str, b: &str| {
+        p.priority_over(&format!("{}:{a}", c.id), &format!("{}:{b}", c.id))
+            .unwrap_or(priority == Priority::TopBottom)
     };
-    let (sh2, sy2) = match priority {
-        Priority::Sides => (sh, sy),
-        Priority::TopBottom => (h - c.plinth - 2.0 * t, c.plinth + t),
-    };
+    let (top_left, top_right) = (joint("top", "left-side"), joint("top", "right-side"));
+    let (bottom_left, bottom_right) = (joint("bottom", "left-side"), joint("bottom", "right-side"));
+    // The top and the bottom cover the sides they win over; each side stops at the panel above and below.
+    let bottom = (
+        if bottom_left { 0.0 } else { t },
+        if bottom_right { w } else { w - t },
+    );
+    let top = (
+        if top_left { 0.0 } else { t },
+        if top_right { w } else { w - t },
+    );
+    let (left_y, left_h) = (
+        if bottom_left { c.plinth + t } else { sy },
+        (if top_left { h - t } else { sy + sh }) - (if bottom_left { c.plinth + t } else { sy }),
+    );
+    let (right_y, right_h) = (
+        if bottom_right { c.plinth + t } else { sy },
+        (if top_right { h - t } else { sy + sh }) - (if bottom_right { c.plinth + t } else { sy }),
+    );
+    if left_h <= 1e-6 || right_h <= 1e-6 {
+        return Err("the joint priority leaves a side with no height".into());
+    }
     add(
         Kind::Body,
-        grooved(vertical("Left side", sh2), true, true),
-        [0.0, sy2, 0.0],
-        [t, sh2, d],
+        "left-side",
+        grooved(vertical("Left side", left_h), true, true),
+        [0.0, left_y, 0.0],
+        [t, left_h, d],
     )?;
     add(
         Kind::Body,
-        grooved(vertical("Right side", sh2), true, false),
-        [w - t, sy2, 0.0],
-        [t, sh2, d],
+        "right-side",
+        grooved(vertical("Right side", right_h), true, false),
+        [w - t, right_y, 0.0],
+        [t, right_h, d],
     )?;
     // Horizontal parts have their back face up — inside for the bottom.
     add(
         Kind::Body,
-        grooved(horizontal("Bottom", bw2), false, true),
-        [bx2, by2, 0.0],
-        [bw2, bh2, d],
+        "bottom",
+        grooved(horizontal("Bottom", bottom.1 - bottom.0), false, true),
+        [bottom.0, c.plinth, 0.0],
+        [bottom.1 - bottom.0, t, d],
     )?;
     add(
         Kind::Body,
-        grooved(horizontal("Top panel", bw2), false, false),
-        [bx2, h - t, 0.0],
-        [bw2, bh2, d],
+        "top",
+        grooved(horizontal("Top panel", top.1 - top.0), false, false),
+        [top.0, h - t, 0.0],
+        [top.1 - top.0, t, d],
     )?;
     // Partitions and shelves stop at a grooved back panel.
     let inner_d = d - back_z;
@@ -1752,6 +2240,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     if c.plinth > 0.0 && !c.legs {
         add(
             Kind::Body,
+            "plinth",
             rect(
                 "Plinth",
                 m,
@@ -1767,16 +2256,35 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     }
 
     // Partitions and the sections between them.
-    let sections = fronts::sections(c, t)?;
-    let mut xs = c.partitions.clone();
-    xs.sort_by(f64::total_cmp);
-    for &x in &xs {
+    let mut xs: Vec<(f64, u32)> = c
+        .partitions
+        .iter()
+        .copied()
+        .zip(element_ids(&c.partition_ids, c.partitions.len()))
+        .collect();
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut sections = Vec::new();
+    let mut left = t;
+    for &(x, uid) in &xs {
+        if x < left || x + t > w - t {
+            return Err(format!(
+                "a partition at {x} mm does not fit (free from {left} to {} mm)",
+                w - 2.0 * t
+            ));
+        }
+        sections.push((left, x - left));
         add(
             Kind::Body,
+            &format!("partition:{uid}"),
             vertical("Partition", inner_h),
             [x, c.plinth + t, back_z],
             [t, inner_h, inner_d],
         )?;
+        left = x + t;
+    }
+    sections.push((left, w - t - left));
+    if let Some(&(_, sw)) = sections.iter().find(|s| s.1 <= 0.0) {
+        return Err(format!("the partitions leave a section {sw} mm wide"));
     }
 
     let &(dsx, dsw) = sections.get(c.drawer_section).ok_or_else(|| {
@@ -1798,7 +2306,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     } else {
         dg + drawers.iter().map(|hf| hf + dg).sum::<f64>() - t
     };
-    for s in &c.shelves {
+    for (si, s) in c.shelves.iter().enumerate() {
         let &(sx, sw) = sections
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
@@ -1816,6 +2324,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         }
         add(
             Kind::Body,
+            &format!("shelf:{}", uid_or(s.id, si)),
             horizontal("Shelf", sw),
             [sx, c.plinth + t + s.height, back_z],
             [sw, t, inner_d],
@@ -1834,6 +2343,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             ];
             add(
                 Kind::Back,
+                "back",
                 rect("Back panel", bm, bw, bh, Texture::Default, &[], None),
                 at,
                 [bw, bh, bm.thickness],
@@ -1843,6 +2353,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             let bh = h - c.plinth;
             add(
                 Kind::Back,
+                "back",
                 rect("Back panel", bm, w, bh, Texture::Default, &[], None),
                 [0.0, c.plinth, -bm.thickness],
                 [w, bh, bm.thickness],
@@ -1856,8 +2367,10 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         None => m,
     };
     // Drawers: fronts bottom to top with gap dg, box for ball-bearing drawer runners (13 mm per side).
+    let dids = element_ids(&c.drawer_ids, fronts.drawer_fronts.len());
     for (i, &front) in fronts.drawer_fronts.iter().enumerate() {
         let front_y = front.y;
+        let duid = dids[i];
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
         // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
@@ -1902,6 +2415,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         );
         add(
             Kind::Drawer,
+            &format!("drawer:{duid}:front"),
             facade,
             [front.x, front.y, d],
             [front.w, front.h, dm.thickness],
@@ -1909,9 +2423,16 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
         // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
-        add(Kind::Body, side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
         add(
             Kind::Body,
+            &format!("drawer:{duid}:side-left"),
+            side("Drawer side"),
+            [bx, by, bz],
+            [t, bh, bd],
+        )?;
+        add(
+            Kind::Body,
+            &format!("drawer:{duid}:side-right"),
             side("Drawer side"),
             [bx + bw - t, by, bz],
             [t, bh, bd],
@@ -1919,18 +2440,21 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let wall = |name| rect(name, m, bw - 2.0 * t, bh, Texture::Horizontal, &[TOP], edge);
         add(
             Kind::Body,
+            &format!("drawer:{duid}:wall-front"),
             wall("Drawer front wall"),
             [bx + t, by, d - t],
             [bw - 2.0 * t, bh, t],
         )?;
         add(
             Kind::Body,
+            &format!("drawer:{duid}:wall-back"),
             wall("Drawer back wall"),
             [bx + t, by, bz],
             [bw - 2.0 * t, bh, t],
         )?;
         add(
             Kind::Body,
+            &format!("drawer:{duid}:bottom"),
             rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None),
             [bx, by - bm.thickness, bz],
             [bw, bm.thickness, bd],
@@ -1941,12 +2465,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             let lip = front.y + front.h - go.lip;
             add(
                 Kind::Body,
+                &format!("drawer:{duid}:gola-floor"),
                 rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge),
                 [dsx, lip - t, d - go.strip],
                 [dsw, t, go.strip],
             )?;
             add(
                 Kind::Body,
+                &format!("drawer:{duid}:gola-back"),
                 rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge),
                 [dsx, lip, d - go.setback - t],
                 [dsw, go.strip, t],
@@ -1962,12 +2488,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             - go.lip;
         add(
             Kind::Body,
+            "gola-top-floor",
             rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge),
             [dsx, lip - t, d - go.strip],
             [dsw, t, go.strip],
         )?;
         add(
             Kind::Body,
+            "gola-top-back",
             rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge),
             [dsx, lip, d - go.setback - t],
             [dsw, go.strip, t],
@@ -1980,7 +2508,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     if !fronts.leaves.is_empty() {
         // Each leaf in the cabinet's door style: one flat panel, or the stiles and rails of a frame.
         for leaf in &fronts.leaves {
-            for part in fronts::leaf_parts(c.door_style(), leaf, dm.thickness)? {
+            let parts = fronts::leaf_parts(c.door_style(), leaf, dm.thickness)?;
+            let many = parts.len() > 1;
+            for (k, part) in parts.into_iter().enumerate() {
                 let panel = rect(
                     part.name,
                     dm,
@@ -1990,7 +2520,12 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
                     part.edges,
                     edge,
                 );
-                add(Kind::Door, panel, part.origin, part.size)?;
+                let role = if many {
+                    format!("door:{}:{k}", leaf.index)
+                } else {
+                    format!("door:{}", leaf.index)
+                };
+                add(Kind::Door, &role, panel, part.origin, part.size)?;
             }
         }
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
@@ -2000,12 +2535,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             let floor = ceiling - go.strip;
             add(
                 Kind::Body,
+                "gola-door-floor",
                 rect("Gola", m, inner_w, go.strip, Texture::Horizontal, &[], edge),
                 [t, floor - t, d - go.strip],
                 [inner_w, t, go.strip],
             )?;
             add(
                 Kind::Body,
+                "gola-door-back",
                 rect("Gola", m, inner_w, go.strip, Texture::Vertical, &[], edge),
                 [t, floor, d - go.setback - t],
                 [inner_w, go.strip, t],
@@ -2034,17 +2571,22 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         ));
     }
     let o = c.position;
-    let mut add =
-        |kind: Kind, panel: Panel, origin: [f64; 3], size: [f64; 3]| -> Result<(), String> {
-            out.push(Part::placed(
-                c.id,
-                kind,
-                panel,
-                [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
-                size,
-            )?);
-            Ok(())
-        };
+    let mut add = |kind: Kind,
+                   role: &str,
+                   panel: Panel,
+                   origin: [f64; 3],
+                   size: [f64; 3]|
+     -> Result<(), String> {
+        let part = Part::placed(
+            c.id,
+            kind,
+            panel,
+            [o[0] + origin[0], o[1] + origin[1], o[2] + origin[2]],
+            size,
+        )?;
+        out.push(part.with_key(format!("{}:{role}", c.id)));
+        Ok(())
+    };
     // L-shaped horizontals in plan (X, Z): front edges form the inner corner (segments 3 and 4).
     // shortcut: on views an L-part is drawn as its bounding box (a square); exact 3D needs polyhedra.
     let l_shape = |name| {
@@ -2058,21 +2600,36 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         )
     };
     let side = |name| rect(name, m, d, h, Texture::Vertical, &[RIGHT], edge);
-    add(Kind::Body, side("Wing X side"), [ax, 0.0, 0.0], [t, h, d])?;
-    add(Kind::Body, side("Wing Z side"), [0.0, 0.0, bz], [d, h, t])?;
     add(
         Kind::Body,
+        "wing-x-side",
+        side("Wing X side"),
+        [ax, 0.0, 0.0],
+        [t, h, d],
+    )?;
+    add(
+        Kind::Body,
+        "wing-z-side",
+        side("Wing Z side"),
+        [0.0, 0.0, bz],
+        [d, h, t],
+    )?;
+    add(
+        Kind::Body,
+        "bottom",
         l_shape("Corner bottom"),
         [0.0, c.plinth, 0.0],
         [ax, t, bz],
     )?;
     add(
         Kind::Body,
+        "top",
         l_shape("Corner top"),
         [0.0, h - t, 0.0],
         [ax, t, bz],
     )?;
-    for &sh in &c.shelves {
+    let sids = element_ids(&c.shelf_ids, c.shelves.len());
+    for (si, &sh) in c.shelves.iter().enumerate() {
         if sh < 0.0 || sh + t > inner_h {
             return Err(format!(
                 "a shelf at {sh} mm does not fit (inside is {inner_h} mm)"
@@ -2080,6 +2637,7 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         }
         add(
             Kind::Body,
+            &format!("shelf:{}", sids[si]),
             l_shape("Corner shelf"),
             [0.0, c.plinth + t + sh, 0.0],
             [ax, t, bz],
@@ -2088,6 +2646,7 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
     if c.plinth > 0.0 {
         add(
             Kind::Body,
+            "plinth-x",
             rect(
                 "Plinth",
                 m,
@@ -2102,6 +2661,7 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         )?;
         add(
             Kind::Body,
+            "plinth-z",
             rect(
                 "Plinth",
                 m,
@@ -2120,12 +2680,14 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         let bh = h - c.plinth;
         add(
             Kind::Back,
+            "back-x",
             rect("Back panel", bm, c.width_x, bh, Texture::Default, &[], None),
             [0.0, c.plinth, -bm.thickness],
             [c.width_x, bh, bm.thickness],
         )?;
         add(
             Kind::Back,
+            "back-z",
             rect("Back panel", bm, c.width_z, bh, Texture::Default, &[], None),
             [-bm.thickness, c.plinth, 0.0],
             [bm.thickness, bh, c.width_z],
@@ -2158,12 +2720,14 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         };
         add(
             Kind::Door,
+            "door-x",
             door(dwx),
             [d + dm.thickness + g, c.plinth + g, d],
             [dwx, dh, dm.thickness],
         )?;
         add(
             Kind::Door,
+            "door-z",
             door(dwz),
             [d, c.plinth + g, d + g],
             [dm.thickness, dh, dwz],
@@ -2192,13 +2756,16 @@ fn countertop(p: &Project, ct: &Countertop, out: &mut Vec<Part>) -> Result<(), S
         &[TOP],
         p.edge(&ct.edge)?,
     );
-    out.push(Part::placed(
-        ct.id,
-        Kind::Body,
-        panel,
-        ct.position,
-        [ct.length, m.thickness, ct.depth],
-    )?);
+    out.push(
+        Part::placed(
+            ct.id,
+            Kind::Body,
+            panel,
+            ct.position,
+            [ct.length, m.thickness, ct.depth],
+        )?
+        .with_key(format!("{}:countertop", ct.id)),
+    );
     Ok(())
 }
 

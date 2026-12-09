@@ -110,6 +110,32 @@ material. `template.list` returns them as JSON:
 
 `command` is `cabinet.add`, `corner.add` or `countertop.add`; the caller supplies `material`. The
 command is read-only and creates no undo entry.
+### Part identity
+
+Every built part carries a stable `key`: `<owner>:<role>` for template parts (`1:left-side`,
+`1:shelf:3`, `1:door:0`) and `tree:<id>` for panels of the object tree. The key is computed at build
+time and is not stored; what is stored is the identity it derives from:
+
+- `Shelf.id`, plus `Cabinet.partition_ids`, `Cabinet.drawer_ids` and `Corner.shelf_ids`, parallel to
+  their value lists. Assigned on load and kept in sync by the commands, so inserting or removing another
+  element never retargets an existing part.
+- Fixed roles (sides, bottom, top, plinth, back) and door ordinals need no stored id.
+
+All four fields are optional on read: a file saved before they existed loads unchanged and gains ids on
+load. The `parts` command returns the key of every row.
+
+Per-part edits live in `Project.part_edits`, a list keyed by that same key. Priority overrides
+(`priority_over`) are the first kind: `joint.set` stores who runs outside at a joint and removes the
+opposite relation, `joint.clear` drops it, and build rejects cycles with `priority cycle: …`. Entries for
+parts that no longer exist, and references to them, are pruned after every successful build, so deleting a
+part also deletes its edits. Deleting a tree panel or block also drops the fasteners that used any of its
+panels (`prune_fasteners`), so no orphan fastener survives a delete. Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference,
+delta}` moves the edge of the part that faces the reference by `delta` mm in the part's own plane — positive
+grows, negative shrinks, `0` removes the edit — and `oversize.clear` drops it. The reference part never changes,
+and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
+translation in mm), `material` (a board from the project, with its thickness) and `edges` (the banded
+contour segments, banding name, trim and allowance). `part.set` merges them and `part.clear` drops every
+override of a part; the build applies offsets, material and banding before drilling.
 
 ## Project document (`.cabprj`)
 

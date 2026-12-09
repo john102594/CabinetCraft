@@ -333,6 +333,7 @@ fn remove_any(pr: &mut Project, id: u32) -> Result<(), String> {
         )
         || remove(&mut pr.objects, id).is_some()
     {
+        pr.prune_fasteners();
         Ok(())
     } else {
         Err(format!("no object {id}"))

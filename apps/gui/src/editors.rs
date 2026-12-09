@@ -1036,7 +1036,9 @@ pub fn cabinet_editor_at(
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
             if (done(&r1) || done(&r2)) && (sec != sh.section || h != sh.height) {
                 let mut shelves = c.shelves.clone();
+                // Keep the persistent id: editing a shelf must not change the identity of its part.
                 shelves[i] = design::Shelf {
+                    id: shelves[i].id,
                     section: sec,
                     height: h,
                 };
@@ -1097,9 +1099,7 @@ pub fn cabinet_editor_at(
                 }
             }
             if ui.small_button(crate::i18n::t("delete")).clicked() {
-                let mut ds = c.drawers.clone();
-                ds.remove(i);
-                cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
+                cmds.extend(remove_drawer(c, i));
             }
         });
     }
@@ -1288,6 +1288,20 @@ fn front_section(
     }
 }
 
+/// `cabinet.set` that removes one drawer front. The ids of the remaining fronts stay with them.
+pub fn remove_drawer(c: &design::Cabinet, i: usize) -> Cmds {
+    let mut drawers = c.drawers.clone();
+    drawers.remove(i);
+    let mut drawer_ids = c.drawer_ids.clone();
+    if i < drawer_ids.len() {
+        drawer_ids.remove(i);
+    }
+    vec![(
+        "cabinet.set",
+        json!({ "id": c.id, "drawers": drawers, "drawer_ids": drawer_ids }),
+    )]
+}
+
 /// Segment points for drawing (arcs as a polyline).
 fn seg_points(s: &cabinetcraft_core::contour::Seg) -> Vec<[f64; 2]> {
     use cabinetcraft_core::contour::Seg;
@@ -1455,4 +1469,53 @@ pub fn contour_view(
         vertex,
         point,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::remove_drawer;
+    use cabinetcraft_core::design::{self, Project, Session};
+    use serde_json::json;
+
+    #[test]
+    fn removing_a_drawer_keeps_the_other_drawer_ids() {
+        let mut s = Session::new(Project::new("Drawers"));
+        s.execute(
+            "material.add",
+            &json!({ "name": "Chipboard 16", "thickness": 16 }),
+        )
+        .unwrap();
+        let id = s
+            .execute("cabinet.add", &json!({ "width": 800, "height": 2000, "depth": 600, "material": "Chipboard 16", "drawers": [140, 140, 140] }))
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        let before = s.project.cabinets[0].drawer_ids.clone();
+        assert_eq!(before.len(), 3);
+        for (cmd, p) in remove_drawer(&s.project.cabinets[0], 1) {
+            s.execute(cmd, &p).unwrap();
+        }
+        let keys: Vec<String> = design::build(&s.project)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.key)
+            .filter(|k| k.contains(":drawer:"))
+            .collect();
+        assert!(
+            keys.iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[0])),
+            "the bottom front keeps its key: {keys:?}"
+        );
+        assert!(
+            keys.iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[2])),
+            "the top front keeps its key: {keys:?}"
+        );
+        assert!(
+            !keys
+                .iter()
+                .any(|k| k == &format!("{id}:drawer:{}:front", before[1])),
+            "the removed front is gone: {keys:?}"
+        );
+    }
 }

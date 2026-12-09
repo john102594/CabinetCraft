@@ -144,6 +144,7 @@ Suggested location: `apps/mcp`.
 ## Compatibility
 
 - Part documents are `.cabprt`; `.dcraft` is read with the same JSON tag, `"format": "dowel-craft/2"`. Missing fields fall back to defaults, so older files load unchanged. Version the format for a breaking change.
+- Part identity is additive: `Shelf.id`, `Cabinet.partition_ids`, `Cabinet.drawer_ids` and `Corner.shelf_ids` are optional on read, and `Part.key` is computed at build and never stored. Older files load and gain ids; see `docs/DOCUMENTS.md`.
 - Project documents are `.cabprj`, tagged `"cabinetcraft-project/1"`; their embedded snapshots carry the part format unchanged.
 - BAZIS `.b3d`/`.fr3d` import/export must keep working; add fixtures.
 - Do not rename command names or JSON fields without a migration.

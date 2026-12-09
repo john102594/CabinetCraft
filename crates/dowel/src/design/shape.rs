@@ -169,10 +169,10 @@ pub fn cutout(
 
 /// New size of a rectangular panel: vertices on the right and top sides are moved,
 /// edge order and edge banding are preserved.
-pub fn resize(fp: &FreePanel, size: [f64; 2]) -> Result<Vec<Seg>, String> {
-    let (lo, hi) = contour::bounds(&fp.segs).ok_or("empty contour")?;
-    let rect = fp.segs.len() == 4
-        && fp.segs.iter().all(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() < EPS || (a[1] - b[1]).abs() < EPS))
+pub fn resize(segs: &[Seg], size: [f64; 2]) -> Result<Vec<Seg>, String> {
+    let (lo, hi) = contour::bounds(segs).ok_or("empty contour")?;
+    let rect = segs.len() == 4
+        && segs.iter().all(|s| matches!(s, Seg::Line { a, b } if (a[0] - b[0]).abs() < EPS || (a[1] - b[1]).abs() < EPS))
         && lo == [0.0, 0.0];
     if !rect {
         return Err(
@@ -196,8 +196,7 @@ pub fn resize(fp: &FreePanel, size: [f64; 2]) -> Result<Vec<Seg>, String> {
             },
         ]
     };
-    Ok(fp
-        .segs
+    Ok(segs
         .iter()
         .map(|s| match *s {
             Seg::Line { a, b } => Seg::Line { a: m(a), b: m(b) },
@@ -229,7 +228,7 @@ pub fn fit_box(
             hi[az] - lo[az]
         ));
     }
-    let segs = resize(fp, size)?;
+    let segs = resize(&fp.segs, size)?;
     // Bounding box: along each axis — from min to max of the projections of contour [0,size] and thickness [0,t].
     let mut origin = [0.0; 3];
     for (k, (ext, sign)) in [
@@ -299,7 +298,7 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
             )?;
         }
         "panel.resize" => {
-            let segs = resize(&next, a.size.ok_or("size: [a, b] is required")?)?;
+            let segs = resize(&next.segs, a.size.ok_or("size: [a, b] is required")?)?;
             set_contour(&mut next, segs)?;
         }
         _ => return Err(format!("unknown command “{cmd}”")),

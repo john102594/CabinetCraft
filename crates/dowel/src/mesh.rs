@@ -536,6 +536,7 @@ mod tests {
         Part {
             owner: 1,
             id: 0,
+            key: String::new(),
             kind: Kind::Body,
             panel,
             origin: [0.0; 3],

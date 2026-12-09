@@ -359,13 +359,16 @@ pub fn build(p: &Project, s: &SlidingSystem, out: &mut Vec<Part>) -> Result<(), 
             &[0, 1, 2, 3],
             edge,
         );
-        out.push(Part::placed(
-            s.id,
-            Kind::Sliding,
-            panel,
-            [x, y, z],
-            [l.leaf_w, l.leaf_h, l.leaf_t],
-        )?);
+        out.push(
+            Part::placed(
+                s.id,
+                Kind::Sliding,
+                panel,
+                [x, y, z],
+                [l.leaf_w, l.leaf_h, l.leaf_t],
+            )?
+            .with_key(format!("{}:leaf:{i}", s.id)),
+        );
     }
     Ok(())
 }

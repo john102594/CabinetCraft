@@ -629,7 +629,7 @@ the panel has {} edges, there is no edge {}	el panel tiene {} aristas, no existe
 the panel is not along the project axes	el panel no está alineado con los ejes del proyecto
 the parameters must be an object	los parámetros deben ser un objeto
 the partitions leave a section {} mm wide	los separadores dejan una sección de {} mm de ancho
-the parts list: name, material, length, width, thickness, cabinet	la lista de piezas: nombre, material, largo, ancho, espesor, mueble
+the parts list: key, name, material, length, width, thickness, cabinet	la lista de piezas: clave, nombre, material, largo, ancho, espesor, mueble
 the position axes are not a right-handed orthonormal frame: {}	los ejes de posición no forman una base ortonormal dextrógira: {}
 the project serialises	el proyecto se serializa
 the whole project as JSON	todo el proyecto como JSON
@@ -1432,3 +1432,18 @@ Handle model	Modelo de tirador
 Check clearances	Comprobar holguras
 Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way	Puertas que no pueden abrir y cajones que no pueden salir porque hay una pared u otro mueble en el medio
 No clearance problems	Sin problemas de holguras
+{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation	{part, over} — hace que la pieza quede por fuera de la otra en su unión (su medida de corte crece y la otra se reduce); invierte la relación opuesta
+{part, other} — drop an explicit priority between two parts and use the method rule again	{part, other} — elimina una prioridad explícita entre dos piezas y vuelve a la regla del método
+{part} — the carcass joints of a part: a, b, winner, explicit	{part} — las uniones de la carcasa de una pieza: a, b, winner, explicit
+{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit	{part, reference, delta} — mueve el borde de la pieza que da hacia la referencia delta mm (positivo agranda, negativo achica); 0 elimina la edición
+{part, reference} — drop the oversize and restore the part	{part, reference} — elimina la sobremedida y restaura la pieza
+Priority	Prioridad
+vs	contra
+This part wins	Esta pieza queda por fuera
+this part wins	esta pieza queda por fuera
+Template banding	Canto de la plantilla
+Reset	Restablecer
+{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?, allowance?} | null} — per-part overrides; null clears one	{key, offset?: [dx, dy, dz], material?: nombre | null, edges?: {material, segments, clip?, allowance?} | null} — ajustes por pieza; null elimina uno
+{key} — drop every per-part override of a part	{key} — elimina todos los ajustes por pieza
+Delete part	Eliminar pieza
+The part goes; the parts it holds go with it	La pieza se va; las piezas que contiene se van con ella

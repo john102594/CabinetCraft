@@ -183,6 +183,34 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("partition.add", "{cabinet, x}"),
     ("partition.remove", "{cabinet, index}"),
     (
+        "joint.set",
+        "{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation",
+    ),
+    (
+        "joint.clear",
+        "{part, other} — drop an explicit priority between two parts and use the method rule again",
+    ),
+    (
+        "joint.list",
+        "{part} — the carcass joints of a part: a, b, winner, explicit",
+    ),
+    (
+        "oversize.set",
+        "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit",
+    ),
+    (
+        "oversize.clear",
+        "{part, reference} — drop the oversize and restore the part",
+    ),
+    (
+        "part.set",
+        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?, allowance?} | null} — per-part overrides; null clears one",
+    ),
+    (
+        "part.clear",
+        "{key} — drop every per-part override of a part",
+    ),
+    (
         "countertop.add",
         "{material, length, depth, position?: [x,y,z] of the left bottom back corner, edge?, name?} → {id}",
     ),
@@ -342,7 +370,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("budget.clear_price", "{kind, name}"),
     (
         "parts",
-        "the parts list: name, material, length, width, thickness, cabinet",
+        "the parts list: key, name, material, length, width, thickness, cabinet",
     ),
     (
         "check",
@@ -401,8 +429,10 @@ impl Session {
     }
 
     /// Replaces the whole project (script result): one undo entry; the project must build.
-    pub fn apply_project(&mut self, next: Project) -> Result<(), String> {
-        build(&next)?;
+    pub fn apply_project(&mut self, mut next: Project) -> Result<(), String> {
+        next.normalize_part_ids();
+        let parts = build(&next)?;
+        next.prune_part_edits(&parts);
         self.undo.push(std::mem::replace(&mut self.project, next));
         self.redo.clear();
         Ok(())
@@ -431,7 +461,7 @@ impl Session {
                         .map(|part| {
                             let (l, w) = part.panel.cut_size();
                             json!({
-                                "pos": part.panel.pos, "name": part.panel.name, "owner": part.owner,
+                                "pos": part.panel.pos, "key": part.key, "name": part.panel.name, "owner": part.owner,
                                 "material": crate::panel::material_name(&part.panel.material),
                                 "length": l, "width": w, "thickness": part.panel.thickness,
                             })
@@ -453,7 +483,9 @@ impl Session {
         }
         let mut next = self.project.clone();
         let out = apply(&mut next, cmd, p)?;
-        build(&next)?;
+        next.normalize_part_ids();
+        let parts = build(&next)?;
+        next.prune_part_edits(&parts);
         // Nothing changed (a guide line where one already is): no empty undo step.
         if next != self.project {
             self.undo.push(std::mem::replace(&mut self.project, next));
@@ -1073,6 +1105,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "shelf.add" => {
             let shelf = Shelf {
+                id: 0,
                 section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize,
                 height: f(p, "height")?,
             };
@@ -1097,6 +1130,175 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 return Err(format!("no partition {i}"));
             }
             c.partitions.remove(i);
+            if i < c.partition_ids.len() {
+                c.partition_ids.remove(i);
+            }
+        }
+        "joint.set" => {
+            let part = s(p, "part")?.to_string();
+            let over = s(p, "over")?.to_string();
+            if part == over {
+                return Err(format!("a part cannot run over itself ({part})"));
+            }
+            let keys: std::collections::BTreeSet<String> =
+                build(pr)?.into_iter().map(|p| p.key).collect();
+            for k in [&part, &over] {
+                if !keys.contains(k) {
+                    return Err(format!("no part “{k}”"));
+                }
+            }
+            // One relation per pair: setting it also removes the opposite direction.
+            for e in &mut pr.part_edits {
+                if e.key == over || e.key == part {
+                    e.priority_over.retain(|k| k != &part && k != &over);
+                }
+            }
+            match pr.part_edits.iter_mut().find(|e| e.key == part) {
+                Some(e) => e.priority_over.push(over),
+                None => pr.part_edits.push(PartEdit {
+                    key: part,
+                    priority_over: vec![over],
+                    ..Default::default()
+                }),
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+            check_priority_cycles(&pr.part_edits)?;
+        }
+        "joint.clear" => {
+            let part = s(p, "part")?.to_string();
+            let other = s(p, "other")?.to_string();
+            for e in &mut pr.part_edits {
+                if e.key == part || e.key == other {
+                    e.priority_over.retain(|k| k != &part && k != &other);
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "joint.list" => {
+            let part = s(p, "part")?;
+            return Ok(json!(pr.carcass_joints(part)));
+        }
+        "oversize.set" => {
+            let part = s(p, "part")?.to_string();
+            let reference = s(p, "reference")?.to_string();
+            let delta = field(p, "delta")?
+                .as_f64()
+                .ok_or("“delta” must be a number of mm")?;
+            if !delta.is_finite() {
+                return Err(format!("delta {delta} is not a finite number"));
+            }
+            if part == reference {
+                return Err(format!(
+                    "a part cannot take its oversize from itself ({part})"
+                ));
+            }
+            let keys: std::collections::BTreeSet<String> =
+                build(pr)?.into_iter().map(|p| p.key).collect();
+            for k in [&part, &reference] {
+                if !keys.contains(k) {
+                    return Err(format!("no part “{k}”"));
+                }
+            }
+            if delta == 0.0 {
+                if let Some(e) = pr.part_edits.iter_mut().find(|e| e.key == part) {
+                    e.oversize.retain(|o| o.reference != reference);
+                }
+            } else {
+                let e = match pr.part_edits.iter_mut().find(|e| e.key == part) {
+                    Some(e) => e,
+                    None => {
+                        pr.part_edits.push(PartEdit {
+                            key: part.clone(),
+                            ..Default::default()
+                        });
+                        pr.part_edits.last_mut().expect("just pushed")
+                    }
+                };
+                match e.oversize.iter_mut().find(|o| o.reference == reference) {
+                    Some(o) => o.delta = delta,
+                    None => e.oversize.push(Oversize { reference, delta }),
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "oversize.clear" => {
+            let part = s(p, "part")?.to_string();
+            let reference = s(p, "reference")?.to_string();
+            for e in &mut pr.part_edits {
+                if e.key == part {
+                    e.oversize.retain(|o| o.reference != reference);
+                }
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "part.set" => {
+            let key = s(p, "key")?.to_string();
+            let keys: std::collections::BTreeSet<String> =
+                build(pr)?.into_iter().map(|part| part.key).collect();
+            if !keys.contains(&key) {
+                return Err(format!("no part “{key}”"));
+            }
+            // Parse and validate before taking the mutable borrow of the stored edit.
+            let offset = match p.get("offset") {
+                Some(Value::Null) => Some([0.0; 3]),
+                Some(v) => {
+                    let d: [f64; 3] =
+                        serde_json::from_value(v.clone()).map_err(|e| format!("offset: {e}"))?;
+                    if let Some(bad) = d.iter().find(|x| !x.is_finite()) {
+                        return Err(format!("offset {bad} is not a finite number"));
+                    }
+                    Some(d)
+                }
+                None => None,
+            };
+            let material = match p.get("material") {
+                Some(Value::Null) => Some(None),
+                Some(v) => match v.as_str() {
+                    Some(name) => Some(Some(pr.material(name)?.name.clone())),
+                    None => return Err("“material” must be a material name or null".into()),
+                },
+                None => None,
+            };
+            let edges = match p.get("edges") {
+                Some(Value::Null) => Some(None),
+                Some(v) => {
+                    let set: EdgeSet =
+                        serde_json::from_value(v.clone()).map_err(|e| format!("edges: {e}"))?;
+                    if !pr.edges.iter().any(|e| e.name == set.material) {
+                        return Err(format!("no edge banding “{}”", set.material));
+                    }
+                    if !(0.0..=50.0).contains(&set.allowance) {
+                        return Err(format!("allowance {} mm outside 0…50", set.allowance));
+                    }
+                    Some(Some(set))
+                }
+                None => None,
+            };
+            let i = match pr.part_edits.iter().position(|e| e.key == key) {
+                Some(i) => i,
+                None => {
+                    pr.part_edits.push(PartEdit {
+                        key: key.clone(),
+                        ..Default::default()
+                    });
+                    pr.part_edits.len() - 1
+                }
+            };
+            let edit = &mut pr.part_edits[i];
+            if let Some(d) = offset {
+                edit.offset = d;
+            }
+            if let Some(m) = material {
+                edit.material = m;
+            }
+            if let Some(e) = edges {
+                edit.edges = e;
+            }
+            pr.part_edits.retain(|e| !e.is_empty());
+        }
+        "part.clear" => {
+            let key = s(p, "key")?;
+            pr.part_edits.retain(|e| e.key != key);
         }
         "countertop.add" | "countertop.set" | "countertop.remove" => {
             let id = pr.next_id();
@@ -1205,6 +1407,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 }
             }
             remove(&mut pr.objects, id);
+            pr.prune_fasteners();
         }
         _ => return Err(format!("unknown command “{cmd}”")),
     }

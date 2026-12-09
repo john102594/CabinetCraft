@@ -283,6 +283,7 @@ fn all_samples_parse() {
             .map(|p| cabinetcraft_core::design::Part {
                 owner: 0,
                 id: 0,
+                key: String::new(),
                 kind: cabinetcraft_core::design::Kind::Body,
                 panel: p.clone(),
                 origin: [0.0; 3],

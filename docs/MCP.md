@@ -11,7 +11,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `project_import` | Import a BAZIS model as an editable project. |
 | `project_save` | Save the part to `.cabprt`. |
 | `command` | Run any design command with JSON parameters. |
-| `parts` | Parts list with material, cut size and thickness. |
+| `parts` | Parts list with the stable part key, material, cut size and thickness. |
 | `smeta` | Material and hardware estimate. |
 | `cut` | Nest parts on sheets; returns sheets and waste. |
 | `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. |
@@ -22,6 +22,16 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
 The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
+
+Part joints use the stable part keys returned by `parts`: `joint.set {part, over}` makes one part run
+outside the other at their joint and resizes both, `joint.clear {part, other}` returns to the method rule,
+and `joint.list {part}` reports the carcass joints of a part with the current winner and whether the choice
+is explicit. Signed oversizes use the same keys: `oversize.set {part, reference, delta}` moves the edge of the
+part that faces the reference by `delta` mm in the part's plane (positive grows, negative shrinks) and
+`oversize.clear {part, reference}` restores it; the reference part is unchanged. Per-part overrides use
+`part.set {key, offset?, material?, edges?}` and `part.clear {key}`: `offset` translates the part in mm,
+`material` picks a project board (its thickness reshapes the part across the thickness), and `edges` names
+the banded contour segments with `segments`, `clip` and `allowance`.
 
 ## Library commands
 
