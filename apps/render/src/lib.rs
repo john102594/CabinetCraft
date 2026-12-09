@@ -200,7 +200,9 @@ pub fn apply_opening(parts: &mut [Part], project: &Project, open_doors: f32, ope
         if fraction <= 0.0 {
             continue;
         }
-        let Some(frame) = part.panel.frame else { continue };
+        let Some(frame) = part.panel.frame else {
+            continue;
+        };
         // Turning the whole panel frame moves every vertex and normal the mesh builds from it.
         part.panel.frame = Some(Frame {
             origin: motion::moved(m, fraction, frame.origin),
@@ -376,7 +378,9 @@ pub fn texture_tile(size: Option<[f64; 2]>) -> [f32; 2] {
 /// panel shares the same grain grid; the GPU wants repeats.
 pub fn tile_uvs(uvs: &[Vec2], tile: [f32; 2]) -> Vec<Vec2> {
     let tile = vec2(tile[0].max(1.0), tile[1].max(1.0));
-    uvs.iter().map(|uv| vec2(uv.x / tile.x, uv.y / tile.y)).collect()
+    uvs.iter()
+        .map(|uv| vec2(uv.x / tile.x, uv.y / tile.y))
+        .collect()
 }
 
 /// Resolves a project texture reference: relative paths are relative to the
@@ -392,7 +396,10 @@ pub fn texture_path(project_dir: &Path, reference: &str) -> PathBuf {
 
 /// Finds the project material with the given name (panel materials store the name).
 pub fn find_material<'a>(project: &'a Project, name: &str) -> Option<&'a Material> {
-    project.materials.iter().find(|material| material.name == name)
+    project
+        .materials
+        .iter()
+        .find(|material| material.name == name)
 }
 
 /// A CPU albedo texture with linear filtering, mipmaps and repeat wrapping.
@@ -450,13 +457,21 @@ impl Equirectangular {
                 rgba.len()
             ));
         }
-        Ok(Self { width, height, rgba })
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
     }
 
     /// A decoded image; its rows are already top-down, which is the panorama's convention.
     pub fn from_rgba(image: &image::RgbaImage) -> Self {
         let (width, height) = image.dimensions();
-        Self { width, height, rgba: image.as_raw().clone() }
+        Self {
+            width,
+            height,
+            rgba: image.as_raw().clone(),
+        }
     }
 }
 
@@ -477,7 +492,12 @@ fn environment_texel(image: &Equirectangular, x: i64, y: i64) -> [u8; 4] {
     let x = x.rem_euclid(width) as usize;
     let y = y.clamp(0, height - 1) as usize;
     let at = (y * width as usize + x) * 4;
-    [image.rgba[at], image.rgba[at + 1], image.rgba[at + 2], image.rgba[at + 3]]
+    [
+        image.rgba[at],
+        image.rgba[at + 1],
+        image.rgba[at + 2],
+        image.rgba[at + 3],
+    ]
 }
 
 /// Samples a panorama along `direction` with bilinear filtering: +X is the middle of the picture
@@ -506,7 +526,8 @@ pub fn sample_equirectangular(image: &Equirectangular, direction: Vec3) -> [u8; 
     // Bilinear: the two rows first, then the blend between them.
     std::array::from_fn(|channel| {
         let top = f32::from(corners[0][channel]) * (1.0 - fx) + f32::from(corners[2][channel]) * fx;
-        let bottom = f32::from(corners[1][channel]) * (1.0 - fx) + f32::from(corners[3][channel]) * fx;
+        let bottom =
+            f32::from(corners[1][channel]) * (1.0 - fx) + f32::from(corners[3][channel]) * fx;
         (top * (1.0 - fy) + bottom * fy).round().clamp(0.0, 255.0) as u8
     })
 }
@@ -738,10 +759,7 @@ fn room_view(
     let mut view = view.clamped();
     loop {
         let fit = fit_camera_points(points, lo, hi, aspect, view, fov_y);
-        if !ceiling_on
-            || fit.eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE
-            || view.pitch <= -85.0
-        {
+        if !ceiling_on || fit.eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE || view.pitch <= -85.0 {
             return (view, fit);
         }
         view.pitch -= 1.0;
@@ -767,7 +785,13 @@ fn detail_camera(
     let radius = (hi - lo).magnitude() * 0.5;
     let mut pitch = view.pitch;
     loop {
-        let eye = focus + View { yaw: view.yaw, pitch }.direction() * distance;
+        let eye = focus
+            + View {
+                yaw: view.yaw,
+                pitch,
+            }
+            .direction()
+                * distance;
         if !ceiling_on || eye.y <= ceiling_y - CEILING_CAMERA_CLEARANCE || pitch <= -85.0 {
             return CameraFit {
                 eye,
@@ -786,8 +810,14 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let text = std::fs::read_to_string(project_path)
         .map_err(|e| format!("{}: {e}", project_path.display()))?;
     let project = Project::load(&text).map_err(|e| format!("{}: {e}", project_path.display()))?;
-    let mut parts = design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
-    apply_opening(&mut parts, &project, options.open_doors, options.open_drawers);
+    let mut parts =
+        design::build(&project).map_err(|e| format!("{}: {e}", project_path.display()))?;
+    apply_opening(
+        &mut parts,
+        &project,
+        options.open_doors,
+        options.open_drawers,
+    );
     let mesh = mesh::build(&parts, |_| false);
     for (index, error) in &mesh.errors {
         eprintln!("cabinetcraft-render: part {index}: {error}");
@@ -854,7 +884,9 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let floor = porcelain_floor(&context, center, hi, lo, radius, floor_y, wall_z)?;
     let skirting = baseboard(&context, center, floor_y, wall_z, room_width)?;
     let ceiling_mesh = if options.ceiling {
-        Some(ceiling(&context, center, ceiling_y, room_width, wall_z, room_depth)?)
+        Some(ceiling(
+            &context, center, ceiling_y, room_width, wall_z, room_depth,
+        )?)
     } else {
         None
     };
@@ -866,7 +898,10 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let aspect = render_width as f32 / render_height as f32;
     let (fit, fov_y) = match options.preset {
         Preset::Front => {
-            let view = View { yaw: 0.0, pitch: 0.0 };
+            let view = View {
+                yaw: 0.0,
+                pitch: 0.0,
+            };
             (
                 fit_camera_points(&points, lo, hi, aspect, view, FRONT_FOV_Y),
                 FRONT_FOV_Y,
@@ -874,15 +909,21 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
         }
         Preset::Detail => {
             let view = if options.view == View::default() {
-                View { yaw: 24.0, pitch: 10.0 }
+                View {
+                    yaw: 24.0,
+                    pitch: 10.0,
+                }
             } else {
                 options.view
             };
-            let focus = options.target.map(|t| vec3(t[0], t[1], t[2])).unwrap_or(vec3(
-                center.x + (hi.x - lo.x) * 0.2,
-                lo.y + (hi.y - lo.y) * 0.45,
-                hi.z,
-            ));
+            let focus = options
+                .target
+                .map(|t| vec3(t[0], t[1], t[2]))
+                .unwrap_or(vec3(
+                    center.x + (hi.x - lo.x) * 0.2,
+                    lo.y + (hi.y - lo.y) * 0.45,
+                    hi.z,
+                ));
             (
                 detail_camera(
                     &points,
@@ -918,7 +959,11 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // with an environment map swaps the dome for the panorama; a document without one keeps
     // the studio and therefore the same picture as before.
     let loaded = match options.environment.as_deref() {
-        Some(path) => Some(environment_cube(&context, &load_environment(path)?, ENVIRONMENT_FACE_SIZE)),
+        Some(path) => Some(environment_cube(
+            &context,
+            &load_environment(path)?,
+            ENVIRONMENT_FACE_SIZE,
+        )),
         None => None,
     };
     let studio;
@@ -1055,7 +1100,11 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     let mut objects: Vec<&dyn Object> = meshes
         .iter()
         .map(|mesh| mesh as &dyn Object)
-        .chain([&wall as &dyn Object, &floor as &dyn Object, &skirting as &dyn Object])
+        .chain([
+            &wall as &dyn Object,
+            &floor as &dyn Object,
+            &skirting as &dyn Object,
+        ])
         .collect();
     if let Some(ceiling_mesh) = &ceiling_mesh {
         objects.push(ceiling_mesh as &dyn Object);
@@ -1074,14 +1123,24 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     // Contact occlusion is baked from the depth buffer: panel joints, recesses
     // and the line where the product meets the floor get a soft darkening that
     // the shadow map alone cannot provide.
-    let depth = downsample_depth(&depth, render_width, render_height, width, height, supersample);
+    let depth = downsample_depth(
+        &depth,
+        render_width,
+        render_height,
+        width,
+        height,
+        supersample,
+    );
     let screen_camera = ScreenCamera::new(fit, width, height, aspect, fov_y, options.projection);
     let world_radius = ((hi - lo).magnitude() * 0.012).clamp(6.0, 45.0);
     let ao = screen_ao(&depth, &screen_camera, world_radius);
     apply_ao(&mut image, &ao, 1.0);
     // The picture leaves the renderer in display sRGB: exposure and white balance are the last
     // colour step before the safe frame is drawn on top.
-    apply_tone(&mut image, Tone::new(options.exposure, options.white_balance));
+    apply_tone(
+        &mut image,
+        Tone::new(options.exposure, options.white_balance),
+    );
     if options.safe_frame {
         draw_safe_frame(&mut image);
     }
@@ -1168,7 +1227,14 @@ struct ScreenCamera {
 }
 
 impl ScreenCamera {
-    fn new(fit: CameraFit, width: u32, height: u32, aspect: f32, fov_y: f32, projection: Projection) -> Self {
+    fn new(
+        fit: CameraFit,
+        width: u32,
+        height: u32,
+        aspect: f32,
+        fov_y: f32,
+        projection: Projection,
+    ) -> Self {
         let forward = (fit.target - fit.eye).normalize();
         let right = camera_right(forward);
         let up = right.cross(forward);
@@ -1176,7 +1242,9 @@ impl ScreenCamera {
         let projection = match projection {
             Projection::Perspective => ScreenProjection::Perspective { tan_y },
             // The parallel view covers the same height at the target plane as the perspective frame.
-            Projection::Orthographic => ScreenProjection::Orthographic { half_height: fit.distance * tan_y },
+            Projection::Orthographic => ScreenProjection::Orthographic {
+                half_height: fit.distance * tan_y,
+            },
         };
         Self {
             fit,
@@ -1193,8 +1261,12 @@ impl ScreenCamera {
     /// Distance along the view axis for a normalized depth sample.
     fn linear(&self, depth: f32) -> f32 {
         match self.projection {
-            ScreenProjection::Perspective { .. } => linear_depth(depth, self.fit.z_near, self.fit.z_far),
-            ScreenProjection::Orthographic { .. } => linear_depth_orthographic(depth, self.fit.z_near, self.fit.z_far),
+            ScreenProjection::Perspective { .. } => {
+                linear_depth(depth, self.fit.z_near, self.fit.z_far)
+            }
+            ScreenProjection::Orthographic { .. } => {
+                linear_depth_orthographic(depth, self.fit.z_near, self.fit.z_far)
+            }
         }
     }
 
@@ -1202,8 +1274,12 @@ impl ScreenCamera {
         let ndc_x = 2.0 * (x as f32 + 0.5) / self.width as f32 - 1.0;
         let ndc_y = 1.0 - 2.0 * (y as f32 + 0.5) / self.height as f32;
         let (offset_x, offset_y) = match self.projection {
-            ScreenProjection::Perspective { tan_y } => (ndc_x * tan_y * self.aspect * depth, ndc_y * tan_y * depth),
-            ScreenProjection::Orthographic { half_height } => (ndc_x * half_height * self.aspect, ndc_y * half_height),
+            ScreenProjection::Perspective { tan_y } => {
+                (ndc_x * tan_y * self.aspect * depth, ndc_y * tan_y * depth)
+            }
+            ScreenProjection::Orthographic { half_height } => {
+                (ndc_x * half_height * self.aspect, ndc_y * half_height)
+            }
         };
         self.fit.eye + self.forward * depth + self.right * offset_x + self.up * offset_y
     }
@@ -1469,7 +1545,8 @@ impl Tone {
 
     /// True when the transform leaves every pixel as it is.
     pub fn is_neutral(&self) -> bool {
-        (self.exposure - 1.0).abs() <= 1e-6 && self.gains.iter().all(|gain| (gain - 1.0).abs() <= 1e-6)
+        (self.exposure - 1.0).abs() <= 1e-6
+            && self.gains.iter().all(|gain| (gain - 1.0).abs() <= 1e-6)
     }
 
     /// Maps one sRGB colour through the transform; alpha is not part of the colour.
@@ -1478,7 +1555,9 @@ impl Tone {
             return rgb;
         }
         std::array::from_fn(|channel| {
-            let linear = srgb_to_linear(rgb[channel]) * f64::from(self.exposure) * f64::from(self.gains[channel]);
+            let linear = srgb_to_linear(rgb[channel])
+                * f64::from(self.exposure)
+                * f64::from(self.gains[channel]);
             linear_to_srgb(linear)
         })
     }
@@ -1518,10 +1597,13 @@ pub fn draw_safe_frame(image: &mut image::RgbaImage) {
         .min((bottom - top).div_ceil(2))
         .max(1);
     for y in 0..height {
-        let horizontal = (y >= top && y - top < thickness) || (y <= bottom && bottom - y < thickness);
+        let horizontal =
+            (y >= top && y - top < thickness) || (y <= bottom && bottom - y < thickness);
         for x in 0..width {
-            let vertical = (x >= left && x - left < thickness) || (x <= right && right - x < thickness);
-            let on = (horizontal && x >= left && x <= right) || (vertical && y >= top && y <= bottom);
+            let vertical =
+                (x >= left && x - left < thickness) || (x <= right && right - x < thickness);
+            let on =
+                (horizontal && x >= left && x <= right) || (vertical && y >= top && y <= bottom);
             if on {
                 let pixel = image.get_pixel_mut(x, y);
                 for channel in 0..4 {
@@ -1549,7 +1631,12 @@ fn porcelain_floor(
     let left = center.x - width * 0.5;
     let z_front = z_back + depth;
     let tile = 600.0f32;
-    let corners = [(left, z_back), (left + width, z_back), (left + width, z_front), (left, z_front)];
+    let corners = [
+        (left, z_back),
+        (left + width, z_back),
+        (left + width, z_front),
+        (left, z_front),
+    ];
     let mut positions = Vec::with_capacity(4);
     let mut normals = Vec::with_capacity(4);
     let mut uvs = Vec::with_capacity(4);
@@ -1646,8 +1733,7 @@ fn baseboard(
         floor_y + height * 0.5,
         wall_z + depth * 0.5 + 0.5,
     )) * Mat4::from_nonuniform_scale(width * 0.5, height * 0.5, depth * 0.5);
-    cube
-        .transform(transform)
+    cube.transform(transform)
         .map_err(|e| format!("baseboard: {e}"))?;
     let material = CpuMaterial {
         name: "painted skirting".into(),
@@ -1940,7 +2026,10 @@ mod tests {
         let gloss = material_look("Blanco brillante");
         assert!(gloss.roughness < white.roughness);
         assert!(gloss.roughness <= 0.15);
-        assert!(stone.roughness < taupe.roughness, "stone is glossier than taupe");
+        assert!(
+            stone.roughness < taupe.roughness,
+            "stone is glossier than taupe"
+        );
         assert!(white.roughness >= 0.45, "matte white stays diffuse");
         assert_eq!(white.metallic, 0.0);
     }
@@ -1951,7 +2040,10 @@ mod tests {
         assert!(wood.r > wood.g && wood.g > wood.b, "the oak tint is warm");
         assert!(wood.r < 250, "the pale oak scan gains a little density");
         let white = texture_tint(material_look("White 15"));
-        assert!(white.r.min(white.g).min(white.b) >= 248, "white stays white");
+        assert!(
+            white.r.min(white.g).min(white.b) >= 248,
+            "white stays white"
+        );
     }
 
     #[test]
@@ -1966,10 +2058,15 @@ mod tests {
     fn uv_tiling_turns_millimetres_into_repeats() {
         let uvs = vec![vec2(0.0, 0.0), vec2(600.0, 800.0), vec2(-300.0, 200.0)];
         let tiled = tile_uvs(&uvs, [600.0, 800.0]);
-        assert_eq!(tiled[0], vec2(0.0, 0.0));        assert_eq!(tiled[1], vec2(1.0, 1.0));
+        assert_eq!(tiled[0], vec2(0.0, 0.0));
+        assert_eq!(tiled[1], vec2(1.0, 1.0));
         assert_eq!(tiled[2], vec2(-0.5, 0.25));
         // Invalid tiles are guarded so the UVs never divide by zero.
-        assert!(tile_uvs(&uvs, [0.0, 0.0]).iter().all(|uv| uv.x.is_finite() && uv.y.is_finite()));
+        assert!(
+            tile_uvs(&uvs, [0.0, 0.0])
+                .iter()
+                .all(|uv| uv.x.is_finite() && uv.y.is_finite())
+        );
     }
 
     #[test]
@@ -1987,7 +2084,8 @@ mod tests {
 
     #[test]
     fn decoded_texture_keeps_dimensions_and_repeats() {
-        let source = image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
+        let source =
+            image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
         let mut png = Cursor::new(Vec::new());
         image::DynamicImage::ImageRgba8(source)
             .write_to(&mut png, image::ImageFormat::Png)
@@ -2036,7 +2134,10 @@ mod tests {
             true,
         );
         assert!(fit.eye.y < ceiling, "the camera must stay in the room");
-        assert!(view.pitch < View::default().pitch, "a high orbit is lowered for the ceiling");
+        assert!(
+            view.pitch < View::default().pitch,
+            "a high orbit is lowered for the ceiling"
+        );
     }
 
     #[test]
@@ -2082,7 +2183,10 @@ mod tests {
         let camera = test_camera(64, 64);
         let depth = vec![0.5; 64 * 64];
         let ao = screen_ao(&depth, &camera, 200.0);
-        assert!(ao.iter().all(|&a| a > 0.999), "a flat plane must not self-occlude");
+        assert!(
+            ao.iter().all(|&a| a > 0.999),
+            "a flat plane must not self-occlude"
+        );
     }
 
     #[test]
@@ -2133,10 +2237,16 @@ mod tests {
     #[test]
     fn white_balance_corrects_warm_and_cool_light() {
         let warm = white_balance_gains(3200);
-        assert!(warm[2] > warm[0], "warm light needs more blue than red: {warm:?}");
+        assert!(
+            warm[2] > warm[0],
+            "warm light needs more blue than red: {warm:?}"
+        );
         assert!((warm[1] - 1.0).abs() < 1e-6, "green is the reference");
         let cool = white_balance_gains(9000);
-        assert!(cool[0] > cool[2], "cool light needs more red than blue: {cool:?}");
+        assert!(
+            cool[0] > cool[2],
+            "cool light needs more red than blue: {cool:?}"
+        );
         // A neutral grey under warm light comes out cooler, and the other way round.
         let warm_pixel = Tone::new(0.0, 3200).apply([128; 3]);
         assert!(warm_pixel[2] > warm_pixel[0], "{warm_pixel:?}");
@@ -2145,13 +2255,19 @@ mod tests {
         // Any kelvin stays finite and inside the gain clamp.
         for kelvin in [0, 1000, 2000, 12_000, 40_000] {
             let gains = white_balance_gains(kelvin);
-            assert!(gains.iter().all(|gain| gain.is_finite() && (0.25..=4.0).contains(gain)), "{kelvin}: {gains:?}");
+            assert!(
+                gains
+                    .iter()
+                    .all(|gain| gain.is_finite() && (0.25..=4.0).contains(gain)),
+                "{kelvin}: {gains:?}"
+            );
         }
     }
 
     #[test]
     fn apply_tone_preserves_alpha() {
-        let mut image = image::RgbaImage::from_raw(2, 1, vec![100, 100, 100, 40, 200, 200, 200, 255]).unwrap();
+        let mut image =
+            image::RgbaImage::from_raw(2, 1, vec![100, 100, 100, 40, 200, 200, 200, 255]).unwrap();
         apply_tone(&mut image, Tone::new(1.0, 6500));
         assert_eq!(image.get_pixel(0, 0)[3], 40);
         assert_eq!(image.get_pixel(1, 0)[3], 255);
@@ -2167,11 +2283,22 @@ mod tests {
         let mut second = first.clone();
         draw_safe_frame(&mut first);
         draw_safe_frame(&mut second);
-        assert_eq!(first, second, "the same picture always draws the same frame");
+        assert_eq!(
+            first, second,
+            "the same picture always draws the same frame"
+        );
         let (left, top, ..) = safe_frame_rect(20, 10);
         assert_ne!(first.get_pixel(left, top), &image::Rgba([80, 80, 80, 255]));
-        assert_eq!(first.get_pixel(10, 5), &image::Rgba([80, 80, 80, 255]), "the inside stays untouched");
-        assert_eq!(first.get_pixel(0, 0), &image::Rgba([80, 80, 80, 255]), "the border outside the frame stays");
+        assert_eq!(
+            first.get_pixel(10, 5),
+            &image::Rgba([80, 80, 80, 255]),
+            "the inside stays untouched"
+        );
+        assert_eq!(
+            first.get_pixel(0, 0),
+            &image::Rgba([80, 80, 80, 255]),
+            "the border outside the frame stays"
+        );
     }
 
     #[test]
@@ -2187,9 +2314,15 @@ mod tests {
         let overhead = vec3(0.10, 1.0, 0.10).normalize();
         let sky = environment_color(vec3(0.0, 1.0, 0.0), key, overhead);
         let softbox = environment_color(key, key, overhead);
-        assert!(softbox[0] > sky[0], "the softbox is brighter than the zenith");
+        assert!(
+            softbox[0] > sky[0],
+            "the softbox is brighter than the zenith"
+        );
         let floor = environment_color(vec3(0.0, -1.0, 0.0), key, overhead);
-        assert!(floor[0] < sky[0], "the floor of the dome is darker than the sky");
+        assert!(
+            floor[0] < sky[0],
+            "the floor of the dome is darker than the sky"
+        );
     }
 
     #[test]
@@ -2247,8 +2380,16 @@ mod tests {
         for corner in corners(lo, hi) {
             let clip = view_projection * vec4(corner.x, corner.y, corner.z, 1.0);
             assert!(clip.w > 0.0);
-            assert!((clip.x / clip.w).abs() <= 1.0, "x {} at {corner:?}", clip.x / clip.w);
-            assert!((clip.y / clip.w).abs() <= 1.0, "y {} at {corner:?}", clip.y / clip.w);
+            assert!(
+                (clip.x / clip.w).abs() <= 1.0,
+                "x {} at {corner:?}",
+                clip.x / clip.w
+            );
+            assert!(
+                (clip.y / clip.w).abs() <= 1.0,
+                "y {} at {corner:?}",
+                clip.y / clip.w
+            );
         }
     }
 
@@ -2285,7 +2426,12 @@ mod tests {
                 size: (size[0], size[1]),
                 texture: Texture::Default,
                 edges: Vec::new(),
-                frame: Some(Frame { origin, x: [1.0, 0.0, 0.0], y: [0.0, 1.0, 0.0], z: [0.0, 0.0, 1.0] }),
+                frame: Some(Frame {
+                    origin,
+                    x: [1.0, 0.0, 0.0],
+                    y: [0.0, 1.0, 0.0],
+                    z: [0.0, 0.0, 1.0],
+                }),
                 holes: Vec::new(),
                 grooves: Vec::new(),
             },
@@ -2299,7 +2445,11 @@ mod tests {
         let project = Project::new("Open");
         let closed = vec![
             front(design::Kind::Door, [0.0, 0.0, 0.0], [400.0, 700.0, 18.0]),
-            front(design::Kind::Drawer, [600.0, 0.0, 0.0], [500.0, 200.0, 18.0]),
+            front(
+                design::Kind::Drawer,
+                [600.0, 0.0, 0.0],
+                [500.0, 200.0, 18.0],
+            ),
         ];
 
         // The default keeps the current picture: every frame stays where the builder put it.
@@ -2313,11 +2463,22 @@ mod tests {
         let edge = |p: &Part| p.panel.frame.unwrap().apply([p.panel.size.0, 0.0, 0.0]);
         let before = edge(&closed[0]);
         let after = edge(&opened[0]);
-        assert!(after[2] > before[2] + closed[0].panel.size.0 * 0.95, "{before:?} → {after:?}");
-        assert!(opened[0].panel.frame.unwrap().z[0].abs() > 0.5, "the door faces sideways when open");
+        assert!(
+            after[2] > before[2] + closed[0].panel.size.0 * 0.95,
+            "{before:?} → {after:?}"
+        );
+        assert!(
+            opened[0].panel.frame.unwrap().z[0].abs() > 0.5,
+            "the door faces sideways when open"
+        );
         // A drawer front slides straight out.
         let drawer_z = |parts: &[Part]| parts[1].panel.frame.unwrap().origin[2];
-        assert!(drawer_z(&opened) > drawer_z(&closed) + 50.0, "{} → {}", drawer_z(&closed), drawer_z(&opened));
+        assert!(
+            drawer_z(&opened) > drawer_z(&closed) + 50.0,
+            "{} → {}",
+            drawer_z(&closed),
+            drawer_z(&opened)
+        );
         // Half the fraction is half the movement.
         let mut half = closed.clone();
         apply_opening(&mut half, &project, 0.5, 1.0);
@@ -2358,34 +2519,72 @@ mod tests {
         let image = panorama();
         let size = 9;
         let faces = equirectangular_to_cube(&image, size);
-        assert_eq!(faces, equirectangular_to_cube(&image, size), "the conversion is a pure function of the image");
-        assert!(faces.iter().all(|face| face.len() == (size * size) as usize), "every face is size × size");
+        assert_eq!(
+            faces,
+            equirectangular_to_cube(&image, size),
+            "the conversion is a pure function of the image"
+        );
+        assert!(
+            faces
+                .iter()
+                .all(|face| face.len() == (size * size) as usize),
+            "every face is size × size"
+        );
 
         // The centre texel of an odd face looks exactly along that face's axis, in three-d's
         // side order: right, left, top, bottom, front, back.
         let centre = ((size / 2) * size + size / 2) as usize;
         let centres: Vec<[u8; 4]> = faces.iter().map(|face| face[centre]).collect();
-        assert!(centres[2][1] > 240, "the top face sees the zenith: {:?}", centres[2]);
-        assert!(centres[3][1] < 15, "the bottom face sees the nadir: {:?}", centres[3]);
+        assert!(
+            centres[2][1] > 240,
+            "the top face sees the zenith: {:?}",
+            centres[2]
+        );
+        assert!(
+            centres[3][1] < 15,
+            "the bottom face sees the nadir: {:?}",
+            centres[3]
+        );
         // Longitude: the panorama marks it in the red channel, so the order of the side faces
         // shows that +Z is a quarter turn from +X and -Z the other way.
-        assert!(centres[4][0] > centres[0][0], "+Z is three quarters across: {:?} {:?}", centres[4], centres[0]);
-        assert!(centres[0][0] > centres[5][0], "-Z is one quarter across: {:?} {:?}", centres[0], centres[5]);
-        assert_ne!(faces[0], faces[1], "the right and left faces see different longitudes");
-        assert_ne!(faces[4], faces[5], "the front and back faces see different longitudes");
+        assert!(
+            centres[4][0] > centres[0][0],
+            "+Z is three quarters across: {:?} {:?}",
+            centres[4],
+            centres[0]
+        );
+        assert!(
+            centres[0][0] > centres[5][0],
+            "-Z is one quarter across: {:?} {:?}",
+            centres[0],
+            centres[5]
+        );
+        assert_ne!(
+            faces[0], faces[1],
+            "the right and left faces see different longitudes"
+        );
+        assert_ne!(
+            faces[4], faces[5],
+            "the front and back faces see different longitudes"
+        );
         // Sampling one direction twice cannot drift.
         let direction = vec3(0.3, 0.5, -0.8);
-        assert_eq!(sample_equirectangular(&image, direction), sample_equirectangular(&image, direction));
+        assert_eq!(
+            sample_equirectangular(&image, direction),
+            sample_equirectangular(&image, direction)
+        );
     }
 
     #[test]
     fn environment_files_decode_and_report_a_clear_error() {
-        let source = image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
+        let source =
+            image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 40, 50, 60, 255]).unwrap();
         let environment = decode_environment(&encoded_png(&source), "test.png").unwrap();
         assert_eq!((environment.width, environment.height), (2, 1));
         assert_eq!(&environment.rgba[..8], &[10, 20, 30, 255, 40, 50, 60, 255]);
 
-        let missing = load_environment(Path::new("/nonexistent/cabinetcraft/studio.hdr")).unwrap_err();
+        let missing =
+            load_environment(Path::new("/nonexistent/cabinetcraft/studio.hdr")).unwrap_err();
         assert!(missing.contains("studio.hdr"), "{missing}");
         let broken = decode_environment(b"not an image", "broken.webp").unwrap_err();
         assert!(broken.contains("broken.webp"), "{broken}");
@@ -2397,10 +2596,19 @@ mod tests {
     #[test]
     fn a_document_without_environment_keeps_the_studio_light() {
         let options = Options::default();
-        assert_eq!(options.environment, None, "the studio dome is the default light");
+        assert_eq!(
+            options.environment, None,
+            "the studio dome is the default light"
+        );
         assert!((options.environment_intensity - 1.0).abs() < 1e-6);
-        assert!((ambient_intensity(1.0) - 0.40).abs() < 1e-6, "the default keeps the studio as it was");
-        assert!(ambient_intensity(0.0).abs() < 1e-6, "0 turns the environment light off");
+        assert!(
+            (ambient_intensity(1.0) - 0.40).abs() < 1e-6,
+            "the default keeps the studio as it was"
+        );
+        assert!(
+            ambient_intensity(0.0).abs() < 1e-6,
+            "0 turns the environment light off"
+        );
         assert!((ambient_intensity(4.0) - 1.60).abs() < 1e-6);
         assert!(ambient_intensity(-1.0).abs() < 1e-6, "the range is clamped");
         assert!((ambient_intensity(9.0) - 1.60).abs() < 1e-6);

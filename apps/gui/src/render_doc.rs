@@ -118,7 +118,9 @@ impl State {
         let c = &mut self.doc.camera;
         // A newly opened document has no zoom; the preview is fitted (factor 1), which is the same
         // picture. Do not mark the file dirty until the user actually changes the view.
-        let zoom = camera.zoom.filter(|z| (z - 1.0).abs() > 0.01 || c.zoom.is_some());
+        let zoom = camera
+            .zoom
+            .filter(|z| (z - 1.0).abs() > 0.01 || c.zoom.is_some());
         let changed = (c.yaw - camera.yaw).abs() > 0.05
             || (c.pitch - camera.pitch).abs() > 0.05
             || (0..3).any(|k| (c.target[k] - camera.target[k]).abs() > 0.5)
@@ -169,18 +171,31 @@ impl State {
             exposure: self.doc.exposure as f32,
             white_balance: self.doc.white_balance,
             safe_frame: self.doc.safe_frame,
-            environment: self.doc.environment.as_deref().map(|path| resolve_source(&self.path, path).to_string_lossy().into_owned()),
+            environment: self.doc.environment.as_deref().map(|path| {
+                resolve_source(&self.path, path)
+                    .to_string_lossy()
+                    .into_owned()
+            }),
             environment_intensity: self.doc.environment_intensity as f32,
         }
     }
 
     /// The two passes of a pair: the same options with every front closed, then fully open. The
     /// document's own opening stays the source for its single render, so the pair ignores it.
-    fn pair_options(&self) -> (cabinetcraft_cli::render::RenderOptions, cabinetcraft_cli::render::RenderOptions) {
+    fn pair_options(
+        &self,
+    ) -> (
+        cabinetcraft_cli::render::RenderOptions,
+        cabinetcraft_cli::render::RenderOptions,
+    ) {
         let mut closed = self.options();
         closed.open_doors = 0.0;
         closed.open_drawers = 0.0;
-        let open = cabinetcraft_cli::render::RenderOptions { open_doors: 1.0, open_drawers: 1.0, ..closed.clone() };
+        let open = cabinetcraft_cli::render::RenderOptions {
+            open_doors: 1.0,
+            open_drawers: 1.0,
+            ..closed.clone()
+        };
         (closed, open)
     }
 
@@ -190,29 +205,48 @@ impl State {
             return;
         }
         if self.doc.source.trim().is_empty() {
-            self.error = Some(crate::i18n::t("The render document has no source: choose a .cabprt part first"));
+            self.error = Some(crate::i18n::t(
+                "The render document has no source: choose a .cabprt part first",
+            ));
             return;
         }
         let source = self.source_path();
-        if !design::is_part_file(&source) && !source.extension().is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT)) {
-            self.error = Some(crate::i18n::t(format!("The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}", source.display())));
+        if !design::is_part_file(&source)
+            && !source
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
+        {
+            self.error = Some(crate::i18n::t(format!(
+                "The source must be a CabinetCraft part (.cabprt) or project (.cabprj): {}",
+                source.display()
+            )));
             return;
         }
         if !source.is_file() {
-            self.error = Some(crate::i18n::t(format!("Source not found: {}", source.display())));
+            self.error = Some(crate::i18n::t(format!(
+                "Source not found: {}",
+                source.display()
+            )));
             return;
         }
         let name = self.doc.name.trim();
         let name = if name.is_empty() {
-            source.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "render".into())
+            source
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "render".into())
         } else {
             name.to_string()
         };
-        let mut dialog = rfd::FileDialog::new().add_filter(crate::i18n::t("PNG image"), &["png"]).set_file_name(format!("{name}.png"));
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(crate::i18n::t("PNG image"), &["png"])
+            .set_file_name(format!("{name}.png"));
         if let Some(dir) = source.parent().filter(|p| p.is_dir()) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(mut output) = dialog.save_file() else { return };
+        let Some(mut output) = dialog.save_file() else {
+            return;
+        };
         if output.extension().is_none() {
             output.set_extension("png");
         }
@@ -243,7 +277,11 @@ impl State {
         match cabinetcraft_cli::render::run_source(source, &open_path, &open) {
             Ok(()) => {
                 self.error = None;
-                self.status = crate::i18n::t(format!("Rendered closed and open: {} and {}", closed_path.display(), open_path.display()));
+                self.status = crate::i18n::t(format!(
+                    "Rendered closed and open: {} and {}",
+                    closed_path.display(),
+                    open_path.display()
+                ));
                 self.load_preview(ctx, &open_path);
             }
             Err(e) => self.error = Some(format!("{}: {e}", open_path.display())),
@@ -259,8 +297,16 @@ impl State {
         let image = image.thumbnail(1280, 960).to_rgba8();
         let size = [image.width() as usize, image.height() as usize];
         let color = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
-        let texture = ctx.load_texture(format!("render-preview {}", path.display()), color, egui::TextureOptions::LINEAR);
-        self.preview = Some(Preview { path: path.to_path_buf(), size: egui::vec2(size[0] as f32, size[1] as f32), texture });
+        let texture = ctx.load_texture(
+            format!("render-preview {}", path.display()),
+            color,
+            egui::TextureOptions::LINEAR,
+        );
+        self.preview = Some(Preview {
+            path: path.to_path_buf(),
+            size: egui::vec2(size[0] as f32, size[1] as f32),
+            texture,
+        });
     }
 
     fn toolbar(&mut self, ui: &mut egui::Ui) {
@@ -285,7 +331,10 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Path"));
             let width = (ui.available_width() - 100.0).max(160.0);
-            if ui.add(egui::TextEdit::singleline(&mut self.doc.source).desired_width(width)).changed() {
+            if ui
+                .add(egui::TextEdit::singleline(&mut self.doc.source).desired_width(width))
+                .changed()
+            {
                 self.dirty = true;
             }
             if ui.button(crate::i18n::t("Browse…")).clicked() {
@@ -299,9 +348,19 @@ impl State {
         let (mut width, mut height) = (self.doc.width, self.doc.height);
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Width"));
-            ui.add(egui::DragValue::new(&mut width).range(320..=16384).speed(10.0).suffix(" px"));
+            ui.add(
+                egui::DragValue::new(&mut width)
+                    .range(320..=16384)
+                    .speed(10.0)
+                    .suffix(" px"),
+            );
             ui.label(crate::i18n::t("Height"));
-            ui.add(egui::DragValue::new(&mut height).range(200..=16384).speed(10.0).suffix(" px"));
+            ui.add(
+                egui::DragValue::new(&mut height)
+                    .range(200..=16384)
+                    .speed(10.0)
+                    .suffix(" px"),
+            );
         });
         if width != self.doc.width || height != self.doc.height {
             self.exec("render.set", json!({"width": width, "height": height}));
@@ -319,11 +378,17 @@ impl State {
                     }
                 });
             let mut shadows = self.doc.shadows;
-            if ui.checkbox(&mut shadows, crate::i18n::t("Shadows")).changed() {
+            if ui
+                .checkbox(&mut shadows, crate::i18n::t("Shadows"))
+                .changed()
+            {
                 self.exec("render.set", json!({"shadows": shadows}));
             }
             let mut ceiling = self.doc.ceiling;
-            if ui.checkbox(&mut ceiling, crate::i18n::t("Ceiling")).changed() {
+            if ui
+                .checkbox(&mut ceiling, crate::i18n::t("Ceiling"))
+                .changed()
+            {
                 self.exec("render.set", json!({"ceiling": ceiling}));
             }
         });
@@ -350,25 +415,54 @@ impl State {
                 .selected_text(projection_label(projection))
                 .width(140.0)
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut projection, Projection::Perspective, crate::i18n::t("Perspective"));
-                    ui.selectable_value(&mut projection, Projection::Orthographic, crate::i18n::t("Orthographic"));
+                    ui.selectable_value(
+                        &mut projection,
+                        Projection::Perspective,
+                        crate::i18n::t("Perspective"),
+                    );
+                    ui.selectable_value(
+                        &mut projection,
+                        Projection::Orthographic,
+                        crate::i18n::t("Orthographic"),
+                    );
                 });
-            ui.weak(crate::i18n::t("Orthographic keeps parallel edges; perspective matches the eye."));
+            ui.weak(crate::i18n::t(
+                "Orthographic keeps parallel edges; perspective matches the eye.",
+            ));
         });
         if self.doc.camera.projection == Projection::Perspective {
-            ui.weak(crate::i18n::t("The preview is always parallel, so the saved perspective only affects the PNG."));
+            ui.weak(crate::i18n::t(
+                "The preview is always parallel, so the saved perspective only affects the PNG.",
+            ));
         }
         if projection != self.doc.camera.projection {
-            self.exec("render.set", json!({"projection": projection_name(projection)}));
+            self.exec(
+                "render.set",
+                json!({"projection": projection_name(projection)}),
+            );
         }
 
         let (mut yaw, mut pitch) = (self.doc.camera.yaw, self.doc.camera.pitch);
         let mut angles_changed = false;
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Yaw"));
-            angles_changed |= ui.add(egui::DragValue::new(&mut yaw).range(-180.0..=180.0).speed(1.0).suffix("°")).changed();
+            angles_changed |= ui
+                .add(
+                    egui::DragValue::new(&mut yaw)
+                        .range(-180.0..=180.0)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .changed();
             ui.label(crate::i18n::t("Pitch"));
-            angles_changed |= ui.add(egui::DragValue::new(&mut pitch).range(-89.9..=89.9).speed(1.0).suffix("°")).changed();
+            angles_changed |= ui
+                .add(
+                    egui::DragValue::new(&mut pitch)
+                        .range(-89.9..=89.9)
+                        .speed(1.0)
+                        .suffix("°"),
+                )
+                .changed();
         });
         if angles_changed {
             self.exec("camera.set", json!({"yaw": yaw, "pitch": pitch}));
@@ -380,9 +474,15 @@ impl State {
             ui.label(crate::i18n::t("Target"));
             for (axis, value) in ["X", "Y", "Z"].into_iter().zip(target.iter_mut()) {
                 ui.label(axis);
-                target_changed |= ui.add(egui::DragValue::new(value).speed(10.0).suffix(" mm")).changed();
+                target_changed |= ui
+                    .add(egui::DragValue::new(value).speed(10.0).suffix(" mm"))
+                    .changed();
             }
-            if ui.button(crate::i18n::t("Origin")).on_hover_text(crate::i18n::t("Reset the camera target to the origin")).clicked() {
+            if ui
+                .button(crate::i18n::t("Origin"))
+                .on_hover_text(crate::i18n::t("Reset the camera target to the origin"))
+                .clicked()
+            {
                 target = [0.0; 3];
                 target_changed = true;
             }
@@ -400,7 +500,15 @@ impl State {
                 set_zoom = Some(zoom_on.then_some(zoom));
             }
             if zoom_on {
-                if ui.add(egui::DragValue::new(&mut zoom).range(0.01..=100.0).speed(0.05).suffix(" mm/px")).changed() {
+                if ui
+                    .add(
+                        egui::DragValue::new(&mut zoom)
+                            .range(0.01..=100.0)
+                            .speed(0.05)
+                            .suffix(" mm/px"),
+                    )
+                    .changed()
+                {
                     set_zoom = Some(Some(zoom));
                 }
                 ui.weak(crate::i18n::t("Millimetres per pixel; smaller is closer"));
@@ -426,10 +534,26 @@ impl State {
         let mut changed = false;
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Exposure"));
-            changed |= ui.add(egui::DragValue::new(&mut exposure).range(-5.0..=5.0).speed(0.05).suffix(" EV")).changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut exposure)
+                        .range(-5.0..=5.0)
+                        .speed(0.05)
+                        .suffix(" EV"),
+                )
+                .changed();
             ui.label(crate::i18n::t("White balance"));
-            changed |= ui.add(egui::DragValue::new(&mut white_balance).range(2000..=12000).speed(25.0).suffix(" K")).changed();
-            changed |= ui.checkbox(&mut safe_frame, crate::i18n::t("Safe frame")).changed();
+            changed |= ui
+                .add(
+                    egui::DragValue::new(&mut white_balance)
+                        .range(2000..=12000)
+                        .speed(25.0)
+                        .suffix(" K"),
+                )
+                .changed();
+            changed |= ui
+                .checkbox(&mut safe_frame, crate::i18n::t("Safe frame"))
+                .changed();
         });
         if changed {
             self.exec("render.set", json!({"exposure": exposure, "white_balance": white_balance, "safe_frame": safe_frame}));
@@ -442,9 +566,17 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Environment"));
             let width = (ui.available_width() - 260.0).max(160.0);
-            environment_changed = ui.add(egui::TextEdit::singleline(&mut environment).desired_width(width)).changed();
+            environment_changed = ui
+                .add(egui::TextEdit::singleline(&mut environment).desired_width(width))
+                .changed();
             ui.label(crate::i18n::t("Environment intensity"));
-            intensity_changed = ui.add(egui::DragValue::new(&mut intensity).range(0.0..=4.0).speed(0.05)).changed();
+            intensity_changed = ui
+                .add(
+                    egui::DragValue::new(&mut intensity)
+                        .range(0.0..=4.0)
+                        .speed(0.05),
+                )
+                .changed();
         });
         if environment_changed {
             // An empty field stores no map: the command turns the blank path into none.
@@ -452,7 +584,9 @@ impl State {
         } else if intensity_changed {
             self.exec("render.set", json!({"environment_intensity": intensity}));
         }
-        ui.weak(crate::i18n::t("An equirectangular PNG, JPEG or WebP, resolved relative to this document."));
+        ui.weak(crate::i18n::t(
+            "An equirectangular PNG, JPEG or WebP, resolved relative to this document.",
+        ));
         ui.weak(crate::i18n::t("The PNG helper loads it as an environment map; the interactive preview keeps its studio lighting."));
     }
 
@@ -468,9 +602,13 @@ impl State {
             self.exec("render.set", json!({"open_drawers": drawers}));
         }
         ui.checkbox(&mut self.pair_renders, crate::i18n::t("Closed + open"))
-            .on_hover_text(crate::i18n::t("Writes two pictures: every door and drawer fully closed, then fully open"));
+            .on_hover_text(crate::i18n::t(
+                "Writes two pictures: every door and drawer fully closed, then fully open",
+            ));
         if self.pair_renders {
-            ui.weak(crate::i18n::t("The chosen name is the base: -closed.png and -open.png are written next to it."));
+            ui.weak(crate::i18n::t(
+                "The chosen name is the base: -closed.png and -open.png are written next to it.",
+            ));
         }
     }
 
@@ -485,83 +623,143 @@ impl State {
             }
             ui.weak(crate::i18n::t("A sun's position is its direction; a new point light sits two metres above the floor."));
         });
-        egui::Grid::new("render_doc_lights").striped(true).num_columns(9).show(ui, |ui| {
-            for header in ["Name", "Kind", "Intensity", "Color", "Shadows", "X", "Y", "Z", ""] {
-                ui.strong(crate::i18n::t(header));
-            }
-            ui.end_row();
-            let ids: Vec<u32> = self.doc.lights.iter().map(|l| l.id).collect();
-            for id in ids {
-                let Some(index) = self.doc.lights.iter().position(|l| l.id == id) else { continue };
-                let mut light = self.doc.lights[index].clone();
-                let mut changed = false;
-                let mut remove = false;
-
-                changed |= ui.add(egui::TextEdit::singleline(&mut light.name).desired_width(110.0)).changed();
-                let mut kind = light.kind;
-                egui::ComboBox::from_id_salt(("render_doc_light_kind", id))
-                    .selected_text(kind_label(kind))
-                    .width(80.0)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut kind, LightKind::Sun, crate::i18n::t("Sun"));
-                        ui.selectable_value(&mut kind, LightKind::Point, crate::i18n::t("Point"));
-                    });
-                if kind != light.kind {
-                    light.kind = kind;
-                    changed = true;
-                }
-                changed |= ui.add(egui::DragValue::new(&mut light.intensity).range(0.0..=10.0).speed(0.05)).changed();
-                changed |= ui.color_edit_button_srgb(&mut light.color).changed();
-                changed |= ui.checkbox(&mut light.shadows, "").changed();
-                for value in &mut light.at {
-                    changed |= ui.add(egui::DragValue::new(value).speed(10.0)).changed();
-                }
-                if ui.button("✕").on_hover_text(crate::i18n::t("Remove light")).clicked() {
-                    remove = true;
+        egui::Grid::new("render_doc_lights")
+            .striped(true)
+            .num_columns(9)
+            .show(ui, |ui| {
+                for header in [
+                    "Name",
+                    "Kind",
+                    "Intensity",
+                    "Color",
+                    "Shadows",
+                    "X",
+                    "Y",
+                    "Z",
+                    "",
+                ] {
+                    ui.strong(crate::i18n::t(header));
                 }
                 ui.end_row();
+                let ids: Vec<u32> = self.doc.lights.iter().map(|l| l.id).collect();
+                for id in ids {
+                    let Some(index) = self.doc.lights.iter().position(|l| l.id == id) else {
+                        continue;
+                    };
+                    let mut light = self.doc.lights[index].clone();
+                    let mut changed = false;
+                    let mut remove = false;
 
-                if remove {
-                    self.exec("light.remove", json!({"id": id}));
-                } else if changed {
-                    // light.set has no kind: write the whole light and validate as the command would.
-                    self.doc.lights[index] = light;
-                    self.touch();
+                    changed |= ui
+                        .add(egui::TextEdit::singleline(&mut light.name).desired_width(110.0))
+                        .changed();
+                    let mut kind = light.kind;
+                    egui::ComboBox::from_id_salt(("render_doc_light_kind", id))
+                        .selected_text(kind_label(kind))
+                        .width(80.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut kind, LightKind::Sun, crate::i18n::t("Sun"));
+                            ui.selectable_value(
+                                &mut kind,
+                                LightKind::Point,
+                                crate::i18n::t("Point"),
+                            );
+                        });
+                    if kind != light.kind {
+                        light.kind = kind;
+                        changed = true;
+                    }
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(&mut light.intensity)
+                                .range(0.0..=10.0)
+                                .speed(0.05),
+                        )
+                        .changed();
+                    changed |= ui.color_edit_button_srgb(&mut light.color).changed();
+                    changed |= ui.checkbox(&mut light.shadows, "").changed();
+                    for value in &mut light.at {
+                        changed |= ui.add(egui::DragValue::new(value).speed(10.0)).changed();
+                    }
+                    if ui
+                        .button("✕")
+                        .on_hover_text(crate::i18n::t("Remove light"))
+                        .clicked()
+                    {
+                        remove = true;
+                    }
+                    ui.end_row();
+
+                    if remove {
+                        self.exec("light.remove", json!({"id": id}));
+                    } else if changed {
+                        // light.set has no kind: write the whole light and validate as the command would.
+                        self.doc.lights[index] = light;
+                        self.touch();
+                    }
                 }
-            }
-        });
+            });
     }
 
     fn materials_ui(&mut self, ui: &mut egui::Ui) {
         ui.heading(crate::i18n::t("Material overrides"));
-        ui.weak(crate::i18n::t("Source material name -> texture path or colour"));
+        ui.weak(crate::i18n::t(
+            "Source material name -> texture path or colour",
+        ));
         let keys: Vec<String> = self.doc.materials.keys().cloned().collect();
         if keys.is_empty() {
-            ui.label(crate::i18n::t("No overrides: source materials render as saved"));
+            ui.label(crate::i18n::t(
+                "No overrides: source materials render as saved",
+            ));
         } else {
-            egui::Grid::new("render_doc_materials").striped(true).num_columns(3).show(ui, |ui| {
-                ui.strong(crate::i18n::t("Material"));
-                ui.strong(crate::i18n::t("Value"));
-                ui.strong("");
-                ui.end_row();
-                for key in keys {
-                    ui.label(&key);
-                    let mut value = self.doc.materials.get(&key).cloned().unwrap_or_default();
-                    if ui.add(egui::TextEdit::singleline(&mut value).desired_width(320.0)).changed() {
-                        self.exec("material.set", json!({"name": key.as_str(), "value": value}));
-                    }
-                    if ui.button("✕").on_hover_text(crate::i18n::t("Remove override")).clicked() {
-                        self.exec("material.remove", json!({"name": key.as_str()}));
-                    }
+            egui::Grid::new("render_doc_materials")
+                .striped(true)
+                .num_columns(3)
+                .show(ui, |ui| {
+                    ui.strong(crate::i18n::t("Material"));
+                    ui.strong(crate::i18n::t("Value"));
+                    ui.strong("");
                     ui.end_row();
-                }
-            });
+                    for key in keys {
+                        ui.label(&key);
+                        let mut value = self.doc.materials.get(&key).cloned().unwrap_or_default();
+                        if ui
+                            .add(egui::TextEdit::singleline(&mut value).desired_width(320.0))
+                            .changed()
+                        {
+                            self.exec(
+                                "material.set",
+                                json!({"name": key.as_str(), "value": value}),
+                            );
+                        }
+                        if ui
+                            .button("✕")
+                            .on_hover_text(crate::i18n::t("Remove override"))
+                            .clicked()
+                        {
+                            self.exec("material.remove", json!({"name": key.as_str()}));
+                        }
+                        ui.end_row();
+                    }
+                });
         }
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.material_name).hint_text(crate::i18n::t("Material")).desired_width(180.0));
-            ui.add(egui::TextEdit::singleline(&mut self.material_value).hint_text(crate::i18n::t("oak.png or #a0703c")).desired_width(240.0));
-            let ready = !self.material_name.trim().is_empty() && !self.material_value.trim().is_empty();
-            if ui.add_enabled(ready, egui::Button::new(crate::i18n::t("Add override"))).clicked() {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.material_name)
+                    .hint_text(crate::i18n::t("Material"))
+                    .desired_width(180.0),
+            );
+            ui.add(
+                egui::TextEdit::singleline(&mut self.material_value)
+                    .hint_text(crate::i18n::t("oak.png or #a0703c"))
+                    .desired_width(240.0),
+            );
+            let ready =
+                !self.material_name.trim().is_empty() && !self.material_value.trim().is_empty();
+            if ui
+                .add_enabled(ready, egui::Button::new(crate::i18n::t("Add override")))
+                .clicked()
+            {
                 let name = self.material_name.trim().to_string();
                 let value = self.material_value.trim().to_string();
                 self.exec("material.set", json!({"name": name, "value": value}));
@@ -579,8 +777,13 @@ impl State {
             ui.label(preview.path.display().to_string());
         });
         let max = egui::vec2(ui.available_width().min(720.0), 480.0);
-        let scale = (max.x / preview.size.x).min(max.y / preview.size.y).min(1.0);
-        ui.image(egui::load::SizedTexture::new(preview.texture.id(), preview.size * scale));
+        let scale = (max.x / preview.size.x)
+            .min(max.y / preview.size.y)
+            .min(1.0);
+        ui.image(egui::load::SizedTexture::new(
+            preview.texture.id(),
+            preview.size * scale,
+        ));
     }
 }
 
@@ -593,7 +796,10 @@ fn pair_paths(output: &Path) -> (PathBuf, PathBuf) {
 
 /// `output` with `suffix` before its extension; a path without an extension is treated as PNG.
 fn suffixed(output: &Path, suffix: &str) -> PathBuf {
-    let mut name = output.file_stem().unwrap_or_else(|| std::ffi::OsStr::new("render")).to_os_string();
+    let mut name = output
+        .file_stem()
+        .unwrap_or_else(|| std::ffi::OsStr::new("render"))
+        .to_os_string();
     name.push(suffix);
     match output.extension() {
         Some(extension) => {
@@ -611,7 +817,10 @@ fn resolve_source(project: &Path, source: &str) -> PathBuf {
     if source.is_absolute() {
         source.to_path_buf()
     } else {
-        project.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| source.to_path_buf(), |dir| dir.join(source))
+        project
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .map_or_else(|| source.to_path_buf(), |dir| dir.join(source))
     }
 }
 
@@ -627,7 +836,15 @@ fn opening_row(ui: &mut egui::Ui, label: &str, value: f64) -> Option<f64> {
             percent = fraction * 100.0;
             changed = true;
         }
-        if ui.add_enabled(open, egui::Slider::new(&mut percent, 0.0..=100.0).suffix(" %").fixed_decimals(0)).changed() {
+        if ui
+            .add_enabled(
+                open,
+                egui::Slider::new(&mut percent, 0.0..=100.0)
+                    .suffix(" %")
+                    .fixed_decimals(0),
+            )
+            .changed()
+        {
             fraction = (percent / 100.0).clamp(0.0, 1.0);
             changed = true;
         }
@@ -636,7 +853,10 @@ fn opening_row(ui: &mut egui::Ui, label: &str, value: f64) -> Option<f64> {
 }
 
 fn preset_label(preset: &str) -> String {
-    PRESETS.iter().find(|(value, _)| *value == preset).map_or_else(|| preset.to_string(), |(_, label)| crate::i18n::t(label))
+    PRESETS
+        .iter()
+        .find(|(value, _)| *value == preset)
+        .map_or_else(|| preset.to_string(), |(_, label)| crate::i18n::t(label))
 }
 
 fn kind_label(kind: LightKind) -> String {
@@ -671,27 +891,33 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
         ui.label(state.status.as_str());
     }
     ui.separator();
-    egui::ScrollArea::vertical().id_salt("render_doc_body").auto_shrink([false, false]).show(ui, |ui| {
-        state.preview3d.source = state.source_path().display().to_string();
-        ui.heading(crate::i18n::t("3D preview"));
-        let camera = state.preview3d.show(ui, frame, state.doc.open_doors, state.doc.open_drawers);
-        state.sync_camera(camera);
-        ui.separator();
-        state.source_ui(ui);
-        ui.separator();
-        state.output_ui(ui);
-        ui.separator();
-        state.camera_ui(ui);
-        ui.separator();
-        state.tone_ui(ui);
-        ui.separator();
-        state.opening_ui(ui);
-        ui.separator();
-        state.lights_ui(ui);
-        ui.separator();
-        state.materials_ui(ui);
-        state.preview_ui(ui);
-    });
+    egui::ScrollArea::vertical()
+        .id_salt("render_doc_body")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            state.preview3d.source = state.source_path().display().to_string();
+            ui.heading(crate::i18n::t("3D preview"));
+            let camera =
+                state
+                    .preview3d
+                    .show(ui, frame, state.doc.open_doors, state.doc.open_drawers);
+            state.sync_camera(camera);
+            ui.separator();
+            state.source_ui(ui);
+            ui.separator();
+            state.output_ui(ui);
+            ui.separator();
+            state.camera_ui(ui);
+            ui.separator();
+            state.tone_ui(ui);
+            ui.separator();
+            state.opening_ui(ui);
+            ui.separator();
+            state.lights_ui(ui);
+            ui.separator();
+            state.materials_ui(ui);
+            state.preview_ui(ui);
+        });
 }
 
 #[cfg(test)]
@@ -714,7 +940,11 @@ mod tests {
     }
 
     fn value<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
-        arguments.iter().position(|argument| argument == flag).and_then(|at| arguments.get(at + 1)).map(String::as_str)
+        arguments
+            .iter()
+            .position(|argument| argument == flag)
+            .and_then(|at| arguments.get(at + 1))
+            .map(String::as_str)
     }
 
     #[test]
@@ -724,7 +954,11 @@ mod tests {
         let plain = cabinetcraft_cli::render::arguments(&state(doc.clone()).options());
         assert_eq!(value(&plain, "--exposure"), None);
         assert_eq!(value(&plain, "--white-balance"), None);
-        assert!(!plain.iter().any(|argument| argument == "--safe-frame" || argument == "--orthographic"));
+        assert!(
+            !plain
+                .iter()
+                .any(|argument| argument == "--safe-frame" || argument == "--orthographic")
+        );
 
         doc.exposure = 1.25;
         doc.white_balance = 3200;
@@ -741,13 +975,25 @@ mod tests {
     fn pair_paths_suffix_the_base_and_keep_the_extension() {
         // The chosen name is the base: the extension moves behind the suffix.
         let (closed, open) = pair_paths(Path::new("/tmp/opencode/kitchen-test/kitchen.png"));
-        assert_eq!(closed, Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png"));
-        assert_eq!(open, Path::new("/tmp/opencode/kitchen-test/kitchen-open.png"));
+        assert_eq!(
+            closed,
+            Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png")
+        );
+        assert_eq!(
+            open,
+            Path::new("/tmp/opencode/kitchen-test/kitchen-open.png")
+        );
 
         // A name without an extension still gets PNG pictures.
         let (closed, open) = pair_paths(Path::new("/tmp/opencode/kitchen-test/kitchen"));
-        assert_eq!(closed, Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png"));
-        assert_eq!(open, Path::new("/tmp/opencode/kitchen-test/kitchen-open.png"));
+        assert_eq!(
+            closed,
+            Path::new("/tmp/opencode/kitchen-test/kitchen-closed.png")
+        );
+        assert_eq!(
+            open,
+            Path::new("/tmp/opencode/kitchen-test/kitchen-open.png")
+        );
 
         // Dots inside the base stay part of it, and an explicit extension is kept as chosen.
         let (closed, open) = pair_paths(Path::new("plan.v2.PNG"));
@@ -765,11 +1011,22 @@ mod tests {
         assert_eq!((closed.open_doors, closed.open_drawers), (0.0, 0.0));
         assert_eq!((open.open_doors, open.open_drawers), (1.0, 1.0));
         // Only the opening differs: the same camera, size, tone and environment.
-        assert_eq!(cabinetcraft_cli::render::RenderOptions { open_doors: 1.0, open_drawers: 1.0, ..closed.clone() }, open);
+        assert_eq!(
+            cabinetcraft_cli::render::RenderOptions {
+                open_doors: 1.0,
+                open_drawers: 1.0,
+                ..closed.clone()
+            },
+            open
+        );
 
         // The helper arguments carry exactly those fractions: none for closed, 1 for open.
         let closed_arguments = cabinetcraft_cli::render::arguments(&closed);
-        assert!(!closed_arguments.iter().any(|argument| argument == "--open-doors" || argument == "--open-drawers"));
+        assert!(
+            !closed_arguments
+                .iter()
+                .any(|argument| argument == "--open-doors" || argument == "--open-drawers")
+        );
         let open_arguments = cabinetcraft_cli::render::arguments(&open);
         assert_eq!(value(&open_arguments, "--open-doors"), Some("1"));
         assert_eq!(value(&open_arguments, "--open-drawers"), Some("1"));

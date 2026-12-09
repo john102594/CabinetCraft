@@ -165,6 +165,11 @@ impl State {
 /// One millimetre or percentage field in the form.
 fn field(ui: &mut egui::Ui, label: &'static str, value: &mut f64) {
     ui.label(crate::i18n::t(label));
-    ui.add(egui::DragValue::new(value).speed(0.1).range(0.0..=1e5).suffix(" mm"));
+    ui.add(
+        egui::DragValue::new(value)
+            .speed(0.1)
+            .range(0.0..=1e5)
+            .suffix(" mm"),
+    );
     ui.end_row();
 }

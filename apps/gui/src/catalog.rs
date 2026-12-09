@@ -33,8 +33,14 @@ enum SortBy {
 
 /// The entry being edited: a copy, so nothing reaches the library before OK.
 enum Draft {
-    Material { original: Option<usize>, value: Material },
-    Edge { original: Option<usize>, value: EdgeMaterial },
+    Material {
+        original: Option<usize>,
+        value: Material,
+    },
+    Edge {
+        original: Option<usize>,
+        value: EdgeMaterial,
+    },
 }
 
 /// What a button asked for; the request is applied after the window is laid out.
@@ -78,11 +84,17 @@ impl State {
         match kind {
             Kind::Materials if !self.materials.is_empty() => {
                 self.selected = Some(0);
-                self.draft = Some(Draft::Material { original: Some(0), value: self.materials[0].clone() });
+                self.draft = Some(Draft::Material {
+                    original: Some(0),
+                    value: self.materials[0].clone(),
+                });
             }
             Kind::Edges if !self.edges.is_empty() => {
                 self.selected = Some(0);
-                self.draft = Some(Draft::Edge { original: Some(0), value: self.edges[0].clone() });
+                self.draft = Some(Draft::Edge {
+                    original: Some(0),
+                    value: self.edges[0].clone(),
+                });
             }
             _ => {}
         }
@@ -101,7 +113,10 @@ impl State {
             }
             let has_selection = self.selected.is_some();
             if ui
-                .add_enabled(has_selection, egui::Button::new(crate::i18n::t("Duplicate")))
+                .add_enabled(
+                    has_selection,
+                    egui::Button::new(crate::i18n::t("Duplicate")),
+                )
                 .on_disabled_hover_text(crate::i18n::t("Select an entry to copy it"))
                 .clicked()
             {
@@ -109,7 +124,9 @@ impl State {
             }
             if ui
                 .add_enabled(has_selection, egui::Button::new(crate::i18n::t("Delete")))
-                .on_disabled_hover_text(crate::i18n::t("Select an entry to remove it from the library"))
+                .on_disabled_hover_text(crate::i18n::t(
+                    "Select an entry to remove it from the library",
+                ))
                 .clicked()
             {
                 act = Some(Act::Delete);
@@ -132,8 +149,14 @@ impl State {
         if let Some(i) = clicked {
             self.selected = Some(i);
             self.draft = Some(match kind {
-                Kind::Materials => Draft::Material { original: Some(i), value: self.materials[i].clone() },
-                Kind::Edges => Draft::Edge { original: Some(i), value: self.edges[i].clone() },
+                Kind::Materials => Draft::Material {
+                    original: Some(i),
+                    value: self.materials[i].clone(),
+                },
+                Kind::Edges => Draft::Edge {
+                    original: Some(i),
+                    value: self.edges[i].clone(),
+                },
             });
             self.error = None;
         }
@@ -143,7 +166,9 @@ impl State {
             Kind::Edges => self.edges.is_empty(),
         };
         if empty {
-            ui.weak(crate::i18n::t("The library is empty; press New to add the first entry."));
+            ui.weak(crate::i18n::t(
+                "The library is empty; press New to add the first entry.",
+            ));
         }
         ui.separator();
         let has_draft = match (kind, &mut self.draft) {
@@ -167,15 +192,26 @@ impl State {
 
         ui.separator();
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.add_enabled(has_draft, egui::Button::new(crate::i18n::t("Cancel"))).clicked() {
+            if ui
+                .add_enabled(has_draft, egui::Button::new(crate::i18n::t("Cancel")))
+                .clicked()
+            {
                 act = Some(Act::Cancel);
             }
-            if ui.add_enabled(has_draft, egui::Button::new(crate::i18n::t("OK"))).clicked() {
+            if ui
+                .add_enabled(has_draft, egui::Button::new(crate::i18n::t("OK")))
+                .clicked()
+            {
                 act = Some(Act::Ok);
             }
             if ui
-                .add_enabled(self.selected.is_some(), egui::Button::new(crate::i18n::t("Delete")))
-                .on_disabled_hover_text(crate::i18n::t("Select an entry to remove it from the library"))
+                .add_enabled(
+                    self.selected.is_some(),
+                    egui::Button::new(crate::i18n::t("Delete")),
+                )
+                .on_disabled_hover_text(crate::i18n::t(
+                    "Select an entry to remove it from the library",
+                ))
                 .clicked()
             {
                 act = Some(Act::Delete);
@@ -205,11 +241,17 @@ impl State {
         self.draft = Some(match kind {
             Kind::Materials => {
                 let names: Vec<String> = self.materials.iter().map(|m| m.name.clone()).collect();
-                Draft::Material { original: None, value: blank_material(free_name(kind, &names)) }
+                Draft::Material {
+                    original: None,
+                    value: blank_material(free_name(kind, &names)),
+                }
             }
             Kind::Edges => {
                 let names: Vec<String> = self.edges.iter().map(|e| e.name.clone()).collect();
-                Draft::Edge { original: None, value: blank_edge(free_name(kind, &names)) }
+                Draft::Edge {
+                    original: None,
+                    value: blank_edge(free_name(kind, &names)),
+                }
             }
         });
         self.error = None;
@@ -220,18 +262,28 @@ impl State {
         let Some(i) = self.selected else { return };
         self.draft = Some(match kind {
             Kind::Materials => {
-                let Some(source) = self.materials.get(i) else { return };
+                let Some(source) = self.materials.get(i) else {
+                    return;
+                };
                 let names: Vec<String> = self.materials.iter().map(|m| m.name.clone()).collect();
                 let mut value = source.clone();
                 value.name = free_name(kind, &names);
-                Draft::Material { original: None, value }
+                Draft::Material {
+                    original: None,
+                    value,
+                }
             }
             Kind::Edges => {
-                let Some(source) = self.edges.get(i) else { return };
+                let Some(source) = self.edges.get(i) else {
+                    return;
+                };
                 let names: Vec<String> = self.edges.iter().map(|e| e.name.clone()).collect();
                 let mut value = source.clone();
                 value.name = free_name(kind, &names);
-                Draft::Edge { original: None, value }
+                Draft::Edge {
+                    original: None,
+                    value,
+                }
             }
         });
         self.selected = None;
@@ -246,7 +298,9 @@ impl State {
         };
         match kind {
             Kind::Materials => {
-                let Some(name) = self.materials.get(i).map(|m| m.name.clone()) else { return };
+                let Some(name) = self.materials.get(i).map(|m| m.name.clone()) else {
+                    return;
+                };
                 match catalog::remove_material(&name) {
                     Ok(list) => {
                         self.materials = list;
@@ -256,7 +310,9 @@ impl State {
                 }
             }
             Kind::Edges => {
-                let Some(name) = self.edges.get(i).map(|e| e.name.clone()) else { return };
+                let Some(name) = self.edges.get(i).map(|e| e.name.clone()) else {
+                    return;
+                };
                 match catalog::remove_edge(&name) {
                     Ok(list) => {
                         self.edges = list;
@@ -285,7 +341,12 @@ impl State {
                 value.name = value.name.trim().to_string();
                 if value.name.is_empty() {
                     error = Some(crate::i18n::t("Enter a name"));
-                } else if self.materials.iter().enumerate().any(|(i, m)| m.name == value.name && Some(i) != *original) {
+                } else if self
+                    .materials
+                    .iter()
+                    .enumerate()
+                    .any(|(i, m)| m.name == value.name && Some(i) != *original)
+                {
                     error = Some(crate::i18n::t("Another entry already has this name"));
                 } else {
                     let name = value.name.clone();
@@ -308,7 +369,12 @@ impl State {
                 value.name = value.name.trim().to_string();
                 if value.name.is_empty() {
                     error = Some(crate::i18n::t("Enter a name"));
-                } else if self.edges.iter().enumerate().any(|(i, e)| e.name == value.name && Some(i) != *original) {
+                } else if self
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .any(|(i, e)| e.name == value.name && Some(i) != *original)
+                {
                     error = Some(crate::i18n::t("Another entry already has this name"));
                 } else {
                     let name = value.name.clone();
@@ -387,7 +453,11 @@ fn free_name(kind: Kind, names: &[String]) -> String {
     };
     let mut n = 1;
     loop {
-        let name = if n == 1 { base.clone() } else { format!("{base} {n}") };
+        let name = if n == 1 {
+            base.clone()
+        } else {
+            format!("{base} {n}")
+        };
         if !names.contains(&name) {
             return name;
         }
@@ -436,7 +506,11 @@ fn blank_edge(name: String) -> EdgeMaterial {
 fn text_cell(ui: &mut egui::Ui, selected: bool, text: &str) -> bool {
     let shown = shorten(text, 34);
     let resp = ui.selectable_label(selected, shown.clone());
-    let resp = if shown == text { resp } else { resp.on_hover_text(text) };
+    let resp = if shown == text {
+        resp
+    } else {
+        resp.on_hover_text(text)
+    };
     resp.clicked()
 }
 
@@ -462,9 +536,17 @@ fn sort_header(ui: &mut egui::Ui, sort: &mut Option<(SortBy, bool)>, text: &str,
         Some((k, asc)) if k == key => (true, asc),
         _ => (false, true),
     };
-    let arrow = if active { if ascending { " ▲" } else { " ▼" } } else { "" };
+    let arrow = if active {
+        if ascending { " ▲" } else { " ▼" }
+    } else {
+        ""
+    };
     let label = format!("{}{arrow}", crate::i18n::t(text));
-    if ui.selectable_label(active, egui::RichText::new(label).strong()).on_hover_text(crate::i18n::t("Click to sort")).clicked() {
+    if ui
+        .selectable_label(active, egui::RichText::new(label).strong())
+        .on_hover_text(crate::i18n::t("Click to sort"))
+        .clicked()
+    {
         *sort = Some((key, if active { !ascending } else { true }));
     }
 }
@@ -472,16 +554,28 @@ fn sort_header(ui: &mut egui::Ui, sort: &mut Option<(SortBy, bool)>, text: &str,
 /// A colour swatch that selects its row; "auto" when the colour is guessed from the name.
 fn colour_cell(ui: &mut egui::Ui, selected: bool, color: Option<[u8; 3]>) -> bool {
     let Some(color) = color else {
-        return ui.selectable_label(selected, crate::i18n::t("auto")).clicked();
+        return ui
+            .selectable_label(selected, crate::i18n::t("auto"))
+            .clicked();
     };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(46.0, 16.0), egui::Sense::click());
     if selected {
-        ui.painter().rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
+        ui.painter()
+            .rect_filled(rect, 2.0, ui.visuals().selection.bg_fill);
     }
     let swatch = egui::Rect::from_center_size(rect.center(), egui::vec2(36.0, 12.0));
-    ui.painter().rect_filled(swatch, 2.0, egui::Color32::from_rgb(color[0], color[1], color[2]));
-    let stroke = if resp.hovered() { ui.visuals().widgets.hovered.fg_stroke } else { ui.visuals().widgets.noninteractive.bg_stroke };
-    ui.painter().rect_stroke(swatch, 2.0, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(
+        swatch,
+        2.0,
+        egui::Color32::from_rgb(color[0], color[1], color[2]),
+    );
+    let stroke = if resp.hovered() {
+        ui.visuals().widgets.hovered.fg_stroke
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    ui.painter()
+        .rect_stroke(swatch, 2.0, stroke, egui::StrokeKind::Inside);
     resp.clicked()
 }
 
@@ -492,7 +586,9 @@ fn percent(v: f64) -> String {
 fn texture_text(texture: &Option<String>) -> String {
     match texture {
         None => "—".to_string(),
-        Some(path) => std::path::Path::new(path).file_name().map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
+        Some(path) => std::path::Path::new(path)
+            .file_name()
+            .map_or_else(|| path.clone(), |n| n.to_string_lossy().into_owned()),
     }
 }
 
@@ -505,12 +601,24 @@ fn texture_cell(ui: &mut egui::Ui, selected: bool, texture: &Option<String>) -> 
     resp.clicked()
 }
 
-fn materials_table(ui: &mut egui::Ui, list: &[Material], selected: Option<usize>, sort: &mut Option<(SortBy, bool)>) -> Option<usize> {
+fn materials_table(
+    ui: &mut egui::Ui,
+    list: &[Material],
+    selected: Option<usize>,
+    sort: &mut Option<(SortBy, bool)>,
+) -> Option<usize> {
     let mut order: Vec<usize> = (0..list.len()).collect();
     if let Some((key, ascending)) = *sort {
         match key {
-            SortBy::Name => order.sort_by(|&a, &b| list[a].name.to_lowercase().cmp(&list[b].name.to_lowercase())),
-            SortBy::Thickness => order.sort_by(|&a, &b| list[a].thickness.total_cmp(&list[b].thickness)),
+            SortBy::Name => order.sort_by(|&a, &b| {
+                list[a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&list[b].name.to_lowercase())
+            }),
+            SortBy::Thickness => {
+                order.sort_by(|&a, &b| list[a].thickness.total_cmp(&list[b].thickness))
+            }
             SortBy::Price => order.sort_by(|&a, &b| list[a].price.total_cmp(&list[b].price)),
         }
         if !ascending {
@@ -518,46 +626,70 @@ fn materials_table(ui: &mut egui::Ui, list: &[Material], selected: Option<usize>
         }
     }
     let mut clicked = None;
-    egui::ScrollArea::vertical().id_salt("catalog_materials_table").max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Grid::new("catalog_materials_grid").num_columns(9).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-            sort_header(ui, sort, "Material", SortBy::Name);
-            plain_header(ui, "Description");
-            sort_header(ui, sort, "Thickness", SortBy::Thickness);
-            plain_header(ui, "Grain (Fibra)");
-            sort_header(ui, sort, "Price", SortBy::Price);
-            plain_header(ui, "Colour");
-            plain_header(ui, "Transparency");
-            plain_header(ui, "Gloss");
-            plain_header(ui, "Texture");
-            ui.end_row();
-            for &i in &order {
-                let m = &list[i];
-                let is_sel = selected == Some(i);
-                let mut hit = text_cell(ui, is_sel, &m.name);
-                hit |= text_cell(ui, is_sel, or_dash(&m.description));
-                hit |= text_cell(ui, is_sel, &m.thickness.to_string());
-                hit |= ui.selectable_label(is_sel, if m.grain { "✔" } else { "—" }).on_hover_text(crate::i18n::t("The board has a grain direction")).clicked();
-                hit |= text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(m.price));
-                hit |= colour_cell(ui, is_sel, m.color);
-                hit |= text_cell(ui, is_sel, &percent(m.transparency));
-                hit |= text_cell(ui, is_sel, &percent(m.gloss));
-                hit |= texture_cell(ui, is_sel, &m.texture);
-                if hit {
-                    clicked = Some(i);
-                }
-                ui.end_row();
-            }
+    egui::ScrollArea::vertical()
+        .id_salt("catalog_materials_table")
+        .max_height(260.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("catalog_materials_grid")
+                .num_columns(9)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    sort_header(ui, sort, "Material", SortBy::Name);
+                    plain_header(ui, "Description");
+                    sort_header(ui, sort, "Thickness", SortBy::Thickness);
+                    plain_header(ui, "Grain (Fibra)");
+                    sort_header(ui, sort, "Price", SortBy::Price);
+                    plain_header(ui, "Colour");
+                    plain_header(ui, "Transparency");
+                    plain_header(ui, "Gloss");
+                    plain_header(ui, "Texture");
+                    ui.end_row();
+                    for &i in &order {
+                        let m = &list[i];
+                        let is_sel = selected == Some(i);
+                        let mut hit = text_cell(ui, is_sel, &m.name);
+                        hit |= text_cell(ui, is_sel, or_dash(&m.description));
+                        hit |= text_cell(ui, is_sel, &m.thickness.to_string());
+                        hit |= ui
+                            .selectable_label(is_sel, if m.grain { "✔" } else { "—" })
+                            .on_hover_text(crate::i18n::t("The board has a grain direction"))
+                            .clicked();
+                        hit |=
+                            text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(m.price));
+                        hit |= colour_cell(ui, is_sel, m.color);
+                        hit |= text_cell(ui, is_sel, &percent(m.transparency));
+                        hit |= text_cell(ui, is_sel, &percent(m.gloss));
+                        hit |= texture_cell(ui, is_sel, &m.texture);
+                        if hit {
+                            clicked = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
         });
-    });
     clicked
 }
 
-fn edges_table(ui: &mut egui::Ui, list: &[EdgeMaterial], selected: Option<usize>, sort: &mut Option<(SortBy, bool)>) -> Option<usize> {
+fn edges_table(
+    ui: &mut egui::Ui,
+    list: &[EdgeMaterial],
+    selected: Option<usize>,
+    sort: &mut Option<(SortBy, bool)>,
+) -> Option<usize> {
     let mut order: Vec<usize> = (0..list.len()).collect();
     if let Some((key, ascending)) = *sort {
         match key {
-            SortBy::Name => order.sort_by(|&a, &b| list[a].name.to_lowercase().cmp(&list[b].name.to_lowercase())),
-            SortBy::Thickness => order.sort_by(|&a, &b| list[a].thickness.total_cmp(&list[b].thickness)),
+            SortBy::Name => order.sort_by(|&a, &b| {
+                list[a]
+                    .name
+                    .to_lowercase()
+                    .cmp(&list[b].name.to_lowercase())
+            }),
+            SortBy::Thickness => {
+                order.sort_by(|&a, &b| list[a].thickness.total_cmp(&list[b].thickness))
+            }
             SortBy::Price => order.sort_by(|&a, &b| list[a].price.total_cmp(&list[b].price)),
         }
         if !ascending {
@@ -565,187 +697,298 @@ fn edges_table(ui: &mut egui::Ui, list: &[EdgeMaterial], selected: Option<usize>
         }
     }
     let mut clicked = None;
-    egui::ScrollArea::vertical().id_salt("catalog_edges_table").max_height(260.0).auto_shrink([false, false]).show(ui, |ui| {
-        egui::Grid::new("catalog_edges_grid").num_columns(8).striped(true).spacing([10.0, 3.0]).show(ui, |ui| {
-            sort_header(ui, sort, "Material", SortBy::Name);
-            plain_header(ui, "Description");
-            sort_header(ui, sort, "Thickness", SortBy::Thickness);
-            sort_header(ui, sort, "Price", SortBy::Price);
-            plain_header(ui, "Colour");
-            plain_header(ui, "Transparency");
-            plain_header(ui, "Gloss");
-            plain_header(ui, "Texture");
-            ui.end_row();
-            for &i in &order {
-                let e = &list[i];
-                let is_sel = selected == Some(i);
-                let mut hit = text_cell(ui, is_sel, &e.name);
-                hit |= text_cell(ui, is_sel, or_dash(&e.description));
-                hit |= text_cell(ui, is_sel, &e.thickness.to_string());
-                hit |= text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(e.price));
-                hit |= colour_cell(ui, is_sel, e.color);
-                hit |= text_cell(ui, is_sel, &percent(e.transparency));
-                hit |= text_cell(ui, is_sel, &percent(e.gloss));
-                hit |= texture_cell(ui, is_sel, &e.texture);
-                if hit {
-                    clicked = Some(i);
-                }
-                ui.end_row();
-            }
+    egui::ScrollArea::vertical()
+        .id_salt("catalog_edges_table")
+        .max_height(260.0)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            egui::Grid::new("catalog_edges_grid")
+                .num_columns(8)
+                .striped(true)
+                .spacing([10.0, 3.0])
+                .show(ui, |ui| {
+                    sort_header(ui, sort, "Material", SortBy::Name);
+                    plain_header(ui, "Description");
+                    sort_header(ui, sort, "Thickness", SortBy::Thickness);
+                    sort_header(ui, sort, "Price", SortBy::Price);
+                    plain_header(ui, "Colour");
+                    plain_header(ui, "Transparency");
+                    plain_header(ui, "Gloss");
+                    plain_header(ui, "Texture");
+                    ui.end_row();
+                    for &i in &order {
+                        let e = &list[i];
+                        let is_sel = selected == Some(i);
+                        let mut hit = text_cell(ui, is_sel, &e.name);
+                        hit |= text_cell(ui, is_sel, or_dash(&e.description));
+                        hit |= text_cell(ui, is_sel, &e.thickness.to_string());
+                        hit |=
+                            text_cell(ui, is_sel, &cabinetcraft_core::report::money_shown(e.price));
+                        hit |= colour_cell(ui, is_sel, e.color);
+                        hit |= text_cell(ui, is_sel, &percent(e.transparency));
+                        hit |= text_cell(ui, is_sel, &percent(e.gloss));
+                        hit |= texture_cell(ui, is_sel, &e.texture);
+                        if hit {
+                            clicked = Some(i);
+                        }
+                        ui.end_row();
+                    }
+                });
         });
-    });
     clicked
 }
 
 fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
-    egui::Grid::new("catalog_material_form").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
-        ui.spacing_mut().interact_size.x = 300.0;
-        ui.label(crate::i18n::t("Name"));
-        ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(300.0));
-        ui.end_row();
+    egui::Grid::new("catalog_material_form")
+        .num_columns(2)
+        .spacing([12.0, 5.0])
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = 300.0;
+            ui.label(crate::i18n::t("Name"));
+            ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(300.0));
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Description"));
-        ui.add(egui::TextEdit::singleline(&mut m.description).desired_width(300.0));
-        ui.end_row();
+            ui.label(crate::i18n::t("Description"));
+            ui.add(egui::TextEdit::singleline(&mut m.description).desired_width(300.0));
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Thickness, mm"));
-        ui.add(egui::DragValue::new(&mut m.thickness).range(0.1..=100.0).speed(0.1).suffix(crate::i18n::t(" mm")));
-        ui.end_row();
+            ui.label(crate::i18n::t("Thickness, mm"));
+            ui.add(
+                egui::DragValue::new(&mut m.thickness)
+                    .range(0.1..=100.0)
+                    .speed(0.1)
+                    .suffix(crate::i18n::t(" mm")),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Grain (Fibra)"));
-        ui.checkbox(&mut m.grain, crate::i18n::t("The board has a grain direction"));
-        ui.end_row();
+            ui.label(crate::i18n::t("Grain (Fibra)"));
+            ui.checkbox(
+                &mut m.grain,
+                crate::i18n::t("The board has a grain direction"),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Price"));
-        ui.horizontal(|ui| {
-            let area = m.sheet.0 * m.sheet.1 / 1e6;
-            let per_sheet = m.price_per_sheet && area > 0.0;
-            let factor = if per_sheet { area } else { 1.0 };
-            let mut shown = m.price * factor;
-            let suffix = format!(" {}", crate::i18n::t(if per_sheet { "per sheet" } else { "per m²" }));
-            let resp = ui.add(egui::DragValue::new(&mut shown).range(0.0..=1e7).speed(0.1).suffix(suffix));
-            if resp.changed() && factor > 0.0 {
-                m.price = shown / factor;
-            }
+            ui.label(crate::i18n::t("Price"));
+            ui.horizontal(|ui| {
+                let area = m.sheet.0 * m.sheet.1 / 1e6;
+                let per_sheet = m.price_per_sheet && area > 0.0;
+                let factor = if per_sheet { area } else { 1.0 };
+                let mut shown = m.price * factor;
+                let suffix = format!(
+                    " {}",
+                    crate::i18n::t(if per_sheet { "per sheet" } else { "per m²" })
+                );
+                let resp = ui.add(
+                    egui::DragValue::new(&mut shown)
+                        .range(0.0..=1e7)
+                        .speed(0.1)
+                        .suffix(suffix),
+                );
+                if resp.changed() && factor > 0.0 {
+                    m.price = shown / factor;
+                }
+            });
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Colour"));
+            colour_editor(ui, &mut m.color);
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Transparency"));
+            ui.add(
+                egui::DragValue::new(&mut m.transparency)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .suffix(crate::i18n::t(" %")),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Gloss"));
+            ui.add(
+                egui::DragValue::new(&mut m.gloss)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .suffix(crate::i18n::t(" %")),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Texture"));
+            texture_editor(ui, &mut m.texture);
+            ui.end_row();
         });
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Colour"));
-        colour_editor(ui, &mut m.color);
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Transparency"));
-        ui.add(egui::DragValue::new(&mut m.transparency).range(0.0..=100.0).speed(0.5).suffix(crate::i18n::t(" %")));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Gloss"));
-        ui.add(egui::DragValue::new(&mut m.gloss).range(0.0..=100.0).speed(0.5).suffix(crate::i18n::t(" %")));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Texture"));
-        texture_editor(ui, &mut m.texture);
-        ui.end_row();
-    });
 
     ui.add_space(6.0);
     ui.checkbox(advanced, crate::i18n::t("Advanced…"));
     if !*advanced {
         return;
     }
-    egui::Grid::new("catalog_material_advanced").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
-        ui.spacing_mut().interact_size.x = 160.0;
-        ui.label(crate::i18n::t("Sheet, mm"));
-        ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut m.sheet.0).range(100.0..=6000.0).speed(1.0).suffix(crate::i18n::t(" mm")));
-            ui.label("×");
-            ui.add(egui::DragValue::new(&mut m.sheet.1).range(100.0..=6000.0).speed(1.0).suffix(crate::i18n::t(" mm")));
+    egui::Grid::new("catalog_material_advanced")
+        .num_columns(2)
+        .spacing([12.0, 5.0])
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = 160.0;
+            ui.label(crate::i18n::t("Sheet, mm"));
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut m.sheet.0)
+                        .range(100.0..=6000.0)
+                        .speed(1.0)
+                        .suffix(crate::i18n::t(" mm")),
+                );
+                ui.label("×");
+                ui.add(
+                    egui::DragValue::new(&mut m.sheet.1)
+                        .range(100.0..=6000.0)
+                        .speed(1.0)
+                        .suffix(crate::i18n::t(" mm")),
+                );
+            });
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Coefficient"));
+            ui.add(
+                egui::DragValue::new(&mut m.coef)
+                    .range(0.1..=5.0)
+                    .speed(0.05),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Article"));
+            ui.add(egui::TextEdit::singleline(&mut m.article).desired_width(200.0));
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Tile along, mm"));
+            tile_editor(ui, &mut m.texture_size, 0);
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Tile across, mm"));
+            tile_editor(ui, &mut m.texture_size, 1);
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Weight of 1 m², kg"));
+            ui.add(
+                egui::DragValue::new(&mut m.weight)
+                    .range(0.0..=1e6)
+                    .speed(0.1)
+                    .suffix(crate::i18n::t(" kg/m²")),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Trim, mm"));
+            optional_mm(
+                ui,
+                &mut m.trim,
+                crate::i18n::t(
+                    "Set it for this material; otherwise the general sheet setting is used",
+                ),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Kerf, mm"));
+            optional_mm(
+                ui,
+                &mut m.kerf,
+                crate::i18n::t(
+                    "Set it for this material; otherwise the general sheet setting is used",
+                ),
+            );
+            ui.end_row();
+
+            ui.label(crate::i18n::t("Price"));
+            ui.checkbox(
+                &mut m.price_per_sheet,
+                crate::i18n::t("The price is per sheet"),
+            )
+            .on_hover_text(crate::i18n::t(
+                "It is still kept per m², the sheet area does the conversion",
+            ));
+            ui.end_row();
         });
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Coefficient"));
-        ui.add(egui::DragValue::new(&mut m.coef).range(0.1..=5.0).speed(0.05));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Article"));
-        ui.add(egui::TextEdit::singleline(&mut m.article).desired_width(200.0));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Tile along, mm"));
-        tile_editor(ui, &mut m.texture_size, 0);
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Tile across, mm"));
-        tile_editor(ui, &mut m.texture_size, 1);
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Weight of 1 m², kg"));
-        ui.add(egui::DragValue::new(&mut m.weight).range(0.0..=1e6).speed(0.1).suffix(crate::i18n::t(" kg/m²")));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Trim, mm"));
-        optional_mm(ui, &mut m.trim, crate::i18n::t("Set it for this material; otherwise the general sheet setting is used"));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Kerf, mm"));
-        optional_mm(ui, &mut m.kerf, crate::i18n::t("Set it for this material; otherwise the general sheet setting is used"));
-        ui.end_row();
-
-        ui.label(crate::i18n::t("Price"));
-        ui.checkbox(&mut m.price_per_sheet, crate::i18n::t("The price is per sheet"))
-            .on_hover_text(crate::i18n::t("It is still kept per m², the sheet area does the conversion"));
-        ui.end_row();
-    });
 }
 
 fn edge_form(ui: &mut egui::Ui, e: &mut EdgeMaterial) {
-    egui::Grid::new("catalog_edge_form").num_columns(2).spacing([12.0, 5.0]).show(ui, |ui| {
-        ui.spacing_mut().interact_size.x = 300.0;
-        ui.label(crate::i18n::t("Name"));
-        ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.0));
-        ui.end_row();
+    egui::Grid::new("catalog_edge_form")
+        .num_columns(2)
+        .spacing([12.0, 5.0])
+        .show(ui, |ui| {
+            ui.spacing_mut().interact_size.x = 300.0;
+            ui.label(crate::i18n::t("Name"));
+            ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.0));
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Description"));
-        ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(300.0));
-        ui.end_row();
+            ui.label(crate::i18n::t("Description"));
+            ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(300.0));
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Article"));
-        ui.add(egui::TextEdit::singleline(&mut e.article).desired_width(200.0));
-        ui.end_row();
+            ui.label(crate::i18n::t("Article"));
+            ui.add(egui::TextEdit::singleline(&mut e.article).desired_width(200.0));
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Thickness, mm"));
-        ui.add(egui::DragValue::new(&mut e.thickness).range(0.1..=100.0).speed(0.1).suffix(crate::i18n::t(" mm")));
-        ui.end_row();
+            ui.label(crate::i18n::t("Thickness, mm"));
+            ui.add(
+                egui::DragValue::new(&mut e.thickness)
+                    .range(0.1..=100.0)
+                    .speed(0.1)
+                    .suffix(crate::i18n::t(" mm")),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Width, mm"));
-        ui.add(egui::DragValue::new(&mut e.width).range(1.0..=200.0).speed(0.5).suffix(crate::i18n::t(" mm")));
-        ui.end_row();
+            ui.label(crate::i18n::t("Width, mm"));
+            ui.add(
+                egui::DragValue::new(&mut e.width)
+                    .range(1.0..=200.0)
+                    .speed(0.5)
+                    .suffix(crate::i18n::t(" mm")),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Price"));
-        ui.add(egui::DragValue::new(&mut e.price).range(0.0..=1e7).speed(0.1).suffix(format!(" {}", crate::i18n::t("per metre"))));
-        ui.end_row();
+            ui.label(crate::i18n::t("Price"));
+            ui.add(
+                egui::DragValue::new(&mut e.price)
+                    .range(0.0..=1e7)
+                    .speed(0.1)
+                    .suffix(format!(" {}", crate::i18n::t("per metre"))),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Colour"));
-        colour_editor(ui, &mut e.color);
-        ui.end_row();
+            ui.label(crate::i18n::t("Colour"));
+            colour_editor(ui, &mut e.color);
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Transparency"));
-        ui.add(egui::DragValue::new(&mut e.transparency).range(0.0..=100.0).speed(0.5).suffix(crate::i18n::t(" %")));
-        ui.end_row();
+            ui.label(crate::i18n::t("Transparency"));
+            ui.add(
+                egui::DragValue::new(&mut e.transparency)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .suffix(crate::i18n::t(" %")),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Gloss"));
-        ui.add(egui::DragValue::new(&mut e.gloss).range(0.0..=100.0).speed(0.5).suffix(crate::i18n::t(" %")));
-        ui.end_row();
+            ui.label(crate::i18n::t("Gloss"));
+            ui.add(
+                egui::DragValue::new(&mut e.gloss)
+                    .range(0.0..=100.0)
+                    .speed(0.5)
+                    .suffix(crate::i18n::t(" %")),
+            );
+            ui.end_row();
 
-        ui.label(crate::i18n::t("Texture"));
-        texture_editor(ui, &mut e.texture);
-        ui.end_row();
-    });
+            ui.label(crate::i18n::t("Texture"));
+            texture_editor(ui, &mut e.texture);
+            ui.end_row();
+        });
 }
 
 fn colour_editor(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
     ui.horizontal(|ui| {
         let mut on = color.is_some();
-        if ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t("Use a colour; otherwise it is guessed from the name")).changed() {
+        if ui
+            .checkbox(&mut on, "")
+            .on_hover_text(crate::i18n::t(
+                "Use a colour; otherwise it is guessed from the name",
+            ))
+            .changed()
+        {
             *color = on.then_some([200, 200, 200]);
         }
         match color {
@@ -762,12 +1005,18 @@ fn colour_editor(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
 fn texture_editor(ui: &mut egui::Ui, texture: &mut Option<String>) {
     ui.horizontal(|ui| {
         let mut path = texture.clone().unwrap_or_default();
-        let resp = ui.add(egui::TextEdit::singleline(&mut path).desired_width(320.0).hint_text(crate::i18n::t("none")));
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut path)
+                .desired_width(320.0)
+                .hint_text(crate::i18n::t("none")),
+        );
         if resp.changed() {
             *texture = (!path.trim().is_empty()).then(|| path.trim().to_string());
         }
         if ui.button(crate::i18n::t("Browse…")).clicked()
-            && let Some(p) = rfd::FileDialog::new().add_filter(crate::i18n::t("Images"), &["png", "jpg", "jpeg"]).pick_file()
+            && let Some(p) = rfd::FileDialog::new()
+                .add_filter(crate::i18n::t("Images"), &["png", "jpg", "jpeg"])
+                .pick_file()
         {
             *texture = Some(p.display().to_string());
         }
@@ -778,9 +1027,18 @@ fn texture_editor(ui: &mut egui::Ui, texture: &mut Option<String>) {
 /// so the library file stays clean.
 fn tile_editor(ui: &mut egui::Ui, size: &mut Option<[f64; 2]>, axis: usize) {
     let mut tile = size.unwrap_or([1000.0, 1000.0]);
-    let resp = ui.add(egui::DragValue::new(&mut tile[axis]).range(10.0..=5000.0).speed(1.0).suffix(crate::i18n::t(" mm")));
+    let resp = ui.add(
+        egui::DragValue::new(&mut tile[axis])
+            .range(10.0..=5000.0)
+            .speed(1.0)
+            .suffix(crate::i18n::t(" mm")),
+    );
     if resp.changed() {
-        *size = if tile == [1000.0, 1000.0] { None } else { Some(tile) };
+        *size = if tile == [1000.0, 1000.0] {
+            None
+        } else {
+            Some(tile)
+        };
     }
 }
 
@@ -794,7 +1052,12 @@ fn optional_mm(ui: &mut egui::Ui, value: &mut Option<f64>, hint: String) {
         }
         match value {
             Some(v) => {
-                ui.add(egui::DragValue::new(v).range(0.0..=50.0).speed(0.1).suffix(crate::i18n::t(" mm")));
+                ui.add(
+                    egui::DragValue::new(v)
+                        .range(0.0..=50.0)
+                        .speed(0.1)
+                        .suffix(crate::i18n::t(" mm")),
+                );
             }
             None => {
                 ui.weak(crate::i18n::t("the general setting"));

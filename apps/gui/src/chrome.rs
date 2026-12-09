@@ -16,7 +16,12 @@ const HELP_ES: &str = include_str!("../../../docs/help.es.md");
 const RECENT_MAX: usize = 12;
 /// A sample offered by the start page: the first Bazis model in the local `example/` folder, if there is one.
 fn sample() -> Option<PathBuf> {
-    let mut models: Vec<PathBuf> = std::fs::read_dir("example").ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "b3d")).collect();
+    let mut models: Vec<PathBuf> = std::fs::read_dir("example")
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "b3d"))
+        .collect();
     models.sort();
     models.into_iter().next()
 }
@@ -27,8 +32,14 @@ fn recent_file() -> Option<PathBuf> {
 
 /// Recently opened and saved files (newest first), only those that still exist.
 pub fn recent() -> Vec<PathBuf> {
-    let Some(text) = recent_file().and_then(|f| std::fs::read_to_string(f).ok()) else { return Vec::new() };
-    serde_json::from_str::<Vec<PathBuf>>(&text).unwrap_or_default().into_iter().filter(|p| p.exists()).collect()
+    let Some(text) = recent_file().and_then(|f| std::fs::read_to_string(f).ok()) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<PathBuf>>(&text)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.exists())
+        .collect()
 }
 
 /// Remember a file in "Recent".
@@ -39,7 +50,16 @@ pub fn remember(path: &Path) {
     list.retain(|p| *p != path);
     list.insert(0, path);
     list.truncate(RECENT_MAX);
-    let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| cabinetcraft_core::write(&file, serde_json::to_string_pretty(&list).unwrap_or_default()));
+    let saved = file
+        .parent()
+        .map(std::fs::create_dir_all)
+        .transpose()
+        .and_then(|_| {
+            cabinetcraft_core::write(
+                &file,
+                serde_json::to_string_pretty(&list).unwrap_or_default(),
+            )
+        });
     if let Err(e) = saved {
         eprintln!("[recent files] {}: {e}", file.display());
     }
@@ -59,8 +79,18 @@ fn rich_line(ui: &mut egui::Ui, text: &str) {
         for (j, piece) in part.split('`').enumerate() {
             let code = j % 2 == 1;
             let format = egui::TextFormat {
-                font_id: if code { egui::FontId::monospace(body.size) } else { body.clone() },
-                color: if bold { strong } else if code { Color32::from_rgb(0xf5, 0xd0, 0x8a) } else { color },
+                font_id: if code {
+                    egui::FontId::monospace(body.size)
+                } else {
+                    body.clone()
+                },
+                color: if bold {
+                    strong
+                } else if code {
+                    Color32::from_rgb(0xf5, 0xd0, 0x8a)
+                } else {
+                    color
+                },
                 ..Default::default()
             };
             job.append(piece, 0.0, format);
@@ -84,7 +114,10 @@ fn markdown(ui: &mut egui::Ui, text: &str) {
                 ui.label("•");
                 rich_line(ui, item);
             });
-        } else if t.split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit())) {
+        } else if t
+            .split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
             let (n, item) = t.split_once(". ").unwrap_or_default();
             ui.horizontal_top(|ui| {
                 ui.label(format!("{n}."));
@@ -118,26 +151,66 @@ impl App {
                     }
                 }
                 ui.separator();
-                if ui.button(crate::i18n::t("Hardware…")).on_hover_text(crate::i18n::t("Hinges, drawer runners and handles with their price and drilling")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Hardware…"))
+                    .on_hover_text(crate::i18n::t(
+                        "Hinges, drawer runners and handles with their price and drilling",
+                    ))
+                    .clicked()
+                {
                     self.hardware_ui.enter();
                 }
-                if ui.button(crate::i18n::t("Library folders…")).on_hover_text(crate::i18n::t("Folders scanned by the part library: add, remove and reindex")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Library folders…"))
+                    .on_hover_text(crate::i18n::t(
+                        "Folders scanned by the part library: add, remove and reindex",
+                    ))
+                    .clicked()
+                {
                     self.library_folders = Some(crate::LibraryFolders::new());
                 }
-                if ui.button(crate::i18n::t("Reindex library now")).on_hover_text(crate::i18n::t("Rebuild the part index from the folders; the files are not touched")).clicked() {
-                    match cabinetcraft_core::partlib::Index::open().and_then(|mut index| index.reindex(&cabinetcraft_core::partlib::roots())) {
-                        Ok(stats) => self.status = crate::i18n::t(format!("Indexed {} parts and {} projects ({} unreadable)", stats.parts, stats.projects, stats.skipped)),
+                if ui
+                    .button(crate::i18n::t("Reindex library now"))
+                    .on_hover_text(crate::i18n::t(
+                        "Rebuild the part index from the folders; the files are not touched",
+                    ))
+                    .clicked()
+                {
+                    match cabinetcraft_core::partlib::Index::open()
+                        .and_then(|mut index| index.reindex(&cabinetcraft_core::partlib::roots()))
+                    {
+                        Ok(stats) => {
+                            self.status = crate::i18n::t(format!(
+                                "Indexed {} parts and {} projects ({} unreadable)",
+                                stats.parts, stats.projects, stats.skipped
+                            ))
+                        }
                         Err(e) => self.error = Some(e),
                     }
                 }
                 ui.separator();
-                if ui.button(crate::i18n::t("Manufacturing methods…")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Manufacturing methods…"))
+                    .clicked()
+                {
                     self.method_list = cabinetcraft_core::design::methods::load();
                     self.methods = true;
                 }
                 ui.menu_button(crate::i18n::t("Sub-methods"), |ui| {
-                    for label in ["Carcass", "Material styles", "Edge styles", "Division", "Hardware", "Rack", "Groove and oversize", "Door", "Drawer", "Composite parts"] {
-                        ui.add_enabled(false, egui::Button::new(crate::i18n::t(label))).on_disabled_hover_text(crate::i18n::t("planned for the next stage"));
+                    for label in [
+                        "Carcass",
+                        "Material styles",
+                        "Edge styles",
+                        "Division",
+                        "Hardware",
+                        "Rack",
+                        "Groove and oversize",
+                        "Door",
+                        "Drawer",
+                        "Composite parts",
+                    ] {
+                        ui.add_enabled(false, egui::Button::new(crate::i18n::t(label)))
+                            .on_disabled_hover_text(crate::i18n::t("planned for the next stage"));
                     }
                 });
             });
@@ -148,7 +221,10 @@ impl App {
                 if ui.button(crate::i18n::t("Open…")).clicked() {
                     self.open_dialog();
                 }
-                if ui.button(crate::i18n::t("Open project (.cabprj)…")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Open project (.cabprj)…"))
+                    .clicked()
+                {
                     self.open_project_dialog();
                 }
                 ui.menu_button(crate::i18n::t("Recent"), |ui| {
@@ -157,19 +233,45 @@ impl App {
                         ui.weak(crate::i18n::t("empty so far"));
                     }
                     for p in list {
-                        if ui.button(p.file_name().map_or_else(|| p.display().to_string(), |f| f.to_string_lossy().into_owned())).on_hover_text(p.display().to_string()).clicked() {
+                        if ui
+                            .button(p.file_name().map_or_else(
+                                || p.display().to_string(),
+                                |f| f.to_string_lossy().into_owned(),
+                            ))
+                            .on_hover_text(p.display().to_string())
+                            .clicked()
+                        {
                             self.open(p);
                         }
                     }
                 });
                 ui.separator();
-                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Save")).shortcut_text(self.settings.key_label("save"))).clicked() {
+                if ui
+                    .add_enabled(
+                        editable,
+                        egui::Button::new(crate::i18n::t("Save"))
+                            .shortcut_text(self.settings.key_label("save")),
+                    )
+                    .clicked()
+                {
                     self.save(false);
                 }
-                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Save as…"))).clicked() {
+                if ui
+                    .add_enabled(editable, egui::Button::new(crate::i18n::t("Save as…")))
+                    .clicked()
+                {
                     self.save(true);
                 }
-                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Save to library…"))).on_hover_text(crate::i18n::t("Save this cabinet into a library folder and index it for reuse")).clicked() {
+                if ui
+                    .add_enabled(
+                        editable,
+                        egui::Button::new(crate::i18n::t("Save to library…")),
+                    )
+                    .on_hover_text(crate::i18n::t(
+                        "Save this cabinet into a library folder and index it for reuse",
+                    ))
+                    .clicked()
+                {
                     self.save_to_library();
                 }
                 ui.menu_button(crate::i18n::t("Export"), |ui| {
@@ -188,17 +290,41 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Edit"), |ui| {
-                if ui.add_enabled(self.can_undo(), egui::Button::new(crate::i18n::t("Undo")).shortcut_text(self.settings.key_label("undo"))).clicked() {
+                if ui
+                    .add_enabled(
+                        self.can_undo(),
+                        egui::Button::new(crate::i18n::t("Undo"))
+                            .shortcut_text(self.settings.key_label("undo")),
+                    )
+                    .clicked()
+                {
                     self.undo();
                 }
-                if ui.add_enabled(self.can_redo(), egui::Button::new(crate::i18n::t("Redo")).shortcut_text(self.settings.key_label("redo"))).clicked() {
+                if ui
+                    .add_enabled(
+                        self.can_redo(),
+                        egui::Button::new(crate::i18n::t("Redo"))
+                            .shortcut_text(self.settings.key_label("redo")),
+                    )
+                    .clicked()
+                {
                     self.redo();
                 }
                 ui.separator();
-                if ui.add_enabled(editable && !self.delete_targets().is_empty(), egui::Button::new(crate::i18n::t("Delete")).shortcut_text(self.settings.key_label("delete"))).clicked() {
+                if ui
+                    .add_enabled(
+                        editable && !self.delete_targets().is_empty(),
+                        egui::Button::new(crate::i18n::t("Delete"))
+                            .shortcut_text(self.settings.key_label("delete")),
+                    )
+                    .clicked()
+                {
                     self.menu_apply(MenuAct::Delete);
                 }
-                if ui.add(egui::Button::new(crate::i18n::t("Clear selection")).shortcut_text("Esc")).clicked() {
+                if ui
+                    .add(egui::Button::new(crate::i18n::t("Clear selection")).shortcut_text("Esc"))
+                    .clicked()
+                {
                     self.menu_apply(MenuAct::Deselect);
                 }
                 ui.separator();
@@ -207,7 +333,11 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("View"), |ui| {
-                for (label, pane) in [("3D", Pane::Model), ("Parts", Pane::Parts), ("Cutting", Pane::Cut)] {
+                for (label, pane) in [
+                    ("3D", Pane::Model),
+                    ("Parts", Pane::Parts),
+                    ("Cutting", Pane::Cut),
+                ] {
                     if ui.button(crate::i18n::t(label)).clicked() {
                         self.show_pane(pane);
                     }
@@ -217,8 +347,20 @@ impl App {
                     self.aux_tab = None;
                 }
                 ui.separator();
-                for (label, yaw, pitch) in [("Front", 0.0, 0.0), ("Left", 90.0, 0.0), ("Top", 0.0, 89.9), ("Axonometric", crate::viewport::Camera::AXON.0, crate::viewport::Camera::AXON.1)] {
-                    if ui.button(crate::i18n::t(format!("Camera: {label}"))).clicked() {
+                for (label, yaw, pitch) in [
+                    ("Front", 0.0, 0.0),
+                    ("Left", 90.0, 0.0),
+                    ("Top", 0.0, 89.9),
+                    (
+                        "Axonometric",
+                        crate::viewport::Camera::AXON.0,
+                        crate::viewport::Camera::AXON.1,
+                    ),
+                ] {
+                    if ui
+                        .button(crate::i18n::t(format!("Camera: {label}")))
+                        .clicked()
+                    {
                         self.viewport.set_view(yaw, pitch);
                         self.show_pane(Pane::Model);
                     }
@@ -227,7 +369,10 @@ impl App {
                     self.viewport.refit();
                 }
                 ui.checkbox(&mut self.quad, crate::i18n::t("4 views"));
-                if ui.checkbox(&mut self.show_doors, crate::i18n::t("Doors and fronts")).changed() {
+                if ui
+                    .checkbox(&mut self.show_doors, crate::i18n::t("Doors and fronts"))
+                    .changed()
+                {
                     self.revision += 1;
                 }
                 if ui.button(crate::i18n::t("Guide lines…")).clicked() {
@@ -243,34 +388,77 @@ impl App {
                 }
             });
             ui.menu_button(crate::i18n::t("Insert"), |ui| {
-                let can_add = editable && self.session.as_ref().is_some_and(|s| !s.project.materials.is_empty() || !cabinetcraft_core::design::catalog::load_materials().is_empty());
-                if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t("Free panel"))).clicked() {
+                let can_add = editable
+                    && self.session.as_ref().is_some_and(|s| {
+                        !s.project.materials.is_empty()
+                            || !cabinetcraft_core::design::catalog::load_materials().is_empty()
+                    });
+                if ui
+                    .add_enabled(can_add, egui::Button::new(crate::i18n::t("Free panel")))
+                    .clicked()
+                {
                     self.toggle_draw();
                 }
                 ui.separator();
-                for (plane, label) in [("horizontal", "Shelf into an opening"), ("vertical", "Partition into an opening"), ("front", "Front panel into an opening"), ("door", "Door into an opening"), ("drawers", "Drawers into an opening")] {
-                    if ui.add_enabled(can_add, egui::Button::new(crate::i18n::t(label))).clicked() {
+                for (plane, label) in [
+                    ("horizontal", "Shelf into an opening"),
+                    ("vertical", "Partition into an opening"),
+                    ("front", "Front panel into an opening"),
+                    ("door", "Door into an opening"),
+                    ("drawers", "Drawers into an opening"),
+                ] {
+                    if ui
+                        .add_enabled(can_add, egui::Button::new(crate::i18n::t(label)))
+                        .clicked()
+                    {
                         self.toggle_fill(plane);
                     }
                 }
                 ui.separator();
-                if ui.button(crate::i18n::t("Hardware from the library…")).clicked() {
+                if ui
+                    .button(crate::i18n::t("Hardware from the library…"))
+                    .clicked()
+                {
                     self.show_pane(Pane::Library);
                 }
             });
             ui.menu_button(crate::i18n::t("Modify"), |ui| {
-                for (m, label) in [(Modify::Move, "Move"), (Modify::Copy, "Copy"), (Modify::Rotate, "Rotate"), (Modify::Mirror, "Mirror"), (Modify::MirrorCopy, "Mirror copy")] {
-                    if ui.add_enabled(editable && selected, egui::Button::new(crate::i18n::t(label))).clicked() {
+                for (m, label) in [
+                    (Modify::Move, "Move"),
+                    (Modify::Copy, "Copy"),
+                    (Modify::Rotate, "Rotate"),
+                    (Modify::Mirror, "Mirror"),
+                    (Modify::MirrorCopy, "Mirror copy"),
+                ] {
+                    if ui
+                        .add_enabled(
+                            editable && selected,
+                            egui::Button::new(crate::i18n::t(label)),
+                        )
+                        .clicked()
+                    {
                         (self.fill, self.guiding) = (None, None);
                         self.modify = Some(m);
                         self.show_pane(Pane::Tools);
                     }
                 }
                 ui.separator();
-                if ui.add_enabled(editable && selected, egui::Button::new(crate::i18n::t("Group into block"))).clicked() {
+                if ui
+                    .add_enabled(
+                        editable && selected,
+                        egui::Button::new(crate::i18n::t("Group into block")),
+                    )
+                    .clicked()
+                {
                     self.menu_apply(MenuAct::Block);
                 }
-                if ui.add_enabled(editable && selected, egui::Button::new(crate::i18n::t("Explode"))).clicked() {
+                if ui
+                    .add_enabled(
+                        editable && selected,
+                        egui::Button::new(crate::i18n::t("Explode")),
+                    )
+                    .clicked()
+                {
                     self.menu_apply(MenuAct::Explode);
                 }
             });
@@ -278,12 +466,21 @@ impl App {
                 if ui.button(crate::i18n::t("Model analysis")).clicked() {
                     self.analyze();
                 }
-                if ui.add_enabled(editable, egui::Button::new(crate::i18n::t("Run a Bazis script…"))).clicked() {
+                if ui
+                    .add_enabled(
+                        editable,
+                        egui::Button::new(crate::i18n::t("Run a Bazis script…")),
+                    )
+                    .clicked()
+                {
                     self.pick_script();
                 }
             });
             ui.menu_button(crate::i18n::t("Help"), |ui| {
-                if ui.button(crate::i18n::t("How to use the program")).clicked() {
+                if ui
+                    .button(crate::i18n::t("How to use the program"))
+                    .clicked()
+                {
                     self.help = true;
                 }
                 if ui.button(crate::i18n::t("About")).clicked() {
@@ -303,7 +500,13 @@ impl App {
         if resp.hovered() {
             ui.painter().rect_filled(plus, 2.0, t.control_hover());
         }
-        ui.painter().text(plus.center(), egui::Align2::CENTER_CENTER, "+", egui::FontId::proportional(16.0), t.text());
+        ui.painter().text(
+            plus.center(),
+            egui::Align2::CENTER_CENTER,
+            "+",
+            egui::FontId::proportional(16.0),
+            t.text(),
+        );
         if resp.on_hover_text(crate::i18n::t("New document")).clicked() {
             self.new_document();
         }
@@ -311,13 +514,22 @@ impl App {
         // "Start", one tab per open part, then the open project, drawing and render. "*" means unsaved changes.
         // The empty project a launch starts with is not a document: it gets no tab while Start or a
         // project, drawing or render is on screen.
-        let mut tabs: Vec<(String, TabTarget, f32)> = vec![(crate::i18n::t("Start"), TabTarget::Start, 110.0)];
+        let mut tabs: Vec<(String, TabTarget, f32)> =
+            vec![(crate::i18n::t("Start"), TabTarget::Start, 110.0)];
         for i in 0..self.docs.len() {
             if self.doc_is_blank(i) && (self.start || self.aux_tab.is_some()) {
                 continue;
             }
-            let (title, dirty) = if i == self.active { (self.doc_title(), self.dirty) } else { (self.docs[i].title(), self.docs[i].dirty) };
-            tabs.push((format!("{title}{}", if dirty { " *" } else { "" }), TabTarget::Part(i), 180.0));
+            let (title, dirty) = if i == self.active {
+                (self.doc_title(), self.dirty)
+            } else {
+                (self.docs[i].title(), self.docs[i].dirty)
+            };
+            tabs.push((
+                format!("{title}{}", if dirty { " *" } else { "" }),
+                TabTarget::Part(i),
+                180.0,
+            ));
         }
         let mut aux = |kind: crate::AuxKind, name: &str, dirty: bool| {
             let label = match kind {
@@ -325,7 +537,15 @@ impl App {
                 crate::AuxKind::Drawing => "Drawing",
                 crate::AuxKind::Render => "Render",
             };
-            tabs.push((format!("{} — {name}{}", crate::i18n::t(label), if dirty { " *" } else { "" }), TabTarget::Aux(kind), 200.0));
+            tabs.push((
+                format!(
+                    "{} — {name}{}",
+                    crate::i18n::t(label),
+                    if dirty { " *" } else { "" }
+                ),
+                TabTarget::Aux(kind),
+                200.0,
+            ));
         };
         if let Some(p) = &self.project {
             aux(crate::AuxKind::Project, &p.doc.name, p.dirty);
@@ -345,21 +565,43 @@ impl App {
                 TabTarget::Part(i) => !self.start && self.aux_tab.is_none() && i == self.active,
                 TabTarget::Aux(kind) => !self.start && self.aux_tab == Some(kind),
             };
-            let fill = if active { t.tab_active() } else if resp.hovered() { t.chrome() } else { t.chrome_dark() };
+            let fill = if active {
+                t.tab_active()
+            } else if resp.hovered() {
+                t.chrome()
+            } else {
+                t.chrome_dark()
+            };
             ui.painter().rect_filled(tr, 0.0, fill);
             let closable = !matches!(target, TabTarget::Start);
             let text_w = if closable { w - 30.0 } else { w - 16.0 };
-            let clip = ui.painter().with_clip_rect(egui::Rect::from_min_size(tr.min, egui::vec2(8.0 + text_w, tr.height())));
-            clip.text(egui::pos2(tr.left() + 8.0, tr.center().y), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(13.0), if active { t.text() } else { t.text_dim() });
-            if closable
-                && (active || resp.hovered() || ui.rect_contains_pointer(tr))
-            {
-                let cr = egui::Rect::from_center_size(egui::pos2(tr.right() - 12.0, tr.center().y), egui::vec2(14.0, 14.0));
+            let clip = ui.painter().with_clip_rect(egui::Rect::from_min_size(
+                tr.min,
+                egui::vec2(8.0 + text_w, tr.height()),
+            ));
+            clip.text(
+                egui::pos2(tr.left() + 8.0, tr.center().y),
+                egui::Align2::LEFT_CENTER,
+                &label,
+                egui::FontId::proportional(13.0),
+                if active { t.text() } else { t.text_dim() },
+            );
+            if closable && (active || resp.hovered() || ui.rect_contains_pointer(tr)) {
+                let cr = egui::Rect::from_center_size(
+                    egui::pos2(tr.right() - 12.0, tr.center().y),
+                    egui::vec2(14.0, 14.0),
+                );
                 let cresp = ui.interact(cr, ui.id().with(("docx", index)), egui::Sense::click());
                 if cresp.hovered() {
                     ui.painter().rect_filled(cr, 2.0, t.control_hover());
                 }
-                ui.painter().text(cr.center(), egui::Align2::CENTER_CENTER, "×", egui::FontId::proportional(14.0), t.text());
+                ui.painter().text(
+                    cr.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(14.0),
+                    t.text(),
+                );
                 if cresp.on_hover_text(crate::i18n::t("Close")).clicked() {
                     match target {
                         TabTarget::Part(i) => close = Some(i),
@@ -368,7 +610,8 @@ impl App {
                     }
                 }
             }
-            ui.painter().vline(tr.right(), tr.y_range(), egui::Stroke::new(1.0, t.border()));
+            ui.painter()
+                .vline(tr.right(), tr.y_range(), egui::Stroke::new(1.0, t.border()));
             if resp.on_hover_text(label.clone()).clicked() {
                 match target {
                     TabTarget::Start => {
@@ -395,14 +638,25 @@ impl App {
         }
     }
 
-
     /// The unsaved-changes question for a project, drawing or render tab.
     pub(crate) fn aux_close_window(&mut self, ctx: &egui::Context) {
         let Some(kind) = self.aux_close else { return };
         let (title, dirty) = match kind {
-            crate::AuxKind::Project => self.project.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
-            crate::AuxKind::Drawing => self.drawing_doc.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
-            crate::AuxKind::Render => self.render_doc.as_ref().map(|s| (s.doc.name.clone(), s.dirty)).unwrap_or_default(),
+            crate::AuxKind::Project => self
+                .project
+                .as_ref()
+                .map(|s| (s.doc.name.clone(), s.dirty))
+                .unwrap_or_default(),
+            crate::AuxKind::Drawing => self
+                .drawing_doc
+                .as_ref()
+                .map(|s| (s.doc.name.clone(), s.dirty))
+                .unwrap_or_default(),
+            crate::AuxKind::Render => self
+                .render_doc
+                .as_ref()
+                .map(|s| (s.doc.name.clone(), s.dirty))
+                .unwrap_or_default(),
         };
         if !dirty {
             self.close_aux(kind);
@@ -484,9 +738,25 @@ impl App {
         let p = ui.painter().clone();
         let left = egui::Rect::from_min_size(r.min, egui::vec2(300.0, r.height()));
         p.rect_filled(left, 0.0, t.chrome_dark());
-        p.rect_filled(egui::Rect::from_min_max(egui::pos2(left.right(), r.top()), r.max), 0.0, t.chrome());
-        p.text(egui::pos2(left.left() + 34.0, left.top() + 70.0), egui::Align2::LEFT_CENTER, "CabinetCraft", egui::FontId::proportional(28.0), t.text());
-        p.text(egui::pos2(left.left() + 34.0, left.top() + 98.0), egui::Align2::LEFT_CENTER, crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))), egui::FontId::proportional(12.0), t.text_faint());
+        p.rect_filled(
+            egui::Rect::from_min_max(egui::pos2(left.right(), r.top()), r.max),
+            0.0,
+            t.chrome(),
+        );
+        p.text(
+            egui::pos2(left.left() + 34.0, left.top() + 70.0),
+            egui::Align2::LEFT_CENTER,
+            "CabinetCraft",
+            egui::FontId::proportional(28.0),
+            t.text(),
+        );
+        p.text(
+            egui::pos2(left.left() + 34.0, left.top() + 98.0),
+            egui::Align2::LEFT_CENTER,
+            crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))),
+            egui::FontId::proportional(12.0),
+            t.text_faint(),
+        );
         let sample = sample();
         let mut y = left.top() + 140.0;
         let mut action = None;
@@ -496,31 +766,79 @@ impl App {
         }
         buttons.push(("How to use", "help"));
         for (label, cmd) in buttons {
-            let br = egui::Rect::from_min_size(egui::pos2(left.left() + 34.0, y), egui::vec2(220.0, 34.0));
+            let br = egui::Rect::from_min_size(
+                egui::pos2(left.left() + 34.0, y),
+                egui::vec2(220.0, 34.0),
+            );
             let resp = ui.interact(br, ui.id().with(("start", cmd)), egui::Sense::click());
-            p.rect_stroke(br, 2.0, egui::Stroke::new(1.0, if resp.hovered() { t.text() } else { t.text_dim() }), egui::StrokeKind::Inside);
-            p.text(egui::pos2(br.left() + 16.0, br.center().y), egui::Align2::LEFT_CENTER, crate::i18n::t(label), egui::FontId::proportional(14.0), t.text());
+            p.rect_stroke(
+                br,
+                2.0,
+                egui::Stroke::new(
+                    1.0,
+                    if resp.hovered() {
+                        t.text()
+                    } else {
+                        t.text_dim()
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
+            p.text(
+                egui::pos2(br.left() + 16.0, br.center().y),
+                egui::Align2::LEFT_CENTER,
+                crate::i18n::t(label),
+                egui::FontId::proportional(14.0),
+                t.text(),
+            );
             if resp.clicked() {
                 action = Some(cmd);
             }
             y += 44.0;
         }
         let main = egui::Rect::from_min_max(egui::pos2(left.right() + 36.0, r.top() + 40.0), r.max);
-        p.text(main.min, egui::Align2::LEFT_TOP, crate::i18n::t("Recent"), egui::FontId::proportional(22.0), t.text());
+        p.text(
+            main.min,
+            egui::Align2::LEFT_TOP,
+            crate::i18n::t("Recent"),
+            egui::FontId::proportional(22.0),
+            t.text(),
+        );
         let list = recent();
         let mut open = None;
         let mut y = main.top() + 44.0;
         for (i, path) in list.iter().enumerate() {
-            let row = egui::Rect::from_min_size(egui::pos2(main.left(), y), egui::vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0));
+            let row = egui::Rect::from_min_size(
+                egui::pos2(main.left(), y),
+                egui::vec2((r.right() - main.left() - 36.0).clamp(0.0, 640.0), 42.0),
+            );
             let resp = ui.interact(row, ui.id().with(("recent", i)), egui::Sense::click());
             if resp.hovered() {
                 p.rect_filled(row, 2.0, t.control_hover().gamma_multiply(0.5));
             }
-            let name = path.file_name().map_or_else(|| path.display().to_string(), |f| f.to_string_lossy().into_owned());
-            let dir = path.parent().map(|d| d.display().to_string()).unwrap_or_default();
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |f| f.to_string_lossy().into_owned(),
+            );
+            let dir = path
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
             let clip = p.with_clip_rect(row.shrink(2.0));
-            clip.text(egui::pos2(row.left() + 10.0, row.top() + 13.0), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(14.0), t.text());
-            clip.text(egui::pos2(row.left() + 10.0, row.top() + 30.0), egui::Align2::LEFT_CENTER, dir, egui::FontId::proportional(12.0), t.text_faint());
+            clip.text(
+                egui::pos2(row.left() + 10.0, row.top() + 13.0),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::FontId::proportional(14.0),
+                t.text(),
+            );
+            clip.text(
+                egui::pos2(row.left() + 10.0, row.top() + 30.0),
+                egui::Align2::LEFT_CENTER,
+                dir,
+                egui::FontId::proportional(12.0),
+                t.text_faint(),
+            );
             if resp.on_hover_text(path.display().to_string()).clicked() {
                 open = Some(path.clone());
             }
@@ -530,8 +848,20 @@ impl App {
             }
         }
         if list.is_empty() {
-            p.text(main.center(), egui::Align2::CENTER_CENTER, crate::i18n::t("There is nothing here yet."), egui::FontId::proportional(18.0), t.text());
-            p.text(main.center() + egui::vec2(0.0, 26.0), egui::Align2::CENTER_CENTER, crate::i18n::t("To get started, create or open a project."), egui::FontId::proportional(14.0), t.text_dim());
+            p.text(
+                main.center(),
+                egui::Align2::CENTER_CENTER,
+                crate::i18n::t("There is nothing here yet."),
+                egui::FontId::proportional(18.0),
+                t.text(),
+            );
+            p.text(
+                main.center() + egui::vec2(0.0, 26.0),
+                egui::Align2::CENTER_CENTER,
+                crate::i18n::t("To get started, create or open a project."),
+                egui::FontId::proportional(14.0),
+                t.text_dim(),
+            );
         }
         ui.allocate_rect(r, egui::Sense::hover());
         if let Some(path) = open {
@@ -834,13 +1164,20 @@ impl App {
         if self.settings.grid != before {
             self.settings.save();
         }
-        egui::Window::new(crate::i18n::t("How to use CabinetCraft")).open(&mut self.help).default_size([620.0, 640.0]).vscroll(true).show(ctx, |ui| {
-            markdown(ui, match crate::i18n::language() {
-                crate::i18n::Lang::En => HELP_EN,
-                crate::i18n::Lang::Ru => HELP,
-                crate::i18n::Lang::Es => HELP_ES,
+        egui::Window::new(crate::i18n::t("How to use CabinetCraft"))
+            .open(&mut self.help)
+            .default_size([620.0, 640.0])
+            .vscroll(true)
+            .show(ctx, |ui| {
+                markdown(
+                    ui,
+                    match crate::i18n::language() {
+                        crate::i18n::Lang::En => HELP_EN,
+                        crate::i18n::Lang::Ru => HELP,
+                        crate::i18n::Lang::Es => HELP_ES,
+                    },
+                );
             });
-        });
         egui::Window::new(crate::i18n::t("About")).open(&mut self.about).resizable(false).collapsible(false).show(ctx, |ui| {
             ui.heading("CabinetCraft");
             ui.label(crate::i18n::t(format!("Version {}", env!("CARGO_PKG_VERSION"))));

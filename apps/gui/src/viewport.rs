@@ -23,7 +23,13 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [(Mode, &str); 5] = [(Mode::Solid, "Hidden lines removed"), (Mode::Hidden, "Hidden lines thin"), (Mode::Wire, "Frame"), (Mode::XRay, "X-ray"), (Mode::Textured, "Textured")];
+    pub const ALL: [(Mode, &str); 5] = [
+        (Mode::Solid, "Hidden lines removed"),
+        (Mode::Hidden, "Hidden lines thin"),
+        (Mode::Wire, "Frame"),
+        (Mode::XRay, "X-ray"),
+        (Mode::Textured, "Textured"),
+    ];
 }
 
 /// Result of a click in the model window.
@@ -81,7 +87,12 @@ impl Placing {
     /// or `free` with nothing typed.
     pub fn follow(&mut self, mouse: f64, free: f64) {
         let away = self.typed.starts_with('-');
-        self.at = match self.typed.trim_start_matches('-').replace(',', ".").parse::<f64>() {
+        self.at = match self
+            .typed
+            .trim_start_matches('-')
+            .replace(',', ".")
+            .parse::<f64>()
+        {
             Ok(d) => self.edge + if (mouse >= self.edge) != away { d } else { -d },
             Err(_) => free,
         };
@@ -89,7 +100,9 @@ impl Placing {
 
     /// A character typed while placing: digits, one decimal point, a leading minus; false — not taken.
     pub fn type_char(&mut self, c: char) -> bool {
-        let ok = c.is_ascii_digit() || (c == '-' && self.typed.is_empty()) || (matches!(c, '.' | ',') && !self.typed.contains(['.', ',']));
+        let ok = c.is_ascii_digit()
+            || (c == '-' && self.typed.is_empty())
+            || (matches!(c, '.' | ',') && !self.typed.contains(['.', ',']));
         if ok {
             self.typed.push(c);
         }
@@ -98,7 +111,12 @@ impl Placing {
 }
 
 /// The four edges of a part rectangle `lo`..`hi` (mm along screen axes `axes`; `to` — mm to screen): axis, position, segment.
-pub fn rect_edges(axes: [usize; 2], lo: [f64; 2], hi: [f64; 2], to: impl Fn(f64, f64) -> Pos2) -> [(usize, f64, [Pos2; 2]); 4] {
+pub fn rect_edges(
+    axes: [usize; 2],
+    lo: [f64; 2],
+    hi: [f64; 2],
+    to: impl Fn(f64, f64) -> Pos2,
+) -> [(usize, f64, [Pos2; 2]); 4] {
     [
         (axes[0], lo[0], [to(lo[0], lo[1]), to(lo[0], hi[1])]),
         (axes[0], hi[0], [to(hi[0], lo[1]), to(hi[0], hi[1])]),
@@ -123,33 +141,81 @@ pub fn place_guide(
     line: impl Fn(usize, f64) -> [Pos2; 2],
     snap: impl Fn(usize, f64) -> f64,
 ) -> Click {
-    let Some(m) = ui.ctx().pointer_hover_pos().filter(|m| rect.contains(*m)) else { return Click::None };
+    let Some(m) = ui.ctx().pointer_hover_pos().filter(|m| rect.contains(*m)) else {
+        return Click::None;
+    };
     let painter = ui.painter_at(rect);
-    let text = |s: String| painter.text(m + Vec2::new(12.0, 12.0), egui::Align2::LEFT_TOP, s, egui::FontId::proportional(13.0), GUIDE);
+    let text = |s: String| {
+        painter.text(
+            m + Vec2::new(12.0, 12.0),
+            egui::Align2::LEFT_TOP,
+            s,
+            egui::FontId::proportional(13.0),
+            GUIDE,
+        )
+    };
     let name = |axis: usize| ["X", "Y", "Z"][axis];
     match placing {
         Some(p) if axes.contains(&p.axis) => {
             let mut p = p.clone();
             let mouse = mm_at(p.axis, m);
             p.follow(mouse, snap(p.axis, mouse));
-            painter.extend(egui::Shape::dashed_line(&line(p.axis, p.edge), egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)), 3.0, 3.0));
+            painter.extend(egui::Shape::dashed_line(
+                &line(p.axis, p.edge),
+                egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)),
+                3.0,
+                3.0,
+            ));
             painter.line_segment(line(p.axis, p.at), egui::Stroke::new(1.5, GUIDE));
-            let typed = if p.typed.is_empty() { format!("  ({})", crate::i18n::t("or type a number")) } else { format!("  [{}▏]", p.typed) };
-            text(format!("{} {}  Δ {}{typed}", name(p.axis), crate::num(p.at), crate::num(p.at - p.edge)));
+            let typed = if p.typed.is_empty() {
+                format!("  ({})", crate::i18n::t("or type a number"))
+            } else {
+                format!("  [{}▏]", p.typed)
+            };
+            text(format!(
+                "{} {}  Δ {}{typed}",
+                name(p.axis),
+                crate::num(p.at),
+                crate::num(p.at - p.edge)
+            ));
             // The second click of a double click on the edge would place the line right there.
-            if resp.clicked() && !resp.double_clicked() { Click::GuideAdd(p.axis, p.at) } else { Click::GuideAt(p.at, mouse) }
+            if resp.clicked() && !resp.double_clicked() {
+                Click::GuideAdd(p.axis, p.at)
+            } else {
+                Click::GuideAt(p.at, mouse)
+            }
         }
         // Caught along the depth of this view: it moves in another one.
         Some(_) => Click::None,
         None => {
             let dist = |s: &[Pos2; 2]| egui::Rect::from_two_pos(s[0], s[1]).distance_to_pos(m);
-            let near = edges().iter().map(|e| (e, dist(&e.2))).filter(|(_, d)| *d < 6.0).min_by(|a, b| a.1.total_cmp(&b.1)).map(|(e, _)| *e);
+            let near = edges()
+                .iter()
+                .map(|e| (e, dist(&e.2)))
+                .filter(|(_, d)| *d < 6.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(e, _)| *e);
             match near {
                 Some((axis, at, seg)) => {
-                    painter.extend(egui::Shape::dashed_line(&line(axis, at), egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)), 3.0, 3.0));
+                    painter.extend(egui::Shape::dashed_line(
+                        &line(axis, at),
+                        egui::Stroke::new(1.0, GUIDE.gamma_multiply(0.5)),
+                        3.0,
+                        3.0,
+                    ));
                     painter.line_segment(seg, egui::Stroke::new(3.0, GUIDE));
                     text(format!("{} {}", name(axis), crate::num(at)));
-                    if resp.clicked() { Click::GuideCatch(Placing { axis, edge: at, typed: String::new(), at, mouse: at }) } else { Click::None }
+                    if resp.clicked() {
+                        Click::GuideCatch(Placing {
+                            axis,
+                            edge: at,
+                            typed: String::new(),
+                            at,
+                            mouse: at,
+                        })
+                    } else {
+                        Click::None
+                    }
                 }
                 None => {
                     text(crate::i18n::t("click a part edge"));
@@ -184,12 +250,31 @@ pub const GUIDE: Color32 = Color32::from_rgb(0x3d, 0xc8, 0xe6);
 
 /// New bounds of panel `i` when handle `h` (−1 — edge `lo`, 1 — `hi`, 0 — leave) along axes
 /// `axes` moved by `d` mm: edges snap to edges of other parts and to guide lines closer than `tol` mm, otherwise whole mm.
-fn resized(parts: &[Part], guides: &[Guide], i: usize, axes: [usize; 2], h: [i8; 2], d: [f64; 2], tol: f64) -> ([f64; 3], [f64; 3]) {
+fn resized(
+    parts: &[Part],
+    guides: &[Guide],
+    i: usize,
+    axes: [usize; 2],
+    h: [i8; 2],
+    d: [f64; 2],
+    tol: f64,
+) -> ([f64; 3], [f64; 3]) {
     let p = &parts[i];
     let (mut lo, mut hi) = (p.origin, std::array::from_fn(|k| p.origin[k] + p.size[k]));
     let snap = |k: usize, v: f64| -> f64 {
-        let lines = guides.iter().filter(|g| g.axis == k && !g.hidden).map(|g| g.at);
-        let best = parts.iter().enumerate().filter(|(j, _)| *j != i).flat_map(|(_, q)| [q.origin[k], q.origin[k] + q.size[k]]).chain(lines).map(|e| e - v).filter(|e| e.abs() < tol).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+        let lines = guides
+            .iter()
+            .filter(|g| g.axis == k && !g.hidden)
+            .map(|g| g.at);
+        let best = parts
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .flat_map(|(_, q)| [q.origin[k], q.origin[k] + q.size[k]])
+            .chain(lines)
+            .map(|e| e - v)
+            .filter(|e| e.abs() < tol)
+            .min_by(|a, b| a.abs().total_cmp(&b.abs()));
         best.map_or(v.round(), |b| v + b)
     };
     for (n, &k) in axes.iter().enumerate() {
@@ -216,7 +301,12 @@ pub struct FurnView {
 impl PartialEq for FurnView {
     /// Meshes are compared by pointer: one model — one loaded mesh.
     fn eq(&self, o: &Self) -> bool {
-        self.id == o.id && self.frame == o.frame && self.lo == o.lo && self.hi == o.hi && self.selected == o.selected && std::sync::Arc::ptr_eq(&self.mesh, &o.mesh)
+        self.id == o.id
+            && self.frame == o.frame
+            && self.lo == o.lo
+            && self.hi == o.hi
+            && self.selected == o.selected
+            && std::sync::Arc::ptr_eq(&self.mesh, &o.mesh)
     }
 }
 
@@ -237,7 +327,12 @@ impl Camera {
 
     /// "Camera to scene" direction, screen right and up.
     fn basis(&self) -> ([f32; 3], [f32; 3], [f32; 3]) {
-        let (sy, cy, sp, cp) = (self.yaw.sin(), self.yaw.cos(), self.pitch.sin(), self.pitch.cos());
+        let (sy, cy, sp, cp) = (
+            self.yaw.sin(),
+            self.yaw.cos(),
+            self.pitch.sin(),
+            self.pitch.cos(),
+        );
         let forward = [sy * cp, -sp, -cy * cp];
         let right = [cy, 0.0, sy];
         let up = cross(right, forward);
@@ -264,7 +359,9 @@ impl Camera {
     /// View ray through a screen point offset by `off` pixels from the center: origin and direction.
     fn ray(&self, off: Vec2, depth: f32) -> ([f32; 3], [f32; 3]) {
         let (f, r, u) = self.basis();
-        let o = std::array::from_fn(|k| self.target[k] + (off.x * r[k] - off.y * u[k]) * self.mm_per_px - f[k] * depth);
+        let o = std::array::from_fn(|k| {
+            self.target[k] + (off.x * r[k] - off.y * u[k]) * self.mm_per_px - f[k] * depth
+        });
         (o, f)
     }
 
@@ -278,13 +375,23 @@ impl Camera {
 }
 
 fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 
 /// Ray-triangle intersection (Möller–Trumbore): distance along the ray.
 /// Clicks on one spot step through the things under it: the first takes the nearest, the next one the thing behind it,
 /// and so on round, while each click comes within 1.5 s of the one before. `step` false (a modifier held) always takes the nearest.
-pub fn cycle<T: Copy>(last: &mut Option<(egui::Pos2, f64, usize)>, pos: egui::Pos2, now: f64, hits: &[T], step: bool) -> Option<T> {
+pub fn cycle<T: Copy>(
+    last: &mut Option<(egui::Pos2, f64, usize)>,
+    pos: egui::Pos2,
+    now: f64,
+    hits: &[T],
+    step: bool,
+) -> Option<T> {
     let n = match *last {
         Some((p, t, n)) if step && p.distance(pos) < 3.0 && now - t < 1.5 => n + 1,
         _ => 0,
@@ -438,7 +545,11 @@ pub struct Grid {
 
 impl Default for Grid {
     fn default() -> Self {
-        Grid { on: true, step: 10.0, major: 10 }
+        Grid {
+            on: true,
+            step: 10.0,
+            major: 10,
+        }
     }
 }
 
@@ -596,7 +707,12 @@ impl Default for Viewport {
     fn default() -> Self {
         let (yaw, pitch) = Camera::AXON;
         Viewport {
-            camera: Camera { target: [0.0; 3], yaw: yaw.to_radians(), pitch: pitch.to_radians(), mm_per_px: 2.0 },
+            camera: Camera {
+                target: [0.0; 3],
+                yaw: yaw.to_radians(),
+                pitch: pitch.to_radians(),
+                mm_per_px: 2.0,
+            },
             grid: Grid::default(),
             mode: Mode::Solid,
             furniture: Vec::new(),
@@ -639,8 +755,18 @@ impl Default for Viewport {
 /// It starts 0.2 mm before `a` so that a hole's mouth shows on the panel face.
 fn cylinder(a: [f64; 3], d: [f64; 3], r: f64, len: f64) -> Vec<([f32; 3], [f32; 3])> {
     const N: usize = 8;
-    let cross = |u: [f64; 3], v: [f64; 3]| [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
-    let other = if d[0].abs() < 0.9 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] };
+    let cross = |u: [f64; 3], v: [f64; 3]| {
+        [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ]
+    };
+    let other = if d[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
     let u = cross(d, other);
     let l = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
     let u = u.map(|c| c / l);
@@ -649,7 +775,9 @@ fn cylinder(a: [f64; 3], d: [f64; 3], r: f64, len: f64) -> Vec<([f32; 3], [f32; 
         let t = std::f64::consts::TAU * k as f64 / N as f64;
         std::array::from_fn::<f64, 3, _>(|i| u[i] * t.cos() + v[i] * t.sin())
     };
-    let at = |s: f64, n: [f64; 3]| std::array::from_fn::<f32, 3, _>(|i| (a[i] + d[i] * s + n[i] * r) as f32);
+    let at = |s: f64, n: [f64; 3]| {
+        std::array::from_fn::<f32, 3, _>(|i| (a[i] + d[i] * s + n[i] * r) as f32)
+    };
     let f = |n: [f64; 3]| n.map(|c| c as f32);
     // The far end just short of the bottom: a through hole's cap would flicker on the opposite face.
     let (s0, s1) = (-0.2, len - 0.05);
@@ -657,8 +785,19 @@ fn cylinder(a: [f64; 3], d: [f64; 3], r: f64, len: f64) -> Vec<([f32; 3], [f32; 
     for k in 0..N {
         let (n0, n1) = (ring(k), ring(k + 1));
         let (p0, p1, q0, q1) = (at(s0, n0), at(s0, n1), at(s1, n0), at(s1, n1));
-        out.extend([(p0, f(n0)), (p1, f(n1)), (q1, f(n1)), (p0, f(n0)), (q1, f(n1)), (q0, f(n0))]);
-        out.extend([(at(s0, [0.0; 3]), f(d.map(|c| -c))), (p1, f(d.map(|c| -c))), (p0, f(d.map(|c| -c)))]);
+        out.extend([
+            (p0, f(n0)),
+            (p1, f(n1)),
+            (q1, f(n1)),
+            (p0, f(n0)),
+            (q1, f(n1)),
+            (q0, f(n0)),
+        ]);
+        out.extend([
+            (at(s0, [0.0; 3]), f(d.map(|c| -c))),
+            (p1, f(d.map(|c| -c))),
+            (p0, f(d.map(|c| -c))),
+        ]);
         out.extend([(at(s1, [0.0; 3]), f(d)), (q0, f(d)), (q1, f(d))]);
     }
     out
@@ -668,14 +807,28 @@ fn push_vertex(out: &mut Vec<u8>, pos: [f32; 3], normal: [f32; 3], rgba: [f32; 4
     push_vertex_uv(out, pos, normal, rgba, [0.0; 2]);
 }
 
-fn push_vertex_uv(out: &mut Vec<u8>, pos: [f32; 3], normal: [f32; 3], rgba: [f32; 4], uv: [f32; 2]) {
+fn push_vertex_uv(
+    out: &mut Vec<u8>,
+    pos: [f32; 3],
+    normal: [f32; 3],
+    rgba: [f32; 4],
+    uv: [f32; 2],
+) {
     for v in pos.iter().chain(&normal).chain(&rgba).chain(&uv) {
         out.extend_from_slice(&v.to_le_bytes());
     }
 }
 
-fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu::ShaderModule, lines: bool, depth: (bool, wgpu::CompareFunction), blend: bool) -> wgpu::RenderPipeline {
-    let attributes = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
+fn pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    lines: bool,
+    depth: (bool, wgpu::CompareFunction),
+    blend: bool,
+) -> wgpu::RenderPipeline {
+    let attributes =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3, 2 => Float32x4, 3 => Float32x2];
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("cabinetcraft 3d"),
         layout: Some(layout),
@@ -683,10 +836,18 @@ fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu:
             module,
             entry_point: Some(if lines { "vs_line" } else { "vs_tri" }),
             compilation_options: Default::default(),
-            buffers: &[Some(wgpu::VertexBufferLayout { array_stride: STRIDE, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes })],
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &attributes,
+            })],
         },
         primitive: wgpu::PrimitiveState {
-            topology: if lines { wgpu::PrimitiveTopology::LineList } else { wgpu::PrimitiveTopology::TriangleList },
+            topology: if lines {
+                wgpu::PrimitiveTopology::LineList
+            } else {
+                wgpu::PrimitiveTopology::TriangleList
+            },
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
@@ -696,7 +857,10 @@ fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu:
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some("fs"),
@@ -714,31 +878,72 @@ fn pipeline(device: &wgpu::Device, layout: &wgpu::PipelineLayout, module: &wgpu:
 
 /// Infinite grid pipeline: its own shader and its own 128 bytes of parameters.
 fn grid_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::Buffer, wgpu::BindGroup) {
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("grid"), source: wgpu::ShaderSource::Wgsl(GRID_SHADER.into()) });
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor { label: Some("grid"), size: 128, usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("grid"),
+        source: wgpu::ShaderSource::Wgsl(GRID_SHADER.into()),
+    });
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("grid"),
+        size: 128,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("grid"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
             visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
             count: None,
         }],
     });
-    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: Some("grid"), layout: &layout, entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }] });
-    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("grid"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+    let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("grid"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: buffer.as_entire_binding(),
+        }],
+    });
+    let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("grid"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
     let pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("grid"),
         layout: Some(&pl),
-        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[] },
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
         primitive: wgpu::PrimitiveState::default(),
-        depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-        multisample: wgpu::MultisampleState { count: SAMPLES, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: wgpu::MultisampleState {
+            count: SAMPLES,
+            ..Default::default()
+        },
         fragment: Some(wgpu::FragmentState {
             module: &module,
             entry_point: Some("fs"),
             compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: COLOR, blend: Some(wgpu::BlendState::ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            targets: &[Some(wgpu::ColorTargetState {
+                format: COLOR,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
         }),
         multiview_mask: None,
         cache: None,
@@ -748,7 +953,10 @@ fn grid_pipeline(device: &wgpu::Device) -> (wgpu::RenderPipeline, wgpu::Buffer, 
 
 impl Gpu {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Gpu {
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("cabinetcraft 3d"), source: wgpu::ShaderSource::Wgsl(SHADER.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("cabinetcraft 3d"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("uniforms"),
             size: 96,
@@ -760,14 +968,21 @@ impl Gpu {
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
                 visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
                 count: None,
             }],
         });
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("uniforms"),
             layout: &bind_layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniforms.as_entire_binding(),
+            }],
         });
         let tex_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("texture"),
@@ -775,10 +990,19 @@ impl Gpu {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false },
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
-                wgpu::BindGroupLayoutEntry { binding: 1, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -789,8 +1013,20 @@ impl Gpu {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let white = upload(device, queue, &tex_layout, &sampler, 1, 1, &[255, 255, 255, 255]);
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("3d"), bind_group_layouts: &[Some(&bind_layout), Some(&tex_layout)], immediate_size: 0 });
+        let white = upload(
+            device,
+            queue,
+            &tex_layout,
+            &sampler,
+            1,
+            1,
+            &[255, 255, 255, 255],
+        );
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("3d"),
+            bind_group_layouts: &[Some(&bind_layout), Some(&tex_layout)],
+            immediate_size: 0,
+        });
         use wgpu::CompareFunction::{Always, Greater, LessEqual};
         let (grid_pipe, grid_uniforms, grid_bind) = grid_pipeline(device);
         Gpu {
@@ -814,19 +1050,40 @@ impl Gpu {
 
     /// An already loaded image (otherwise white).
     fn image_ref(&self, path: &str) -> &wgpu::BindGroup {
-        self.images.iter().find(|(p, _)| p == path).and_then(|(_, b)| b.as_ref()).unwrap_or(&self.white)
+        self.images
+            .iter()
+            .find(|(p, _)| p == path)
+            .and_then(|(_, b)| b.as_ref())
+            .unwrap_or(&self.white)
     }
 
     /// Image bind group by path (read once; unreadable — white).
-    fn image(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, path: &str) -> &wgpu::BindGroup {
+    fn image(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        path: &str,
+    ) -> &wgpu::BindGroup {
         if !self.images.iter().any(|(p, _)| p == path) {
             let bg = image::open(path).ok().map(|img| {
                 let rgba = img.to_rgba8();
-                upload(device, queue, &self.tex_layout, &self.sampler, rgba.width(), rgba.height(), rgba.as_raw())
+                upload(
+                    device,
+                    queue,
+                    &self.tex_layout,
+                    &self.sampler,
+                    rgba.width(),
+                    rgba.height(),
+                    rgba.as_raw(),
+                )
             });
             self.images.push((path.to_string(), bg));
         }
-        let i = self.images.iter().position(|(p, _)| p == path).expect("added above");
+        let i = self
+            .images
+            .iter()
+            .position(|(p, _)| p == path)
+            .expect("added above");
         self.images[i].1.as_ref().unwrap_or(&self.white)
     }
 
@@ -841,7 +1098,11 @@ impl Gpu {
                 rs.device
                     .create_texture(&wgpu::TextureDescriptor {
                         label: Some("3d"),
-                        size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                        size: wgpu::Extent3d {
+                            width: size[0],
+                            height: size[1],
+                            depth_or_array_layers: 1,
+                        },
                         mip_level_count: 1,
                         sample_count: samples,
                         dimension: wgpu::TextureDimension::D2,
@@ -852,24 +1113,53 @@ impl Gpu {
                     .create_view(&Default::default())
             };
             let msaa = tex(SAMPLES, COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT);
-            let resolve = tex(1, COLOR, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+            let resolve = tex(
+                1,
+                COLOR,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            );
             let depth = tex(SAMPLES, DEPTH, wgpu::TextureUsages::RENDER_ATTACHMENT);
             let mut renderer = rs.renderer.write();
             let id = match self.target.take() {
                 Some(old) => {
-                    renderer.update_egui_texture_from_wgpu_texture(&rs.device, &resolve, wgpu::FilterMode::Linear, old.id);
+                    renderer.update_egui_texture_from_wgpu_texture(
+                        &rs.device,
+                        &resolve,
+                        wgpu::FilterMode::Linear,
+                        old.id,
+                    );
                     old.id
                 }
-                None => renderer.register_native_texture(&rs.device, &resolve, wgpu::FilterMode::Linear),
+                None => {
+                    renderer.register_native_texture(&rs.device, &resolve, wgpu::FilterMode::Linear)
+                }
             };
-            self.target = Some(Target { size, msaa, resolve, depth, id });
+            self.target = Some(Target {
+                size,
+                msaa,
+                resolve,
+                depth,
+                id,
+            });
         }
     }
 }
 
 /// RGBA image → GPU texture and its bind group.
-fn upload(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLayout, sampler: &wgpu::Sampler, w: u32, h: u32, rgba: &[u8]) -> wgpu::BindGroup {
-    let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+fn upload(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    layout: &wgpu::BindGroupLayout,
+    sampler: &wgpu::Sampler,
+    w: u32,
+    h: u32,
+    rgba: &[u8],
+) -> wgpu::BindGroup {
+    let size = wgpu::Extent3d {
+        width: w,
+        height: h,
+        depth_or_array_layers: 1,
+    };
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("material"),
         size,
@@ -883,23 +1173,50 @@ fn upload(device: &wgpu::Device, queue: &wgpu::Queue, layout: &wgpu::BindGroupLa
         view_formats: &[],
     });
     queue.write_texture(
-        wgpu::TexelCopyTextureInfo { texture: &tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+        wgpu::TexelCopyTextureInfo {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
         rgba,
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4 * w), rows_per_image: Some(h) },
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4 * w),
+            rows_per_image: Some(h),
+        },
         size,
     );
     let view = tex.create_view(&Default::default());
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("material"),
         layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) }, wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(sampler) }],
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
     })
 }
 
 impl Scene {
     /// `look` — how to color: "Textured" — the part's material image (index, tile mm), "Wireframe" — edges in part color.
     #[allow(clippy::too_many_arguments)]
-    fn new(device: &wgpu::Device, parts: &[Part], m: &Mesh, selected: &[usize], furniture: &[FurnView], look: Look, offset: [f32; 3], opening: Option<&Opening>) -> Scene {
+    fn new(
+        device: &wgpu::Device,
+        parts: &[Part],
+        m: &Mesh,
+        selected: &[usize],
+        furniture: &[FurnView],
+        look: Look,
+        offset: [f32; 3],
+        opening: Option<&Opening>,
+    ) -> Scene {
         let (textures, wire) = match look {
             Look::Textured(t) => (Some(t), false),
             Look::Wire => (None, true),
@@ -919,14 +1236,21 @@ impl Scene {
             })
         };
         let moved = |part: usize, p: [f32; 3]| {
-            let p = if selected.contains(&part) { std::array::from_fn(|k| p[k] + offset[k]) } else { p };
+            let p = if selected.contains(&part) {
+                std::array::from_fn(|k| p[k] + offset[k])
+            } else {
+                p
+            };
             match motion(part) {
-                Some((m, f)) => cabinetcraft_core::design::motion::moved(m, f, p.map(f64::from)).map(|v| v as f32),
+                Some((m, f)) => cabinetcraft_core::design::motion::moved(m, f, p.map(f64::from))
+                    .map(|v| v as f32),
                 None => p,
             }
         };
         let turned = |part: usize, n: [f32; 3]| match motion(part) {
-            Some((m, f)) => cabinetcraft_core::design::motion::turned(m, f, n.map(f64::from)).map(|v| v as f32),
+            Some((m, f)) => {
+                cabinetcraft_core::design::motion::turned(m, f, n.map(f64::from)).map(|v| v as f32)
+            }
             None => n,
         };
         let clash = |part: usize| {
@@ -937,7 +1261,12 @@ impl Scene {
         };
         let mut tris = Vec::with_capacity(m.vertices.len() * STRIDE as usize);
         let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
-        let tex_of = |part: usize| textures.and_then(|t| t.iter().position(|(mat, _, _)| *mat == parts[part].panel.material));
+        let tex_of = |part: usize| {
+            textures.and_then(|t| {
+                t.iter()
+                    .position(|(mat, _, _)| *mat == parts[part].panel.material)
+            })
+        };
         for v in &m.vertices {
             let part = v.part as usize;
             let tex = tex_of(part);
@@ -954,13 +1283,24 @@ impl Scene {
             let uv = match (tex, textures) {
                 (Some(i), Some(t)) => {
                     let tile = t[i].2;
-                    let vertical = parts[part].panel.texture == cabinetcraft_core::panel::Texture::Vertical;
-                    let (a, b) = if vertical { (v.uv[1], v.uv[0]) } else { (v.uv[0], v.uv[1]) };
+                    let vertical =
+                        parts[part].panel.texture == cabinetcraft_core::panel::Texture::Vertical;
+                    let (a, b) = if vertical {
+                        (v.uv[1], v.uv[0])
+                    } else {
+                        (v.uv[0], v.uv[1])
+                    };
                     [a / tile[0] as f32, b / tile[1] as f32]
                 }
                 _ => [0.0; 2],
             };
-            push_vertex_uv(&mut tris, moved(part, v.pos), turned(part, v.normal), [c[0], c[1], c[2], 1.0], uv);
+            push_vertex_uv(
+                &mut tris,
+                moved(part, v.pos),
+                turned(part, v.normal),
+                [c[0], c[1], c[2], 1.0],
+                uv,
+            );
             for k in 0..3 {
                 lo[k] = lo[k].min(v.pos[k]);
                 hi[k] = hi[k].max(v.pos[k]);
@@ -997,7 +1337,11 @@ impl Scene {
         let line_count = m.lines.len() as u32 * 2;
         // Project axes at the origin: X — red, Y — green, Z — blue.
         let len = (0..3).map(|k| hi[k] - lo[k]).fold(0.0, f32::max) * 0.15;
-        let axes = [([len, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]), ([0.0, len, 0.0], [0.1, 0.6, 0.1, 1.0]), ([0.0, 0.0, len], [0.1, 0.25, 0.9, 1.0])];
+        let axes = [
+            ([len, 0.0, 0.0], [0.85, 0.1, 0.1, 1.0]),
+            ([0.0, len, 0.0], [0.1, 0.6, 0.1, 1.0]),
+            ([0.0, 0.0, len], [0.1, 0.25, 0.9, 1.0]),
+        ];
         for (end, c) in axes {
             push_vertex(&mut lines, [0.0; 3], [0.0; 3], c);
             push_vertex(&mut lines, end, [0.0; 3], c);
@@ -1007,18 +1351,56 @@ impl Scene {
         for p in parts {
             let Some(f) = p.panel.frame else { continue };
             let o = f.origin.map(|v| v as f32);
-            for (dir, c) in [(f.x, [0.85, 0.1, 0.1, 1.0]), (f.y, [0.1, 0.6, 0.1, 1.0]), (f.z, [0.1, 0.25, 0.9, 1.0])] {
+            for (dir, c) in [
+                (f.x, [0.85, 0.1, 0.1, 1.0]),
+                (f.y, [0.1, 0.6, 0.1, 1.0]),
+                (f.z, [0.1, 0.25, 0.9, 1.0]),
+            ] {
                 push_vertex(&mut lines, o, [0.0; 3], c);
-                push_vertex(&mut lines, std::array::from_fn(|k| o[k] + dir[k] as f32 * 60.0), [0.0; 3], c);
+                push_vertex(
+                    &mut lines,
+                    std::array::from_fn(|k| o[k] + dir[k] as f32 * 60.0),
+                    [0.0; 3],
+                    c,
+                );
                 part_axes += 2;
             }
         }
         let mut boxes = 0;
         // Fittings without a mesh — a box by bounds (selected — orange).
-        for FurnView { frame: fr, lo, hi, selected: sel, .. } in furniture.iter().filter(|f| f.mesh.is_empty()) {
-            let c = if *sel { [1.0, 0.55, 0.1, 1.0] } else { [0.15, 0.35, 0.85, 1.0] };
-            let corner = |i: usize| fr.apply(std::array::from_fn(|k| if i >> k & 1 == 0 { lo[k] } else { hi[k] })).map(|v| v as f32);
-            for (a, b) in [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)] {
+        for FurnView {
+            frame: fr,
+            lo,
+            hi,
+            selected: sel,
+            ..
+        } in furniture.iter().filter(|f| f.mesh.is_empty())
+        {
+            let c = if *sel {
+                [1.0, 0.55, 0.1, 1.0]
+            } else {
+                [0.15, 0.35, 0.85, 1.0]
+            };
+            let corner = |i: usize| {
+                fr.apply(std::array::from_fn(|k| {
+                    if i >> k & 1 == 0 { lo[k] } else { hi[k] }
+                }))
+                .map(|v| v as f32)
+            };
+            for (a, b) in [
+                (0, 1),
+                (2, 3),
+                (4, 5),
+                (6, 7),
+                (0, 2),
+                (1, 3),
+                (4, 6),
+                (5, 7),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
                 push_vertex(&mut lines, corner(a), [0.0; 3], c);
                 push_vertex(&mut lines, corner(b), [0.0; 3], c);
                 boxes += 2;
@@ -1026,7 +1408,9 @@ impl Scene {
         }
         // Triangles — in batches per image.
         let mut order: Vec<usize> = (0..m.indices.len() / 3).collect();
-        order.sort_by_key(|&t| tex_of(m.vertices[m.indices[3 * t] as usize].part as usize).map_or(0, |i| i + 1));
+        order.sort_by_key(|&t| {
+            tex_of(m.vertices[m.indices[3 * t] as usize].part as usize).map_or(0, |i| i + 1)
+        });
         let mut batches: Vec<(Option<usize>, std::ops::Range<u32>)> = Vec::new();
         let mut sorted = Vec::with_capacity(m.indices.len());
         for t in order {
@@ -1043,11 +1427,23 @@ impl Scene {
         let mut next = m.vertices.len() as u32;
         let start = sorted.len() as u32;
         for f in furniture.iter().filter(|f| !f.mesh.is_empty()) {
-            let c = if f.selected { [SELECTED[0], SELECTED[1], SELECTED[2], 1.0] } else { [0.62, 0.64, 0.68, 1.0] };
+            let c = if f.selected {
+                [SELECTED[0], SELECTED[1], SELECTED[2], 1.0]
+            } else {
+                [0.62, 0.64, 0.68, 1.0]
+            };
             for t in f.mesh.iter() {
-                let w: cabinetcraft_core::panel::Tri = t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
-                let (a, b) = (std::array::from_fn::<f32, 3, _>(|k| w[1][k] - w[0][k]), std::array::from_fn::<f32, 3, _>(|k| w[2][k] - w[0][k]));
-                let n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+                let w: cabinetcraft_core::panel::Tri =
+                    t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
+                let (a, b) = (
+                    std::array::from_fn::<f32, 3, _>(|k| w[1][k] - w[0][k]),
+                    std::array::from_fn::<f32, 3, _>(|k| w[2][k] - w[0][k]),
+                );
+                let n = [
+                    a[1] * b[2] - a[2] * b[1],
+                    a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0],
+                ];
                 let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
                 for p in w {
                     push_vertex_uv(&mut tris, p, n.map(|v| v / l), c, [0.0; 2]);
@@ -1071,7 +1467,13 @@ impl Scene {
             let Some(f) = p.panel.frame else { continue };
             for h in &p.panel.holes {
                 for (pos, n) in cylinder(f.apply(h.pos), f.dir(h.dir), h.diameter / 2.0, h.depth) {
-                    push_vertex_uv(&mut tris, moved(i, pos), turned(i, n), [0.85, 0.05, 0.05, 1.0], [0.0; 2]);
+                    push_vertex_uv(
+                        &mut tris,
+                        moved(i, pos),
+                        turned(i, n),
+                        [0.85, 0.05, 0.05, 1.0],
+                        [0.0; 2],
+                    );
                     sorted.push(next);
                     next += 1;
                 }
@@ -1088,7 +1490,11 @@ impl Scene {
         let buf = |data: &[u8], usage| {
             // wgpu doesn't create an empty buffer — put at least 4 bytes.
             let data = if data.is_empty() { &[0u8; 4][..] } else { data };
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("3d"), contents: data, usage })
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("3d"),
+                contents: data,
+                usage,
+            })
         };
         Scene {
             tris: buf(&tris, wgpu::BufferUsages::VERTEX),
@@ -1114,7 +1520,9 @@ impl Viewport {
             (self.camera.target, self.camera.mm_per_px) = (target, mm_per_px);
             return;
         }
-        let (Some(s), Some(scale)) = (&self.scene, self.fit_scale(size)) else { return };
+        let (Some(s), Some(scale)) = (&self.scene, self.fit_scale(size)) else {
+            return;
+        };
         self.camera.target = std::array::from_fn(|k| (s.lo[k] + s.hi[k]) / 2.0);
         self.camera.mm_per_px = scale;
     }
@@ -1122,7 +1530,11 @@ impl Viewport {
     /// Scale (mm per pixel) at which the whole scene fits a window of `size` pixels.
     fn fit_scale(&self, size: Vec2) -> Option<f32> {
         let s = self.scene.as_ref()?;
-        let diag = (0..3).map(|k| (s.hi[k] - s.lo[k]).powi(2)).sum::<f32>().sqrt().max(100.0);
+        let diag = (0..3)
+            .map(|k| (s.hi[k] - s.lo[k]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+            .max(100.0);
         Some(diag / size.x.min(size.y).max(50.0) * 1.1)
     }
 
@@ -1153,20 +1565,46 @@ impl Viewport {
     pub fn toolbar(&mut self, ui: &mut egui::Ui) {
         use crate::icons::{Icon, button};
         const S: f32 = 26.0;
-        let views = [(Icon::ViewFront, "Front view (1)", 0.0, 0.0), (Icon::ViewLeft, "Left view (2)", 90.0, 0.0), (Icon::ViewTop, "Top view (3)", 0.0, 89.9), (Icon::ViewIso, "Axonometric, 3D view (4)", Camera::AXON.0, Camera::AXON.1)];
+        let views = [
+            (Icon::ViewFront, "Front view (1)", 0.0, 0.0),
+            (Icon::ViewLeft, "Left view (2)", 90.0, 0.0),
+            (Icon::ViewTop, "Top view (3)", 0.0, 89.9),
+            (
+                Icon::ViewIso,
+                "Axonometric, 3D view (4)",
+                Camera::AXON.0,
+                Camera::AXON.1,
+            ),
+        ];
         ui.weak(crate::i18n::t("View"));
         for (icon, tip, yaw, pitch) in views {
-            let on = (self.camera.yaw - f32::to_radians(yaw)).abs() < 1e-3 && (self.camera.pitch - f32::to_radians(pitch)).abs() < 1e-3;
+            let on = (self.camera.yaw - f32::to_radians(yaw)).abs() < 1e-3
+                && (self.camera.pitch - f32::to_radians(pitch)).abs() < 1e-3;
             if button(ui, icon, S, tip, on).clicked() {
-                (self.camera.yaw, self.camera.pitch) = (f32::to_radians(yaw), f32::to_radians(pitch));
+                (self.camera.yaw, self.camera.pitch) =
+                    (f32::to_radians(yaw), f32::to_radians(pitch));
             }
         }
-        if button(ui, Icon::Fit, S, "Zoom to fit (5): fit the model in the window", false).clicked() {
+        if button(
+            ui,
+            Icon::Fit,
+            S,
+            "Zoom to fit (5): fit the model in the window",
+            false,
+        )
+        .clicked()
+        {
             self.fitted = false;
         }
         ui.separator();
         ui.weak(crate::i18n::t("Display"));
-        let icons = [Icon::ModeSolid, Icon::ModeHidden, Icon::ModeWire, Icon::ModeXRay, Icon::ModeTextured];
+        let icons = [
+            Icon::ModeSolid,
+            Icon::ModeHidden,
+            Icon::ModeWire,
+            Icon::ModeXRay,
+            Icon::ModeTextured,
+        ];
         let tips = [
             "Hidden lines removed (Alt+1): solid parts, only near edges visible",
             "Hidden thin (Alt+2): like solid plus hidden edges as light lines",
@@ -1206,15 +1644,39 @@ impl Viewport {
 
     /// The "into opening" tool under the mouse at `m` in the front view: a ghost of what goes in, or a hint;
     /// a click gives the point in the opening.
-    fn fill_ghost(&self, ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, parts: &[Part], m: Pos2) -> Click {
-        let Some(t) = &self.fill else { return Click::None };
+    fn fill_ghost(
+        &self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        rect: egui::Rect,
+        parts: &[Part],
+        m: Pos2,
+    ) -> Click {
+        let Some(t) = &self.fill else {
+            return Click::None;
+        };
         let painter = ui.painter_at(rect);
-        let at = [self.mm_at(rect, [0, 1], 0, m).round(), self.mm_at(rect, [0, 1], 1, m).round()];
+        let at = [
+            self.mm_at(rect, [0, 1], 0, m).round(),
+            self.mm_at(rect, [0, 1], 1, m).round(),
+        ];
         let ink = Color32::from_rgb(230, 140, 40);
         if matches!(t.plane, "door" | "drawers") {
-            let hint = if t.plane == "door" { "click — a door in this opening" } else { "click — drawers in this opening" };
-            painter.text(m + Vec2::new(12.0, 12.0), egui::Align2::LEFT_TOP, crate::i18n::t(hint), egui::FontId::proportional(12.0), ink);
-        } else if let Ok(pl) = serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane)) {
+            let hint = if t.plane == "door" {
+                "click — a door in this opening"
+            } else {
+                "click — drawers in this opening"
+            };
+            painter.text(
+                m + Vec2::new(12.0, 12.0),
+                egui::Align2::LEFT_TOP,
+                crate::i18n::t(hint),
+                egui::FontId::proportional(12.0),
+                ink,
+            );
+        } else if let Ok(pl) =
+            serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane))
+        {
             match cabinetcraft_core::design::fill::fill(parts, pl, at, t.thickness, t.gaps) {
                 Ok(f) => {
                     let (w, h) = match pl {
@@ -1222,36 +1684,76 @@ impl Viewport {
                         cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
                         cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
                     };
-                    let r = egui::Rect::from_two_pos(self.front_pos(rect, f.position[0], f.position[1]), self.front_pos(rect, f.position[0] + w, f.position[1] + h));
-                    painter.rect(r, 0.0, Color32::from_rgba_unmultiplied(255, 170, 70, 90), egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)), egui::StrokeKind::Inside);
-                    painter.text(r.center_top() - Vec2::new(0.0, 4.0), egui::Align2::CENTER_BOTTOM, format!("{} × {}", crate::num(f.size[0]), crate::num(f.size[1])), egui::FontId::proportional(13.0), ink);
+                    let r = egui::Rect::from_two_pos(
+                        self.front_pos(rect, f.position[0], f.position[1]),
+                        self.front_pos(rect, f.position[0] + w, f.position[1] + h),
+                    );
+                    painter.rect(
+                        r,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(255, 170, 70, 90),
+                        egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
+                        egui::StrokeKind::Inside,
+                    );
+                    painter.text(
+                        r.center_top() - Vec2::new(0.0, 4.0),
+                        egui::Align2::CENTER_BOTTOM,
+                        format!("{} × {}", crate::num(f.size[0]), crate::num(f.size[1])),
+                        egui::FontId::proportional(13.0),
+                        ink,
+                    );
                 }
                 Err(e) => {
-                    painter.text(m + Vec2::new(12.0, 12.0), egui::Align2::LEFT_TOP, e, egui::FontId::proportional(12.0), Color32::from_rgb(220, 60, 60));
+                    painter.text(
+                        m + Vec2::new(12.0, 12.0),
+                        egui::Align2::LEFT_TOP,
+                        e,
+                        egui::FontId::proportional(12.0),
+                        Color32::from_rgb(220, 60, 60),
+                    );
                     return Click::None;
                 }
             }
         }
-        if resp.clicked() { Click::Fill(at) } else { Click::None }
+        if resp.clicked() {
+            Click::Fill(at)
+        } else {
+            Click::None
+        }
     }
 
     /// The panel tool under the mouse at `m` in a flat view: the first click sets a corner (a part corner within 10 px,
     /// otherwise whole mm), the second one the opposite corner — the rectangle of a panel in the screen plane.
-    fn draw_panel(&mut self, ui: &egui::Ui, resp: &egui::Response, rect: egui::Rect, axes: [usize; 2], m: Pos2) -> Click {
+    fn draw_panel(
+        &mut self,
+        ui: &egui::Ui,
+        resp: &egui::Response,
+        rect: egui::Rect,
+        axes: [usize; 2],
+        m: Pos2,
+    ) -> Click {
         let depth = 3 - axes[0] - axes[1];
-        let p = self.snap_vertex(m - rect.center(), 10.0).unwrap_or_else(|| {
-            let mut q = [0.0; 3];
-            for a in axes {
-                q[a] = self.mm_at(rect, axes, a, m).round();
-            }
-            q
-        });
+        let p = self
+            .snap_vertex(m - rect.center(), 10.0)
+            .unwrap_or_else(|| {
+                let mut q = [0.0; 3];
+                for a in axes {
+                    q[a] = self.mm_at(rect, axes, a, m).round();
+                }
+                q
+            });
         let painter = ui.painter_at(rect);
         let ink = Color32::from_rgb(230, 140, 40);
         let at = |q: [f64; 3]| rect.center() + self.to_screen(q);
         painter.circle(at(p), 4.0, Color32::WHITE, egui::Stroke::new(1.5, ink));
         let Some((_, a)) = self.draw_from else {
-            painter.text(m + Vec2::new(12.0, 12.0), egui::Align2::LEFT_TOP, crate::i18n::t("click the first corner"), egui::FontId::proportional(12.0), ink);
+            painter.text(
+                m + Vec2::new(12.0, 12.0),
+                egui::Align2::LEFT_TOP,
+                crate::i18n::t("click the first corner"),
+                egui::FontId::proportional(12.0),
+                ink,
+            );
             if resp.clicked() {
                 self.draw_from = Some((axes, p));
             }
@@ -1259,11 +1761,26 @@ impl Viewport {
         };
         let mut b = p;
         b[depth] = a[depth];
-        let (lo, hi): ([f64; 3], [f64; 3]) = (std::array::from_fn(|k| a[k].min(b[k])), std::array::from_fn(|k| a[k].max(b[k])));
+        let (lo, hi): ([f64; 3], [f64; 3]) = (
+            std::array::from_fn(|k| a[k].min(b[k])),
+            std::array::from_fn(|k| a[k].max(b[k])),
+        );
         let r = egui::Rect::from_two_pos(at(a), at(b));
-        painter.rect(r, 0.0, Color32::from_rgba_unmultiplied(255, 170, 70, 70), egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)), egui::StrokeKind::Middle);
+        painter.rect(
+            r,
+            0.0,
+            Color32::from_rgba_unmultiplied(255, 170, 70, 70),
+            egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
+            egui::StrokeKind::Middle,
+        );
         let size = [hi[axes[0]] - lo[axes[0]], hi[axes[1]] - lo[axes[1]]];
-        painter.text(r.center_top() - Vec2::new(0.0, 4.0), egui::Align2::CENTER_BOTTOM, format!("{} × {}", crate::num(size[0]), crate::num(size[1])), egui::FontId::proportional(13.0), ink);
+        painter.text(
+            r.center_top() - Vec2::new(0.0, 4.0),
+            egui::Align2::CENTER_BOTTOM,
+            format!("{} × {}", crate::num(size[0]), crate::num(size[1])),
+            egui::FontId::proportional(13.0),
+            ink,
+        );
         if !resp.clicked() || size[0] < 1.0 || size[1] < 1.0 {
             return Click::None;
         }
@@ -1273,18 +1790,38 @@ impl Viewport {
     }
 
     /// A guide line across the whole window in a flat view with screen axes `axes`.
-    fn guide_line(&self, rect: egui::Rect, axes: [usize; 2], axis: usize, at: f64) -> [egui::Pos2; 2] {
+    fn guide_line(
+        &self,
+        rect: egui::Rect,
+        axes: [usize; 2],
+        axis: usize,
+        at: f64,
+    ) -> [egui::Pos2; 2] {
         let mut p: [f64; 3] = std::array::from_fn(|k| f64::from(self.camera.target[k]));
         p[axis] = at;
         let s = rect.center() + self.to_screen(p);
-        if axis == axes[0] { [egui::Pos2::new(s.x, rect.top()), egui::Pos2::new(s.x, rect.bottom())] } else { [egui::Pos2::new(rect.left(), s.y), egui::Pos2::new(rect.right(), s.y)] }
+        if axis == axes[0] {
+            [
+                egui::Pos2::new(s.x, rect.top()),
+                egui::Pos2::new(s.x, rect.bottom()),
+            ]
+        } else {
+            [
+                egui::Pos2::new(rect.left(), s.y),
+                egui::Pos2::new(rect.right(), s.y),
+            ]
+        }
     }
 
     /// Millimetres along `axis` under screen point `m` in a flat view.
     fn mm_at(&self, rect: egui::Rect, axes: [usize; 2], axis: usize, m: egui::Pos2) -> f64 {
         let (_, r, u) = self.camera.basis();
         let off = m - rect.center();
-        let d = if axis == axes[0] { off.x * r[axis].signum() } else { -off.y * u[axis].signum() };
+        let d = if axis == axes[0] {
+            off.x * r[axis].signum()
+        } else {
+            -off.y * u[axis].signum()
+        };
         f64::from(self.camera.target[axis]) + f64::from(d * self.camera.mm_per_px)
     }
 
@@ -1296,14 +1833,26 @@ impl Viewport {
         let (t, k) = (self.camera.target, 1.0 / self.camera.mm_per_px);
         let screen = |p: [f32; 3]| {
             let d: [f32; 3] = std::array::from_fn(|i| p[i] - t[i]);
-            Vec2::new(d[0] * r[0] + d[1] * r[1] + d[2] * r[2], -(d[0] * u[0] + d[1] * u[1] + d[2] * u[2])) * k
+            Vec2::new(
+                d[0] * r[0] + d[1] * r[1] + d[2] * r[2],
+                -(d[0] * u[0] + d[1] * u[1] + d[2] * u[2]),
+            ) * k
         };
         // With the fronts open, where the vertices are shown.
         let pos = |v: &mesh::Vertex| match &self.opening {
-            Some(o) => o.moved(v.part as usize, v.pos.map(f64::from)).map(|c| c as f32),
+            Some(o) => o
+                .moved(v.part as usize, v.pos.map(f64::from))
+                .map(|c| c as f32),
             None => v.pos,
         };
-        let best = self.mesh.vertices.iter().map(pos).map(|p| (p, (screen(p) - at).length_sq())).filter(|(_, d)| *d < px * px).min_by(|a, b| a.1.total_cmp(&b.1));
+        let best = self
+            .mesh
+            .vertices
+            .iter()
+            .map(pos)
+            .map(|p| (p, (screen(p) - at).length_sq()))
+            .filter(|(_, d)| *d < px * px)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
         best.map(|(p, _)| p.map(f64::from))
     }
 
@@ -1318,18 +1867,25 @@ impl Viewport {
     fn screen_mm(&self, axes: [usize; 2], m: Vec2) -> [f64; 2] {
         let (_, r, u) = self.camera.basis();
         let k = f64::from(self.camera.mm_per_px);
-        [f64::from(m.x * r[axes[0]].signum()) * k, -f64::from(m.y * u[axes[1]].signum()) * k]
+        [
+            f64::from(m.x * r[axes[0]].signum()) * k,
+            -f64::from(m.y * u[axes[1]].signum()) * k,
+        ]
     }
 
     fn drag_offset(&self) -> [f64; 3] {
-        let Some(d) = self.dragging else { return [0.0; 3] };
+        let Some(d) = self.dragging else {
+            return [0.0; 3];
+        };
         let (_, r, u) = self.camera.basis();
         // Screen direction of axis k per 1 mm (pixels, y down).
         let screen = |k: usize| Vec2::new(r[k], -u[k]) / self.camera.mm_per_px;
-        let best = (0..3).filter(|&k| screen(k).length() > 0.25 / self.camera.mm_per_px).max_by(|&a, &b| {
-            let c = |k: usize| (d.dot(screen(k)) / screen(k).length()).abs();
-            c(a).total_cmp(&c(b))
-        });
+        let best = (0..3)
+            .filter(|&k| screen(k).length() > 0.25 / self.camera.mm_per_px)
+            .max_by(|&a, &b| {
+                let c = |k: usize| (d.dot(screen(k)) / screen(k).length()).abs();
+                c(a).total_cmp(&c(b))
+            });
         let mut out = [0.0; 3];
         if self.floor_drag {
             // Solve d = a·screen(X) + b·screen(Z): both floor axes under the mouse.
@@ -1351,15 +1907,23 @@ impl Viewport {
 
     /// Things under a screen point (offset from the window center in egui points), nearest first: parts (`Ok`) and fittings (`Err` — object number).
     fn pick_all(&self, off: Vec2) -> Vec<Result<usize, u32>> {
-        let Some(s) = self.scene.as_ref() else { return Vec::new() };
+        let Some(s) = self.scene.as_ref() else {
+            return Vec::new();
+        };
         let depth = (0..3).map(|k| (s.hi[k] - s.lo[k]).abs()).sum::<f32>() * 4.0 + 1000.0;
         let (o, d) = self.camera.ray(off, depth);
         let m = &self.mesh;
         let parts = m.indices.as_chunks::<3>().0.iter().filter_map(|t| {
             let tri = [0, 1, 2].map(|i| m.vertices[t[i] as usize].pos);
-            Some((hit(o, d, &tri)?, Ok(m.vertices[t[0] as usize].part as usize)))
+            Some((
+                hit(o, d, &tri)?,
+                Ok(m.vertices[t[0] as usize].part as usize),
+            ))
         });
-        let furniture = s.furniture.iter().filter_map(|(tri, id)| Some((hit(o, d, tri)?, Err(*id))));
+        let furniture = s
+            .furniture
+            .iter()
+            .filter_map(|(tri, id)| Some((hit(o, d, tri)?, Err(*id))));
         let mut hits: Vec<_> = parts.chain(furniture).collect();
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut out = Vec::new();
@@ -1378,9 +1942,19 @@ impl Viewport {
 
     /// Model window. `revision` changes when parts change — then the mesh is rebuilt.
     /// Returns the click (on a part, on empty space, right button) and the window response — the menu attaches to it.
-    pub fn show(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame, parts: &[Part], revision: u64, selected: &[usize], skip: impl Fn(&Part) -> bool) -> (Click, Option<egui::Response>) {
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &eframe::Frame,
+        parts: &[Part],
+        revision: u64,
+        selected: &[usize],
+        skip: impl Fn(&Part) -> bool,
+    ) -> (Click, Option<egui::Response>) {
         let Some(rs) = frame.wgpu_render_state() else {
-            ui.label(crate::i18n::t("3D is unavailable: the window started without a GPU (wgpu)."));
+            ui.label(crate::i18n::t(
+                "3D is unavailable: the window started without a GPU (wgpu).",
+            ));
             return (Click::None, None);
         };
         if self.gpu.is_none() {
@@ -1388,7 +1962,12 @@ impl Viewport {
         }
         if self.revision != Some(revision) {
             self.mesh = mesh::build(parts, &skip);
-            self.errors = self.mesh.errors.iter().map(|(i, e)| (parts[*i].panel.name.clone(), e.clone())).collect();
+            self.errors = self
+                .mesh
+                .errors
+                .iter()
+                .map(|(i, e)| (parts[*i].panel.name.clone(), e.clone()))
+                .collect();
             if self.revision.is_none() {
                 self.fitted = false;
             }
@@ -1397,13 +1976,28 @@ impl Viewport {
         }
         let textured = self.mode == Mode::Textured;
         let offset = self.drag_offset().map(|v| v as f32);
-        if self.offset_built != offset || self.selected.as_deref() != Some(selected) || self.furniture_built != self.furniture || self.textures_built != self.textures || self.mode_built != Some(self.mode) || self.opening_built != self.opening {
+        if self.offset_built != offset
+            || self.selected.as_deref() != Some(selected)
+            || self.furniture_built != self.furniture
+            || self.textures_built != self.textures
+            || self.mode_built != Some(self.mode)
+            || self.opening_built != self.opening
+        {
             let look = match self.mode {
                 Mode::Textured => Look::Textured(&self.textures),
                 Mode::Wire => Look::Wire,
                 Mode::Solid | Mode::Hidden | Mode::XRay => Look::Plain,
             };
-            self.scene = Some(Scene::new(&rs.device, parts, &self.mesh, selected, &self.furniture, look, offset, self.opening.as_ref()));
+            self.scene = Some(Scene::new(
+                &rs.device,
+                parts,
+                &self.mesh,
+                selected,
+                &self.furniture,
+                look,
+                offset,
+                self.opening.as_ref(),
+            ));
             self.offset_built = offset;
             self.opening_built = self.opening.clone();
             self.selected = Some(selected.to_vec());
@@ -1412,7 +2006,8 @@ impl Viewport {
             self.mode_built = Some(self.mode);
         }
 
-        let (rect, resp) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
+        let (rect, resp) =
+            ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         // This frame's mouse movement goes in first: the size handles drawn below then move together with the part.
         if let Some(d) = &mut self.dragging
             && resp.dragged_by(egui::PointerButton::Primary)
@@ -1429,13 +2024,24 @@ impl Viewport {
             self.guide_drag = None;
         }
         // The guide line tool in a flat view: the mouse places and drags lines instead of selecting and rotating.
-        let guide_axes = if self.guiding { self.screen_axes() } else { None };
+        let guide_axes = if self.guiding {
+            self.screen_axes()
+        } else {
+            None
+        };
         // The "into opening" tool works in the front view; there the mouse belongs to it.
         let front = self.screen_axes() == Some([0, 1]);
         let filling = self.fill.is_some() && front;
-        let draw_axes = if self.drawing { self.screen_axes() } else { None };
+        let draw_axes = if self.drawing {
+            self.screen_axes()
+        } else {
+            None
+        };
         // A corner set in another view (or before the tool went off) is dropped.
-        if self.draw_from.is_some_and(|(axes, _)| Some(axes) != draw_axes) {
+        if self
+            .draw_from
+            .is_some_and(|(axes, _)| Some(axes) != draw_axes)
+        {
             self.draw_from = None;
         }
         let busy = guide_axes.is_some() || filling || draw_axes.is_some();
@@ -1443,26 +2049,59 @@ impl Viewport {
             let tol = 10.0 * f64::from(self.camera.mm_per_px);
             // Snapped to part edges and the other guide lines closer than 10 px, whole mm.
             let snap_line = |axis: usize, v: f64, other: Option<usize>| -> f64 {
-                let edges = parts.iter().filter(|p| !skip(p)).flat_map(|p| [p.origin[axis], p.origin[axis] + p.size[axis]]);
-                let lines = self.guides.iter().enumerate().filter(|(j, g)| Some(*j) != other && g.axis == axis && !g.hidden).map(|(_, g)| g.at);
-                edges.chain(lines).map(|e| e - v).filter(|d| d.abs() < tol).min_by(|a, b| a.abs().total_cmp(&b.abs())).map_or(v.round(), |b| v + b)
+                let edges = parts
+                    .iter()
+                    .filter(|p| !skip(p))
+                    .flat_map(|p| [p.origin[axis], p.origin[axis] + p.size[axis]]);
+                let lines = self
+                    .guides
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, g)| Some(*j) != other && g.axis == axis && !g.hidden)
+                    .map(|(_, g)| g.at);
+                edges
+                    .chain(lines)
+                    .map(|e| e - v)
+                    .filter(|d| d.abs() < tol)
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .map_or(v.round(), |b| v + b)
             };
             if resp.drag_started_by(egui::PointerButton::Primary)
                 && self.placing.is_none()
                 && let Some(o) = ui.input(|i| i.pointer.press_origin())
-                && let Some((i, g)) = self.guides.iter().enumerate().filter(|(_, g)| axes.contains(&g.axis) && !g.hidden).find(|(_, g)| {
-                    let l = self.guide_line(rect, axes, g.axis, g.at);
-                    if g.axis == axes[0] { (l[0].x - o.x).abs() < 4.0 } else { (l[0].y - o.y).abs() < 4.0 }
-                })
+                && let Some((i, g)) = self
+                    .guides
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, g)| axes.contains(&g.axis) && !g.hidden)
+                    .find(|(_, g)| {
+                        let l = self.guide_line(rect, axes, g.axis, g.at);
+                        if g.axis == axes[0] {
+                            (l[0].x - o.x).abs() < 4.0
+                        } else {
+                            (l[0].y - o.y).abs() < 4.0
+                        }
+                    })
             {
                 self.guide_drag = Some((i, g.at));
             }
-            let label = |at: f64, axis: usize| format!("{} {}", ["X", "Y", "Z"][axis], crate::num(at));
+            let label =
+                |at: f64, axis: usize| format!("{} {}", ["X", "Y", "Z"][axis], crate::num(at));
             if let Some((i, _)) = self.guide_drag {
                 match self.guides.get(i).copied() {
                     Some(g) => {
-                        let at = ui.input(|inp| inp.pointer.interact_pos()).map_or(g.at, |m| snap_line(g.axis, self.mm_at(rect, axes, g.axis, m), Some(i)));
-                        ui.painter().text(rect.left_top() + Vec2::new(8.0, 28.0), egui::Align2::LEFT_TOP, label(at, g.axis), egui::FontId::proportional(14.0), GUIDE);
+                        let at = ui
+                            .input(|inp| inp.pointer.interact_pos())
+                            .map_or(g.at, |m| {
+                                snap_line(g.axis, self.mm_at(rect, axes, g.axis, m), Some(i))
+                            });
+                        ui.painter().text(
+                            rect.left_top() + Vec2::new(8.0, 28.0),
+                            egui::Align2::LEFT_TOP,
+                            label(at, g.axis),
+                            egui::FontId::proportional(14.0),
+                            GUIDE,
+                        );
                         self.guide_drag = Some((i, at));
                         if !resp.dragged() {
                             self.guide_drag = None;
@@ -1483,18 +2122,48 @@ impl Viewport {
                     parts
                         .iter()
                         .filter(|p| !skip(p))
-                        .flat_map(|p| rect_edges(axes, [p.origin[axes[0]], p.origin[axes[1]]], [p.origin[axes[0]] + p.size[axes[0]], p.origin[axes[1]] + p.size[axes[1]]], at))
+                        .flat_map(|p| {
+                            rect_edges(
+                                axes,
+                                [p.origin[axes[0]], p.origin[axes[1]]],
+                                [
+                                    p.origin[axes[0]] + p.size[axes[0]],
+                                    p.origin[axes[1]] + p.size[axes[1]],
+                                ],
+                                at,
+                            )
+                        })
                         .collect()
                 };
-                let c = place_guide(ui, &resp, rect, axes, self.placing.as_ref(), edges, |axis, m| self.mm_at(rect, axes, axis, m), |axis, v| self.guide_line(rect, axes, axis, v), |axis, v| snap_line(axis, v, None));
+                let c = place_guide(
+                    ui,
+                    &resp,
+                    rect,
+                    axes,
+                    self.placing.as_ref(),
+                    edges,
+                    |axis, m| self.mm_at(rect, axes, axis, m),
+                    |axis, v| self.guide_line(rect, axes, axis, v),
+                    |axis, v| snap_line(axis, v, None),
+                );
                 if c != Click::None {
                     click = c;
                 }
             }
         }
         // The ruler: the part vertex nearest to the cursor (closer than 10 px) is the point.
-        let snap = self.ruler.as_ref().and_then(|_| ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p))).and_then(|h| self.snap_vertex(h - rect.center(), 10.0));
-        if filling && resp.hovered() && let Some(m) = ui.ctx().pointer_hover_pos() {
+        let snap = self
+            .ruler
+            .as_ref()
+            .and_then(|_| {
+                ui.input(|i| i.pointer.hover_pos())
+                    .filter(|p| rect.contains(*p))
+            })
+            .and_then(|h| self.snap_vertex(h - rect.center(), 10.0));
+        if filling
+            && resp.hovered()
+            && let Some(m) = ui.ctx().pointer_hover_pos()
+        {
             click = self.fill_ghost(ui, &resp, rect, parts, m);
         } else if let Some(axes) = draw_axes
             && resp.hovered()
@@ -1536,33 +2205,65 @@ impl Viewport {
         // Size handles, as in the front view: in unrotated windows, for a single selected rectangular panel.
         let sized = match (self.label, self.screen_axes(), selected) {
             // Not while measuring: a click on a handle would resize instead.
-            (_, Some(axes), &[i]) if self.ruler.is_none() && !busy && parts[i].id != 0 && parts[i].panel.is_rect() => Some((i, axes)),
+            (_, Some(axes), &[i])
+                if self.ruler.is_none()
+                    && !busy
+                    && parts[i].id != 0
+                    && parts[i].panel.is_rect() =>
+            {
+                Some((i, axes))
+            }
             _ => None,
         };
         let mut markers = Vec::new();
         if let Some((i, axes)) = sized {
-            let f = parts[i].panel.frame.unwrap_or(cabinetcraft_core::geom::Frame::IDENTITY);
-            let d = self.resize.map_or([0.0; 2], |(_, m)| self.screen_mm(axes, m));
-            let (lo, hi) = resized(parts, &self.guides, i, axes, self.resize.map_or([0; 2], |(h, _)| h), d, 10.0 * f64::from(self.camera.mm_per_px));
+            let f = parts[i]
+                .panel
+                .frame
+                .unwrap_or(cabinetcraft_core::geom::Frame::IDENTITY);
+            let d = self
+                .resize
+                .map_or([0.0; 2], |(_, m)| self.screen_mm(axes, m));
+            let (lo, hi) = resized(
+                parts,
+                &self.guides,
+                i,
+                axes,
+                self.resize.map_or([0; 2], |(h, _)| h),
+                d,
+                10.0 * f64::from(self.camera.mm_per_px),
+            );
             for hx in [-1i8, 0, 1] {
                 for hy in [-1i8, 0, 1] {
                     // Size can't be dragged along the thickness.
-                    if (hx, hy) == (0, 0) || (hx != 0 && f.z[axes[0]].abs() > 0.5) || (hy != 0 && f.z[axes[1]].abs() > 0.5) {
+                    if (hx, hy) == (0, 0)
+                        || (hx != 0 && f.z[axes[0]].abs() > 0.5)
+                        || (hy != 0 && f.z[axes[1]].abs() > 0.5)
+                    {
                         continue;
                     }
                     let mut p = lo;
                     for (n, h) in [hx, hy].into_iter().enumerate() {
                         let k = axes[n];
-                        p[k] = match h { -1 => lo[k], 1 => hi[k], _ => (lo[k] + hi[k]) / 2.0 };
+                        p[k] = match h {
+                            -1 => lo[k],
+                            1 => hi[k],
+                            _ => (lo[k] + hi[k]) / 2.0,
+                        };
                     }
                     // The part is being dragged — handles move with it.
                     let mv = self.drag_offset();
-                    markers.push(([hx, hy], rect.center() + self.to_screen(std::array::from_fn(|k| p[k] + mv[k]))));
+                    markers.push((
+                        [hx, hy],
+                        rect.center() + self.to_screen(std::array::from_fn(|k| p[k] + mv[k])),
+                    ));
                 }
             }
             if resp.drag_started_by(egui::PointerButton::Primary)
                 && let Some(o) = ui.input(|i| i.pointer.press_origin())
-                && let Some((h, _)) = markers.iter().find(|(_, m)| (o - *m).abs().max_elem() < 7.0)
+                && let Some((h, _)) = markers
+                    .iter()
+                    .find(|(_, m)| (o - *m).abs().max_elem() < 7.0)
             {
                 self.resize = Some((*h, Vec2::ZERO));
             }
@@ -1571,39 +2272,90 @@ impl Viewport {
                 if !resp.dragged() {
                     let (h, m) = (*h, *m);
                     self.resize = None;
-                    let (a, b) = resized(parts, &self.guides, i, axes, h, self.screen_mm(axes, m), 10.0 * f64::from(self.camera.mm_per_px));
-                    if (a, b) != (parts[i].origin, std::array::from_fn(|k| parts[i].origin[k] + parts[i].size[k])) {
+                    let (a, b) = resized(
+                        parts,
+                        &self.guides,
+                        i,
+                        axes,
+                        h,
+                        self.screen_mm(axes, m),
+                        10.0 * f64::from(self.camera.mm_per_px),
+                    );
+                    if (a, b)
+                        != (
+                            parts[i].origin,
+                            std::array::from_fn(|k| parts[i].origin[k] + parts[i].size[k]),
+                        )
+                    {
                         click = Click::Resize(a, b);
                     }
                 }
             }
             if self.resize.is_some() {
-                let (pa, pb) = (rect.center() + self.to_screen(lo), rect.center() + self.to_screen(hi));
-                ui.painter().rect_stroke(egui::Rect::from_two_pos(pa, pb), 0.0, egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)), egui::StrokeKind::Middle);
-                ui.painter().text(egui::Rect::from_two_pos(pa, pb).center_top() - Vec2::new(0.0, 4.0), egui::Align2::CENTER_BOTTOM, format!("{} × {}", hi[axes[0]] - lo[axes[0]], hi[axes[1]] - lo[axes[1]]), egui::FontId::proportional(13.0), Color32::from_rgb(230, 140, 40));
+                let (pa, pb) = (
+                    rect.center() + self.to_screen(lo),
+                    rect.center() + self.to_screen(hi),
+                );
+                ui.painter().rect_stroke(
+                    egui::Rect::from_two_pos(pa, pb),
+                    0.0,
+                    egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
+                    egui::StrokeKind::Middle,
+                );
+                ui.painter().text(
+                    egui::Rect::from_two_pos(pa, pb).center_top() - Vec2::new(0.0, 4.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    format!(
+                        "{} × {}",
+                        hi[axes[0]] - lo[axes[0]],
+                        hi[axes[1]] - lo[axes[1]]
+                    ),
+                    egui::FontId::proportional(13.0),
+                    Color32::from_rgb(230, 140, 40),
+                );
             }
         } else {
             self.resize = None;
         }
         // Shift+drag — a selection frame: parts entirely inside it.
-        if self.resize.is_none() && !busy && resp.drag_started_by(egui::PointerButton::Primary) && ui.input(|i| i.modifiers.shift) {
+        if self.resize.is_none()
+            && !busy
+            && resp.drag_started_by(egui::PointerButton::Primary)
+            && ui.input(|i| i.modifiers.shift)
+        {
             self.framing = ui.input(|i| i.pointer.press_origin().map(|o| (o, i.modifiers.command)));
         }
         if let Some((start, add)) = self.framing {
             let now = ui.input(|i| i.pointer.interact_pos()).unwrap_or(start);
             let frame_rect = egui::Rect::from_two_pos(start, now);
-            ui.painter().rect(frame_rect, 0.0, Color32::from_rgba_unmultiplied(90, 150, 230, 30), egui::Stroke::new(1.0, Color32::from_rgb(90, 150, 230)), egui::StrokeKind::Middle);
+            ui.painter().rect(
+                frame_rect,
+                0.0,
+                Color32::from_rgba_unmultiplied(90, 150, 230, 30),
+                egui::Stroke::new(1.0, Color32::from_rgb(90, 150, 230)),
+                egui::StrokeKind::Middle,
+            );
             if !resp.dragged() {
                 self.framing = None;
                 let inside = |p: &Part| {
                     (0..8).all(|c| {
-                        let corner: [f64; 3] = std::array::from_fn(|k| p.origin[k] + if c >> k & 1 == 1 { p.size[k] } else { 0.0 });
+                        let corner: [f64; 3] = std::array::from_fn(|k| {
+                            p.origin[k] + if c >> k & 1 == 1 { p.size[k] } else { 0.0 }
+                        });
                         frame_rect.contains(rect.center() + self.to_screen(corner))
                     })
                 };
                 // A tiny Shift+drag is a slip of the hand, not a frame: the selection stays.
                 if frame_rect.width() > 4.0 || frame_rect.height() > 4.0 {
-                    click = Click::Frame(parts.iter().enumerate().filter(|(_, p)| !skip(p) && inside(p)).map(|(i, _)| i).collect(), add);
+                    click = Click::Frame(
+                        parts
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, p)| !skip(p) && inside(p))
+                            .map(|(i, _)| i)
+                            .collect(),
+                        add,
+                    );
                 }
             }
         }
@@ -1627,7 +2379,10 @@ impl Viewport {
                     click = Click::Move(mv);
                 }
             }
-        } else if self.resize.is_some() || self.framing.is_some() || (busy && resp.dragged_by(egui::PointerButton::Primary)) {
+        } else if self.resize.is_some()
+            || self.framing.is_some()
+            || (busy && resp.dragged_by(egui::PointerButton::Primary))
+        {
         } else if resp.dragged_by(egui::PointerButton::Primary) && self.label.is_some() {
             // "Front", "Left", "Top" windows (4 views) don't rotate: dragging pans the view.
             self.camera.pan(resp.drag_delta());
@@ -1636,14 +2391,18 @@ impl Viewport {
             self.camera.yaw += d.x * 0.01;
             self.camera.pitch = (self.camera.pitch + d.y * 0.01).clamp(-1.57, 1.57);
         }
-        if resp.dragged_by(egui::PointerButton::Secondary) || resp.dragged_by(egui::PointerButton::Middle) {
+        if resp.dragged_by(egui::PointerButton::Secondary)
+            || resp.dragged_by(egui::PointerButton::Middle)
+        {
             self.camera.pan(resp.drag_delta());
         }
         if let Some(pos) = resp.hover_pos() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 // Zooming out stops when the model is a tenth of the "fit" size.
-                let max = self.fit_scale(rect.size()).map_or(f32::INFINITY, |f| f * 10.0);
+                let max = self
+                    .fit_scale(rect.size())
+                    .map_or(f32::INFINITY, |f| f * 10.0);
                 let cur = self.camera.mm_per_px;
                 let k = (cur * (-scroll * 0.002).exp()).clamp(0.005, max.max(cur)) / cur;
                 let off = pos - rect.center();
@@ -1654,10 +2413,23 @@ impl Viewport {
         }
 
         let ppp = ui.ctx().pixels_per_point();
-        let size = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
-        let Some(scene) = &self.scene else { return (click, Some(resp)) };
-        let depth = (0..3).map(|k| (scene.hi[k] - scene.lo[k]).powi(2)).sum::<f32>().sqrt().max(100.0) * 2.0
-            + (0..3).map(|k| (self.camera.target[k] - (scene.lo[k] + scene.hi[k]) / 2.0).powi(2)).sum::<f32>().sqrt();
+        let size = [
+            (rect.width() * ppp).round().max(1.0) as u32,
+            (rect.height() * ppp).round().max(1.0) as u32,
+        ];
+        let Some(scene) = &self.scene else {
+            return (click, Some(resp));
+        };
+        let depth = (0..3)
+            .map(|k| (scene.hi[k] - scene.lo[k]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+            .max(100.0)
+            * 2.0
+            + (0..3)
+                .map(|k| (self.camera.target[k] - (scene.lo[k] + scene.hi[k]) / 2.0).powi(2))
+                .sum::<f32>()
+                .sqrt();
         let mut cam = self.camera;
         cam.mm_per_px /= ppp;
         let vp = cam.view_proj(size[0] as f32, size[1] as f32, depth);
@@ -1668,7 +2440,9 @@ impl Viewport {
             u.extend_from_slice(&f32::to_le_bytes(v));
         }
 
-        let Some(gpu) = self.gpu.as_mut() else { return (click, Some(resp)) };
+        let Some(gpu) = self.gpu.as_mut() else {
+            return (click, Some(resp));
+        };
         gpu.ensure_target(rs, size);
         if textured {
             for (_, path, _) in &self.textures {
@@ -1680,23 +2454,59 @@ impl Viewport {
             let (f, r, up) = cam.basis();
             self.grid_axis = grid_axis(f, self.grid_axis);
             let n = self.grid_axis;
-            let minor = adaptive(f64::from(self.grid.step), f64::from(1.0 / self.camera.mm_per_px), 8.0) as f32;
+            let minor = adaptive(
+                f64::from(self.grid.step),
+                f64::from(1.0 / self.camera.mm_per_px),
+                8.0,
+            ) as f32;
             let major = minor * self.grid.major.max(1) as f32;
             let c = |rgb: [u8; 3]| rgb.map(|v| f32::from(v) / 255.0);
             let t = crate::theme::current();
             let (cmin, cmaj) = (c(t.grid), c(t.grid_major));
             let t = cam.target;
             let vals: [f32; 32] = [
-                t[0], t[1], t[2], 0.0, r[0], r[1], r[2], 0.0, up[0], up[1], up[2], 0.0, f[0], f[1], f[2], 0.0,
-                size[0] as f32 / 2.0 * cam.mm_per_px, size[1] as f32 / 2.0 * cam.mm_per_px, depth, 0.5 / depth,
-                minor, major, n as f32, grid_plane(f[n], scene.lo[n], scene.hi[n]),
-                cmin[0], cmin[1], cmin[2], 1.0, cmaj[0], cmaj[1], cmaj[2], 1.0,
+                t[0],
+                t[1],
+                t[2],
+                0.0,
+                r[0],
+                r[1],
+                r[2],
+                0.0,
+                up[0],
+                up[1],
+                up[2],
+                0.0,
+                f[0],
+                f[1],
+                f[2],
+                0.0,
+                size[0] as f32 / 2.0 * cam.mm_per_px,
+                size[1] as f32 / 2.0 * cam.mm_per_px,
+                depth,
+                0.5 / depth,
+                minor,
+                major,
+                n as f32,
+                grid_plane(f[n], scene.lo[n], scene.hi[n]),
+                cmin[0],
+                cmin[1],
+                cmin[2],
+                1.0,
+                cmaj[0],
+                cmaj[1],
+                cmaj[2],
+                1.0,
             ];
             let bytes: Vec<u8> = vals.iter().flat_map(|v| v.to_le_bytes()).collect();
             rs.queue.write_buffer(&gpu.grid_uniforms, 0, &bytes);
         }
-        let Some(target) = &gpu.target else { return (click, Some(resp)) };
-        let mut enc = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("3d") });
+        let Some(target) = &gpu.target else {
+            return (click, Some(resp));
+        };
+        let mut enc = rs
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("3d") });
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("3d"),
@@ -1707,14 +2517,22 @@ impl Viewport {
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear({
                             let bg = crate::theme::current().viewport;
-                            wgpu::Color { r: bg[0] as f64 / 255.0, g: bg[1] as f64 / 255.0, b: bg[2] as f64 / 255.0, a: 1.0 }
+                            wgpu::Color {
+                                r: bg[0] as f64 / 255.0,
+                                g: bg[1] as f64 / 255.0,
+                                b: bg[2] as f64 / 255.0,
+                                a: 1.0,
+                            }
                         }),
                         store: wgpu::StoreOp::Discard,
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &target.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                     stencil_ops: None,
                 }),
                 timestamp_writes: None,
@@ -1755,7 +2573,9 @@ impl Viewport {
                     pass.set_vertex_buffer(0, scene.tris.slice(..));
                     pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
                     for (tex, range) in &scene.batches {
-                        let group = tex.and_then(|i| self.textures.get(i)).map_or(&gpu.white, |(_, path, _)| gpu.image_ref(path));
+                        let group = tex
+                            .and_then(|i| self.textures.get(i))
+                            .map_or(&gpu.white, |(_, path, _)| gpu.image_ref(path));
                         pass.set_bind_group(1, group, &[]);
                         pass.draw_indexed(range.clone(), 0, 0..1);
                     }
@@ -1786,11 +2606,29 @@ impl Viewport {
             pass.draw(axes, 0..1);
         }
         rs.queue.submit([enc.finish()]);
-        ui.painter().image(target.id, rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+        ui.painter().image(
+            target.id,
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
         if self.dragging.is_some() {
             let mv = self.drag_offset();
-            let text = ["X", "Y", "Z"].iter().zip(mv).find(|(_, v)| *v != 0.0).map_or_else(|| crate::i18n::t("offset: 0"), |(a, v)| crate::i18n::t(format!("offset along {a}: {v} mm")));
-            ui.painter().text(rect.left_top() + Vec2::new(10.0, 28.0), egui::Align2::LEFT_TOP, text, egui::FontId::proportional(15.0), Color32::from_rgb(0xf5, 0x9e, 0x3b));
+            let text = ["X", "Y", "Z"]
+                .iter()
+                .zip(mv)
+                .find(|(_, v)| *v != 0.0)
+                .map_or_else(
+                    || crate::i18n::t("offset: 0"),
+                    |(a, v)| crate::i18n::t(format!("offset along {a}: {v} mm")),
+                );
+            ui.painter().text(
+                rect.left_top() + Vec2::new(10.0, 28.0),
+                egui::Align2::LEFT_TOP,
+                text,
+                egui::FontId::proportional(15.0),
+                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+            );
         }
         // Overall width and height of each cabinet, in the front view.
         if front {
@@ -1798,33 +2636,89 @@ impl Viewport {
             for (lo, hi) in &self.dims {
                 let (x0, x1, y0, y1) = (lo[0], hi[0], lo[1], hi[1]);
                 let font = egui::FontId::proportional(13.0);
-                ui.painter_at(rect).text(self.front_pos(rect, (x0 + x1) / 2.0, y0) + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, crate::num(x1 - x0), font.clone(), ink);
-                ui.painter_at(rect).text(self.front_pos(rect, x0, (y0 + y1) / 2.0) - Vec2::new(18.0, 0.0), egui::Align2::CENTER_CENTER, crate::num(y1 - y0), font, ink);
+                ui.painter_at(rect).text(
+                    self.front_pos(rect, (x0 + x1) / 2.0, y0) + Vec2::new(0.0, 14.0),
+                    egui::Align2::CENTER_CENTER,
+                    crate::num(x1 - x0),
+                    font.clone(),
+                    ink,
+                );
+                ui.painter_at(rect).text(
+                    self.front_pos(rect, x0, (y0 + y1) / 2.0) - Vec2::new(18.0, 0.0),
+                    egui::Align2::CENTER_CENTER,
+                    crate::num(y1 - y0),
+                    font,
+                    ink,
+                );
             }
         }
         // Guide lines: dashed across the whole window in front, left and top views (in a turned view a plane is only clutter);
         // the dragged one where the mouse has taken it.
         if let Some(axes) = self.screen_axes() {
-            for (i, g) in self.guides.iter().enumerate().filter(|(_, g)| axes.contains(&g.axis) && !g.hidden) {
-                let at = self.guide_drag.filter(|(j, _)| *j == i).map_or(g.at, |(_, at)| at);
-                ui.painter_at(rect).extend(egui::Shape::dashed_line(&self.guide_line(rect, axes, g.axis, at), egui::Stroke::new(1.0, GUIDE), 6.0, 4.0));
+            for (i, g) in self
+                .guides
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| axes.contains(&g.axis) && !g.hidden)
+            {
+                let at = self
+                    .guide_drag
+                    .filter(|(j, _)| *j == i)
+                    .map_or(g.at, |(_, at)| at);
+                ui.painter_at(rect).extend(egui::Shape::dashed_line(
+                    &self.guide_line(rect, axes, g.axis, at),
+                    egui::Stroke::new(1.0, GUIDE),
+                    6.0,
+                    4.0,
+                ));
             }
         }
         for (_, m) in &markers {
             let hr = egui::Rect::from_center_size(*m, Vec2::splat(9.0));
-            ui.painter().rect(hr, 1.0, Color32::WHITE, egui::Stroke::new(1.2, Color32::from_rgb(220, 110, 0)), egui::StrokeKind::Inside);
+            ui.painter().rect(
+                hr,
+                1.0,
+                Color32::WHITE,
+                egui::Stroke::new(1.2, Color32::from_rgb(220, 110, 0)),
+                egui::StrokeKind::Inside,
+            );
         }
         if let Some(l) = self.label {
-            ui.painter().text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, crate::i18n::t(l), egui::FontId::proportional(13.0), Color32::from_gray(90));
-            ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(1.0, Color32::from_gray(150)), egui::StrokeKind::Inside);
+            ui.painter().text(
+                rect.left_top() + Vec2::new(6.0, 4.0),
+                egui::Align2::LEFT_TOP,
+                crate::i18n::t(l),
+                egui::FontId::proportional(13.0),
+                Color32::from_gray(90),
+            );
+            ui.painter().rect_stroke(
+                rect,
+                0.0,
+                egui::Stroke::new(1.0, Color32::from_gray(150)),
+                egui::StrokeKind::Inside,
+            );
         }
         if let Some(r) = &self.ruler {
             let at = |p: [f64; 3]| rect.center() + self.to_screen(p);
             r.draw(&ui.painter_at(rect), false, at, snap);
         }
         if !self.errors.is_empty() {
-            let text = format!("Part contours not built ({}): {}", self.errors.len(), self.errors.iter().map(|(n, e)| format!("«{n}» — {e}")).collect::<Vec<_>>().join("; "));
-            ui.painter().text(rect.left_bottom() + Vec2::new(8.0, -8.0), egui::Align2::LEFT_BOTTOM, text, egui::FontId::proportional(13.0), Color32::from_rgb(200, 40, 40));
+            let text = format!(
+                "Part contours not built ({}): {}",
+                self.errors.len(),
+                self.errors
+                    .iter()
+                    .map(|(n, e)| format!("«{n}» — {e}"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            );
+            ui.painter().text(
+                rect.left_bottom() + Vec2::new(8.0, -8.0),
+                egui::Align2::LEFT_BOTTOM,
+                text,
+                egui::FontId::proportional(13.0),
+                Color32::from_rgb(200, 40, 40),
+            );
         }
         (click, Some(resp))
     }
@@ -1848,7 +2742,10 @@ pub struct Opening {
 
 impl PartialEq for Opening {
     fn eq(&self, o: &Self) -> bool {
-        self.revision == o.revision && self.f == o.f && self.f_doors == o.f_doors && self.f_drawers == o.f_drawers
+        self.revision == o.revision
+            && self.f == o.f
+            && self.f_doors == o.f_doors
+            && self.f_drawers == o.f_drawers
     }
 }
 
@@ -1894,18 +2791,36 @@ impl Ruler {
     }
 
     /// The measurements of one kind of view, the one being taken going to the snapped point under the cursor.
-    pub fn draw(&self, painter: &egui::Painter, front: bool, at: impl Fn([f64; 3]) -> egui::Pos2, snap: Option<[f64; 3]>) {
+    pub fn draw(
+        &self,
+        painter: &egui::Painter,
+        front: bool,
+        at: impl Fn([f64; 3]) -> egui::Pos2,
+        snap: Option<[f64; 3]>,
+    ) {
         for &(a, b, _) in self.done.iter().filter(|m| m.2 == front) {
             draw_ruler(painter, Some(at(a)), Some(at(b)), None, Some((a, b)));
         }
         let first = self.first.filter(|(_, f)| *f == front).map(|(a, _)| a);
-        draw_ruler(painter, first.map(&at), snap.filter(|_| first.is_some()).map(&at), snap.map(&at), first.zip(snap));
+        draw_ruler(
+            painter,
+            first.map(&at),
+            snap.filter(|_| first.is_some()).map(&at),
+            snap.map(&at),
+            first.zip(snap),
+        );
     }
 }
 
 /// The ruler on screen: the first point, the line to the second (or to the snapped point under the cursor) with its
 /// length, and a ring where the next click lands. `measured` — the two points in mm, for the label.
-pub fn draw_ruler(p: &egui::Painter, a: Option<egui::Pos2>, b: Option<egui::Pos2>, snap: Option<egui::Pos2>, measured: Option<([f64; 3], [f64; 3])>) {
+pub fn draw_ruler(
+    p: &egui::Painter,
+    a: Option<egui::Pos2>,
+    b: Option<egui::Pos2>,
+    snap: Option<egui::Pos2>,
+    measured: Option<([f64; 3], [f64; 3])>,
+) {
     let colour = Color32::from_rgb(0x3d, 0xd6, 0xc6);
     if let Some(s) = snap {
         p.circle_stroke(s, 5.0, egui::Stroke::new(1.5, colour));
@@ -1919,7 +2834,14 @@ pub fn draw_ruler(p: &egui::Painter, a: Option<egui::Pos2>, b: Option<egui::Pos2
         let text = ruler_text(pa, pb);
         let at = a + (b - a) / 2.0 + Vec2::new(8.0, -8.0);
         let galley = p.layout_no_wrap(text, egui::FontId::proportional(14.0), colour);
-        p.rect_filled(egui::Rect::from_min_size(at - Vec2::new(3.0, 2.0), galley.size() + Vec2::new(6.0, 4.0)), 3.0, Color32::from_black_alpha(180));
+        p.rect_filled(
+            egui::Rect::from_min_size(
+                at - Vec2::new(3.0, 2.0),
+                galley.size() + Vec2::new(6.0, 4.0),
+            ),
+            3.0,
+            Color32::from_black_alpha(180),
+        );
         p.galley(at, galley, colour);
     }
 }
@@ -1930,10 +2852,19 @@ pub fn ruler_text(a: [f64; 3], b: [f64; 3]) -> String {
     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let n = |v: f64| {
         let r = (v * 10.0).round() / 10.0;
-        if r.fract() == 0.0 { format!("{r:.0}") } else { format!("{r:.1}") }
+        if r.fract() == 0.0 {
+            format!("{r:.0}")
+        } else {
+            format!("{r:.1}")
+        }
     };
     let mut s = crate::i18n::t(format!("{} mm", n(len)));
-    let parts: Vec<String> = ["X", "Y", "Z"].iter().zip(d).filter(|(_, v)| v.abs() >= 0.05).map(|(a, v)| format!("Δ{a} {}", n(v.abs()))).collect();
+    let parts: Vec<String> = ["X", "Y", "Z"]
+        .iter()
+        .zip(d)
+        .filter(|(_, v)| v.abs() >= 0.05)
+        .map(|(a, v)| format!("Δ{a} {}", n(v.abs())))
+        .collect();
     if parts.len() > 1 {
         s += &format!("  ({})", parts.join(", "));
     }
@@ -1955,7 +2886,10 @@ mod tests {
             let axes = v.screen_axes().expect("a flat view");
             for axis in axes {
                 let line = v.guide_line(rect, axes, axis, 650.0);
-                assert!((v.mm_at(rect, axes, axis, line[0]) - 650.0).abs() < 0.5, "view {yaw},{pitch} axis {axis}");
+                assert!(
+                    (v.mm_at(rect, axes, axis, line[0]) - 650.0).abs() < 0.5,
+                    "view {yaw},{pitch} axis {axis}"
+                );
             }
         }
         assert!(!Viewport::default().flat());
@@ -1973,7 +2907,13 @@ mod tests {
     /// A line caught on an edge at 720: a typed 50 goes towards the mouse, "-50" away from it, nothing typed — where the mouse is.
     #[test]
     fn guide_in_hand_takes_typed_offset() {
-        let mut p = Placing { axis: 1, edge: 720.0, typed: String::new(), at: 720.0, mouse: 720.0 };
+        let mut p = Placing {
+            axis: 1,
+            edge: 720.0,
+            typed: String::new(),
+            at: 720.0,
+            mouse: 720.0,
+        };
         p.follow(900.0, 901.0);
         assert_eq!(p.at, 901.0);
         for c in "5x0.5.-".chars() {
@@ -1995,7 +2935,9 @@ mod tests {
         let (a, b) = (egui::pos2(10.0, 10.0), egui::pos2(50.0, 10.0));
         let mut last = None;
         let hits = [7, 8, 9];
-        let got: Vec<_> = (0..4).map(|k| cycle(&mut last, a, f64::from(k), &hits, true)).collect();
+        let got: Vec<_> = (0..4)
+            .map(|k| cycle(&mut last, a, f64::from(k), &hits, true))
+            .collect();
         assert_eq!(got, [Some(7), Some(8), Some(9), Some(7)]);
         assert_eq!(cycle(&mut last, b, 4.0, &hits, true), Some(7));
         assert_eq!(cycle(&mut last, b, 5.0, &hits, false), Some(7));
@@ -2018,7 +2960,12 @@ mod tests {
     #[test]
     fn grid_prefers_the_floor() {
         let dir = |yaw: f32, pitch: f32| {
-            let (sy, cy, sp, cp) = (yaw.to_radians().sin(), yaw.to_radians().cos(), pitch.to_radians().sin(), pitch.to_radians().cos());
+            let (sy, cy, sp, cp) = (
+                yaw.to_radians().sin(),
+                yaw.to_radians().cos(),
+                pitch.to_radians().sin(),
+                pitch.to_radians().cos(),
+            );
             [sy * cp, -sp, -cy * cp]
         };
         // Axonometry: the floor (the old rule took the wall here, since all three axes are close).
@@ -2043,10 +2990,20 @@ mod tests {
     fn ruler_keeps_measurements() {
         let mut r = Ruler::default();
         assert_eq!(r.point([0.0; 3], false), None);
-        assert_eq!(r.point([100.0, 0.0, 0.0], false), Some(([0.0; 3], [100.0, 0.0, 0.0])));
+        assert_eq!(
+            r.point([100.0, 0.0, 0.0], false),
+            Some(([0.0; 3], [100.0, 0.0, 0.0]))
+        );
         assert_eq!(r.point([0.0; 3], false), None);
-        assert_eq!(r.point([0.0, 50.0, 0.0], true), None, "the front view starts anew");
-        assert_eq!(r.point([0.0, 80.0, 0.0], true), Some(([0.0, 50.0, 0.0], [0.0, 80.0, 0.0])));
+        assert_eq!(
+            r.point([0.0, 50.0, 0.0], true),
+            None,
+            "the front view starts anew"
+        );
+        assert_eq!(
+            r.point([0.0, 80.0, 0.0], true),
+            Some(([0.0, 50.0, 0.0], [0.0, 80.0, 0.0]))
+        );
         assert_eq!(r.done.len(), 2);
     }
 
@@ -2054,8 +3011,14 @@ mod tests {
     #[test]
     fn ruler_label() {
         assert_eq!(ruler_text([0.0; 3], [600.0, 0.0, 0.0]), "600 mm");
-        assert_eq!(ruler_text([0.0; 3], [300.0, 400.0, 0.0]), "500 mm  (ΔX 300, ΔY 400)");
-        assert_eq!(ruler_text([10.0, 0.0, 0.0], [0.0, 0.0, 0.25]), "10 mm  (ΔX 10, ΔZ 0.3)");
+        assert_eq!(
+            ruler_text([0.0; 3], [300.0, 400.0, 0.0]),
+            "500 mm  (ΔX 300, ΔY 400)"
+        );
+        assert_eq!(
+            ruler_text([10.0, 0.0, 0.0], [0.0, 0.0, 0.25]),
+            "10 mm  (ΔX 10, ΔZ 0.3)"
+        );
     }
 
     /// Zooming out goes 1-2-5: step 10 → 20 → 50 → 100 mm.
@@ -2081,8 +3044,13 @@ mod tests {
     /// Size handle: the edge follows the mouse offset and snaps to a neighbouring part's edge.
     #[test]
     fn marker_resizes_and_snaps() {
-        let mut s = cabinetcraft_core::design::Session::new(cabinetcraft_core::design::Project::new("t"));
-        s.execute("material.add", &serde_json::json!({"name": "Chipboard 16", "thickness": 16})).unwrap();
+        let mut s =
+            cabinetcraft_core::design::Session::new(cabinetcraft_core::design::Project::new("t"));
+        s.execute(
+            "material.add",
+            &serde_json::json!({"name": "Chipboard 16", "thickness": 16}),
+        )
+        .unwrap();
         s.execute("panel.add", &serde_json::json!({"material": "Chipboard 16", "plane": "front", "size": [400, 600], "position": [0, 0, 0]})).unwrap();
         s.execute("panel.add", &serde_json::json!({"material": "Chipboard 16", "plane": "vertical", "size": [300, 700], "position": [500, 0, 0]})).unwrap();
         let parts = cabinetcraft_core::design::build(&s.project).unwrap();
@@ -2093,7 +3061,19 @@ mod tests {
         let (_, hi) = resized(&parts, &[], 0, [0, 1], [0, 1], [0.0, 50.4], 10.0);
         assert_eq!(hi[1], 650.0);
         // A guide line at 655 nearby: the top snaps to it.
-        let (_, hi) = resized(&parts, &[Guide { axis: 1, at: 655.0, hidden: false }], 0, [0, 1], [0, 1], [0.0, 50.4], 10.0);
+        let (_, hi) = resized(
+            &parts,
+            &[Guide {
+                axis: 1,
+                at: 655.0,
+                hidden: false,
+            }],
+            0,
+            [0, 1],
+            [0, 1],
+            [0.0, 50.4],
+            10.0,
+        );
         assert_eq!(hi[1], 655.0);
     }
 
@@ -2112,4 +3092,3 @@ mod tests {
         assert!(iso[0] > 0.0 && iso[1] == 0.0 && iso[2] == 0.0, "{iso:?}");
     }
 }
-

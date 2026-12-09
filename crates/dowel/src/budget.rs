@@ -68,10 +68,15 @@ fn area(p: &Panel) -> f64 {
 
 /// Length of one edge-banded segment, including the band allowance, m.
 fn edge_len(p: &Panel, e: &Edge) -> f64 {
-    let Some(seg) = p.segs.get(e.segment) else { return 0.0 };
+    let Some(seg) = p.segs.get(e.segment) else {
+        return 0.0;
+    };
     let mut pts = contour::tessellate(seg, 0.05);
     pts.push(contour::ends(seg).1);
-    let len: f64 = pts.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+    let len: f64 = pts
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum();
     (len + e.allowance) / 1000.0
 }
 
@@ -86,7 +91,14 @@ fn board_price(m: &Material) -> f64 {
 }
 
 /// Builds the estimate from parts, the document's material copies and hardware counts.
-pub fn build(parts: &[Part], materials: &[Material], edges: &[EdgeMaterial], hardware: &[(String, usize)], sheets: usize, prices: &BTreeMap<String, f64>) -> Budget {
+pub fn build(
+    parts: &[Part],
+    materials: &[Material],
+    edges: &[EdgeMaterial],
+    hardware: &[(String, usize)],
+    sheets: usize,
+    prices: &BTreeMap<String, f64>,
+) -> Budget {
     let mut boards: Vec<(Material, f64)> = Vec::new();
     let mut bands: Vec<(String, f64)> = Vec::new();
     let mut rows = Vec::new();
@@ -116,7 +128,10 @@ pub fn build(parts: &[Part], materials: &[Material], edges: &[EdgeMaterial], har
     }
     boards.sort_by(|a, b| a.0.name.cmp(&b.0.name));
     for (m, qty) in boards {
-        let price = prices.get(&key(Kind::Board, &m.name)).copied().unwrap_or_else(|| board_price(&m));
+        let price = prices
+            .get(&key(Kind::Board, &m.name))
+            .copied()
+            .unwrap_or_else(|| board_price(&m));
         rows.push(Row {
             kind: Kind::Board,
             name: m.name.clone(),
@@ -131,7 +146,10 @@ pub fn build(parts: &[Part], materials: &[Material], edges: &[EdgeMaterial], har
     bands.sort_by(|a, b| a.0.cmp(&b.0));
     for (name, qty) in bands {
         let e = edges.iter().find(|e| e.name == name);
-        let price = prices.get(&key(Kind::Edge, &name)).copied().unwrap_or_else(|| e.map_or(0.0, |e| e.price));
+        let price = prices
+            .get(&key(Kind::Edge, &name))
+            .copied()
+            .unwrap_or_else(|| e.map_or(0.0, |e| e.price));
         rows.push(Row {
             kind: Kind::Edge,
             name: name.clone(),
@@ -173,11 +191,27 @@ pub fn build(parts: &[Part], materials: &[Material], edges: &[EdgeMaterial], har
         let name = "Cutting".to_string();
         let price = prices.get(&key(Kind::Cut, &name)).copied().unwrap_or(0.0);
         let total = sheets as f64 * price;
-        rows.push(Row { kind: Kind::Cut, name, article: String::new(), unit: "sheets".into(), qty: sheets as f64, price, total, weight: 0.0 });
+        rows.push(Row {
+            kind: Kind::Cut,
+            name,
+            article: String::new(),
+            unit: "sheets".into(),
+            qty: sheets as f64,
+            price,
+            total,
+            weight: 0.0,
+        });
     }
     let total = rows.iter().map(|r| (r.total * 100.0).round() / 100.0).sum();
-    let weight = rows.iter().map(|r| (r.weight * 100.0).round() / 100.0).sum();
-    Budget { rows, total, weight }
+    let weight = rows
+        .iter()
+        .map(|r| (r.weight * 100.0).round() / 100.0)
+        .sum();
+    Budget {
+        rows,
+        total,
+        weight,
+    }
 }
 
 fn empty_material(name: &str) -> Material {

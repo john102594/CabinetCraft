@@ -17,7 +17,8 @@ pub struct Problem {
 /// Volume of the intersection of two parts' bounding boxes, mm³ (0 if they touch or don't intersect).
 fn overlap(a: &Part, b: &Part) -> Option<([f64; 3], [f64; 3])> {
     let lo: [f64; 3] = std::array::from_fn(|k| a.origin[k].max(b.origin[k]));
-    let hi: [f64; 3] = std::array::from_fn(|k| (a.origin[k] + a.size[k]).min(b.origin[k] + b.size[k]));
+    let hi: [f64; 3] =
+        std::array::from_fn(|k| (a.origin[k] + a.size[k]).min(b.origin[k] + b.size[k]));
     // 0.01 mm tolerance: touching faces is not an intersection.
     (0..3).all(|k| hi[k] - lo[k] > 0.01).then_some((lo, hi))
 }
@@ -30,16 +31,29 @@ fn inside(p: &Part, w: [f64; 3]) -> bool {
         return false;
     }
     // Point in the contour polygon (arcs approximated by chords).
-    let Ok(loops) = crate::contour::loops(&p.panel.segs) else { return false };
+    let Ok(loops) = crate::contour::loops(&p.panel.segs) else {
+        return false;
+    };
     let mut crossings = 0;
     for lp in loops {
         let pts: Vec<[f64; 2]> = lp
             .into_iter()
-            .flat_map(|(i, rev)| crate::contour::tessellate(&if rev { crate::contour::reversed(&p.panel.segs[i]) } else { p.panel.segs[i] }, 0.1))
+            .flat_map(|(i, rev)| {
+                crate::contour::tessellate(
+                    &if rev {
+                        crate::contour::reversed(&p.panel.segs[i])
+                    } else {
+                        p.panel.segs[i]
+                    },
+                    0.1,
+                )
+            })
             .collect();
         for i in 0..pts.len() {
             let (a, b) = (pts[i], pts[(i + 1) % pts.len()]);
-            if (a[1] > l[1]) != (b[1] > l[1]) && l[0] < a[0] + (l[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            if (a[1] > l[1]) != (b[1] > l[1])
+                && l[0] < a[0] + (l[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+            {
                 crossings += 1;
             }
         }
@@ -52,10 +66,21 @@ pub fn analyze(p: &Project) -> Result<Vec<Problem>, String> {
     let mut out = Vec::new();
     for i in 0..parts.len() {
         for j in i + 1..parts.len() {
-            let Some((lo, hi)) = overlap(&parts[i], &parts[j]) else { continue };
+            let Some((lo, hi)) = overlap(&parts[i], &parts[j]) else {
+                continue;
+            };
             // A part in another's groove (back panel in a side panel groove) is not an intersection: the whole overlap is in the groove.
-            let corners: Vec<[f64; 3]> = (0..8).map(|c| std::array::from_fn(|k| if c >> k & 1 == 0 { lo[k] } else { hi[k] })).collect();
-            let in_groove = |p: &Part| p.panel.frame.is_some_and(|f| p.panel.grooves.iter().any(|g| corners.iter().all(|&c| g.contains(f.local(c), 0.01))));
+            let corners: Vec<[f64; 3]> = (0..8)
+                .map(|c| std::array::from_fn(|k| if c >> k & 1 == 0 { lo[k] } else { hi[k] }))
+                .collect();
+            let in_groove = |p: &Part| {
+                p.panel.frame.is_some_and(|f| {
+                    p.panel
+                        .grooves
+                        .iter()
+                        .any(|g| corners.iter().all(|&c| g.contains(f.local(c), 0.01)))
+                })
+            };
             if in_groove(&parts[i]) || in_groove(&parts[j]) {
                 continue;
             }
@@ -68,29 +93,57 @@ pub fn analyze(p: &Project) -> Result<Vec<Problem>, String> {
             let d: Vec<String> = (0..3).map(|k| format!("{:.1}", hi[k] - lo[k])).collect();
             out.push(Problem {
                 kind: "Overlap",
-                message: format!("“{} {}” and “{} {}” overlap by {} mm", parts[i].panel.pos, parts[i].panel.name, parts[j].panel.pos, parts[j].panel.name, d.join(" × ")),
+                message: format!(
+                    "“{} {}” and “{} {}” overlap by {} mm",
+                    parts[i].panel.pos,
+                    parts[i].panel.name,
+                    parts[j].panel.pos,
+                    parts[j].panel.name,
+                    d.join(" × ")
+                ),
                 parts: vec![i, j],
             });
         }
     }
     for (_, msg) in hanging_fasteners(p) {
-        out.push(Problem { kind: "Fasteners", message: msg, parts: Vec::new() });
+        out.push(Problem {
+            kind: "Fasteners",
+            message: msg,
+            parts: Vec::new(),
+        });
     }
     for (name, n) in furniture_lost_holes(p) {
-        out.push(Problem { kind: "Hardware", message: format!("“{name}”: {n} holes hit no panel"), parts: Vec::new() });
+        out.push(Problem {
+            kind: "Hardware",
+            message: format!("“{name}”: {n} holes hit no panel"),
+            parts: Vec::new(),
+        });
     }
     for (i, part) in parts.iter().enumerate() {
         let name = crate::panel::material_name(&part.panel.material);
-        let Some(m) = p.materials.iter().find(|m| m.name == name && m.thickness == part.panel.thickness) else { continue };
+        let Some(m) = p
+            .materials
+            .iter()
+            .find(|m| m.name == name && m.thickness == part.panel.thickness)
+        else {
+            continue;
+        };
         let trim = m.trim.unwrap_or(10.0);
         let (sl, sw) = (m.sheet.0 - 2.0 * trim, m.sheet.1 - 2.0 * trim);
         let (l, w) = part.panel.cut_size();
         // Grained parts are not rotated: length runs along the sheet length.
-        let fits = if part.panel.grain() { l <= sl && w <= sw } else { (l <= sl && w <= sw) || (w <= sl && l <= sw) };
+        let fits = if part.panel.grain() {
+            l <= sl && w <= sw
+        } else {
+            (l <= sl && w <= sw) || (w <= sl && l <= sw)
+        };
         if !fits {
             out.push(Problem {
                 kind: "Oversize",
-                message: format!("“{} {}” {l:.1}×{w:.1} does not fit a {}×{} sheet (trim {trim} mm)", part.panel.pos, part.panel.name, m.sheet.0, m.sheet.1),
+                message: format!(
+                    "“{} {}” {l:.1}×{w:.1} does not fit a {}×{} sheet (trim {trim} mm)",
+                    part.panel.pos, part.panel.name, m.sheet.0, m.sheet.1
+                ),
                 parts: vec![i],
             });
         }

@@ -75,7 +75,17 @@ fn is_none2(v: &[usize; 2]) -> bool {
 pub const GRID: f64 = 32.0;
 
 fn h(panel: char, at: [f64; 3], dir: [f64; 3], diameter: f64, depth: f64) -> HoleDef {
-    HoleDef { panel, at, at_t: [0.0; 3], at_tb: [0.0; 3], dir, diameter, depth, depth_t: 0.0, inward: false }
+    HoleDef {
+        panel,
+        at,
+        at_t: [0.0; 3],
+        at_tb: [0.0; 3],
+        dir,
+        diameter,
+        depth,
+        depth_t: 0.0,
+        inward: false,
+    }
 }
 
 /// Default library.
@@ -86,8 +96,15 @@ pub fn library() -> Vec<Def> {
             name: "Confirmat 7x50".into(),
             holes: vec![
                 // Through ⌀8 across face A from its outer side; ⌀5 into edge B: 50 − t + 3 mm.
-                HoleDef { at_t: [-1.0, 0.0, 0.0], depth_t: 1.0, ..h('a', [0.0; 3], x, 8.0, 0.0) },
-                HoleDef { depth_t: -1.0, ..h('b', [0.0; 3], x, 5.0, 53.0) },
+                HoleDef {
+                    at_t: [-1.0, 0.0, 0.0],
+                    depth_t: 1.0,
+                    ..h('a', [0.0; 3], x, 8.0, 0.0)
+                },
+                HoleDef {
+                    depth_t: -1.0,
+                    ..h('b', [0.0; 3], x, 5.0, 53.0)
+                },
             ],
             offset: 50.0,
             step: 500.0,
@@ -103,7 +120,11 @@ pub fn library() -> Vec<Def> {
             holes: vec![
                 h('b', [0.0; 3], x, 8.0, 34.0),
                 // Cup ⌀15×13 in face B, 34 mm from the joint, on the inner side of the carcass.
-                HoleDef { at_tb: [0.0, 0.5, 0.0], inward: true, ..h('b', [34.0, 0.0, 0.0], ny, 15.0, 13.0) },
+                HoleDef {
+                    at_tb: [0.0, 0.5, 0.0],
+                    inward: true,
+                    ..h('b', [34.0, 0.0, 0.0], ny, 15.0, 13.0)
+                },
                 h('a', [0.0; 3], nx, 5.0, 13.0),
             ],
             offset: 50.0,
@@ -117,7 +138,10 @@ pub fn library() -> Vec<Def> {
         },
         Def {
             name: "Dowel 8x30".into(),
-            holes: vec![h('b', [0.0; 3], x, 8.0, 20.0), h('a', [0.0; 3], nx, 8.0, 13.0)],
+            holes: vec![
+                h('b', [0.0; 3], x, 8.0, 20.0),
+                h('a', [0.0; 3], nx, 8.0, 13.0),
+            ],
             offset: 32.0,
             step: 300.0,
             min: 2,
@@ -130,7 +154,10 @@ pub fn library() -> Vec<Def> {
         Def {
             name: "Shelf support 5".into(),
             // Under the shelf: centre 2.5 mm below its bottom face, ⌀5×9 into face A.
-            holes: vec![HoleDef { at_tb: [0.0, -0.5, 0.0], ..h('a', [0.0, -2.5, 0.0], nx, 5.0, 9.0) }],
+            holes: vec![HoleDef {
+                at_tb: [0.0, -0.5, 0.0],
+                ..h('a', [0.0, -2.5, 0.0], nx, 5.0, 9.0)
+            }],
             offset: 50.0,
             step: 10_000.0,
             min: 2,
@@ -145,7 +172,11 @@ pub fn library() -> Vec<Def> {
             // At each point — a cam lock, next to it 32 mm closer to the joint middle — a dowel.
             holes: vec![
                 h('b', [0.0; 3], x, 8.0, 34.0),
-                HoleDef { at_tb: [0.0, 0.5, 0.0], inward: true, ..h('b', [34.0, 0.0, 0.0], ny, 15.0, 13.0) },
+                HoleDef {
+                    at_tb: [0.0, 0.5, 0.0],
+                    inward: true,
+                    ..h('b', [34.0, 0.0, 0.0], ny, 15.0, 13.0)
+                },
                 h('a', [0.0; 3], nx, 5.0, 13.0),
                 h('b', [0.0, 0.0, 32.0], x, 8.0, 20.0),
                 h('a', [0.0, 0.0, 32.0], nx, 8.0, 13.0),
@@ -186,8 +217,14 @@ fn thick_axis(p: &Part) -> Option<usize> {
 pub fn joint(parts: &[Part], a: usize, b: usize) -> Option<Joint> {
     let (pa, pb) = (&parts[a], &parts[b]);
     let (ka, kb) = (thick_axis(pa)?, thick_axis(pb)?);
-    let (alo, ahi) = (pa.origin, std::array::from_fn::<f64, 3, _>(|k| pa.origin[k] + pa.size[k]));
-    let (blo, bhi) = (pb.origin, std::array::from_fn::<f64, 3, _>(|k| pb.origin[k] + pb.size[k]));
+    let (alo, ahi) = (
+        pa.origin,
+        std::array::from_fn::<f64, 3, _>(|k| pa.origin[k] + pa.size[k]),
+    );
+    let (blo, bhi) = (
+        pb.origin,
+        std::array::from_fn::<f64, 3, _>(|k| pb.origin[k] + pb.size[k]),
+    );
     let k = ka;
     if kb == k {
         return None;
@@ -210,15 +247,34 @@ pub fn joint(parts: &[Part], a: usize, b: usize) -> Option<Joint> {
     origin[k] = if sign > 0.0 { ahi[k] } else { alo[k] };
     origin[m] = (blo[m] + bhi[m]) / 2.0;
     origin[j] = j0;
-    let unit = |i: usize, s: f64| { let mut v = [0.0; 3]; v[i] = s; v };
+    let unit = |i: usize, s: f64| {
+        let mut v = [0.0; 3];
+        v[i] = s;
+        v
+    };
     // For horizontal B the Y axis is always up: shelf support under the shelf, cam lock cup on top,
     // however its front face is turned.
-    let ny = if m == 1 { 1.0 } else { pb.panel.frame.map_or(1.0, |f| f.z[m].signum()) };
+    let ny = if m == 1 {
+        1.0
+    } else {
+        pb.panel.frame.map_or(1.0, |f| f.z[m].signum())
+    };
     // Z — along the joint toward increasing coordinate (points are measured from its start); the triple may
     // be left-handed — it doesn't matter for coordinate conversion.
     let (xa, ya, za) = (unit(k, sign), unit(m, ny), unit(j, 1.0));
-    let inward = if m == 1 && blo[1] + bhi[1] > alo[1] + ahi[1] { -1.0 } else { 1.0 };
-    Some(Joint { a, b, origin, axes: [xa, ya, za], length: j1 - j0, inward })
+    let inward = if m == 1 && blo[1] + bhi[1] > alo[1] + ahi[1] {
+        -1.0
+    } else {
+        1.0
+    };
+    Some(Joint {
+        a,
+        b,
+        origin,
+        axes: [xa, ya, za],
+        length: j1 - j0,
+        inward,
+    })
 }
 
 /// Fastener points along a joint of length `len`: offset from the ends, spacing no more than `step`.
@@ -229,12 +285,18 @@ pub fn positions(def: &Def, len: f64) -> Vec<f64> {
     }
     let n = (((span / def.step).ceil() as usize) + 1).clamp(def.min.max(2), def.max.max(2));
     // On the system grid: the even spacing rounded down to the pitch, the whole set centred on the joint.
-    let pitch = if def.grid > 0.0 { (span / (n - 1) as f64 / def.grid + 1e-9).floor() * def.grid } else { 0.0 };
+    let pitch = if def.grid > 0.0 {
+        (span / (n - 1) as f64 / def.grid + 1e-9).floor() * def.grid
+    } else {
+        0.0
+    };
     if pitch > 0.0 {
         let start = (len - pitch * (n - 1) as f64) / 2.0;
         return (0..n).map(|i| start + pitch * i as f64).collect();
     }
-    (0..n).map(|i| def.offset + span * i as f64 / (n - 1) as f64).collect()
+    (0..n)
+        .map(|i| def.offset + span * i as f64 / (n - 1) as f64)
+        .collect()
 }
 
 /// Holes of fastener `def` at joint point `s`: (part index, hole in part coordinates).
@@ -242,8 +304,12 @@ pub fn positions(def: &Def, len: f64) -> Vec<f64> {
 pub fn holes(def: &Def, parts: &[Part], jt: &Joint, s: f64) -> Result<Vec<(usize, Hole)>, String> {
     let (t, tb) = (parts[jt.a].panel.thickness, parts[jt.b].panel.thickness);
     let [x, y, z] = jt.axes;
-    let world = |l: [f64; 3]| -> [f64; 3] { std::array::from_fn(|k| jt.origin[k] + x[k] * l[0] + y[k] * l[1] + z[k] * (l[2] + s)) };
-    let wdir = |d: [f64; 3]| -> [f64; 3] { std::array::from_fn(|k| x[k] * d[0] + y[k] * d[1] + z[k] * d[2]) };
+    let world = |l: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|k| jt.origin[k] + x[k] * l[0] + y[k] * l[1] + z[k] * (l[2] + s))
+    };
+    let wdir = |d: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|k| x[k] * d[0] + y[k] * d[1] + z[k] * d[2])
+    };
     // Offset along the joint — toward its middle: mirrored for points in the second half.
     let toward = if s > jt.length / 2.0 { -1.0 } else { 1.0 };
     let mut out = Vec::new();
@@ -251,7 +317,8 @@ pub fn holes(def: &Def, parts: &[Part], jt: &Joint, s: f64) -> Result<Vec<(usize
         let idx = if hd.panel == 'a' { jt.a } else { jt.b };
         let p = &parts[idx];
         let f = p.panel.frame.ok_or("a part without a position")?;
-        let mut at: [f64; 3] = std::array::from_fn(|k| hd.at[k] + hd.at_t[k] * t + hd.at_tb[k] * tb);
+        let mut at: [f64; 3] =
+            std::array::from_fn(|k| hd.at[k] + hd.at_t[k] * t + hd.at_tb[k] * tb);
         at[2] *= toward;
         let mut dir = hd.dir;
         if hd.inward {
@@ -261,28 +328,64 @@ pub fn holes(def: &Def, parts: &[Part], jt: &Joint, s: f64) -> Result<Vec<(usize
         let w = world(at);
         let d = wdir(dir);
         let local = f.local(w).map(clean);
-        let ld = [0, 1, 2].map(|i| clean(d[0] * [f.x, f.y, f.z][i][0] + d[1] * [f.x, f.y, f.z][i][1] + d[2] * [f.x, f.y, f.z][i][2]));
+        let ld = [0, 1, 2].map(|i| {
+            clean(
+                d[0] * [f.x, f.y, f.z][i][0]
+                    + d[1] * [f.x, f.y, f.z][i][1]
+                    + d[2] * [f.x, f.y, f.z][i][2],
+            )
+        });
         let depth = hd.depth + hd.depth_t * t;
         let (sx, sy, th) = (p.panel.size.0, p.panel.size.1, p.panel.thickness);
-        let inside = |q: [f64; 3]| q[0] >= -EPS && q[0] <= sx + EPS && q[1] >= -EPS && q[1] <= sy + EPS && q[2] >= -EPS && q[2] <= th + EPS;
+        let inside = |q: [f64; 3]| {
+            q[0] >= -EPS
+                && q[0] <= sx + EPS
+                && q[1] >= -EPS
+                && q[1] <= sy + EPS
+                && q[2] >= -EPS
+                && q[2] <= th + EPS
+        };
         let end: [f64; 3] = std::array::from_fn(|k| local[k] + ld[k] * depth);
         if !inside(local) || !inside(end) {
             return Err(format!(
                 "“{}”: hole ⌀{}×{} in “{}” goes outside the part (entry {:?}, end {:?})",
-                def.name.split('\r').next().unwrap_or(&def.name), hd.diameter, depth, p.panel.name, local, end.map(clean)
+                def.name.split('\r').next().unwrap_or(&def.name),
+                hd.diameter,
+                depth,
+                p.panel.name,
+                local,
+                end.map(clean)
             ));
         }
-        out.push((idx, Hole { pos: local, dir: ld, diameter: hd.diameter, depth }));
+        out.push((
+            idx,
+            Hole {
+                pos: local,
+                dir: ld,
+                diameter: hd.diameter,
+                depth,
+            },
+        ));
         // Spare holes in A along Y (B's normal: up for a shelf), a pitch apart; those leaving the part are skipped.
         if hd.panel == 'a' && def.grid > 0.0 {
-            let shifts = (1..=def.rows[0]).map(|k| -(k as f64)).chain((1..=def.rows[1]).map(|k| k as f64));
+            let shifts = (1..=def.rows[0])
+                .map(|k| -(k as f64))
+                .chain((1..=def.rows[1]).map(|k| k as f64));
             for k in shifts {
                 let mut sa = at;
                 sa[1] += k * def.grid;
                 let local = f.local(world(sa)).map(clean);
                 let end: [f64; 3] = std::array::from_fn(|i| local[i] + ld[i] * depth);
                 if inside(local) && inside(end) {
-                    out.push((idx, Hole { pos: local, dir: ld, diameter: hd.diameter, depth }));
+                    out.push((
+                        idx,
+                        Hole {
+                            pos: local,
+                            dir: ld,
+                            diameter: hd.diameter,
+                            depth,
+                        },
+                    ));
                 }
             }
         }
@@ -300,7 +403,9 @@ pub fn joints(parts: &[Part], ids: &[usize]) -> Vec<Joint> {
     let mut out = Vec::new();
     for &a in ids {
         for &b in ids {
-            if a != b && let Some(j) = joint(parts, a, b) {
+            if a != b
+                && let Some(j) = joint(parts, a, b)
+            {
                 out.push(j);
             }
         }

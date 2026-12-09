@@ -174,12 +174,19 @@ pub fn builtins() -> [(&'static str, &'static str, Tokens); 4] {
         ("cabinetcraft-dark", "CabinetCraft Dark", Tokens::dark()),
         ("cabinetcraft-light", "CabinetCraft Light", Tokens::light()),
         ("vscode-dark-plus", "VS Code Dark+", Tokens::vscode_dark()),
-        ("vscode-light-plus", "VS Code Light+", Tokens::vscode_light()),
+        (
+            "vscode-light-plus",
+            "VS Code Light+",
+            Tokens::vscode_light(),
+        ),
     ]
 }
 
 pub fn builtin(id: &str) -> Option<Tokens> {
-    builtins().iter().find(|(key, ..)| *key == id).map(|(_, _, t)| *t)
+    builtins()
+        .iter()
+        .find(|(key, ..)| *key == id)
+        .map(|(_, _, t)| *t)
 }
 
 static CURRENT: OnceLock<RwLock<Tokens>> = OnceLock::new();
@@ -232,7 +239,11 @@ pub fn init(theme: &str, custom: Option<Tokens>, installed: &[(String, Tokens)])
 /// Applies the current palette to egui and the shell.
 pub fn apply(ctx: &egui::Context) {
     let t = current();
-    let mut v = if t.dark { egui::Visuals::dark() } else { egui::Visuals::light() };
+    let mut v = if t.dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
     v.panel_fill = t.panel();
     v.window_fill = t.chrome();
     v.extreme_bg_color = t.field();
@@ -250,16 +261,33 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.active.weak_bg_fill = t.accent();
     v.selection.bg_fill = t.accent();
     v.window_stroke = egui::Stroke::new(1.0, t.border());
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 4], blur: 12, spread: 0, color: Color32::from_black_alpha(90) };
+    v.popup_shadow = egui::epaint::Shadow {
+        offset: [0, 4],
+        blur: 12,
+        spread: 0,
+        color: Color32::from_black_alpha(90),
+    };
     v.window_corner_radius = egui::CornerRadius::same(6);
     v.menu_corner_radius = egui::CornerRadius::same(5);
-    let active = if t.dark { egui::Theme::Dark } else { egui::Theme::Light };
-    let other = if t.dark { egui::Theme::Light } else { egui::Theme::Dark };
+    let active = if t.dark {
+        egui::Theme::Dark
+    } else {
+        egui::Theme::Light
+    };
+    let other = if t.dark {
+        egui::Theme::Light
+    } else {
+        egui::Theme::Dark
+    };
     // Both themes receive the palette and the active style is set explicitly: eframe may follow
     // the system theme after this call, and the UI must not flip to the OS palette.
     ctx.set_visuals_of(other, v.clone());
     ctx.set_visuals_of(active, v.clone());
-    ctx.set_theme(if t.dark { egui::ThemePreference::Dark } else { egui::ThemePreference::Light });
+    ctx.set_theme(if t.dark {
+        egui::ThemePreference::Dark
+    } else {
+        egui::ThemePreference::Light
+    });
     ctx.set_visuals(v);
     ctx.all_styles_mut(|s| {
         s.spacing.item_spacing = egui::vec2(6.0, 4.0);
@@ -279,20 +307,35 @@ pub struct Candidate {
 /// Imports a VS Code colour theme: a theme JSON/JSONC, a package.json with contributed themes,
 /// or a VSIX archive. Returns every theme found; the caller picks one.
 pub fn import(path: &Path) -> Result<Vec<Candidate>, String> {
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     if ext == "vsix" {
         return import_vsix(path);
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let value: Value = serde_json::from_str(&strip_jsonc(&text)).map_err(|e| format!("{}: {e}", path.display()))?;
-    if let Some(themes) = value.pointer("/contributes/themes").and_then(Value::as_array) {
+    let value: Value = serde_json::from_str(&strip_jsonc(&text))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Some(themes) = value
+        .pointer("/contributes/themes")
+        .and_then(Value::as_array)
+    {
         let base = path.parent().unwrap_or_else(|| Path::new("."));
         let mut out = Vec::new();
         for t in themes {
-            let Some(rel) = t.get("path").and_then(Value::as_str) else { continue };
+            let Some(rel) = t.get("path").and_then(Value::as_str) else {
+                continue;
+            };
             let file = base.join(rel);
-            let Ok(text) = std::fs::read_to_string(&file) else { continue };
-            let hint = t.get("label").and_then(Value::as_str).unwrap_or_else(|| file.file_stem().and_then(|s| s.to_str()).unwrap_or("Theme"));
+            let Ok(text) = std::fs::read_to_string(&file) else {
+                continue;
+            };
+            let hint = t
+                .get("label")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| file.file_stem().and_then(|s| s.to_str()).unwrap_or("Theme"));
             if let Ok(mut c) = parse_theme(&text, hint) {
                 c.name = hint.to_string();
                 out.push(c);
@@ -302,7 +345,14 @@ pub fn import(path: &Path) -> Result<Vec<Candidate>, String> {
             return Ok(out);
         }
     }
-    let hint = value.get("name").and_then(Value::as_str).unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported theme"));
+    let hint = value
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Imported theme")
+        });
     Ok(vec![parse_theme(&text, hint)?])
 }
 
@@ -310,7 +360,12 @@ fn import_vsix(path: &Path) -> Result<Vec<Candidate>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("{}: {e}", path.display()))?;
     let names: Vec<String> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().and_then(|e| e.name().ok().map(|n| n.to_string())))
+        .filter_map(|i| {
+            archive
+                .by_index(i)
+                .ok()
+                .and_then(|e| e.name().ok().map(|n| n.to_string()))
+        })
         .collect();
     let package_name = names
         .iter()
@@ -320,20 +375,42 @@ fn import_vsix(path: &Path) -> Result<Vec<Candidate>, String> {
         return Err("the VSIX has no package.json".into());
     };
     let mut package = String::new();
-    archive.by_name(&package_name).map_err(|e| e.to_string())?.read_to_string(&mut package).map_err(|e| e.to_string())?;
-    let package: Value = serde_json::from_str(&strip_jsonc(&package)).map_err(|e| format!("package.json: {e}"))?;
-    let root = package_name.trim_end_matches("package.json").trim_end_matches('/');
-    let themes = package.pointer("/contributes/themes").and_then(Value::as_array).cloned().unwrap_or_default();
+    archive
+        .by_name(&package_name)
+        .map_err(|e| e.to_string())?
+        .read_to_string(&mut package)
+        .map_err(|e| e.to_string())?;
+    let package: Value =
+        serde_json::from_str(&strip_jsonc(&package)).map_err(|e| format!("package.json: {e}"))?;
+    let root = package_name
+        .trim_end_matches("package.json")
+        .trim_end_matches('/');
+    let themes = package
+        .pointer("/contributes/themes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut out = Vec::new();
     for t in themes {
-        let Some(rel) = t.get("path").and_then(Value::as_str) else { continue };
-        let entry = if root.is_empty() { rel.trim_start_matches("./").to_string() } else { format!("{root}/{}", rel.trim_start_matches("./")) };
+        let Some(rel) = t.get("path").and_then(Value::as_str) else {
+            continue;
+        };
+        let entry = if root.is_empty() {
+            rel.trim_start_matches("./").to_string()
+        } else {
+            format!("{root}/{}", rel.trim_start_matches("./"))
+        };
         let mut text = String::new();
-        let Ok(mut f) = archive.by_name(&entry) else { continue };
+        let Ok(mut f) = archive.by_name(&entry) else {
+            continue;
+        };
         if f.read_to_string(&mut text).is_err() {
             continue;
         }
-        let hint = t.get("label").and_then(Value::as_str).unwrap_or_else(|| entry.rsplit('/').next().unwrap_or("Theme"));
+        let hint = t
+            .get("label")
+            .and_then(Value::as_str)
+            .unwrap_or_else(|| entry.rsplit('/').next().unwrap_or("Theme"));
         if let Ok(mut c) = parse_theme(&text, hint) {
             c.name = hint.to_string();
             out.push(c);
@@ -350,34 +427,64 @@ fn parse_theme(text: &str, hint: &str) -> Result<Candidate, String> {
     if v.get("colors").is_none() {
         return Err(format!("“{hint}” has no colors object"));
     }
-    let name = v.get("name").and_then(Value::as_str).unwrap_or(hint).to_string();
-    Ok(Candidate { name, tokens: vscode_tokens(&v) })
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(hint)
+        .to_string();
+    Ok(Candidate {
+        name,
+        tokens: vscode_tokens(&v),
+    })
 }
 
 fn vscode_tokens(v: &Value) -> Tokens {
     let colors = v.get("colors").and_then(Value::as_object);
     let kind = v.get("type").and_then(Value::as_str).unwrap_or("dark");
     let dark = kind != "light";
-    let mut t = if dark { Tokens::dark() } else { Tokens::light() };
+    let mut t = if dark {
+        Tokens::dark()
+    } else {
+        Tokens::light()
+    };
     t.dark = dark;
     let Some(colors) = colors else { return t };
-    let pick = |keys: &[&str]| -> Option<[u8; 3]> { keys.iter().find_map(|k| colors.get(*k).and_then(parse_color)) };
-    if let Some(v) = pick(&["activityBar.background", "titleBar.activeBackground", "editor.background"]) {
+    let pick = |keys: &[&str]| -> Option<[u8; 3]> {
+        keys.iter()
+            .find_map(|k| colors.get(*k).and_then(parse_color))
+    };
+    if let Some(v) = pick(&[
+        "activityBar.background",
+        "titleBar.activeBackground",
+        "editor.background",
+    ]) {
         t.chrome = v;
     }
     if let Some(v) = pick(&["editor.background", "sideBar.background"]) {
         t.chrome_dark = v;
     }
-    if let Some(v) = pick(&["sideBar.background", "editorGroup.background", "editor.background"]) {
+    if let Some(v) = pick(&[
+        "sideBar.background",
+        "editorGroup.background",
+        "editor.background",
+    ]) {
         t.panel = v;
     }
     if let Some(v) = pick(&["tab.activeBackground", "editor.background"]) {
         t.tab_active = v;
     }
-    if let Some(v) = pick(&["button.secondaryBackground", "input.background", "editorWidget.background"]) {
+    if let Some(v) = pick(&[
+        "button.secondaryBackground",
+        "input.background",
+        "editorWidget.background",
+    ]) {
         t.control = v;
     }
-    if let Some(v) = pick(&["list.hoverBackground", "button.background", "editor.selectionBackground"]) {
+    if let Some(v) = pick(&[
+        "list.hoverBackground",
+        "button.background",
+        "editor.selectionBackground",
+    ]) {
         t.control_hover = v;
     }
     if let Some(v) = pick(&["panel.border", "contrastBorder", "editorGroup.border"]) {
@@ -392,19 +499,36 @@ fn vscode_tokens(v: &Value) -> Tokens {
     if let Some(v) = pick(&["disabledForeground", "descriptionForeground"]) {
         t.text_faint = v;
     }
-    if let Some(v) = pick(&["focusBorder", "button.background", "activityBarBadge.background", "statusBar.background"]) {
+    if let Some(v) = pick(&[
+        "focusBorder",
+        "button.background",
+        "activityBarBadge.background",
+        "statusBar.background",
+    ]) {
         t.accent = v;
     }
-    if let Some(v) = pick(&["input.background", "editorWidget.background", "editor.background"]) {
+    if let Some(v) = pick(&[
+        "input.background",
+        "editorWidget.background",
+        "editor.background",
+    ]) {
         t.field = v;
     }
     if let Some(v) = pick(&["editor.background", "sideBar.background"]) {
         t.viewport = v;
     }
-    if let Some(v) = pick(&["editorLineNumber.foreground", "editorIndentGuide.background", "panel.border"]) {
+    if let Some(v) = pick(&[
+        "editorLineNumber.foreground",
+        "editorIndentGuide.background",
+        "panel.border",
+    ]) {
         t.grid = v;
     }
-    if let Some(v) = pick(&["editorIndentGuide.activeBackground", "editorLineNumber.activeForeground", "panel.border"]) {
+    if let Some(v) = pick(&[
+        "editorIndentGuide.activeBackground",
+        "editorLineNumber.activeForeground",
+        "panel.border",
+    ]) {
         t.grid_major = v;
     }
     t
@@ -414,7 +538,11 @@ fn parse_color(v: &Value) -> Option<[u8; 3]> {
     let s = v.as_str()?.trim().trim_start_matches('#');
     let hex = |s: &str| u8::from_str_radix(s, 16).ok();
     match s.len() {
-        3 => Some([hex(&s[0..1])? * 17, hex(&s[1..2])? * 17, hex(&s[2..3])? * 17]),
+        3 => Some([
+            hex(&s[0..1])? * 17,
+            hex(&s[1..2])? * 17,
+            hex(&s[2..3])? * 17,
+        ]),
         6 | 8 => Some([hex(&s[0..2])?, hex(&s[2..4])?, hex(&s[4..6])?]),
         _ => None,
     }
@@ -494,9 +622,18 @@ mod tests {
 
     #[test]
     fn parses_hex_colours() {
-        assert_eq!(parse_color(&serde_json::json!("#1e1e1e")), Some([30, 30, 30]));
-        assert_eq!(parse_color(&serde_json::json!("#fff")), Some([255, 255, 255]));
-        assert_eq!(parse_color(&serde_json::json!("#11223344")), Some([17, 34, 51]));
+        assert_eq!(
+            parse_color(&serde_json::json!("#1e1e1e")),
+            Some([30, 30, 30])
+        );
+        assert_eq!(
+            parse_color(&serde_json::json!("#fff")),
+            Some([255, 255, 255])
+        );
+        assert_eq!(
+            parse_color(&serde_json::json!("#11223344")),
+            Some([17, 34, 51])
+        );
         assert_eq!(parse_color(&serde_json::json!("nope")), None);
     }
 
@@ -540,9 +677,15 @@ mod tests {
         let path = dir.join("theme.vsix");
         {
             let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
-            z.start_file("extension/package.json", SimpleFileOptions::default()).unwrap();
-            std::io::Write::write_all(&mut z, br#"{"contributes":{"themes":[{"label":"Night","path":"./themes/night.json"}]}}"#).unwrap();
-            z.start_file("extension/themes/night.json", SimpleFileOptions::default()).unwrap();
+            z.start_file("extension/package.json", SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(
+                &mut z,
+                br#"{"contributes":{"themes":[{"label":"Night","path":"./themes/night.json"}]}}"#,
+            )
+            .unwrap();
+            z.start_file("extension/themes/night.json", SimpleFileOptions::default())
+                .unwrap();
             std::io::Write::write_all(&mut z, br##"{"name":"Night","type":"dark","colors":{"editor.background":"#111111","foreground":"#f0f0f0"}}"##).unwrap();
             z.finish().unwrap();
         }

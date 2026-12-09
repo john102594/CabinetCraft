@@ -111,28 +111,55 @@ impl Hardware {
             return Err("hardware: the name cannot be empty".into());
         }
         if self.price < 0.0 {
-            return Err(format!("hardware “{}”: the price cannot be negative", self.name));
+            return Err(format!(
+                "hardware “{}”: the price cannot be negative",
+                self.name
+            ));
         }
         match self.kind {
             Kind::Hinge => {
                 if self.cup_diameter <= 0.0 || self.cup_depth <= 0.0 || self.cup_setback < 0.0 {
-                    return Err(format!("hinge “{}”: the cup needs a positive diameter and depth", self.name));
+                    return Err(format!(
+                        "hinge “{}”: the cup needs a positive diameter and depth",
+                        self.name
+                    ));
                 }
-                if self.plate_diameter <= 0.0 || self.plate_depth <= 0.0 || self.plate_offset < 0.0 || self.plate_spacing < 0.0 {
-                    return Err(format!("hinge “{}”: the plate holes need positive sizes", self.name));
+                if self.plate_diameter <= 0.0
+                    || self.plate_depth <= 0.0
+                    || self.plate_offset < 0.0
+                    || self.plate_spacing < 0.0
+                {
+                    return Err(format!(
+                        "hinge “{}”: the plate holes need positive sizes",
+                        self.name
+                    ));
                 }
             }
             Kind::Runner => {
-                if self.side_clearance < 0.0 || self.screw_diameter <= 0.0 || self.screw_depth <= 0.0 || self.screw_front < 0.0 || self.screw_back < 0.0 {
-                    return Err(format!("runner “{}”: the clearance and screws must be positive", self.name));
+                if self.side_clearance < 0.0
+                    || self.screw_diameter <= 0.0
+                    || self.screw_depth <= 0.0
+                    || self.screw_front < 0.0
+                    || self.screw_back < 0.0
+                {
+                    return Err(format!(
+                        "runner “{}”: the clearance and screws must be positive",
+                        self.name
+                    ));
                 }
                 if self.min_depth <= 0.0 {
-                    return Err(format!("runner “{}”: the minimum depth must be positive", self.name));
+                    return Err(format!(
+                        "runner “{}”: the minimum depth must be positive",
+                        self.name
+                    ));
                 }
             }
             Kind::Handle => {
                 if self.hole_diameter <= 0.0 || self.hole_depth <= 0.0 || self.hole_spacing < 0.0 {
-                    return Err(format!("handle “{}”: the holes must be positive", self.name));
+                    return Err(format!(
+                        "handle “{}”: the holes must be positive",
+                        self.name
+                    ));
                 }
             }
         }
@@ -144,15 +171,19 @@ impl Hardware {
     pub fn matches(&self, name: &str) -> bool {
         name == self.name
             || (!self.name.is_empty()
-                && name.strip_prefix(&self.name).is_some_and(|rest| rest.starts_with(' ')))
+                && name
+                    .strip_prefix(&self.name)
+                    .is_some_and(|rest| rest.starts_with(' ')))
     }
 }
 
 /// Exact match first, then the longest name that prefixes the generated one.
 pub fn find<'a>(list: &'a [Hardware], name: &str) -> Option<&'a Hardware> {
-    list.iter()
-        .find(|h| h.name == name)
-        .or_else(|| list.iter().filter(|h| h.matches(name)).max_by_key(|h| h.name.len()))
+    list.iter().find(|h| h.name == name).or_else(|| {
+        list.iter()
+            .filter(|h| h.matches(name))
+            .max_by_key(|h| h.name.len())
+    })
 }
 
 /// The entries every installation starts with; they reproduce the dimensions the builder used
@@ -192,7 +223,9 @@ pub fn config_dir() -> Option<PathBuf> {
         return Some(dir);
     }
     if cfg!(test) {
-        return Some(std::env::temp_dir().join(format!("cabinetcraft-hardware-test-{}", std::process::id())));
+        return Some(
+            std::env::temp_dir().join(format!("cabinetcraft-hardware-test-{}", std::process::id())),
+        );
     }
     crate::config::dir()
 }
@@ -210,16 +243,25 @@ struct File {
 /// The global library; a missing or unreadable file is the built-in catalogue, not an error.
 pub fn load() -> Vec<Hardware> {
     let Some(path) = path() else { return builtin() };
-    let Ok(text) = std::fs::read_to_string(path) else { return builtin() };
-    serde_json::from_str::<File>(&text).map(|f| f.hardware).unwrap_or_else(|_| builtin())
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return builtin();
+    };
+    serde_json::from_str::<File>(&text)
+        .map(|f| f.hardware)
+        .unwrap_or_else(|_| builtin())
 }
 
 pub fn save(list: &[Hardware]) -> Result<(), String> {
-    let Some(path) = path() else { return Err("no config directory to save the hardware library".into()) };
+    let Some(path) = path() else {
+        return Err("no config directory to save the hardware library".into());
+    };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(&File { hardware: list.to_vec() }).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string_pretty(&File {
+        hardware: list.to_vec(),
+    })
+    .map_err(|e| e.to_string())?;
     crate::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -255,7 +297,10 @@ mod tests {
     fn builtins_match_the_previous_drilling() {
         let list = builtin();
         let hinge = find(&list, "Overlay hinge with soft close").unwrap();
-        assert_eq!((hinge.cup_diameter, hinge.cup_depth, hinge.cup_setback), (35.0, 11.5, 22.0));
+        assert_eq!(
+            (hinge.cup_diameter, hinge.cup_depth, hinge.cup_setback),
+            (35.0, 11.5, 22.0)
+        );
         assert_eq!((hinge.plate_offset, hinge.plate_spacing), (37.0, 32.0));
         let runner = find(&list, "Ball-bearing runner 500 mm (half a pair)").unwrap();
         assert_eq!(runner.name, "Ball-bearing runner");
@@ -266,12 +311,32 @@ mod tests {
 
     #[test]
     fn validates_the_fields_of_its_kind() {
-        let hinge = Hardware { name: "H".into(), ..Hardware::default() };
+        let hinge = Hardware {
+            name: "H".into(),
+            ..Hardware::default()
+        };
         assert!(hinge.validate().is_ok());
-        assert!(Hardware { cup_diameter: 0.0, ..hinge.clone() }.validate().is_err());
-        let runner = Hardware { name: "R".into(), kind: Kind::Runner, min_depth: 0.0, ..Hardware::default() };
+        assert!(
+            Hardware {
+                cup_diameter: 0.0,
+                ..hinge.clone()
+            }
+            .validate()
+            .is_err()
+        );
+        let runner = Hardware {
+            name: "R".into(),
+            kind: Kind::Runner,
+            min_depth: 0.0,
+            ..Hardware::default()
+        };
         assert!(runner.validate().is_err());
-        let handle = Hardware { name: "K".into(), kind: Kind::Handle, hole_depth: 0.0, ..Hardware::default() };
+        let handle = Hardware {
+            name: "K".into(),
+            kind: Kind::Handle,
+            hole_depth: 0.0,
+            ..Hardware::default()
+        };
         assert!(handle.validate().is_err());
     }
 

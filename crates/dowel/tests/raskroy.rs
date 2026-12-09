@@ -4,7 +4,10 @@ use std::path::Path;
 
 /// Sequence of direct children of the first `<tag>` element (tag names only).
 fn children(xml: &str, tag: &str) -> Vec<String> {
-    let open = xml.find(&format!("<{tag}>")).or_else(|| xml.find(&format!("<{tag} "))).expect(tag);
+    let open = xml
+        .find(&format!("<{tag}>"))
+        .or_else(|| xml.find(&format!("<{tag} ")))
+        .expect(tag);
     let start = open + xml[open..].find('>').unwrap() + 1;
     let mut out = Vec::new();
     let mut depth = 0;
@@ -39,24 +42,44 @@ fn children(xml: &str, tag: &str) -> Vec<String> {
 }
 
 fn reference(name: &str) -> Option<String> {
-    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../reference").join(name);
+    let p = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../reference")
+        .join(name);
     let bytes = std::fs::read(p).ok()?;
     Some(encoding_rs::WINDOWS_1251.decode(&bytes).0.into_owned())
 }
 
-const TAGS: [&str; 9] = ["PROJECT", "MATERIALROOTNODE", "BOARDROOTNODE", "BINDINGROOTNODE", "MATERIALCORE", "MATERIALOUTER", "BOARDSMP", "EDGEBOT", "CONTITEMPLINE"];
+const TAGS: [&str; 9] = [
+    "PROJECT",
+    "MATERIALROOTNODE",
+    "BOARDROOTNODE",
+    "BINDINGROOTNODE",
+    "MATERIALCORE",
+    "MATERIALOUTER",
+    "BOARDSMP",
+    "EDGEBOT",
+    "CONTITEMPLINE",
+];
 
 /// Our export of the first sample in `example/` (by name) that has every compared element.
 fn ours() -> Option<String> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../example");
-    let mut files: Vec<_> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "b3d")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "b3d"))
+        .collect();
     files.sort();
     files.into_iter().find_map(|p| {
         let file = cabinetcraft_core::b3d::parse(&std::fs::read(&p).ok()?).ok()?;
         let ex = cabinetcraft_core::panel::panels(&file);
-        let bytes = cabinetcraft_core::raskroy::project_xml("test", &ex.panels, |_| (2800.0, 2070.0));
+        let bytes =
+            cabinetcraft_core::raskroy::project_xml("test", &ex.panels, |_| (2800.0, 2070.0));
         let xml = encoding_rs::WINDOWS_1251.decode(&bytes).0.into_owned();
-        TAGS.iter().all(|t| xml.contains(&format!("<{t}>")) || xml.contains(&format!("<{t} "))).then_some(xml)
+        TAGS.iter()
+            .all(|t| xml.contains(&format!("<{t}>")) || xml.contains(&format!("<{t} ")))
+            .then_some(xml)
     })
 }
 

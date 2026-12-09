@@ -99,7 +99,12 @@ impl Groove {
         let (rx, ry) = (p[0] - a[0], p[1] - a[1]);
         let t = rx * ux + ry * uy;
         let s = -rx * uy + ry * ux;
-        t >= -eps && t <= len + eps && s >= self.across[0] - eps && s <= self.across[1] + eps && p[2] >= self.z[0] - eps && p[2] <= self.z[1] + eps
+        t >= -eps
+            && t <= len + eps
+            && s >= self.across[0] - eps
+            && s <= self.across[1] + eps
+            && p[2] >= self.z[0] - eps
+            && p[2] <= self.z[1] + eps
     }
 }
 
@@ -118,12 +123,17 @@ const EPS: f64 = 0.01;
 impl Panel {
     /// Bounding box in model space ([min], [max]), mm.
     pub fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {
-        Some(self.frame?.bounds([0.0; 3], [self.size.0, self.size.1, self.thickness]))
+        Some(
+            self.frame?
+                .bounds([0.0; 3], [self.size.0, self.size.1, self.thickness]),
+        )
     }
 
     /// Bounding-box side the contour segment lies on.
     pub fn rect_side(&self, seg: usize) -> Option<RectSide> {
-        let Seg::Line { a, b } = *self.segs.get(seg)? else { return None };
+        let Seg::Line { a, b } = *self.segs.get(seg)? else {
+            return None;
+        };
         let (sx, sy) = self.size;
         let on = |v: f64, at: f64| (v - at).abs() < EPS;
         if on(a[1], b[1]) && on(a[1], 0.0) {
@@ -243,28 +253,51 @@ pub struct WorldHole {
 /// Fastener holes of a Bazis model in its coordinates. A fastener definition (`Document/FurnList`, by `FastID`)
 /// stores holes in its own coordinates; an instance (Type 3001) places them into the model. Standalone holes — Type 3000.
 pub fn world_holes(file: &File) -> Vec<WorldHole> {
-    let Some(model) = file.section("Document").and_then(|d| d.get("Model")) else { return Vec::new() };
+    let Some(model) = file.section("Document").and_then(|d| d.get("Model")) else {
+        return Vec::new();
+    };
     let defs: Vec<(i64, &Node)> = file
         .section("Document")
         .and_then(|d| d.get("FurnList"))
-        .map(|l| l.children.iter().filter_map(|f| Some((f.int("FastID")?, f))).collect())
+        .map(|l| {
+            l.children
+                .iter()
+                .filter_map(|f| Some((f.int("FastID")?, f)))
+                .collect()
+        })
         .unwrap_or_default();
     let mut world = Vec::new();
     fn holes(n: &Node) -> impl Iterator<Item = ([f64; 3], [f64; 3], f64, f64)> + '_ {
         n.children.iter().filter(|h| h.name == "Hole").map(|h| {
             let g = |k: &str| h.f64(k).unwrap_or(0.0);
-            ([g("X"), g("Y"), g("Z")], [g("DirX"), g("DirY"), g("DirZ")], 2.0 * g("Radius"), g("Depth"))
+            (
+                [g("X"), g("Y"), g("Z")],
+                [g("DirX"), g("DirY"), g("DirZ")],
+                2.0 * g("Radius"),
+                g("Depth"),
+            )
         })
     }
     fn collect(n: &Node, parent: &Xform, defs: &[(i64, &Node)], out: &mut Vec<WorldHole>) {
-        let xf = if n.get("Type").is_some() { parent.then(n) } else { *parent };
+        let xf = if n.get("Type").is_some() {
+            parent.then(n)
+        } else {
+            *parent
+        };
         let mut put = |p: [f64; 3], d: [f64; 3], diameter: f64, depth: f64| {
             let r = &xf.r;
-            out.push(WorldHole { pos: xf.apply(p), dir: std::array::from_fn(|i| r[i][0] * d[0] + r[i][1] * d[1] + r[i][2] * d[2]), diameter, depth });
+            out.push(WorldHole {
+                pos: xf.apply(p),
+                dir: std::array::from_fn(|i| r[i][0] * d[0] + r[i][1] * d[1] + r[i][2] * d[2]),
+                diameter,
+                depth,
+            });
         };
         match n.int("Type") {
             Some(3001) => {
-                if let Some((_, def)) = n.int("FastID").and_then(|id| defs.iter().find(|(f, _)| *f == id))
+                if let Some((_, def)) = n
+                    .int("FastID")
+                    .and_then(|id| defs.iter().find(|(f, _)| *f == id))
                     && let Some(hs) = def.get("Holes")
                 {
                     holes(hs).for_each(|(p, d, dia, depth)| put(p, d, dia, depth));
@@ -272,7 +305,12 @@ pub fn world_holes(file: &File) -> Vec<WorldHole> {
             }
             Some(3000) => {
                 let g = |k: &str| n.f64(k).unwrap_or(0.0);
-                put([g("X"), g("Y"), g("Z")], [g("DirX"), g("DirY"), g("DirZ")], 2.0 * g("Radius"), g("Depth"));
+                put(
+                    [g("X"), g("Y"), g("Z")],
+                    [g("DirX"), g("DirY"), g("DirZ")],
+                    2.0 * g("Radius"),
+                    g("Depth"),
+                );
             }
             _ => {}
         }
@@ -293,7 +331,9 @@ pub type Tri = [[f32; 3]; 3];
 pub fn tri_data(b: &[u8]) -> Result<Vec<Tri>, String> {
     let mut o = 0usize;
     let mut take = |n: usize| -> Result<&[u8], String> {
-        let s = b.get(o..o + n).ok_or_else(|| format!("TriData: ends at {o} (+{n} of {})", b.len()))?;
+        let s = b
+            .get(o..o + n)
+            .ok_or_else(|| format!("TriData: ends at {o} (+{n} of {})", b.len()))?;
         o += n;
         Ok(s)
     };
@@ -303,15 +343,24 @@ pub fn tri_data(b: &[u8]) -> Result<Vec<Tri>, String> {
     for _ in 0..groups {
         let name_len = u32_(take(4)?) as usize;
         take(2 * name_len)?;
-        let m: Vec<f64> = take(128)?.as_chunks::<8>().0.iter().map(|c| f64::from_le_bytes(*c)).collect();
+        let m: Vec<f64> = take(128)?
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|c| f64::from_le_bytes(*c))
+            .collect();
         take(1)?;
         let count = u32_(take(4)?) as usize;
         for _ in 0..count {
             let t = take(112)?;
-            let f = |i: usize| f32::from_le_bytes([t[4 * i], t[4 * i + 1], t[4 * i + 2], t[4 * i + 3]]) as f64;
+            let f = |i: usize| {
+                f32::from_le_bytes([t[4 * i], t[4 * i + 1], t[4 * i + 2], t[4 * i + 3]]) as f64
+            };
             out.push(std::array::from_fn(|v| {
                 let p = [f(3 * v), f(3 * v + 1), f(3 * v + 2)];
-                std::array::from_fn(|j| (p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j]) as f32)
+                std::array::from_fn(|j| {
+                    (p[0] * m[j] + p[1] * m[4 + j] + p[2] * m[8 + j] + m[12 + j]) as f32
+                })
             }));
         }
     }
@@ -320,18 +369,36 @@ pub fn tri_data(b: &[u8]) -> Result<Vec<Tri>, String> {
 
 /// Mesh of the whole model: fastener instances (Type 3001) with the definition mesh (`FurnList`, `TriData`), in model coordinates.
 pub fn world_mesh(file: &File) -> Vec<Tri> {
-    let Some(doc) = file.section("Document") else { return Vec::new() };
-    let Some(model) = doc.get("Model") else { return Vec::new() };
+    let Some(doc) = file.section("Document") else {
+        return Vec::new();
+    };
+    let Some(model) = doc.get("Model") else {
+        return Vec::new();
+    };
     let defs: Vec<(i64, Vec<Tri>)> = doc
         .get("FurnList")
-        .map(|l| l.children.iter().filter_map(|f| Some((f.int("FastID")?, tri_data(f.blob("TriData")?).ok()?))).collect())
+        .map(|l| {
+            l.children
+                .iter()
+                .filter_map(|f| Some((f.int("FastID")?, tri_data(f.blob("TriData")?).ok()?)))
+                .collect()
+        })
         .unwrap_or_default();
     fn collect(n: &Node, parent: &Xform, defs: &[(i64, Vec<Tri>)], out: &mut Vec<Tri>) {
-        let xf = if n.get("Type").is_some() { parent.then(n) } else { *parent };
+        let xf = if n.get("Type").is_some() {
+            parent.then(n)
+        } else {
+            *parent
+        };
         if n.int("Type") == Some(3001)
-            && let Some((_, tris)) = n.int("FastID").and_then(|id| defs.iter().find(|(f, _)| *f == id))
+            && let Some((_, tris)) = n
+                .int("FastID")
+                .and_then(|id| defs.iter().find(|(f, _)| *f == id))
         {
-            out.extend(tris.iter().map(|t| t.map(|p| xf.apply(p.map(f64::from)).map(|v| v as f32))));
+            out.extend(
+                tris.iter()
+                    .map(|t| t.map(|p| xf.apply(p.map(f64::from)).map(|v| v as f32))),
+            );
         }
         for c in &n.children {
             collect(c, &xf, defs, out);
@@ -351,7 +418,9 @@ pub fn assign(panels: &mut [Panel], holes: &[WorldHole]) -> usize {
     'hole: for h in holes {
         let p = h.pos;
         for panel in panels.iter_mut() {
-            let (Some((lo, hi)), Some(f)) = (panel.bounds(), panel.frame) else { continue };
+            let (Some((lo, hi)), Some(f)) = (panel.bounds(), panel.frame) else {
+                continue;
+            };
             if (0..3).any(|k| p[k] < lo[k] - 1.0 || p[k] > hi[k] + 1.0) {
                 continue;
             }
@@ -373,7 +442,12 @@ pub fn assign(panels: &mut [Panel], holes: &[WorldHole]) -> usize {
             }
             if (-0.5..=GAP).contains(&t0) && t1 - t0 > 0.5 {
                 let pos = std::array::from_fn(|k| l[k] + ld[k] * t0.max(0.0));
-                panel.holes.push(Hole { pos, dir: ld, diameter: h.diameter, depth: (h.depth - t0.max(0.0)).max(0.0) });
+                panel.holes.push(Hole {
+                    pos,
+                    dir: ld,
+                    diameter: h.diameter,
+                    depth: (h.depth - t0.max(0.0)).max(0.0),
+                });
                 continue 'hole;
             }
         }
@@ -389,7 +463,10 @@ struct Xform {
     t: [f64; 3],
 }
 
-const IDENTITY: Xform = Xform { r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], t: [0.0; 3] };
+const IDENTITY: Xform = Xform {
+    r: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    t: [0.0; 3],
+};
 
 impl Xform {
     fn apply(&self, p: [f64; 3]) -> [f64; 3] {
@@ -399,17 +476,36 @@ impl Xform {
 
     /// Object `Trans`: X, Y, Z and quaternion Rx, Ry, Rz, Rw relative to the parent.
     fn then(&self, n: &Node) -> Xform {
-        let Some(tr) = n.get("Trans") else { return *self };
+        let Some(tr) = n.get("Trans") else {
+            return *self;
+        };
         let g = |k: &str, d: f64| tr.f64(k).unwrap_or(d);
         let (x, y, z, w) = (g("Rx", 0.0), g("Ry", 0.0), g("Rz", 0.0), g("Rw", 1.0));
         let q = [
-            [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w)],
-            [2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w)],
-            [2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y)],
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y - z * w),
+                2.0 * (x * z + y * w),
+            ],
+            [
+                2.0 * (x * y + z * w),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z - x * w),
+            ],
+            [
+                2.0 * (x * z - y * w),
+                2.0 * (y * z + x * w),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
         ];
-        let r = std::array::from_fn(|i| std::array::from_fn(|j| (0..3).map(|k| self.r[i][k] * q[k][j]).sum()));
+        let r = std::array::from_fn(|i| {
+            std::array::from_fn(|j| (0..3).map(|k| self.r[i][k] * q[k][j]).sum())
+        });
         let local = [g("X", 0.0), g("Y", 0.0), g("Z", 0.0)];
-        Xform { r, t: self.apply(local) }
+        Xform {
+            r,
+            t: self.apply(local),
+        }
     }
 }
 
@@ -417,10 +513,23 @@ fn col(f: &Xform, j: usize) -> [f64; 3] {
     std::array::from_fn(|i| f.r[i][j])
 }
 
-fn walk(n: &Node, out: &mut Extract, frames: &mut Vec<Xform>, parent: &Xform, block: Option<usize>) {
-    let xf = if n.get("Type").is_some() { parent.then(n) } else { *parent };
+fn walk(
+    n: &Node,
+    out: &mut Extract,
+    frames: &mut Vec<Xform>,
+    parent: &Xform,
+    block: Option<usize>,
+) {
+    let xf = if n.get("Type").is_some() {
+        parent.then(n)
+    } else {
+        *parent
+    };
     let block = if n.int("Type") == Some(TYPE_BLOCK) {
-        out.blocks.push(BlockInfo { name: n.str("Name").unwrap_or_default().to_string(), parent: block });
+        out.blocks.push(BlockInfo {
+            name: n.str("Name").unwrap_or_default().to_string(),
+            parent: block,
+        });
         Some(out.blocks.len() - 1)
     } else {
         block
@@ -433,7 +542,9 @@ fn walk(n: &Node, out: &mut Extract, frames: &mut Vec<Xform>, parent: &Xform, bl
                 frames.push(frame);
                 out.panel_block.push(block);
             }
-            None => out.skipped.push(n.str("Name").unwrap_or_default().to_string()),
+            None => out
+                .skipped
+                .push(n.str("Name").unwrap_or_default().to_string()),
         }
     }
     for c in &n.children {
@@ -451,7 +562,12 @@ fn panel(n: &Node, xf: &Xform) -> Option<(Panel, Xform)> {
         .into_iter()
         .map(|s| match s {
             Seg::Line { a, b } => Seg::Line { a: sh(a), b: sh(b) },
-            Seg::Arc { a, b, c, ccw } => Seg::Arc { a: sh(a), b: sh(b), c: sh(c), ccw },
+            Seg::Arc { a, b, c, ccw } => Seg::Arc {
+                a: sh(a),
+                b: sh(b),
+                c: sh(c),
+                ccw,
+            },
             Seg::Circle { c, r } => Seg::Circle { c: sh(c), r },
         })
         .collect();
@@ -471,7 +587,10 @@ fn panel(n: &Node, xf: &Xform) -> Option<(Panel, Xform)> {
             })
         })
         .collect();
-    let frame = Xform { r: xf.r, t: xf.apply([lo[0], lo[1], 0.0]) };
+    let frame = Xform {
+        r: xf.r,
+        t: xf.apply([lo[0], lo[1], 0.0]),
+    };
     let grooves = n
         .get("Cuts")
         .map(|c| &c.children[..])
@@ -480,10 +599,17 @@ fn panel(n: &Node, xf: &Xform) -> Option<(Panel, Xform)> {
         .filter_map(|c| {
             let path = contour::parse(c.blob("Trajectory")?)?;
             let profile = contour::parse(c.blob("Contour")?)?;
-            let [Seg::Line { a, b }] = path[..] else { return None };
+            let [Seg::Line { a, b }] = path[..] else {
+                return None;
+            };
             let (plo, phi) = contour::bounds(&profile)?;
             let sh = |p: [f64; 2]| [p[0] - lo[0], p[1] - lo[1]];
-            Some(Groove { name: c.str("Name").unwrap_or_default().to_string(), path: [sh(a), sh(b)], across: [plo[0], phi[0]], z: [plo[1], phi[1]] })
+            Some(Groove {
+                name: c.str("Name").unwrap_or_default().to_string(),
+                path: [sh(a), sh(b)],
+                across: [plo[0], phi[0]],
+                z: [plo[1], phi[1]],
+            })
         })
         .collect();
     let panel = Panel {
@@ -500,7 +626,12 @@ fn panel(n: &Node, xf: &Xform) -> Option<(Panel, Xform)> {
             _ => Texture::Default,
         },
         edges,
-        frame: Some(Frame { origin: frame.t, x: col(&frame, 0), y: col(&frame, 1), z: col(&frame, 2) }),
+        frame: Some(Frame {
+            origin: frame.t,
+            x: col(&frame, 0),
+            y: col(&frame, 1),
+            z: col(&frame, 2),
+        }),
         holes: Vec::new(),
         grooves,
     };
@@ -518,18 +649,44 @@ pub struct SpecRow {
 pub fn spec(panels: &[Panel]) -> Vec<SpecRow> {
     let key = |p: &Panel| {
         let (l, w) = p.cut_size();
-        let edges: Vec<_> = p.edges.iter().map(|e| (format!("{:?}", p.side(e)), e.material.clone(), mm(e.thickness))).collect();
-        (p.material.clone(), mm(p.thickness), p.pos.clone(), p.name.clone(), mm(l), mm(w), p.grain(), edges)
+        let edges: Vec<_> = p
+            .edges
+            .iter()
+            .map(|e| {
+                (
+                    format!("{:?}", p.side(e)),
+                    e.material.clone(),
+                    mm(e.thickness),
+                )
+            })
+            .collect();
+        (
+            p.material.clone(),
+            mm(p.thickness),
+            p.pos.clone(),
+            p.name.clone(),
+            mm(l),
+            mm(w),
+            p.grain(),
+            edges,
+        )
     };
     let mut rows: Vec<SpecRow> = Vec::new();
     for p in panels {
         match rows.iter_mut().find(|r| key(&r.panel) == key(p)) {
             Some(r) => r.count += 1,
-            None => rows.push(SpecRow { panel: p.clone(), count: 1 }),
+            None => rows.push(SpecRow {
+                panel: p.clone(),
+                count: 1,
+            }),
         }
     }
     rows.sort_by(|a, b| {
-        (&a.panel.material, pos_num(&a.panel.pos), &a.panel.name).cmp(&(&b.panel.material, pos_num(&b.panel.pos), &b.panel.name))
+        (&a.panel.material, pos_num(&a.panel.pos), &a.panel.name).cmp(&(
+            &b.panel.material,
+            pos_num(&b.panel.pos),
+            &b.panel.name,
+        ))
     });
     rows
 }
@@ -541,9 +698,13 @@ pub fn spec(panels: &[Panel]) -> Vec<SpecRow> {
 pub fn hardware(file: &File) -> Vec<(String, usize)> {
     fn walk(n: &Node, out: &mut Vec<(String, usize)>, excluded: bool) {
         let ty = n.int("Type");
-        let excluded = excluded || (ty.is_some() && n.int("BazisFlags").is_some_and(|f| f & 2 != 0));
+        let excluded =
+            excluded || (ty.is_some() && n.int("BazisFlags").is_some_and(|f| f & 2 != 0));
         if matches!(ty, Some(3001 | 4001 | 4004)) && !excluded {
-            let name = n.str("Name").map(str::to_string).unwrap_or_else(|| crate::i18n::t("Unnamed"));
+            let name = n
+                .str("Name")
+                .map(str::to_string)
+                .unwrap_or_else(|| crate::i18n::t("Unnamed"));
             match out.iter_mut().find(|(m, _)| *m == name) {
                 Some(row) => row.1 += 1,
                 None => out.push((name, 1)),
@@ -586,14 +747,21 @@ pub struct MaterialRow {
 /// Checked against the Bazis estimate `reference/pairs/sanuzly`.
 pub fn materials(panels: &[Panel], coef: impl Fn(&str) -> f64) -> Vec<MaterialRow> {
     let mut sums: Vec<(String, &'static str, f64)> = Vec::new();
-    let mut add = |m: &str, unit: &'static str, v: f64| match sums.iter_mut().find(|(n, u, _)| n == m && *u == unit) {
+    let mut add = |m: &str, unit: &'static str, v: f64| match sums
+        .iter_mut()
+        .find(|(n, u, _)| n == m && *u == unit)
+    {
         Some(row) => row.2 += v,
         None => sums.push((m.to_string(), unit, v)),
     };
     for p in panels {
         add(&p.material, "m²", p.size.0 * p.size.1 / 1e6);
         for e in p.edges.iter().filter(|e| e.thickness > 0.0) {
-            add(&e.material, "m", p.segs.get(e.segment).map_or(0.0, contour::length) / 1e3);
+            add(
+                &e.material,
+                "m",
+                p.segs.get(e.segment).map_or(0.0, contour::length) / 1e3,
+            );
         }
     }
     let mut rows: Vec<MaterialRow> = sums
@@ -602,8 +770,20 @@ pub fn materials(panels: &[Panel], coef: impl Fn(&str) -> f64) -> Vec<MaterialRo
             let k = coef(&material);
             // Drop float noise before rounding up: 2.0000000001 → 2.0.
             let up = |x: f64, step: f64| ((x / step - 1e-9).ceil() * step * 1e6).round() / 1e6;
-            let qty = if unit == "m" { up(v * k, 1.0) } else { up(v * k, 0.1) };
-            MaterialRow { material, unit, coef: k, qty, net: v, price: 0.0, weight: 0.0 }
+            let qty = if unit == "m" {
+                up(v * k, 1.0)
+            } else {
+                up(v * k, 0.1)
+            };
+            MaterialRow {
+                material,
+                unit,
+                coef: k,
+                qty,
+                net: v,
+                price: 0.0,
+                weight: 0.0,
+            }
         })
         .collect();
     rows.sort_by(|a, b| a.material.cmp(&b.material));

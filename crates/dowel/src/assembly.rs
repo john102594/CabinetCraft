@@ -53,7 +53,11 @@ pub struct Overrides {
 
 impl Overrides {
     pub fn is_empty(&self) -> bool {
-        self.cabinet.is_none() && self.width.is_none() && self.height.is_none() && self.depth.is_none() && self.materials.is_empty()
+        self.cabinet.is_none()
+            && self.width.is_none()
+            && self.height.is_none()
+            && self.depth.is_none()
+            && self.materials.is_empty()
     }
 }
 
@@ -84,7 +88,11 @@ impl Instance {
         let o = &self.overrides;
         if !o.is_empty() {
             let idx = match o.cabinet {
-                Some(id) => p.cabinets.iter().position(|c| c.id == id).ok_or_else(|| format!("no cabinet {id} in “{}”", self.name))?,
+                Some(id) => p
+                    .cabinets
+                    .iter()
+                    .position(|c| c.id == id)
+                    .ok_or_else(|| format!("no cabinet {id} in “{}”", self.name))?,
                 None => 0,
             };
             if p.cabinets.is_empty() {
@@ -102,7 +110,11 @@ impl Instance {
                             return Err(format!("no material “{name}” in “{}”", self.name));
                         }
                     }
-                    other => return Err(format!("unknown component “{other}”: use body, door, back or edge")),
+                    other => {
+                        return Err(format!(
+                            "unknown component “{other}”: use body, door, back or edge"
+                        ));
+                    }
                 }
             }
             let c = &mut p.cabinets[idx];
@@ -154,17 +166,29 @@ impl Instance {
 
     /// Overall bounding box of the instance, from its built parts.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(self.parts()?.iter().map(|p| (p.origin, add(p.origin, p.size)))))
+        Ok(union(
+            self.parts()?
+                .iter()
+                .map(|p| (p.origin, add(p.origin, p.size))),
+        ))
     }
 
     /// Materials this instance can use for component overrides (the snapshot's copies).
     pub fn materials(&self) -> Vec<String> {
-        self.snapshot.materials.iter().map(|m| m.name.clone()).collect()
+        self.snapshot
+            .materials
+            .iter()
+            .map(|m| m.name.clone())
+            .collect()
     }
 
     /// Cabinets in the snapshot, for choosing the override target.
     pub fn cabinets(&self) -> Vec<(u32, String)> {
-        self.snapshot.cabinets.iter().map(|c| (c.id, c.name.clone())).collect()
+        self.snapshot
+            .cabinets
+            .iter()
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
     }
 }
 
@@ -381,14 +405,23 @@ impl Assembly {
     }
 
     /// Adds a part from a `.cabprt` (or `.dcraft`) file as a frozen snapshot.
-    pub fn add(&mut self, path: &std::path::Path, name: Option<&str>, position: [f64; 3], rotation: f64) -> Result<u32, String> {
+    pub fn add(
+        &mut self,
+        path: &std::path::Path,
+        name: Option<&str>,
+        position: [f64; 3],
+        rotation: f64,
+    ) -> Result<u32, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut part = Project::load(&text)?;
         // The hash is of the file as it is on disk, before the snapshot gets a id of its own.
         let hash = part.content_hash();
         part.ensure_uid();
         let id = self.next_id();
-        let name = name.map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| part.name.clone());
+        let name = name
+            .map(str::to_string)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| part.name.clone());
         if name.is_empty() {
             return Err("the part has no name; give one".into());
         }
@@ -410,20 +443,45 @@ impl Assembly {
     }
 
     /// One part inserted with its snapshot already loaded (used by the GUI and MCP).
-    pub fn add_snapshot(&mut self, mut part: Project, source: Source, name: Option<&str>, position: [f64; 3], rotation: f64) -> u32 {
+    pub fn add_snapshot(
+        &mut self,
+        mut part: Project,
+        source: Source,
+        name: Option<&str>,
+        position: [f64; 3],
+        rotation: f64,
+    ) -> u32 {
         part.ensure_uid();
         let id = self.next_id();
-        let name = name.map(str::to_string).filter(|n| !n.is_empty()).unwrap_or_else(|| part.name.clone());
-        self.instances.push(Instance { id, name, source, snapshot: part, position, rotation, visible: true, overrides: Overrides::default() });
+        let name = name
+            .map(str::to_string)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| part.name.clone());
+        self.instances.push(Instance {
+            id,
+            name,
+            source,
+            snapshot: part,
+            position,
+            rotation,
+            visible: true,
+            overrides: Overrides::default(),
+        });
         id
     }
 
     pub fn instance(&self, id: u32) -> Result<&Instance, String> {
-        self.instances.iter().find(|i| i.id == id).ok_or_else(|| format!("no instance {id}"))
+        self.instances
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("no instance {id}"))
     }
 
     pub fn instance_mut(&mut self, id: u32) -> Result<&mut Instance, String> {
-        self.instances.iter_mut().find(|i| i.id == id).ok_or_else(|| format!("no instance {id}"))
+        self.instances
+            .iter_mut()
+            .find(|i| i.id == id)
+            .ok_or_else(|| format!("no instance {id}"))
     }
 
     /// All parts in project coordinates: instances, walls, floors, the ceiling and run parts.
@@ -439,7 +497,12 @@ impl Assembly {
             out.push(floor_part(f)?);
         }
         if let Some(c) = &self.ceiling {
-            let plan = self.plan_bounds().ok_or_else(|| format!("ceiling {} “{}”: add a floor or a wall to span", c.id, c.name))?;
+            let plan = self.plan_bounds().ok_or_else(|| {
+                format!(
+                    "ceiling {} “{}”: add a floor or a wall to span",
+                    c.id, c.name
+                )
+            })?;
             out.push(ceiling_part(c, plan)?);
         }
         for r in &self.run_parts {
@@ -451,9 +514,15 @@ impl Assembly {
     /// Plan extent of the room: the floors when there are any, otherwise the wall polylines.
     fn plan_bounds(&self) -> Option<([f64; 2], [f64; 2])> {
         let points: Vec<[f64; 2]> = if self.floors.is_empty() {
-            self.walls.iter().flat_map(|w| w.points.iter().copied()).collect()
+            self.walls
+                .iter()
+                .flat_map(|w| w.points.iter().copied())
+                .collect()
         } else {
-            self.floors.iter().flat_map(|f| f.points.iter().copied()).collect()
+            self.floors
+                .iter()
+                .flat_map(|f| f.points.iter().copied())
+                .collect()
         };
         let (mut lo, mut hi) = ([f64::MAX, f64::MAX], [f64::MIN, f64::MIN]);
         let mut any = false;
@@ -470,7 +539,11 @@ impl Assembly {
 
     /// Bounding box of everything in the project.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(self.parts()?.iter().map(|p| (p.origin, add(p.origin, p.size)))))
+        Ok(union(
+            self.parts()?
+                .iter()
+                .map(|p| (p.origin, add(p.origin, p.size))),
+        ))
     }
 
     /// Compares each embedded snapshot with its source file.
@@ -521,14 +594,17 @@ impl Assembly {
             .instances
             .iter()
             .map(|i| {
-                let (lo, hi) = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+                let (lo, hi) = i
+                    .bounds()?
+                    .ok_or_else(|| format!("“{}” has no parts", i.name))?;
                 Ok((i.id, i.name.clone(), lo, hi))
             })
             .collect::<Result<_, String>>()?;
         let mut out = Vec::new();
         for (k, a) in bounds.iter().enumerate() {
             for b in &bounds[k + 1..] {
-                let overlap = (0..3).all(|j| a.2[j] < b.3[j] - tolerance && b.2[j] < a.3[j] - tolerance);
+                let overlap =
+                    (0..3).all(|j| a.2[j] < b.3[j] - tolerance && b.2[j] < a.3[j] - tolerance);
                 if overlap {
                     out.push(format!("“{}” and “{}” overlap", a.1, b.1));
                 }
@@ -537,8 +613,7 @@ impl Assembly {
         Ok(out)
     }
 
-    
-/// Consolidated cut list of every part, walls and floors included.
+    /// Consolidated cut list of every part, walls and floors included.
     pub fn cut_groups(&self) -> Result<Vec<crate::cut::Group>, String> {
         Ok(crate::cut::consolidated(&self.parts()?))
     }
@@ -550,9 +625,14 @@ impl Assembly {
             return Err("the project has no parts to cut".into());
         }
         let sheets = crate::cut::sheet_map(&self.materials()?, params);
-        Ok(crate::cut::run(&mut self.cut, &groups, params, &sheets, name))
+        Ok(crate::cut::run(
+            &mut self.cut,
+            &groups,
+            params,
+            &sheets,
+            name,
+        ))
     }
-
 
     /// Converts the whole project (instances, walls and floors) into a free-panel part document.
     /// It is the bridge for exporters and the render helper, which take one part project.
@@ -593,7 +673,10 @@ impl Assembly {
                     gloss: 0.0,
                 });
             }
-            let frame = part.panel.frame.ok_or_else(|| format!("part “{}” has no position", part.panel.name))?;
+            let frame = part
+                .panel
+                .frame
+                .ok_or_else(|| format!("part “{}” has no position", part.panel.name))?;
             let id = p.next_id();
             p.objects.push(design::Object::Panel(design::FreePanel {
                 id,
@@ -648,23 +731,42 @@ impl Assembly {
             }
         }
         let sheets = self.cut.selected_run().map_or(0, |r| r.sheets());
-        Ok(crate::budget::build(&parts, &materials, &edges, &hardware, sheets, &self.prices))
+        Ok(crate::budget::build(
+            &parts,
+            &materials,
+            &edges,
+            &hardware,
+            sheets,
+            &self.prices,
+        ))
     }
 
     pub fn wall_mut(&mut self, id: u32) -> Result<&mut Wall, String> {
-        self.walls.iter_mut().find(|w| w.id == id).ok_or_else(|| format!("no wall {id}"))
+        self.walls
+            .iter_mut()
+            .find(|w| w.id == id)
+            .ok_or_else(|| format!("no wall {id}"))
     }
 
     pub fn floor_mut(&mut self, id: u32) -> Result<&mut Floor, String> {
-        self.floors.iter_mut().find(|f| f.id == id).ok_or_else(|| format!("no floor {id}"))
+        self.floors
+            .iter_mut()
+            .find(|f| f.id == id)
+            .ok_or_else(|| format!("no floor {id}"))
     }
 
     pub fn group(&self, id: u32) -> Result<&Group, String> {
-        self.groups.iter().find(|g| g.id == id).ok_or_else(|| format!("no group {id}"))
+        self.groups
+            .iter()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("no group {id}"))
     }
 
     pub fn group_mut(&mut self, id: u32) -> Result<&mut Group, String> {
-        self.groups.iter_mut().find(|g| g.id == id).ok_or_else(|| format!("no group {id}"))
+        self.groups
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("no group {id}"))
     }
 }
 
@@ -719,7 +821,12 @@ fn source_status(i: &Instance) -> SourceStatus {
             },
         }
     };
-    SourceStatus { instance: i.id, name: i.name.clone(), path: i.source.path.clone(), state }
+    SourceStatus {
+        instance: i.id,
+        name: i.name.clone(),
+        path: i.source.path.clone(),
+        state,
+    }
 }
 
 /// A wall as one panel per segment: length × height, thickness across. The optional baseboard
@@ -728,17 +835,29 @@ fn source_status(i: &Instance) -> SourceStatus {
 /// plus the strip below and above each one, so no panel covers the opening.
 fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
     if w.points.len() < 2 {
-        return Err(format!("wall {} “{}”: at least two points are needed", w.id, w.name));
+        return Err(format!(
+            "wall {} “{}”: at least two points are needed",
+            w.id, w.name
+        ));
     }
     if w.height <= 0.0 || w.thickness <= 0.0 {
-        return Err(format!("wall {} “{}”: height and thickness must be positive", w.id, w.name));
+        return Err(format!(
+            "wall {} “{}”: height and thickness must be positive",
+            w.id, w.name
+        ));
     }
     if let Some(b) = &w.baseboard {
         if b.height <= 0.0 || b.thickness <= 0.0 {
-            return Err(format!("wall {} “{}”: baseboard height and thickness must be positive", w.id, w.name));
+            return Err(format!(
+                "wall {} “{}”: baseboard height and thickness must be positive",
+                w.id, w.name
+            ));
         }
         if b.height > w.height + 1e-9 {
-            return Err(format!("wall {} “{}”: the baseboard is taller than the wall", w.id, w.name));
+            return Err(format!(
+                "wall {} “{}”: the baseboard is taller than the wall",
+                w.id, w.name
+            ));
         }
     }
     validate_openings(w)?;
@@ -768,7 +887,11 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
             .collect();
         cuts.sort_by(|p, q| p.start.total_cmp(&q.start));
         for piece in wall_pieces(&base, len, w.height, &cuts) {
-            let origin = [a[0] + ux * piece.at, w.base + piece.bottom, a[1] + uz * piece.at];
+            let origin = [
+                a[0] + ux * piece.at,
+                w.base + piece.bottom,
+                a[1] + uz * piece.at,
+            ];
             let panel = Panel {
                 name: piece.name,
                 pos: String::new(),
@@ -787,11 +910,19 @@ fn wall_parts(w: &Wall) -> Result<Vec<Part>, String> {
         }
         if let Some(bb) = &w.baseboard {
             // A door starts at the floor: the skirting stops at its jambs.
-            let doors: Vec<(f64, f64)> = cuts.iter().filter(|c| c.sill <= 1e-9).map(|c| (c.start, c.end)).collect();
+            let doors: Vec<(f64, f64)> = cuts
+                .iter()
+                .filter(|c| c.sill <= 1e-9)
+                .map(|c| (c.start, c.end))
+                .collect();
             let spans = free_spans(len, &doors);
             for (n, (s, e)) in spans.iter().enumerate() {
                 // Frame Z is the wall normal: the board sits on the +Z face, clear of the wall volume.
-                let origin = [a[0] + ux * s - uz * w.thickness, w.base, a[1] + uz * s + ux * w.thickness];
+                let origin = [
+                    a[0] + ux * s - uz * w.thickness,
+                    w.base,
+                    a[1] + uz * s + ux * w.thickness,
+                ];
                 let panel = Panel {
                     name: baseboard_name(&base, n, spans.len()),
                     pos: String::new(),
@@ -835,7 +966,13 @@ struct WallPiece {
 /// below and above each one. The opening itself is left empty.
 fn wall_pieces(base: &str, len: f64, height: f64, cuts: &[OpeningSpan]) -> Vec<WallPiece> {
     if cuts.is_empty() {
-        return vec![WallPiece { name: base.to_string(), at: 0.0, bottom: 0.0, width: len, height }];
+        return vec![WallPiece {
+            name: base.to_string(),
+            at: 0.0,
+            bottom: 0.0,
+            width: len,
+            height,
+        }];
     }
     // Several openings on one segment are numbered, so every piece of the wall keeps a distinct name.
     let ordinal = |k: usize| (cuts.len() > 1).then_some(k + 1);
@@ -856,16 +993,34 @@ fn wall_pieces(base: &str, len: f64, height: f64, cuts: &[OpeningSpan]) -> Vec<W
             middle += 1;
             label("pier", Some(middle))
         };
-        out.push(WallPiece { name, at: s, bottom: 0.0, width: e - s, height });
+        out.push(WallPiece {
+            name,
+            at: s,
+            bottom: 0.0,
+            width: e - s,
+            height,
+        });
     }
     for (k, c) in cuts.iter().enumerate() {
         let width = c.end - c.start;
         if c.sill > 1e-6 {
-            out.push(WallPiece { name: label("below", ordinal(k)), at: c.start, bottom: 0.0, width, height: c.sill });
+            out.push(WallPiece {
+                name: label("below", ordinal(k)),
+                at: c.start,
+                bottom: 0.0,
+                width,
+                height: c.sill,
+            });
         }
         let top = c.sill + c.height;
         if height - top > 1e-6 {
-            out.push(WallPiece { name: label("above", ordinal(k)), at: c.start, bottom: top, width, height: height - top });
+            out.push(WallPiece {
+                name: label("above", ordinal(k)),
+                at: c.start,
+                bottom: top,
+                width,
+                height: height - top,
+            });
         }
     }
     out
@@ -889,7 +1044,11 @@ fn free_spans(len: f64, spans: &[(f64, f64)]) -> Vec<(f64, f64)> {
 }
 
 fn baseboard_name(base: &str, k: usize, count: usize) -> String {
-    if count == 1 { format!("{base} baseboard") } else { format!("{base} baseboard {}", k + 1) }
+    if count == 1 {
+        format!("{base} baseboard")
+    } else {
+        format!("{base} baseboard {}", k + 1)
+    }
 }
 
 /// Openings of a wall: positive sizes, each inside one segment, clear of each other and of the wall top.
@@ -899,13 +1058,21 @@ fn validate_openings(w: &Wall) -> Result<(), String> {
         return Ok(());
     }
     if w.points.len() < 2 {
-        return Err(format!("wall {} “{}”: an opening needs a polyline with at least two points", w.id, w.name));
+        return Err(format!(
+            "wall {} “{}”: an opening needs a polyline with at least two points",
+            w.id, w.name
+        ));
     }
-    let lengths: Vec<f64> = w.points.windows(2).map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1])).collect();
+    let lengths: Vec<f64> = w
+        .points
+        .windows(2)
+        .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+        .collect();
     let total: f64 = lengths.iter().sum();
     for (k, o) in w.openings.iter().enumerate() {
         let at = format!("wall {} “{}”, opening {}", w.id, w.name, k + 1);
-        if !o.at.is_finite() || !o.width.is_finite() || !o.height.is_finite() || !o.sill.is_finite() {
+        if !o.at.is_finite() || !o.width.is_finite() || !o.height.is_finite() || !o.sill.is_finite()
+        {
             return Err(format!("{at}: at, width, height and sill must be numbers"));
         }
         if o.width <= 0.0 || o.height <= 0.0 {
@@ -918,11 +1085,17 @@ fn validate_openings(w: &Wall) -> Result<(), String> {
             return Err(format!("{at}: sill must not be negative"));
         }
         if o.sill + o.height > w.height + 1e-9 {
-            return Err(format!("{at}: it reaches {} mm above the wall base, the wall is {} mm high", o.sill + o.height, w.height));
+            return Err(format!(
+                "{at}: it reaches {} mm above the wall base, the wall is {} mm high",
+                o.sill + o.height,
+                w.height
+            ));
         }
         let end = o.at + o.width;
         if end > total + 1e-6 {
-            return Err(format!("{at}: it ends at {end} mm, the wall polyline is only {total} mm long"));
+            return Err(format!(
+                "{at}: it ends at {end} mm, the wall polyline is only {total} mm long"
+            ));
         }
         // The hole has to sit on one segment: across a corner there is no jamb to hold it.
         let mut start = 0.0;
@@ -932,13 +1105,21 @@ fn validate_openings(w: &Wall) -> Result<(), String> {
             fits
         });
         if !on_one_segment {
-            return Err(format!("{at}: it crosses a corner of the polyline; place it on one segment"));
+            return Err(format!(
+                "{at}: it crosses a corner of the polyline; place it on one segment"
+            ));
         }
     }
     for (k, a) in w.openings.iter().enumerate() {
         for (j, b) in w.openings.iter().enumerate().take(k) {
             if a.at < b.at + b.width - 1e-6 && b.at < a.at + a.width - 1e-6 {
-                return Err(format!("wall {} “{}”: openings {} and {} overlap", w.id, w.name, j + 1, k + 1));
+                return Err(format!(
+                    "wall {} “{}”: openings {} and {} overlap",
+                    w.id,
+                    w.name,
+                    j + 1,
+                    k + 1
+                ));
             }
         }
     }
@@ -946,28 +1127,53 @@ fn validate_openings(w: &Wall) -> Result<(), String> {
 }
 
 fn wall_name(w: &Wall, k: usize) -> String {
-    if w.name.is_empty() { format!("Wall {}", w.id) } else if w.points.len() > 2 { format!("{} {k}", w.name) } else { w.name.clone() }
+    if w.name.is_empty() {
+        format!("Wall {}", w.id)
+    } else if w.points.len() > 2 {
+        format!("{} {k}", w.name)
+    } else {
+        w.name.clone()
+    }
 }
 
 /// Floor panel: the polygon in plan, thickness downward from `top`.
 fn floor_part(f: &Floor) -> Result<Part, String> {
     if f.points.len() < 3 {
-        return Err(format!("floor {} “{}”: at least three points are needed", f.id, f.name));
+        return Err(format!(
+            "floor {} “{}”: at least three points are needed",
+            f.id, f.name
+        ));
     }
     if f.thickness <= 0.0 {
-        return Err(format!("floor {} “{}”: thickness must be positive", f.id, f.name));
+        return Err(format!(
+            "floor {} “{}”: thickness must be positive",
+            f.id, f.name
+        ));
     }
-    let (minx, minz) = f.points.iter().fold((f64::MAX, f64::MAX), |(x, z), p| (x.min(p[0]), z.min(p[1])));
-    let (maxx, maxz) = f.points.iter().fold((f64::MIN, f64::MIN), |(x, z), p| (x.max(p[0]), z.max(p[1])));
+    let (minx, minz) = f
+        .points
+        .iter()
+        .fold((f64::MAX, f64::MAX), |(x, z), p| (x.min(p[0]), z.min(p[1])));
+    let (maxx, maxz) = f
+        .points
+        .iter()
+        .fold((f64::MIN, f64::MIN), |(x, z), p| (x.max(p[0]), z.max(p[1])));
     let segs = (0..f.points.len())
         .map(|k| {
             let a = [f.points[k][0] - minx, f.points[k][1] - minz];
             let b = f.points[(k + 1) % f.points.len()];
-            crate::contour::Seg::Line { a, b: [b[0] - minx, b[1] - minz] }
+            crate::contour::Seg::Line {
+                a,
+                b: [b[0] - minx, b[1] - minz],
+            }
         })
         .collect();
     let panel = Panel {
-        name: if f.name.is_empty() { format!("Floor {}", f.id) } else { f.name.clone() },
+        name: if f.name.is_empty() {
+            format!("Floor {}", f.id)
+        } else {
+            f.name.clone()
+        },
         pos: String::new(),
         designation: String::new(),
         material: f.material.clone(),
@@ -977,7 +1183,11 @@ fn floor_part(f: &Floor) -> Result<Part, String> {
         texture: Texture::Default,
         edges: Vec::new(),
         // X → X, Y → Z; the thickness (Z) then points down.
-        frame: Some(Frame::new([minx, f.top, minz], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+        frame: Some(Frame::new(
+            [minx, f.top, minz],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )),
         holes: Vec::new(),
         grooves: Vec::new(),
     };
@@ -987,15 +1197,25 @@ fn floor_part(f: &Floor) -> Result<Part, String> {
 /// Ceiling slab: the room rectangle at `height`, `thickness` downward.
 fn ceiling_part(c: &Ceiling, plan: ([f64; 2], [f64; 2])) -> Result<Part, String> {
     if c.height <= 0.0 || c.thickness <= 0.0 {
-        return Err(format!("ceiling {} “{}”: height and thickness must be positive", c.id, c.name));
+        return Err(format!(
+            "ceiling {} “{}”: height and thickness must be positive",
+            c.id, c.name
+        ));
     }
     let (lo, hi) = plan;
     let size = [hi[0] - lo[0], hi[1] - lo[1]];
     if size[0] <= 1e-6 || size[1] <= 1e-6 {
-        return Err(format!("ceiling {} “{}”: the room has no area in plan", c.id, c.name));
+        return Err(format!(
+            "ceiling {} “{}”: the room has no area in plan",
+            c.id, c.name
+        ));
     }
     let panel = Panel {
-        name: if c.name.is_empty() { format!("Ceiling {}", c.id) } else { c.name.clone() },
+        name: if c.name.is_empty() {
+            format!("Ceiling {}", c.id)
+        } else {
+            c.name.clone()
+        },
         pos: String::new(),
         designation: String::new(),
         material: c.material.clone(),
@@ -1005,7 +1225,11 @@ fn ceiling_part(c: &Ceiling, plan: ([f64; 2], [f64; 2])) -> Result<Part, String>
         texture: Texture::Default,
         edges: Vec::new(),
         // X → X, Y → Z; the thickness (Z) then points down.
-        frame: Some(Frame::new([lo[0], c.height, lo[1]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+        frame: Some(Frame::new(
+            [lo[0], c.height, lo[1]],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )),
         holes: Vec::new(),
         grooves: Vec::new(),
     };
@@ -1015,7 +1239,10 @@ fn ceiling_part(c: &Ceiling, plan: ([f64; 2], [f64; 2])) -> Result<Part, String>
 /// Generated countertop or plinth from its stored project bounding box.
 fn run_part_part(r: &RunPart) -> Result<Part, String> {
     if r.size.iter().any(|v| *v <= 0.0) {
-        return Err(format!("run part {} “{}”: size must be positive", r.id, r.name));
+        return Err(format!(
+            "run part {} “{}”: size must be positive",
+            r.id, r.name
+        ));
     }
     let (w, h, d) = (r.size[0], r.size[1], r.size[2]);
     let panel = match r.kind {
@@ -1030,7 +1257,11 @@ fn run_part_part(r: &RunPart) -> Result<Part, String> {
             texture: Texture::Default,
             edges: Vec::new(),
             // Horizontal slab: its top is above the run, thickness downward.
-            frame: Some(Frame::new([r.origin[0], r.origin[1] + h, r.origin[2]], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])),
+            frame: Some(Frame::new(
+                [r.origin[0], r.origin[1] + h, r.origin[2]],
+                [1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            )),
             holes: Vec::new(),
             grooves: Vec::new(),
         },
@@ -1056,10 +1287,22 @@ fn run_part_part(r: &RunPart) -> Result<Part, String> {
 fn rect_segs(w: f64, h: f64) -> Vec<crate::contour::Seg> {
     use crate::contour::Seg;
     vec![
-        Seg::Line { a: [0.0, 0.0], b: [w, 0.0] },
-        Seg::Line { a: [w, 0.0], b: [w, h] },
-        Seg::Line { a: [w, h], b: [0.0, h] },
-        Seg::Line { a: [0.0, h], b: [0.0, 0.0] },
+        Seg::Line {
+            a: [0.0, 0.0],
+            b: [w, 0.0],
+        },
+        Seg::Line {
+            a: [w, 0.0],
+            b: [w, h],
+        },
+        Seg::Line {
+            a: [w, h],
+            b: [0.0, h],
+        },
+        Seg::Line {
+            a: [0.0, h],
+            b: [0.0, 0.0],
+        },
     ]
 }
 
@@ -1071,7 +1314,10 @@ fn union(it: impl Iterator<Item = ([f64; 3], [f64; 3])>) -> Option<Bounds> {
     it.fold(None, |acc, (lo, hi)| {
         Some(match acc {
             None => (lo, hi),
-            Some((a, b)) => (std::array::from_fn(|k| a[k].min(lo[k])), std::array::from_fn(|k| b[k].max(hi[k]))),
+            Some((a, b)) => (
+                std::array::from_fn(|k| a[k].min(lo[k])),
+                std::array::from_fn(|k| b[k].max(hi[k])),
+            ),
         })
     })
 }
@@ -1107,10 +1353,18 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"name": p.name, "client": p.client}))
         }
         "instance.add" => {
-            let path = args.get("path").and_then(Value::as_str).ok_or("path is required")?;
+            let path = args
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or("path is required")?;
             let pos = vec3(args.get("position")).unwrap_or([0.0; 3]);
             let rot = args.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
-            let id = p.add(std::path::Path::new(path), args.get("name").and_then(Value::as_str), pos, rot)?;
+            let id = p.add(
+                std::path::Path::new(path),
+                args.get("name").and_then(Value::as_str),
+                pos,
+                rot,
+            )?;
             Ok(json!({"id": id}))
         }
         "instance.set" => {
@@ -1138,7 +1392,12 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if let Some(v) = args.get("depth").and_then(Value::as_f64) {
                 i.overrides.depth = Some(v);
             }
-            for (key, component) in [("material", "body"), ("door_material", "door"), ("back_material", "back"), ("edge", "edge")] {
+            for (key, component) in [
+                ("material", "body"),
+                ("door_material", "door"),
+                ("back_material", "back"),
+                ("edge", "edge"),
+            ] {
                 if let Some(v) = args.get(key).and_then(Value::as_str) {
                     i.overrides.materials.insert(component.into(), v.into());
                 }
@@ -1193,7 +1452,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             let side = args.get("side").and_then(Value::as_str).unwrap_or("right");
             let gap = args.get("gap").and_then(Value::as_f64).unwrap_or(0.0);
-            let (alo, ahi) = p.instance(id)?.bounds()?.ok_or("the instance has no parts")?;
+            let (alo, ahi) = p
+                .instance(id)?
+                .bounds()?
+                .ok_or("the instance has no parts")?;
             let (blo, bhi) = p.instance(to)?.bounds()?.ok_or("the target has no parts")?;
             let (dx, dz) = match side {
                 "left" => (blo[0] - gap - ahi[0], 0.0),
@@ -1220,8 +1482,14 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if gap <= 0.0 {
                 return Err("gap must be positive".into());
             }
-            let (alo, ahi) = p.instance(id)?.bounds()?.ok_or("the instance has no parts")?;
-            let (blo, bhi) = p.instance(from)?.bounds()?.ok_or("the other instance has no parts")?;
+            let (alo, ahi) = p
+                .instance(id)?
+                .bounds()?
+                .ok_or("the instance has no parts")?;
+            let (blo, bhi) = p
+                .instance(from)?
+                .bounds()?
+                .ok_or("the other instance has no parts")?;
             // Only boxes that share volume can be pushed apart.
             if !(0..3).all(|k| alo[k] < bhi[k] - 1e-9 && blo[k] < ahi[k] - 1e-9) {
                 return Err("the instances do not overlap: nothing to separate".into());
@@ -1243,7 +1511,9 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let i = p.instance_mut(id)?;
             i.position[axis] += delta;
             let position = i.position;
-            Ok(json!({"id": id, "from": from, "axis": if axis == 0 { "x" } else { "z" }, "gap": gap, "delta": delta, "position": position}))
+            Ok(
+                json!({"id": id, "from": from, "axis": if axis == 0 { "x" } else { "z" }, "gap": gap, "delta": delta, "position": position}),
+            )
         }
         "instance.remove" => {
             let id = u32_arg(args, "id")?;
@@ -1264,7 +1534,11 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             Ok(json!({"id": id, "updated": true}))
         }
         "instance.sync_all" => {
-            let n = p.sync_all(args.get("only_changed").and_then(Value::as_bool).unwrap_or(true))?;
+            let n = p.sync_all(
+                args.get("only_changed")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
+            )?;
             Ok(json!({"updated": n}))
         }
         "instance.status" => {
@@ -1286,17 +1560,32 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             if ids.len() < 2 {
                 return Err("align needs at least two instance ids".into());
             }
-            let edge = args.get("edge").and_then(Value::as_str).ok_or("edge is required")?;
+            let edge = args
+                .get("edge")
+                .and_then(Value::as_str)
+                .ok_or("edge is required")?;
             let (axis, side) = align_side(edge)?;
             // Every box is read before anything moves: a refused id leaves the project untouched.
             let boxes = bounds_of(p, &ids)?;
             let target = match side {
                 // The outermost edge of the whole selection, so the extremes never move.
-                0 => boxes.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min),
-                2 => boxes.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max),
+                0 => boxes
+                    .iter()
+                    .map(|(_, b)| b.0[axis])
+                    .fold(f64::MAX, f64::min),
+                2 => boxes
+                    .iter()
+                    .map(|(_, b)| b.1[axis])
+                    .fold(f64::MIN, f64::max),
                 _ => {
-                    let lo = boxes.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min);
-                    let hi = boxes.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max);
+                    let lo = boxes
+                        .iter()
+                        .map(|(_, b)| b.0[axis])
+                        .fold(f64::MAX, f64::min);
+                    let hi = boxes
+                        .iter()
+                        .map(|(_, b)| b.1[axis])
+                        .fold(f64::MIN, f64::max);
                     (lo + hi) / 2.0
                 }
             };
@@ -1339,8 +1628,14 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let step = match gap {
                 Some(g) => g,
                 None => {
-                    let start = order.iter().map(|(_, b)| b.0[axis]).fold(f64::MAX, f64::min);
-                    let end = order.iter().map(|(_, b)| b.1[axis]).fold(f64::MIN, f64::max);
+                    let start = order
+                        .iter()
+                        .map(|(_, b)| b.0[axis])
+                        .fold(f64::MAX, f64::min);
+                    let end = order
+                        .iter()
+                        .map(|(_, b)| b.1[axis])
+                        .fold(f64::MIN, f64::max);
                     let used: f64 = order.iter().map(|(_, b)| b.1[axis] - b.0[axis]).sum();
                     let free = end - start - used;
                     if free < -1e-6 {
@@ -1370,7 +1665,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 None | Some(Value::Null) => src.position,
                 Some(_) => vec3_arg(args, "position")?,
             };
-            let rotation = args.get("rotation").and_then(Value::as_f64).unwrap_or(src.rotation);
+            let rotation = args
+                .get("rotation")
+                .and_then(Value::as_f64)
+                .unwrap_or(src.rotation);
             let new_id = p.next_id();
             p.instances.push(Instance {
                 id: new_id,
@@ -1408,7 +1706,11 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                         continue;
                     }
                     let new_id = p.next_id();
-                    let position = [src.position[0] + dx * col as f64, src.position[1], src.position[2] + dz * row as f64];
+                    let position = [
+                        src.position[0] + dx * col as f64,
+                        src.position[1],
+                        src.position[2] + dz * row as f64,
+                    ];
                     p.instances.push(Instance {
                         id: new_id,
                         name: format!("{} {}-{}", src.name, row + 1, col + 1),
@@ -1448,11 +1750,19 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             let wall = Wall {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 points,
                 height,
                 thickness,
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 base: args.get("base").and_then(Value::as_f64).unwrap_or(0.0),
                 visible: true,
                 baseboard: baseboard_arg(args.get("baseboard"))?,
@@ -1518,10 +1828,18 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             p.floors.push(Floor {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 points,
                 thickness,
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 top: args.get("top").and_then(Value::as_f64).unwrap_or(0.0),
                 visible: true,
             });
@@ -1564,7 +1882,9 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "ceiling.add" => {
             if p.ceiling.is_some() {
-                return Err("the project already has a ceiling: use ceiling.set or ceiling.remove".into());
+                return Err(
+                    "the project already has a ceiling: use ceiling.set or ceiling.remove".into(),
+                );
             }
             let height = f64_arg(args, "height")?;
             let thickness = f64_arg(args, "thickness")?;
@@ -1574,10 +1894,18 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             p.ceiling = Some(Ceiling {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 height,
                 thickness,
-                material: args.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+                material: args
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
             });
             Ok(json!({"id": id}))
         }
@@ -1625,7 +1953,11 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let id = p.next_id();
             p.groups.push(Group {
                 id,
-                name: args.get("name").and_then(Value::as_str).unwrap_or_default().into(),
+                name: args
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .into(),
                 members,
                 visible: args.get("visible").and_then(Value::as_bool).unwrap_or(true),
             });
@@ -1671,7 +2003,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 .filter(|m| !m.is_empty())
                 .ok_or("material is required")?
                 .to_string();
-            let thickness = args.get("thickness").and_then(Value::as_f64).unwrap_or(30.0);
+            let thickness = args
+                .get("thickness")
+                .and_then(Value::as_f64)
+                .unwrap_or(30.0);
             let overhang = args.get("overhang").and_then(Value::as_f64).unwrap_or(0.0);
             if thickness <= 0.0 {
                 return Err("thickness must be positive".into());
@@ -1681,14 +2016,27 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }
             let group = p.group(group_id)?.clone();
             let boxes = bounds_of(p, &group.members)?;
-            let (lo, hi) = union(boxes.iter().map(|(_, b)| *b)).ok_or("the group has no members to cover")?;
-            let size = [hi[0] - lo[0] + 2.0 * overhang, thickness, hi[2] - lo[2] + 2.0 * overhang];
+            let (lo, hi) =
+                union(boxes.iter().map(|(_, b)| *b)).ok_or("the group has no members to cover")?;
+            let size = [
+                hi[0] - lo[0] + 2.0 * overhang,
+                thickness,
+                hi[2] - lo[2] + 2.0 * overhang,
+            ];
             if size.iter().any(|v| *v <= 0.0) {
                 return Err("the group bounds leave no countertop area".into());
             }
             let name = run_part_name(args, "Countertop", &group);
             let origin = [lo[0] - overhang, hi[1], lo[2] - overhang];
-            let id = upsert_run_part(p, RunPartKind::Countertop, group_id, name, material, origin, size);
+            let id = upsert_run_part(
+                p,
+                RunPartKind::Countertop,
+                group_id,
+                name,
+                material,
+                origin,
+                size,
+            );
             Ok(json!({"id": id, "origin": origin, "size": size}))
         }
         "run.plinth" => {
@@ -1701,7 +2049,8 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 .to_string();
             let group = p.group(group_id)?.clone();
             let boxes = bounds_of(p, &group.members)?;
-            let (lo, hi) = union(boxes.iter().map(|(_, b)| *b)).ok_or("the group has no members to stand on")?;
+            let (lo, hi) = union(boxes.iter().map(|(_, b)| *b))
+                .ok_or("the group has no members to stand on")?;
             let height = match args.get("height") {
                 None | Some(Value::Null) => lo[1],
                 Some(v) => v.as_f64().ok_or("height must be a number")?,
@@ -1727,15 +2076,29 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let origin = [lo[0], lo[1] - height, hi[2] - thickness];
             let size = [hi[0] - lo[0], height, thickness];
             let name = run_part_name(args, "Plinth", &group);
-            let id = upsert_run_part(p, RunPartKind::Plinth, group_id, name, material, origin, size);
+            let id = upsert_run_part(
+                p,
+                RunPartKind::Plinth,
+                group_id,
+                name,
+                material,
+                origin,
+                size,
+            );
             Ok(json!({"id": id, "origin": origin, "size": size}))
         }
         "project.validate" => {
             let collisions = p.collisions(1.0)?;
             let clearance = p.clearance(1.0)?;
             let status = p.source_status();
-            let changed: Vec<u32> = status.iter().filter(|s| s.state == SourceState::Changed).map(|s| s.instance).collect();
-            Ok(json!({"collisions": collisions, "clearance": clearance, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}))
+            let changed: Vec<u32> = status
+                .iter()
+                .filter(|s| s.state == SourceState::Changed)
+                .map(|s| s.instance)
+                .collect();
+            Ok(
+                json!({"collisions": collisions, "clearance": clearance, "changed": changed, "instances": p.instances.len(), "walls": p.walls.len(), "floors": p.floors.len()}),
+            )
         }
         "cut.plan" => {
             let groups = p.cut_groups()?;
@@ -1747,7 +2110,10 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "cut.run" => {
             let params = params_arg(args);
-            let name = args.get("name").and_then(Value::as_str).unwrap_or("Cut run");
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .unwrap_or("Cut run");
             let id = p.cut_run(name, params)?;
             let run = p.cut.get(id).ok_or("the run disappeared")?;
             Ok(run.summary())
@@ -1770,7 +2136,17 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "cut.refresh" => {
             let groups = p.cut_groups()?;
-            let sheets = crate::cut::sheet_map(&p.materials()?, p.cut.runs.first().map_or(crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }, |r| r.params));
+            let sheets = crate::cut::sheet_map(
+                &p.materials()?,
+                p.cut.runs.first().map_or(
+                    crate::nest::Params {
+                        sheet: (2800.0, 2070.0),
+                        kerf: 4.0,
+                        trim: 10.0,
+                    },
+                    |r| r.params,
+                ),
+            );
             p.cut.refresh(&groups, &sheets);
             Ok(json!({"runs": p.cut.runs.len()}))
         }
@@ -1780,14 +2156,23 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
         }
         "budget.set_price" => {
             let kind = budget_kind(args)?;
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
-            let price = args.get("price").and_then(Value::as_f64).ok_or("price is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
+            let price = args
+                .get("price")
+                .and_then(Value::as_f64)
+                .ok_or("price is required")?;
             p.prices.insert(crate::budget::key(kind, name), price);
             Ok(json!({"prices": p.prices}))
         }
         "budget.clear_price" => {
             let kind = budget_kind(args)?;
-            let name = args.get("name").and_then(Value::as_str).ok_or("name is required")?;
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
             p.prices.remove(&crate::budget::key(kind, name));
             Ok(json!({"prices": p.prices}))
         }
@@ -1815,11 +2200,15 @@ fn u32_arg(v: &Value, key: &str) -> Result<u32, String> {
 }
 
 fn f64_arg(v: &Value, key: &str) -> Result<f64, String> {
-    v.get(key).and_then(Value::as_f64).ok_or_else(|| format!("{key} is required"))
+    v.get(key)
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("{key} is required"))
 }
 
 fn bool_arg(v: &Value, key: &str) -> Result<bool, String> {
-    v.get(key).and_then(Value::as_bool).ok_or_else(|| format!("{key} is required"))
+    v.get(key)
+        .and_then(Value::as_bool)
+        .ok_or_else(|| format!("{key} is required"))
 }
 
 fn members_arg(v: Option<&Value>) -> Result<Vec<u32>, String> {
@@ -1829,15 +2218,24 @@ fn members_arg(v: Option<&Value>) -> Result<Vec<u32>, String> {
     if v.is_null() {
         return Ok(Vec::new());
     }
-    let a = v.as_array().ok_or("members must be a list of instance ids")?;
+    let a = v
+        .as_array()
+        .ok_or("members must be a list of instance ids")?;
     a.iter()
-        .map(|n| n.as_u64().map(|n| n as u32).ok_or_else(|| "members: every id is a number".to_string()))
+        .map(|n| {
+            n.as_u64()
+                .map(|n| n as u32)
+                .ok_or_else(|| "members: every id is a number".to_string())
+        })
         .collect()
 }
 
 /// Instance ids of a command argument: a non-empty list, no duplicates.
 fn ids_arg(v: &Value) -> Result<Vec<u32>, String> {
-    let a = v.get("ids").and_then(Value::as_array).ok_or("ids is required")?;
+    let a = v
+        .get("ids")
+        .and_then(Value::as_array)
+        .ok_or("ids is required")?;
     let mut out: Vec<u32> = Vec::with_capacity(a.len());
     for n in a {
         let id = n.as_u64().ok_or("ids: every id is a number")? as u32;
@@ -1855,7 +2253,9 @@ fn ids_arg(v: &Value) -> Result<Vec<u32>, String> {
 /// A whole number from 1 to 20; a missing argument is 1.
 fn count_arg(v: &Value, key: &str) -> Result<u32, String> {
     let Some(x) = v.get(key) else { return Ok(1) };
-    let n = x.as_u64().ok_or_else(|| format!("{key} must be a whole number"))?;
+    let n = x
+        .as_u64()
+        .ok_or_else(|| format!("{key} must be a whole number"))?;
     if !(1..=20).contains(&n) {
         return Err(format!("{key} must be between 1 and 20"));
     }
@@ -1867,7 +2267,9 @@ fn bounds_of(p: &Assembly, ids: &[u32]) -> Result<Vec<(u32, Bounds)>, String> {
     ids.iter()
         .map(|id| {
             let i = p.instance(*id)?;
-            let b = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+            let b = i
+                .bounds()?
+                .ok_or_else(|| format!("“{}” has no parts", i.name))?;
             Ok((*id, b))
         })
         .collect()
@@ -1885,7 +2287,10 @@ fn align_side(edge: &str) -> Result<(usize, u8), String> {
         "back" => (2, 0),
         "center_z" => (2, 1),
         "front" => (2, 2),
-        _ => return Err("edge must be left, right, center_x, back, front, center_z, bottom, top or center_y".into()),
+        _ => return Err(
+            "edge must be left, right, center_x, back, front, center_z, bottom, top or center_y"
+                .into(),
+        ),
     })
 }
 
@@ -1903,22 +2308,38 @@ fn validate_members(p: &Assembly, members: &[u32]) -> Result<(), String> {
 
 /// A 3-vector argument: three numbers, refused rather than defaulted when it is malformed.
 fn vec3_arg(v: &Value, key: &str) -> Result<[f64; 3], String> {
-    let a = v.get(key).and_then(Value::as_array).filter(|a| a.len() == 3).ok_or_else(|| format!("{key} must be [x, y, z]"))?;
+    let a = v
+        .get(key)
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 3)
+        .ok_or_else(|| format!("{key} must be [x, y, z]"))?;
     let mut out = [0.0; 3];
     for (k, x) in a.iter().enumerate() {
-        out[k] = x.as_f64().ok_or_else(|| format!("{key}: every value is a number"))?;
+        out[k] = x
+            .as_f64()
+            .ok_or_else(|| format!("{key}: every value is a number"))?;
     }
     Ok(out)
 }
 
 fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
     let a = v?.as_array()?;
-    (a.len() == 3).then(|| [a[0].as_f64().unwrap_or(0.0), a[1].as_f64().unwrap_or(0.0), a[2].as_f64().unwrap_or(0.0)])
+    (a.len() == 3).then(|| {
+        [
+            a[0].as_f64().unwrap_or(0.0),
+            a[1].as_f64().unwrap_or(0.0),
+            a[2].as_f64().unwrap_or(0.0),
+        ]
+    })
 }
 
 fn params_arg(v: &Value) -> crate::nest::Params {
     let sheet = v.get("sheet").and_then(Value::as_array).and_then(|a| {
-        if a.len() == 2 { Some((a[0].as_f64()?, a[1].as_f64()?)) } else { None }
+        if a.len() == 2 {
+            Some((a[0].as_f64()?, a[1].as_f64()?))
+        } else {
+            None
+        }
     });
     crate::nest::Params {
         sheet: sheet.unwrap_or((2800.0, 2070.0)),
@@ -1938,11 +2359,22 @@ fn budget_kind(v: &Value) -> Result<crate::budget::Kind, String> {
 }
 
 fn points_arg(v: &Value, key: &str) -> Result<Vec<[f64; 2]>, String> {
-    let a = v.get(key).and_then(Value::as_array).ok_or_else(|| format!("{key} is required"))?;
+    let a = v
+        .get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{key} is required"))?;
     a.iter()
         .map(|p| {
-            let p = p.as_array().filter(|p| p.len() == 2).ok_or_else(|| format!("{key}: every point is [x, z]"))?;
-            Ok([p[0].as_f64().ok_or_else(|| format!("{key}: not a number"))?, p[1].as_f64().ok_or_else(|| format!("{key}: not a number"))?])
+            let p = p
+                .as_array()
+                .filter(|p| p.len() == 2)
+                .ok_or_else(|| format!("{key}: every point is [x, z]"))?;
+            Ok([
+                p[0].as_f64()
+                    .ok_or_else(|| format!("{key}: not a number"))?,
+                p[1].as_f64()
+                    .ok_or_else(|| format!("{key}: not a number"))?,
+            ])
         })
         .collect()
 }
@@ -1956,15 +2388,25 @@ fn baseboard_arg(v: Option<&Value>) -> Result<Option<Baseboard>, String> {
     if v.as_object().is_none() {
         return Err("baseboard must be {height, thickness, material?}".into());
     }
-    let height = v.get("height").and_then(Value::as_f64).ok_or("baseboard.height is required")?;
-    let thickness = v.get("thickness").and_then(Value::as_f64).ok_or("baseboard.thickness is required")?;
+    let height = v
+        .get("height")
+        .and_then(Value::as_f64)
+        .ok_or("baseboard.height is required")?;
+    let thickness = v
+        .get("thickness")
+        .and_then(Value::as_f64)
+        .ok_or("baseboard.thickness is required")?;
     if height <= 0.0 || thickness <= 0.0 {
         return Err("baseboard height and thickness must be positive".into());
     }
     Ok(Some(Baseboard {
         height,
         thickness,
-        material: v.get("material").and_then(Value::as_str).unwrap_or_default().into(),
+        material: v
+            .get("material")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .into(),
     }))
 }
 
@@ -1974,7 +2416,9 @@ fn openings_arg(v: Option<&Value>) -> Result<Vec<Opening>, String> {
     if v.is_null() {
         return Ok(Vec::new());
     }
-    let a = v.as_array().ok_or("openings must be a list of {kind, at, width, height, sill?}")?;
+    let a = v
+        .as_array()
+        .ok_or("openings must be a list of {kind, at, width, height, sill?}")?;
     a.iter().map(opening_arg).collect()
 }
 
@@ -1986,9 +2430,17 @@ fn opening_arg(v: &Value) -> Result<Opening, String> {
     let kind = match v.get("kind").and_then(Value::as_str) {
         None | Some("door") => OpeningKind::Door,
         Some("window") => OpeningKind::Window,
-        Some(other) => return Err(format!("opening kind must be door or window, not “{other}”")),
+        Some(other) => {
+            return Err(format!(
+                "opening kind must be door or window, not “{other}”"
+            ));
+        }
     };
-    let number = |key: &str| v.get(key).and_then(Value::as_f64).ok_or_else(|| format!("opening {key} is required"));
+    let number = |key: &str| {
+        v.get(key)
+            .and_then(Value::as_f64)
+            .ok_or_else(|| format!("opening {key} is required"))
+    };
     Ok(Opening {
         kind,
         at: number("at")?,
@@ -2016,73 +2468,176 @@ fn run_part_name(args: &Value, kind: &str, group: &Group) -> String {
         .and_then(Value::as_str)
         .filter(|n| !n.is_empty())
         .map(str::to_string)
-        .unwrap_or_else(|| if group.name.is_empty() { format!("{kind} {}", group.id) } else { format!("{kind} {}", group.name) })
+        .unwrap_or_else(|| {
+            if group.name.is_empty() {
+                format!("{kind} {}", group.id)
+            } else {
+                format!("{kind} {}", group.name)
+            }
+        })
 }
 
 /// Replaces a generated part with the same kind, group and name; a new one gets a fresh id.
-fn upsert_run_part(p: &mut Assembly, kind: RunPartKind, group: u32, name: String, material: String, origin: [f64; 3], size: [f64; 3]) -> u32 {
-    if let Some(r) = p.run_parts.iter_mut().find(|r| r.kind == kind && r.group == group && r.name == name) {
+fn upsert_run_part(
+    p: &mut Assembly,
+    kind: RunPartKind,
+    group: u32,
+    name: String,
+    material: String,
+    origin: [f64; 3],
+    size: [f64; 3],
+) -> u32 {
+    if let Some(r) = p
+        .run_parts
+        .iter_mut()
+        .find(|r| r.kind == kind && r.group == group && r.name == name)
+    {
         r.material = material;
         r.origin = origin;
         r.size = size;
         return r.id;
     }
     let id = p.next_id();
-    p.run_parts.push(RunPart { id, name, kind, group, material, origin, size });
+    p.run_parts.push(RunPart {
+        id,
+        name,
+        kind,
+        group,
+        material,
+        origin,
+        size,
+    });
     id
 }
 
 /// Commands of a project document, for `--help` and MCP.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("project.get", "the whole project document as JSON"),
-    ("project.metadata", "{name?, client?, notes?} — project title, client and notes"),
-    ("instance.add", "{path, name?, position?: [x,y,z], rotation?} — place a .cabprt as a frozen snapshot"),
-    ("instance.set", "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one"),
+    (
+        "project.metadata",
+        "{name?, client?, notes?} — project title, client and notes",
+    ),
+    (
+        "instance.add",
+        "{path, name?, position?: [x,y,z], rotation?} — place a .cabprt as a frozen snapshot",
+    ),
+    (
+        "instance.set",
+        "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one",
+    ),
     ("instance.reset", "{id} — drop every override"),
-    ("instance.join", "{id, to, side: left|right|back|front, gap?: mm} — align an instance against another one"),
-    ("instance.separate", "{id, from, axis?: x|z, gap?: 1} — push an overlapping instance off another along the smaller floor axis; {ids: [moving, fixed]} works too"),
+    (
+        "instance.join",
+        "{id, to, side: left|right|back|front, gap?: mm} — align an instance against another one",
+    ),
+    (
+        "instance.separate",
+        "{id, from, axis?: x|z, gap?: 1} — push an overlapping instance off another along the smaller floor axis; {ids: [moving, fixed]} works too",
+    ),
     ("instance.remove", "{id}"),
-    ("instance.sync", "{id} — update the snapshot from its source part, keeping overrides"),
+    (
+        "instance.sync",
+        "{id} — update the snapshot from its source part, keeping overrides",
+    ),
     ("instance.sync_all", "{only_changed?: true}"),
     ("instance.status", "— embedded snapshot vs source file"),
-    ("instance.visible", "{id, visible} — show or hide a placed part"),
-    ("instance.align", "{ids: [instances], edge: left|right|center_x|back|front|center_z|bottom|top|center_y} — align the bounding boxes on that edge or centre"),
-    ("instance.distribute", "{ids: [at least three], axis: x|z, gap?: mm} — even gaps between the outermost two, or a fixed gap from the first"),
-    ("instance.duplicate", "{id, position?: [x,y,z], rotation?} — copy an instance with its snapshot, source and overrides"),
-    ("instance.array", "{id, rows?: 1…20, cols?: 1…20, dx, dz} — grid of copies along X and Z; returns the new ids"),
-    ("instance.move_group", "{group, delta: [x,y,z]} — move every member of an explicit group"),
-    ("wall.add", "{points: [[x,z],…], height, thickness, material?, name?, base?, baseboard?: {height, thickness, material?}, openings?: [{kind?: door|window, at, width, height, sill?}]}"),
-    ("wall.set", "{id, points?, height?, thickness?, material?, name?, base?, baseboard?, openings?} — baseboard: null clears it; openings: null clears them"),
+    (
+        "instance.visible",
+        "{id, visible} — show or hide a placed part",
+    ),
+    (
+        "instance.align",
+        "{ids: [instances], edge: left|right|center_x|back|front|center_z|bottom|top|center_y} — align the bounding boxes on that edge or centre",
+    ),
+    (
+        "instance.distribute",
+        "{ids: [at least three], axis: x|z, gap?: mm} — even gaps between the outermost two, or a fixed gap from the first",
+    ),
+    (
+        "instance.duplicate",
+        "{id, position?: [x,y,z], rotation?} — copy an instance with its snapshot, source and overrides",
+    ),
+    (
+        "instance.array",
+        "{id, rows?: 1…20, cols?: 1…20, dx, dz} — grid of copies along X and Z; returns the new ids",
+    ),
+    (
+        "instance.move_group",
+        "{group, delta: [x,y,z]} — move every member of an explicit group",
+    ),
+    (
+        "wall.add",
+        "{points: [[x,z],…], height, thickness, material?, name?, base?, baseboard?: {height, thickness, material?}, openings?: [{kind?: door|window, at, width, height, sill?}]}",
+    ),
+    (
+        "wall.set",
+        "{id, points?, height?, thickness?, material?, name?, base?, baseboard?, openings?} — baseboard: null clears it; openings: null clears them",
+    ),
     ("wall.remove", "{id}"),
     ("wall.visible", "{id, visible} — show or hide a wall"),
-    ("floor.add", "{points: [[x,z],…], thickness, material?, name?, top?}"),
-    ("floor.set", "{id, points?, thickness?, material?, name?, top?}"),
+    (
+        "floor.add",
+        "{points: [[x,z],…], thickness, material?, name?, top?}",
+    ),
+    (
+        "floor.set",
+        "{id, points?, thickness?, material?, name?, top?}",
+    ),
     ("floor.remove", "{id}"),
     ("floor.visible", "{id, visible} — show or hide a floor"),
-    ("ceiling.add", "{name?, height, thickness, material?} — ceiling slab over the room"),
+    (
+        "ceiling.add",
+        "{name?, height, thickness, material?} — ceiling slab over the room",
+    ),
     ("ceiling.set", "{id, name?, height?, thickness?, material?}"),
     ("ceiling.remove", "{id}"),
-    ("group.add", "{name?, members?: [instance ids], visible?: true} — explicit group of instances"),
-    ("group.set", "{id, name?, members?, visible?} — members: null clears the list"),
+    (
+        "group.add",
+        "{name?, members?: [instance ids], visible?: true} — explicit group of instances",
+    ),
+    (
+        "group.set",
+        "{id, name?, members?, visible?} — members: null clears the list",
+    ),
     ("group.remove", "{id}"),
     ("group.list", "— groups with their members"),
-    ("run.countertop", "{group, material, thickness?: 30, overhang?: 0, name?} — countertop over the group bounds; a repeated call replaces it"),
-    ("run.plinth", "{group, material, height?, name?} — continuous plinth below the group bounds; a repeated call replaces it"),
-    ("project.validate", "— overlaps, door and drawer clearances, and changed sources"),
+    (
+        "run.countertop",
+        "{group, material, thickness?: 30, overhang?: 0, name?} — countertop over the group bounds; a repeated call replaces it",
+    ),
+    (
+        "run.plinth",
+        "{group, material, height?, name?} — continuous plinth below the group bounds; a repeated call replaces it",
+    ),
+    (
+        "project.validate",
+        "— overlaps, door and drawer clearances, and changed sources",
+    ),
     ("project.info", "— counts, groups and bounds"),
     ("cut.plan", "— consolidated cut list"),
-    ("cut.run", "{name?, sheet?: [length, width], kerf?, trim?} → run summary"),
+    (
+        "cut.run",
+        "{name?, sheet?: [length, width], kerf?, trim?} → run summary",
+    ),
     ("cut.history", "— runs and the selected one"),
     ("cut.select", "{id}"),
     ("cut.remove", "{id}"),
     ("cut.refresh", "— re-nest kept runs after the parts changed"),
     ("budget.get", "— boards, edges and hardware with prices"),
-    ("budget.set_price", "{kind: board|edge|hardware, name, price}"),
+    (
+        "budget.set_price",
+        "{kind: board|edge|hardware, name, price}",
+    ),
     ("budget.clear_price", "{kind, name}"),
 ];
 
 /// Rotates a box around Y and moves it to project coordinates.
-fn rotate_bounds(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], degrees: f64) -> ([f64; 3], [f64; 3]) {
+fn rotate_bounds(
+    lo: [f64; 3],
+    hi: [f64; 3],
+    origin: [f64; 3],
+    degrees: f64,
+) -> ([f64; 3], [f64; 3]) {
     let a = degrees.to_radians();
     let (s, c) = (a.sin(), a.cos());
     let rot = |v: [f64; 3]| [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
@@ -2104,14 +2659,22 @@ fn rotate_bounds(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], degrees: f64) -> 
 
 /// Boxes of a wall segment in project coordinates, one per segment.
 fn wall_boxes(w: &Wall) -> Vec<ClearanceBox> {
-    let name = if w.name.is_empty() { format!("Wall {}", w.id) } else { w.name.clone() };
+    let name = if w.name.is_empty() {
+        format!("Wall {}", w.id)
+    } else {
+        w.name.clone()
+    };
     let half = w.thickness / 2.0;
     w.points
         .windows(2)
         .map(|pair| {
             let (a, b) = (pair[0], pair[1]);
             let lo = [a[0].min(b[0]) - half, w.base, a[1].min(b[1]) - half];
-            let hi = [a[0].max(b[0]) + half, w.base + w.height, a[1].max(b[1]) + half];
+            let hi = [
+                a[0].max(b[0]) + half,
+                w.base + w.height,
+                a[1].max(b[1]) + half,
+            ];
             (name.clone(), lo, hi)
         })
         .collect()
@@ -2134,8 +2697,12 @@ impl Instance {
         let p = self.resolved()?;
         let mut out = Vec::new();
         for c in &p.cabinets {
-            let fronts = crate::design::fronts::list(&p, c).map_err(|e| format!("“{}”: {e}", self.name))?;
-            let drawer_depth = c.drawer_depth.unwrap_or(((c.depth - 10.0) / 50.0).floor() * 50.0).max(250.0);
+            let fronts =
+                crate::design::fronts::list(&p, c).map_err(|e| format!("“{}”: {e}", self.name))?;
+            let drawer_depth = c
+                .drawer_depth
+                .unwrap_or(((c.depth - 10.0) / 50.0).floor() * 50.0)
+                .max(250.0);
             for f in fronts {
                 let (label, lo, hi) = match f.kind {
                     design::FrontKind::Door => (
@@ -2161,13 +2728,20 @@ impl Assembly {
     /// Doors that cannot swing and drawers that cannot pull out, because a wall or another
     /// instance is in the way. Conservative: a door needs a square of its width in front.
     pub fn clearance(&self, tolerance: f64) -> Result<Vec<String>, String> {
-        let walls: Vec<ClearanceBox> = self.walls.iter().filter(|w| w.visible).flat_map(wall_boxes).collect();
+        let walls: Vec<ClearanceBox> = self
+            .walls
+            .iter()
+            .filter(|w| w.visible)
+            .flat_map(wall_boxes)
+            .collect();
         let bounds: Vec<InstanceBounds> = self
             .instances
             .iter()
             .filter(|i| i.visible)
             .map(|i| {
-                let (lo, hi) = i.bounds()?.ok_or_else(|| format!("“{}” has no parts", i.name))?;
+                let (lo, hi) = i
+                    .bounds()?
+                    .ok_or_else(|| format!("“{}” has no parts", i.name))?;
                 Ok((i.id, i.name.clone(), lo, hi))
             })
             .collect::<Result<_, String>>()?;
@@ -2176,12 +2750,18 @@ impl Assembly {
             for (label, lo, hi) in i.clearance_boxes()? {
                 for (name, wlo, whi) in &walls {
                     if boxes_overlap(lo, hi, *wlo, *whi, tolerance) {
-                        out.push(format!("“{}”: {label} cannot open — “{name}” is in the way", i.name));
+                        out.push(format!(
+                            "“{}”: {label} cannot open — “{name}” is in the way",
+                            i.name
+                        ));
                     }
                 }
                 for (id, name, blo, bhi) in &bounds {
                     if *id != i.id && boxes_overlap(lo, hi, *blo, *bhi, tolerance) {
-                        out.push(format!("“{}”: {label} cannot open — “{name}” is in the way", i.name));
+                        out.push(format!(
+                            "“{}”: {label} cannot open — “{name}” is in the way",
+                            i.name
+                        ));
                     }
                 }
             }
@@ -2196,7 +2776,10 @@ mod tests {
     use serde_json::json;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("cabinetcraft-project-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "cabinetcraft-project-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -2205,7 +2788,11 @@ mod tests {
     /// A valid part file with one 600 mm base cabinet.
     fn part(dir: &std::path::Path, width: f64) -> std::path::PathBuf {
         let mut s = crate::design::Session::new(Project::new("Base 600"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "price": 25.0})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Board", "thickness": 18.0, "price": 25.0}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
         let file = dir.join("base.cabprt");
         crate::write(&file, s.project.save()).unwrap();
@@ -2218,7 +2805,12 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "García");
         let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0, "door_material": "Board"})).unwrap();
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": id, "width": 500.0, "door_material": "Board"}),
+        )
+        .unwrap();
         let resolved = a.instance(id).unwrap().resolved().unwrap();
         assert_eq!(resolved.cabinets[0].width, 500.0);
         // The file on disk still has 600.
@@ -2236,7 +2828,14 @@ mod tests {
         let before = a.instance(id).unwrap().overrides.clone();
         assert!(execute(&mut a, "instance.set", &json!({"id": id, "width": -10.0})).is_err());
         assert_eq!(a.instance(id).unwrap().overrides, before);
-        assert!(execute(&mut a, "instance.set", &json!({"id": id, "door_material": "Nope"})).is_err());
+        assert!(
+            execute(
+                &mut a,
+                "instance.set",
+                &json!({"id": id, "door_material": "Nope"})
+            )
+            .is_err()
+        );
         assert_eq!(a.instance(id).unwrap().overrides, before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2291,7 +2890,12 @@ mod tests {
             .as_u64()
             .unwrap() as u32;
         execute(&mut a, "floor.add", &json!({"points": [[0, 0], [3000, 0], [3000, 2000], [0, 2000]], "thickness": 80.0, "material": "Screed"})).unwrap();
-        let ceiling = execute(&mut a, "ceiling.add", &json!({"height": 2500.0, "thickness": 20.0, "material": "Plaster"})).unwrap()["id"]
+        let ceiling = execute(
+            &mut a,
+            "ceiling.add",
+            &json!({"height": 2500.0, "thickness": 20.0, "material": "Plaster"}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
 
@@ -2319,8 +2923,20 @@ mod tests {
         assert_eq!(loaded.ceiling.as_ref().unwrap().id, ceiling);
 
         // One ceiling object: add twice is refused; set and remove use its id.
-        assert!(execute(&mut a, "ceiling.add", &json!({"height": 2500.0, "thickness": 20.0})).is_err());
-        execute(&mut a, "ceiling.set", &json!({"id": ceiling, "height": 2600.0, "name": "Lid"})).unwrap();
+        assert!(
+            execute(
+                &mut a,
+                "ceiling.add",
+                &json!({"height": 2500.0, "thickness": 20.0})
+            )
+            .is_err()
+        );
+        execute(
+            &mut a,
+            "ceiling.set",
+            &json!({"id": ceiling, "height": 2600.0, "name": "Lid"}),
+        )
+        .unwrap();
         assert_eq!(a.ceiling.as_ref().unwrap().height, 2600.0);
         assert_eq!(a.ceiling.as_ref().unwrap().name, "Lid");
         assert!(execute(&mut a, "ceiling.remove", &json!({"id": ceiling + 1})).is_err());
@@ -2337,8 +2953,18 @@ mod tests {
     #[test]
     fn an_old_project_loads_without_baseboard_ceiling_or_run_parts() {
         let mut a = Assembly::new("Old", "");
-        execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap();
-        execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap();
+        execute(
+            &mut a,
+            "wall.add",
+            &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0}),
+        )
+        .unwrap();
+        execute(
+            &mut a,
+            "floor.add",
+            &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0}),
+        )
+        .unwrap();
 
         let mut v: Value = serde_json::from_str(&a.save()).unwrap();
         let obj = v.as_object_mut().unwrap();
@@ -2353,7 +2979,10 @@ mod tests {
         assert!(old.ceiling.is_none());
         assert!(old.run_parts.is_empty());
         assert!(old.walls[0].baseboard.is_none());
-        assert!(old.walls[0].openings.is_empty(), "a wall without openings loads as a solid wall");
+        assert!(
+            old.walls[0].openings.is_empty(),
+            "a wall without openings loads as a solid wall"
+        );
         assert_eq!(old.parts().unwrap().len(), 2, "wall and floor only");
     }
 
@@ -2364,7 +2993,12 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let left = a.add(&file, None, [0.0, 150.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [600.0, 150.0, 200.0], 0.0).unwrap();
-        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap()["id"]
+        let g = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [left, right]}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
         let boxes = bounds_of(&a, &[left, right]).unwrap();
@@ -2372,21 +3006,37 @@ mod tests {
 
         let top = execute(&mut a, "run.countertop", &json!({"group": g, "material": "Top", "thickness": 40.0, "overhang": 20.0, "name": "Top"})).unwrap();
         let top_id = top["id"].as_u64().unwrap() as u32;
-        let plinth = execute(&mut a, "run.plinth", &json!({"group": g, "material": "Board", "height": 150.0, "name": "Plinth"})).unwrap();
+        let plinth = execute(
+            &mut a,
+            "run.plinth",
+            &json!({"group": g, "material": "Board", "height": 150.0, "name": "Plinth"}),
+        )
+        .unwrap();
         let plinth_id = plinth["id"].as_u64().unwrap() as u32;
         assert_eq!(a.run_parts.len(), 2);
 
         let parts = a.parts().unwrap();
         let top_part = parts.iter().find(|p| p.owner == top_id).unwrap();
         assert_eq!(top_part.origin, [lo[0] - 20.0, hi[1], lo[2] - 20.0]);
-        assert_eq!(top_part.size, [hi[0] - lo[0] + 40.0, 40.0, hi[2] - lo[2] + 40.0]);
+        assert_eq!(
+            top_part.size,
+            [hi[0] - lo[0] + 40.0, 40.0, hi[2] - lo[2] + 40.0]
+        );
         let plinth_part = parts.iter().find(|p| p.owner == plinth_id).unwrap();
         assert_eq!(plinth_part.origin, [lo[0], lo[1] - 150.0, hi[2] - 18.0]);
         assert_eq!(plinth_part.size, [hi[0] - lo[0], 150.0, 18.0]);
 
         let groups = a.cut_groups().unwrap();
-        assert!(groups.iter().any(|g| g.name == "Top" && g.material == "Top" && g.thickness == 40.0));
-        assert!(groups.iter().any(|g| g.name == "Plinth" && g.material == "Board"));
+        assert!(
+            groups
+                .iter()
+                .any(|g| g.name == "Top" && g.material == "Top" && g.thickness == 40.0)
+        );
+        assert!(
+            groups
+                .iter()
+                .any(|g| g.name == "Plinth" && g.material == "Board")
+        );
         let b = a.budget().unwrap();
         assert!(b.rows.iter().any(|r| r.name == "Top" && r.qty > 0.0));
 
@@ -2403,24 +3053,45 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "");
         let id = a.add(&file, None, [0.0, 150.0, 0.0], 0.0).unwrap();
-        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
+        let g = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [id]}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         let args = json!({"group": g, "material": "Top", "name": "Top"});
-        let first = execute(&mut a, "run.countertop", &args).unwrap()["id"].as_u64().unwrap() as u32;
+        let first = execute(&mut a, "run.countertop", &args).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         let built = a.parts().unwrap().len();
-        let again = execute(&mut a, "run.countertop", &args).unwrap()["id"].as_u64().unwrap() as u32;
+        let again = execute(&mut a, "run.countertop", &args).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         assert_eq!(first, again, "the replacement keeps the object id");
         assert_eq!(a.run_parts.len(), 1);
         assert_eq!(a.parts().unwrap().len(), built, "no duplicate part appears");
 
         // Refresh after the run moves: same object, new bounds.
         let before = a.run_parts[0].origin;
-        execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [100.0, 0.0, 0.0]})).unwrap();
+        execute(
+            &mut a,
+            "instance.move_group",
+            &json!({"group": g, "delta": [100.0, 0.0, 0.0]}),
+        )
+        .unwrap();
         execute(&mut a, "run.countertop", &args).unwrap();
         assert_eq!(a.run_parts[0].id, first);
         assert_eq!(a.run_parts[0].origin[0], before[0] + 100.0);
 
         // Defaults: 30 mm thick and no overhang; another name makes another object.
-        let default = execute(&mut a, "run.countertop", &json!({"group": g, "material": "Top"})).unwrap();
+        let default = execute(
+            &mut a,
+            "run.countertop",
+            &json!({"group": g, "material": "Top"}),
+        )
+        .unwrap();
         assert_eq!(default["size"][1], json!(30.0));
         assert_eq!(a.run_parts.len(), 2);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -2432,25 +3103,56 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "");
         let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
-        let empty = execute(&mut a, "group.add", &json!({"name": "Empty"})).unwrap()["id"].as_u64().unwrap() as u32;
+        let g = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [id]}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let empty = execute(&mut a, "group.add", &json!({"name": "Empty"})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
 
         for (cmd, args) in [
             ("run.countertop", json!({"group": 99, "material": "Top"})),
             ("run.countertop", json!({"group": g, "material": ""})),
-            ("run.countertop", json!({"group": g, "material": "Top", "thickness": 0.0})),
-            ("run.countertop", json!({"group": g, "material": "Top", "overhang": -1.0})),
+            (
+                "run.countertop",
+                json!({"group": g, "material": "Top", "thickness": 0.0}),
+            ),
+            (
+                "run.countertop",
+                json!({"group": g, "material": "Top", "overhang": -1.0}),
+            ),
             ("run.countertop", json!({"group": empty, "material": "Top"})),
             ("run.plinth", json!({"group": g, "material": "Board"})),
-            ("run.plinth", json!({"group": g, "material": "Board", "height": 10.0})),
+            (
+                "run.plinth",
+                json!({"group": g, "material": "Board", "height": 10.0}),
+            ),
         ] {
-            assert!(execute(&mut a, cmd, &args).is_err(), "{cmd} {args} must be refused");
+            assert!(
+                execute(&mut a, cmd, &args).is_err(),
+                "{cmd} {args} must be refused"
+            );
         }
         assert!(a.run_parts.is_empty());
 
         assert!(execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0, "baseboard": {"height": 0.0, "thickness": 18.0}})).is_err());
-        assert!(execute(&mut a, "ceiling.add", &json!({"height": 0.0, "thickness": 20.0})).is_err());
-        assert!(execute(&mut a, "ceiling.set", &json!({"id": 1, "height": 2500.0})).is_err(), "there is no ceiling yet");
+        assert!(
+            execute(
+                &mut a,
+                "ceiling.add",
+                &json!({"height": 0.0, "thickness": 20.0})
+            )
+            .is_err()
+        );
+        assert!(
+            execute(&mut a, "ceiling.set", &json!({"id": 1, "height": 2500.0})).is_err(),
+            "there is no ceiling yet"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -2463,26 +3165,54 @@ mod tests {
         execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0})).unwrap();
         let groups = a.cut_groups().unwrap();
         assert!(groups.iter().any(|g| g.length > 400.0 && g.qty > 0));
-        let run = a.cut_run("Try 1", crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }).unwrap();
+        let run = a
+            .cut_run(
+                "Try 1",
+                crate::nest::Params {
+                    sheet: (2800.0, 2070.0),
+                    kerf: 4.0,
+                    trim: 10.0,
+                },
+            )
+            .unwrap();
         assert_eq!(a.cut.selected, Some(run));
         let b = a.budget().unwrap();
-        assert!(b.rows.iter().any(|r| r.kind == crate::budget::Kind::Board && r.qty > 0.0));
+        assert!(
+            b.rows
+                .iter()
+                .any(|r| r.kind == crate::budget::Kind::Board && r.qty > 0.0)
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
 
     #[test]
     fn cut_nests_each_material_on_its_own_sheet() {
         let dir = scratch("materials");
         let mut s = crate::design::Session::new(Project::new("Two materials"));
-        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0, "sheet": [2800.0, 2070.0], "price": 25.0})).unwrap();
-        s.execute("material.add", &json!({"name": "Door", "thickness": 18.0, "sheet": [2400.0, 1200.0], "price": 40.0})).unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Board", "thickness": 18.0, "sheet": [2800.0, 2070.0], "price": 25.0}),
+        )
+        .unwrap();
+        s.execute(
+            "material.add",
+            &json!({"name": "Door", "thickness": 18.0, "sheet": [2400.0, 1200.0], "price": 40.0}),
+        )
+        .unwrap();
         s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1, "door_material": "Door"})).unwrap();
         let file = dir.join("two.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         let mut a = Assembly::new("Kitchen", "");
         a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        a.cut_run("Materials", crate::nest::Params { sheet: (2800.0, 2070.0), kerf: 4.0, trim: 10.0 }).unwrap();
+        a.cut_run(
+            "Materials",
+            crate::nest::Params {
+                sheet: (2800.0, 2070.0),
+                kerf: 4.0,
+                trim: 10.0,
+            },
+        )
+        .unwrap();
         let run = a.cut.selected_run().unwrap();
         assert_eq!(run.boards.len(), 2);
         let board = run.boards.iter().find(|b| b.material == "Board").unwrap();
@@ -2492,8 +3222,6 @@ mod tests {
         assert!(door.parts() > 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
-
-
 
     #[test]
     fn project_converts_to_a_part_project_for_exporters() {
@@ -2515,7 +3243,12 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [900.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "instance.join", &json!({"id": right, "to": left, "side": "right", "gap": 0.0})).unwrap();
+        execute(
+            &mut a,
+            "instance.join",
+            &json!({"id": right, "to": left, "side": "right", "gap": 0.0}),
+        )
+        .unwrap();
         let (llo, lhi) = a.instance(left).unwrap().bounds().unwrap().unwrap();
         let (rlo, _) = a.instance(right).unwrap().bounds().unwrap().unwrap();
         assert!((rlo[0] - lhi[0]).abs() < 0.01 && llo[0] == 0.0);
@@ -2558,8 +3291,18 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Old", "");
         a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap();
-        execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap();
+        execute(
+            &mut a,
+            "wall.add",
+            &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0}),
+        )
+        .unwrap();
+        execute(
+            &mut a,
+            "floor.add",
+            &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0}),
+        )
+        .unwrap();
         let mut v: Value = serde_json::from_str(&a.save()).unwrap();
         v.as_object_mut().unwrap().remove("groups");
         for key in ["instances", "walls", "floors"] {
@@ -2582,10 +3325,20 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
-        let id = execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap()["id"]
+        let id = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [left, right]}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
-        execute(&mut a, "group.set", &json!({"id": id, "name": "Base run", "visible": false})).unwrap();
+        execute(
+            &mut a,
+            "group.set",
+            &json!({"id": id, "name": "Base run", "visible": false}),
+        )
+        .unwrap();
         let b = Assembly::load(&a.save()).unwrap();
         assert_eq!(b.groups, a.groups);
         assert_eq!(b.groups.len(), 1);
@@ -2604,8 +3357,18 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
-        execute(&mut a, "group.add", &json!({"name": "Run", "members": [left, right]})).unwrap();
-        execute(&mut a, "group.add", &json!({"name": "Alone", "members": [left]})).unwrap();
+        execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [left, right]}),
+        )
+        .unwrap();
+        execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Alone", "members": [left]}),
+        )
+        .unwrap();
         execute(&mut a, "instance.remove", &json!({"id": left})).unwrap();
         assert_eq!(a.groups[0].members, vec![right]);
         assert!(a.groups[1].members.is_empty());
@@ -2621,7 +3384,9 @@ mod tests {
         // An unknown instance id is not a member, and the group is not created.
         assert!(execute(&mut a, "group.add", &json!({"members": [id, 99]})).is_err());
         assert!(a.groups.is_empty());
-        let g = execute(&mut a, "group.add", &json!({"members": [id]})).unwrap()["id"].as_u64().unwrap() as u32;
+        let g = execute(&mut a, "group.add", &json!({"members": [id]})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         // A refused member list leaves the existing group untouched.
         assert!(execute(&mut a, "group.set", &json!({"id": g, "members": [99]})).is_err());
         assert!(execute(&mut a, "group.set", &json!({"id": g, "members": [id, id]})).is_err());
@@ -2635,13 +3400,27 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "");
         let i = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-        let w = execute(&mut a, "wall.add", &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0})).unwrap()["id"]
+        let w = execute(
+            &mut a,
+            "wall.add",
+            &json!({"points": [[0, 0], [1000, 0]], "height": 2400.0, "thickness": 100.0}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
-        let f = execute(&mut a, "floor.add", &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0})).unwrap()["id"]
+        let f = execute(
+            &mut a,
+            "floor.add",
+            &json!({"points": [[0, 0], [1000, 0], [1000, 1000]], "thickness": 80.0}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
-        for (command, id) in [("instance.visible", i), ("wall.visible", w), ("floor.visible", f)] {
+        for (command, id) in [
+            ("instance.visible", i),
+            ("wall.visible", w),
+            ("floor.visible", f),
+        ] {
             let r = execute(&mut a, command, &json!({"id": id, "visible": false})).unwrap();
             assert_eq!(r["visible"], json!(false));
         }
@@ -2653,7 +3432,12 @@ mod tests {
         assert!(!b.instance(i).unwrap().visible);
         assert!(!b.walls[0].visible);
         assert!(!b.floors[0].visible);
-        execute(&mut a, "instance.visible", &json!({"id": i, "visible": true})).unwrap();
+        execute(
+            &mut a,
+            "instance.visible",
+            &json!({"id": i, "visible": true}),
+        )
+        .unwrap();
         assert!(a.instance(i).unwrap().visible);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2670,8 +3454,18 @@ mod tests {
         let left = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let right = a.add(&file, None, [900.0, 0.0, 300.0], 0.0).unwrap();
         // A different width makes the edges and the centres tell apart.
-        execute(&mut a, "instance.set", &json!({"id": right, "width": 400.0})).unwrap();
-        let r = execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "left"})).unwrap();
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": right, "width": 400.0}),
+        )
+        .unwrap();
+        let r = execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "left"}),
+        )
+        .unwrap();
         assert_eq!(r["moved"], json!(1));
         let (llo, _) = instance_bounds(&a, left);
         let (rlo, _) = instance_bounds(&a, right);
@@ -2679,28 +3473,58 @@ mod tests {
         // The outermost instance stays where it is.
         assert_eq!(a.instance(left).unwrap().position, [0.0, 0.0, 0.0]);
 
-        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "center_x"})).unwrap();
+        execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "center_x"}),
+        )
+        .unwrap();
         let (llo, lhi) = instance_bounds(&a, left);
         let (rlo, rhi) = instance_bounds(&a, right);
         assert!(((llo[0] + lhi[0]) / 2.0 - (rlo[0] + rhi[0]) / 2.0).abs() < 0.01);
 
-        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "front"})).unwrap();
+        execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "front"}),
+        )
+        .unwrap();
         let (_, lhi) = instance_bounds(&a, left);
         let (_, rhi) = instance_bounds(&a, right);
         assert!((lhi[2] - rhi[2]).abs() < 0.01);
 
-        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "back"})).unwrap();
+        execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "back"}),
+        )
+        .unwrap();
         let (llo, _) = instance_bounds(&a, left);
         let (rlo, _) = instance_bounds(&a, right);
         assert!((llo[2] - rlo[2]).abs() < 0.01);
 
         // Y: lift one instance, then share the tops.
-        execute(&mut a, "instance.set", &json!({"id": right, "position": [900.0, 100.0, 300.0]})).unwrap();
-        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "top"})).unwrap();
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": right, "position": [900.0, 100.0, 300.0]}),
+        )
+        .unwrap();
+        execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "top"}),
+        )
+        .unwrap();
         let (_, lhi) = instance_bounds(&a, left);
         let (_, rhi) = instance_bounds(&a, right);
         assert!((lhi[1] - rhi[1]).abs() < 0.01);
-        execute(&mut a, "instance.align", &json!({"ids": [left, right], "edge": "bottom"})).unwrap();
+        execute(
+            &mut a,
+            "instance.align",
+            &json!({"ids": [left, right], "edge": "bottom"}),
+        )
+        .unwrap();
         let (llo, _) = instance_bounds(&a, left);
         let (rlo, _) = instance_bounds(&a, right);
         assert!((llo[1] - rlo[1]).abs() < 0.01);
@@ -2716,7 +3540,12 @@ mod tests {
         let middle = a.add(&file, None, [1000.0, 0.0, 400.0], 0.0).unwrap();
         let last = a.add(&file, None, [3000.0, 0.0, 1200.0], 0.0).unwrap();
 
-        let r = execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "x"})).unwrap();
+        let r = execute(
+            &mut a,
+            "instance.distribute",
+            &json!({"ids": [first, middle, last], "axis": "x"}),
+        )
+        .unwrap();
         assert_eq!(r["moved"], json!(1));
         let (f, fh) = instance_bounds(&a, first);
         let (m, mh) = instance_bounds(&a, middle);
@@ -2726,7 +3555,12 @@ mod tests {
         assert!((g1 - g2).abs() < 0.01 && g1 > 0.0);
 
         // A fixed gap: every box starts exactly `gap` after the previous one.
-        execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "x", "gap": 50.0})).unwrap();
+        execute(
+            &mut a,
+            "instance.distribute",
+            &json!({"ids": [first, middle, last], "axis": "x", "gap": 50.0}),
+        )
+        .unwrap();
         let (f, fh) = instance_bounds(&a, first);
         let (m, mh) = instance_bounds(&a, middle);
         let (l, _) = instance_bounds(&a, last);
@@ -2735,7 +3569,12 @@ mod tests {
         assert!((l[0] - mh[0] - 50.0).abs() < 0.01);
 
         // Z runs back to front.
-        execute(&mut a, "instance.distribute", &json!({"ids": [first, middle, last], "axis": "z"})).unwrap();
+        execute(
+            &mut a,
+            "instance.distribute",
+            &json!({"ids": [first, middle, last], "axis": "z"}),
+        )
+        .unwrap();
         let (_, fh) = instance_bounds(&a, first);
         let (m, mh) = instance_bounds(&a, middle);
         let (l, _) = instance_bounds(&a, last);
@@ -2749,8 +3588,18 @@ mod tests {
         let file = part(&dir, 600.0);
         let mut a = Assembly::new("Kitchen", "");
         let id = a.add(&file, None, [10.0, 0.0, 20.0], 90.0).unwrap();
-        execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0, "door_material": "Board"})).unwrap();
-        let new = execute(&mut a, "instance.duplicate", &json!({"id": id, "position": [700.0, 0.0, 20.0], "rotation": 45.0})).unwrap()["id"]
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": id, "width": 500.0, "door_material": "Board"}),
+        )
+        .unwrap();
+        let new = execute(
+            &mut a,
+            "instance.duplicate",
+            &json!({"id": id, "position": [700.0, 0.0, 20.0], "rotation": 45.0}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
         assert_eq!(a.instances.len(), 2);
@@ -2766,7 +3615,9 @@ mod tests {
         assert_eq!(src.position, [10.0, 0.0, 20.0]);
         assert_eq!(src.rotation, 90.0);
         // Without a position the copy sits where the source is.
-        let same = execute(&mut a, "instance.duplicate", &json!({"id": id})).unwrap()["id"].as_u64().unwrap() as u32;
+        let same = execute(&mut a, "instance.duplicate", &json!({"id": id})).unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         assert_eq!(a.instance(same).unwrap().position, [10.0, 0.0, 20.0]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2778,8 +3629,18 @@ mod tests {
         let mut a = Assembly::new("Kitchen", "");
         let id = a.add(&file, None, [100.0, 0.0, 50.0], 0.0).unwrap();
         execute(&mut a, "instance.set", &json!({"id": id, "width": 500.0})).unwrap();
-        let r = execute(&mut a, "instance.array", &json!({"id": id, "rows": 2, "cols": 3, "dx": 600.0, "dz": 500.0})).unwrap();
-        let ids: Vec<u32> = r["ids"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap() as u32).collect();
+        let r = execute(
+            &mut a,
+            "instance.array",
+            &json!({"id": id, "rows": 2, "cols": 3, "dx": 600.0, "dz": 500.0}),
+        )
+        .unwrap();
+        let ids: Vec<u32> = r["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u32)
+            .collect();
         assert_eq!(ids, vec![id + 1, id + 2, id + 3, id + 4, id + 5]);
         assert_eq!(r["count"], json!(5));
         assert_eq!(a.instances.len(), 6);
@@ -2810,10 +3671,20 @@ mod tests {
         let first = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
         let second = a.add(&file, None, [600.0, 0.0, 0.0], 0.0).unwrap();
         let other = a.add(&file, None, [1200.0, 0.0, 0.0], 0.0).unwrap();
-        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [first, other]})).unwrap()["id"]
+        let g = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [first, other]}),
+        )
+        .unwrap()["id"]
             .as_u64()
             .unwrap() as u32;
-        let r = execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [100.0, 25.0, -50.0]})).unwrap();
+        let r = execute(
+            &mut a,
+            "instance.move_group",
+            &json!({"group": g, "delta": [100.0, 25.0, -50.0]}),
+        )
+        .unwrap();
         assert_eq!(r["moved"], json!(2));
         assert_eq!(a.instance(first).unwrap().position, [100.0, 25.0, -50.0]);
         assert_eq!(a.instance(other).unwrap().position, [1300.0, 25.0, -50.0]);
@@ -2834,23 +3705,59 @@ mod tests {
         let before = a.instances.clone();
         for (cmd, args) in [
             ("instance.align", json!({"ids": [one, 99], "edge": "left"})),
-            ("instance.align", json!({"ids": [one, two], "edge": "middle"})),
+            (
+                "instance.align",
+                json!({"ids": [one, two], "edge": "middle"}),
+            ),
             ("instance.align", json!({"ids": [one], "edge": "left"})),
             ("instance.align", json!({"ids": [one, one], "edge": "left"})),
-            ("instance.distribute", json!({"ids": [one, two], "axis": "x"})),
-            ("instance.distribute", json!({"ids": [one, two, three], "axis": "y"})),
-            ("instance.distribute", json!({"ids": [one, two, three], "axis": "x", "gap": -10.0})),
+            (
+                "instance.distribute",
+                json!({"ids": [one, two], "axis": "x"}),
+            ),
+            (
+                "instance.distribute",
+                json!({"ids": [one, two, three], "axis": "y"}),
+            ),
+            (
+                "instance.distribute",
+                json!({"ids": [one, two, three], "axis": "x", "gap": -10.0}),
+            ),
             ("instance.duplicate", json!({"id": 99})),
-            ("instance.duplicate", json!({"id": one, "position": [1.0, 2.0]})),
+            (
+                "instance.duplicate",
+                json!({"id": one, "position": [1.0, 2.0]}),
+            ),
             ("instance.move_group", json!({"group": 1, "delta": "left"})),
-            ("instance.array", json!({"id": one, "rows": 0, "cols": 2, "dx": 600.0})),
-            ("instance.array", json!({"id": one, "rows": 21, "cols": 1, "dz": 600.0})),
-            ("instance.array", json!({"id": one, "rows": 1, "cols": 1, "dx": 600.0})),
-            ("instance.array", json!({"id": one, "rows": 1, "cols": 2, "dx": 0.0})),
-            ("instance.array", json!({"id": one, "rows": 2, "cols": 1, "dz": 0.0})),
-            ("instance.move_group", json!({"group": 99, "delta": [1.0, 0.0, 0.0]})),
+            (
+                "instance.array",
+                json!({"id": one, "rows": 0, "cols": 2, "dx": 600.0}),
+            ),
+            (
+                "instance.array",
+                json!({"id": one, "rows": 21, "cols": 1, "dz": 600.0}),
+            ),
+            (
+                "instance.array",
+                json!({"id": one, "rows": 1, "cols": 1, "dx": 600.0}),
+            ),
+            (
+                "instance.array",
+                json!({"id": one, "rows": 1, "cols": 2, "dx": 0.0}),
+            ),
+            (
+                "instance.array",
+                json!({"id": one, "rows": 2, "cols": 1, "dz": 0.0}),
+            ),
+            (
+                "instance.move_group",
+                json!({"group": 99, "delta": [1.0, 0.0, 0.0]}),
+            ),
         ] {
-            assert!(execute(&mut a, cmd, &args).is_err(), "{cmd} {args} must be refused");
+            assert!(
+                execute(&mut a, cmd, &args).is_err(),
+                "{cmd} {args} must be refused"
+            );
             assert_eq!(a.instances, before, "{cmd} must not touch the instances");
         }
 
@@ -2858,13 +3765,34 @@ mod tests {
         for (k, i) in a.instances.iter_mut().enumerate() {
             i.position[0] = k as f64 * 100.0;
         }
-        assert!(execute(&mut a, "instance.distribute", &json!({"ids": [one, two, three], "axis": "x"})).is_err());
+        assert!(
+            execute(
+                &mut a,
+                "instance.distribute",
+                &json!({"ids": [one, two, three], "axis": "x"})
+            )
+            .is_err()
+        );
 
         // A group with a member that is no longer placed is refused as a whole.
-        let g = execute(&mut a, "group.add", &json!({"name": "Run", "members": [one, two]})).unwrap()["id"].as_u64().unwrap() as u32;
+        let g = execute(
+            &mut a,
+            "group.add",
+            &json!({"name": "Run", "members": [one, two]}),
+        )
+        .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
         a.groups[0].members.push(99);
         let before = a.instances.clone();
-        assert!(execute(&mut a, "instance.move_group", &json!({"group": g, "delta": [0.0, 0.0, 10.0]})).is_err());
+        assert!(
+            execute(
+                &mut a,
+                "instance.move_group",
+                &json!({"group": g, "delta": [0.0, 0.0, 10.0]})
+            )
+            .is_err()
+        );
         assert_eq!(a.instances, before);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -2889,9 +3817,18 @@ mod tests {
             .unwrap() as u32;
 
         let parts = a.parts().unwrap();
-        assert_eq!(parts.len(), 3, "left pier, right pier and the strip above the door");
+        assert_eq!(
+            parts.len(),
+            3,
+            "left pier, right pier and the strip above the door"
+        );
         assert!(parts.iter().all(|p| p.owner == wall));
-        let piece = |name: &str| parts.iter().find(|p| p.panel.name == name).unwrap_or_else(|| panic!("no panel “{name}”"));
+        let piece = |name: &str| {
+            parts
+                .iter()
+                .find(|p| p.panel.name == name)
+                .unwrap_or_else(|| panic!("no panel “{name}”"))
+        };
         let left = piece("Wall 1 left");
         assert_eq!(left.origin, [0.0, 0.0, 0.0]);
         assert_eq!(left.size, [1000.0, 2400.0, 100.0]);
@@ -2913,7 +3850,12 @@ mod tests {
         let loaded = Assembly::load(&a.save()).unwrap();
         assert_eq!(loaded.walls[0].openings, a.walls[0].openings);
         assert_eq!(loaded.parts().unwrap().len(), 3);
-        assert!(COMMANDS.iter().any(|(name, help)| *name == "wall.add" && help.contains("openings")), "the command reference lists openings");
+        assert!(
+            COMMANDS
+                .iter()
+                .any(|(name, help)| *name == "wall.add" && help.contains("openings")),
+            "the command reference lists openings"
+        );
     }
 
     #[test]
@@ -2931,8 +3873,17 @@ mod tests {
         )
         .unwrap();
         let parts = a.parts().unwrap();
-        assert_eq!(parts.len(), 4, "left pier, right pier, below and above the window");
-        let piece = |name: &str| parts.iter().find(|p| p.panel.name == name).unwrap_or_else(|| panic!("no panel “{name}”"));
+        assert_eq!(
+            parts.len(),
+            4,
+            "left pier, right pier, below and above the window"
+        );
+        let piece = |name: &str| {
+            parts
+                .iter()
+                .find(|p| p.panel.name == name)
+                .unwrap_or_else(|| panic!("no panel “{name}”"))
+        };
         assert_eq!(piece("Wall 1 left").size, [1000.0, 2500.0, 100.0]);
         assert_eq!(piece("Wall 1 right").origin, [2200.0, 0.0, 0.0]);
         assert_eq!(piece("Wall 1 right").size, [1800.0, 2500.0, 100.0]);
@@ -2969,13 +3920,25 @@ mod tests {
         // Three wall piers, the strip above each door and the skirting stopped at both doorways.
         assert_eq!(parts.len(), 8);
         let names: Vec<&str> = parts.iter().map(|p| p.panel.name.as_str()).collect();
-        for name in ["Wall 1 left", "Wall 1 pier 1", "Wall 1 right", "Wall 1 above 1", "Wall 1 above 2"] {
+        for name in [
+            "Wall 1 left",
+            "Wall 1 pier 1",
+            "Wall 1 right",
+            "Wall 1 above 1",
+            "Wall 1 above 2",
+        ] {
             assert!(names.contains(&name), "no panel “{name}”");
         }
-        let pier = parts.iter().find(|p| p.panel.name == "Wall 1 pier 1").unwrap();
+        let pier = parts
+            .iter()
+            .find(|p| p.panel.name == "Wall 1 pier 1")
+            .unwrap();
         assert_eq!(pier.origin, [1900.0, 0.0, 0.0]);
         assert_eq!(pier.size, [1100.0, 2400.0, 100.0]);
-        let boards: Vec<&Part> = parts.iter().filter(|p| p.panel.material == "Plinth").collect();
+        let boards: Vec<&Part> = parts
+            .iter()
+            .filter(|p| p.panel.material == "Plinth")
+            .collect();
         assert_eq!(boards.len(), 3, "the skirting stops at both door jambs");
         assert_eq!(boards[0].panel.name, "Wall 1 baseboard 1");
         assert_eq!(boards[0].origin, [0.0, 0.0, 100.0]);
@@ -3006,7 +3969,10 @@ mod tests {
         ] {
             let mut args = wall.clone();
             args["openings"] = openings.clone();
-            assert!(execute(&mut a, "wall.add", &args).is_err(), "{openings} must be refused");
+            assert!(
+                execute(&mut a, "wall.add", &args).is_err(),
+                "{openings} must be refused"
+            );
         }
         assert!(a.walls.is_empty(), "a refused wall is not added");
 
@@ -3029,7 +3995,11 @@ mod tests {
         assert!(a.walls[0].openings.is_empty());
         assert_eq!(a.parts().unwrap().len(), 1);
         execute(&mut a, "wall.set", &json!({"id": id, "openings": [{"at": 500.0, "width": 1000.0, "height": 1200.0, "sill": 900.0}]})).unwrap();
-        assert_eq!(a.walls[0].openings[0].kind, OpeningKind::Door, "a missing kind is a door");
+        assert_eq!(
+            a.walls[0].openings[0].kind,
+            OpeningKind::Door,
+            "a missing kind is a door"
+        );
         assert_eq!(a.walls[0].openings[0].sill, 900.0);
         execute(&mut a, "wall.set", &json!({"id": id, "openings": null})).unwrap();
         assert!(a.walls[0].openings.is_empty());
@@ -3044,17 +4014,35 @@ mod tests {
         let right = a.add(&file, None, [100.0, 0.0, 0.0], 0.0).unwrap();
         assert_eq!(a.collisions(1.0).unwrap().len(), 1);
 
-        let r = execute(&mut a, "instance.separate", &json!({"id": right, "from": left})).unwrap();
-        assert_eq!(r["axis"], json!("x"), "X overlaps less than Z, so the shorter push is along X");
+        let r = execute(
+            &mut a,
+            "instance.separate",
+            &json!({"id": right, "from": left}),
+        )
+        .unwrap();
+        assert_eq!(
+            r["axis"],
+            json!("x"),
+            "X overlaps less than Z, so the shorter push is along X"
+        );
         let (_, lhi) = instance_bounds(&a, left);
         let (rlo, _) = instance_bounds(&a, right);
-        assert!((rlo[0] - lhi[0] - 1.0).abs() < 0.01, "a 1 mm gap is left: {}", rlo[0] - lhi[0]);
+        assert!(
+            (rlo[0] - lhi[0] - 1.0).abs() < 0.01,
+            "a 1 mm gap is left: {}",
+            rlo[0] - lhi[0]
+        );
         // Only the instance named first moves.
         assert_eq!(a.instance(left).unwrap().position, [0.0, 0.0, 0.0]);
         assert!(a.collisions(1.0).unwrap().is_empty());
         let report = execute(&mut a, "project.validate", &json!({})).unwrap();
         assert_eq!(report["collisions"], json!([]));
-        assert!(COMMANDS.iter().any(|(name, help)| *name == "instance.separate" && help.contains("gap")), "the command reference lists it");
+        assert!(
+            COMMANDS
+                .iter()
+                .any(|(name, help)| *name == "instance.separate" && help.contains("gap")),
+            "the command reference lists it"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -3076,12 +4064,20 @@ mod tests {
             json!({"ids": [left, right, 99]}),
             json!({"ids": [left]}),
         ] {
-            assert!(execute(&mut a, "instance.separate", &args).is_err(), "{args} must be refused");
+            assert!(
+                execute(&mut a, "instance.separate", &args).is_err(),
+                "{args} must be refused"
+            );
             assert_eq!(a.instances, before, "{args} must not touch the instances");
         }
 
         // Z by request, even though X overlaps less.
-        let r = execute(&mut a, "instance.separate", &json!({"id": right, "from": left, "axis": "z"})).unwrap();
+        let r = execute(
+            &mut a,
+            "instance.separate",
+            &json!({"id": right, "from": left, "axis": "z"}),
+        )
+        .unwrap();
         assert_eq!(r["axis"], json!("z"));
         let (_, lhi) = instance_bounds(&a, left);
         let (rlo, _) = instance_bounds(&a, right);
@@ -3090,7 +4086,14 @@ mod tests {
 
         // Boxes that are already apart are refused: there is nothing to separate.
         let apart = a.add(&file, None, [2000.0, 0.0, 0.0], 0.0).unwrap();
-        assert!(execute(&mut a, "instance.separate", &json!({"id": apart, "from": left})).is_err());
+        assert!(
+            execute(
+                &mut a,
+                "instance.separate",
+                &json!({"id": apart, "from": left})
+            )
+            .is_err()
+        );
         // The pair form names the moving instance first.
         let other = a.add(&file, None, [2010.0, 0.0, 0.0], 0.0).unwrap();
         let r = execute(&mut a, "instance.separate", &json!({"ids": [other, apart]})).unwrap();
@@ -3098,56 +4101,67 @@ mod tests {
         assert!(a.collisions(1.0).unwrap().is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
-#[test]
-fn a_door_against_a_wall_cannot_open() {
-    let dir = scratch("clear-door");
-    let file = part(&dir, 600.0);
-    let mut a = Assembly::new("Kitchen", "");
-    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-    execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
-    let found = a.clearance(1.0).unwrap();
-    assert!(found.iter().any(|f| f.contains("door") && f.contains("Wall")), "{found:?}");
-    let report = execute(&mut a, "project.validate", &json!({})).unwrap();
-    assert!(!report["clearance"].as_array().unwrap().is_empty());
-    std::fs::remove_dir_all(&dir).unwrap();
-}
+    #[test]
+    fn a_door_against_a_wall_cannot_open() {
+        let dir = scratch("clear-door");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
+        let found = a.clearance(1.0).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|f| f.contains("door") && f.contains("Wall")),
+            "{found:?}"
+        );
+        let report = execute(&mut a, "project.validate", &json!({})).unwrap();
+        assert!(!report["clearance"].as_array().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
-#[test]
-fn a_drawer_against_a_wall_cannot_pull_out() {
-    let dir = scratch("clear-drawer");
-    let mut s = design::Session::new(Project::new("Drawers"));
-    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0})).unwrap();
-    s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [200.0], "drawer_depth": 500.0})).unwrap();
-    let file = dir.join("drawers.cabprt");
-    crate::write(&file, s.project.save()).unwrap();
-    let mut a = Assembly::new("Kitchen", "");
-    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-    execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
-    let found = a.clearance(1.0).unwrap();
-    assert!(found.iter().any(|f| f.contains("drawer")), "{found:?}");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
+    #[test]
+    fn a_drawer_against_a_wall_cannot_pull_out() {
+        let dir = scratch("clear-drawer");
+        let mut s = design::Session::new(Project::new("Drawers"));
+        s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+            .unwrap();
+        s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [200.0], "drawer_depth": 500.0})).unwrap();
+        let file = dir.join("drawers.cabprt");
+        crate::write(&file, s.project.save()).unwrap();
+        let mut a = Assembly::new("Kitchen", "");
+        a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        execute(&mut a, "wall.add", &json!({"points": [[-1000.0, 700.0], [2000.0, 700.0]], "height": 2500.0, "thickness": 100.0})).unwrap();
+        let found = a.clearance(1.0).unwrap();
+        assert!(found.iter().any(|f| f.contains("drawer")), "{found:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
-#[test]
-fn a_clear_layout_has_no_clearance_findings() {
-    let dir = scratch("clear-ok");
-    let file = part(&dir, 600.0);
-    let mut a = Assembly::new("Kitchen", "");
-    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-    assert!(a.clearance(1.0).unwrap().is_empty());
-    std::fs::remove_dir_all(&dir).unwrap();
-}
+    #[test]
+    fn a_clear_layout_has_no_clearance_findings() {
+        let dir = scratch("clear-ok");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        assert!(a.clearance(1.0).unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
-#[test]
-fn a_door_opening_into_another_instance_is_reported() {
-    let dir = scratch("clear-instance");
-    let file = part(&dir, 600.0);
-    let mut a = Assembly::new("Kitchen", "");
-    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
-    a.add(&file, Some("Front cabinet"), [600.0, 0.0, 1200.0], 180.0).unwrap();
-    let found = a.clearance(1.0).unwrap();
-    assert!(found.iter().any(|f| f.contains("door") && f.contains("Front cabinet")), "{found:?}");
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
+    #[test]
+    fn a_door_opening_into_another_instance_is_reported() {
+        let dir = scratch("clear-instance");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        a.add(&file, Some("Front cabinet"), [600.0, 0.0, 1200.0], 180.0)
+            .unwrap();
+        let found = a.clearance(1.0).unwrap();
+        assert!(
+            found
+                .iter()
+                .any(|f| f.contains("door") && f.contains("Front cabinet")),
+            "{found:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

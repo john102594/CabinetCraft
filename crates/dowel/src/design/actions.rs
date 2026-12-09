@@ -87,12 +87,22 @@ fn rotate_frame(f: &Frame, axis: usize, deg: f64, center: [f64; 3]) -> Frame {
     };
     let rel = std::array::from_fn(|k| f.origin[k] - center[k]);
     let o = rot(rel);
-    Frame { origin: clean3(std::array::from_fn(|k| o[k] + center[k])), x: rot(f.x), y: rot(f.y), z: rot(f.z) }
+    Frame {
+        origin: clean3(std::array::from_fn(|k| o[k] + center[k])),
+        x: rot(f.x),
+        y: rot(f.y),
+        z: rot(f.z),
+    }
 }
 
 fn tree_frame(pr: &mut Project, id: u32) -> Result<&mut Frame, String> {
-    if pr.cabinets.iter().any(|c| c.id == id) || pr.corners.iter().any(|c| c.id == id) || pr.countertops.iter().any(|c| c.id == id) {
-        return Err(format!("object {id} is a template: rotate and mirror it after “Explode”"));
+    if pr.cabinets.iter().any(|c| c.id == id)
+        || pr.corners.iter().any(|c| c.id == id)
+        || pr.countertops.iter().any(|c| c.id == id)
+    {
+        return Err(format!(
+            "object {id} is a template: rotate and mirror it after “Explode”"
+        ));
     }
     match find_mut(&mut pr.objects, id) {
         Some(Object::Panel(p)) => Ok(&mut p.frame),
@@ -106,18 +116,36 @@ fn tree_frame(pr: &mut Project, id: u32) -> Result<&mut Frame, String> {
 /// so the panel contour is mirrored along its own X axis: x → width − x, and the panel X axis is reversed.
 fn mirror_panel(p: &mut FreePanel, axis: usize, at: f64) -> Result<(), String> {
     let w = contour::bounds(&p.segs).ok_or("empty contour")?.1[0];
-    let m = |v: [f64; 3]| { let mut r = v; r[axis] = -r[axis]; r };
+    let m = |v: [f64; 3]| {
+        let mut r = v;
+        r[axis] = -r[axis];
+        r
+    };
     let f = p.frame;
     let (mx, my, mz) = (m(f.x), m(f.y), m(f.z));
     let mut origin = f.origin;
     origin[axis] = 2.0 * at - origin[axis];
-    p.frame = Frame { origin: clean3(std::array::from_fn(|k| origin[k] + mx[k] * w)), x: clean3(mx.map(|v| -v)), y: clean3(my), z: clean3(mz) };
+    p.frame = Frame {
+        origin: clean3(std::array::from_fn(|k| origin[k] + mx[k] * w)),
+        x: clean3(mx.map(|v| -v)),
+        y: clean3(my),
+        z: clean3(mz),
+    };
     let fx = |q: [f64; 2]| [clean(w - q[0]), q[1]];
-    p.segs = p.segs.iter().map(|s| match *s {
-        Seg::Line { a, b } => Seg::Line { a: fx(a), b: fx(b) },
-        Seg::Arc { a, b, c, ccw } => Seg::Arc { a: fx(a), b: fx(b), c: fx(c), ccw: !ccw },
-        Seg::Circle { c, r } => Seg::Circle { c: fx(c), r },
-    }).collect();
+    p.segs = p
+        .segs
+        .iter()
+        .map(|s| match *s {
+            Seg::Line { a, b } => Seg::Line { a: fx(a), b: fx(b) },
+            Seg::Arc { a, b, c, ccw } => Seg::Arc {
+                a: fx(a),
+                b: fx(b),
+                c: fx(c),
+                ccw: !ccw,
+            },
+            Seg::Circle { c, r } => Seg::Circle { c: fx(c), r },
+        })
+        .collect();
     for h in &mut p.holes {
         h.pos[0] = clean(w - h.pos[0]);
         h.dir[0] = -h.dir[0];
@@ -134,7 +162,10 @@ fn mirror_object(o: &mut Object, axis: usize, at: f64) -> Result<(), String> {
     match o {
         Object::Panel(p) => mirror_panel(p, axis, at),
         // Mirrored hardware is a different product (left/right): it is placed from the library.
-        Object::Furniture(f) => Err(format!("“{}”: hardware is not mirrored — insert the mirrored version from the library", f.name)),
+        Object::Furniture(f) => Err(format!(
+            "“{}”: hardware is not mirrored — insert the mirrored version from the library",
+            f.name
+        )),
         // Block: its panels are mirrored in project coordinates, the block position becomes zero.
         Object::Block(b) => {
             let f = b.frame;
@@ -199,14 +230,20 @@ fn reparent(pr: &mut Project, ids: &[u32], to: Option<u32>) -> Result<(), String
         if Some(id) == to {
             return Err(format!("object {id} cannot go into itself"));
         }
-        if pr.cabinets.iter().any(|c| c.id == id) || pr.corners.iter().any(|c| c.id == id) || pr.countertops.iter().any(|c| c.id == id) {
-            return Err(format!("object {id} is a template: move it into a block after “Explode”"));
+        if pr.cabinets.iter().any(|c| c.id == id)
+            || pr.corners.iter().any(|c| c.id == id)
+            || pr.countertops.iter().any(|c| c.id == id)
+        {
+            return Err(format!(
+                "object {id} is a template: move it into a block after “Explode”"
+            ));
         }
         // Already there: nothing changes (the rows keep their order, no undo step).
         if parent_of(&pr.objects, id, None) == Some(to) {
             continue;
         }
-        let from = parent_world(&pr.objects, id, Frame::IDENTITY).ok_or_else(|| format!("no object {id}"))?;
+        let from = parent_world(&pr.objects, id, Frame::IDENTITY)
+            .ok_or_else(|| format!("no object {id}"))?;
         // A block can't go into one of its own blocks.
         if let (Some(to), Some(Object::Block(b))) = (to, find_mut(&mut pr.objects, id))
             && find_mut(&mut b.children, to).is_some()
@@ -219,11 +256,18 @@ fn reparent(pr: &mut Project, ids: &[u32], to: Option<u32>) -> Result<(), String
             None => pr.objects.push(o),
             Some(to) => {
                 let at = parent_world(&pr.objects, to, Frame::IDENTITY);
-                let Some(Object::Block(b)) = find_mut(&mut pr.objects, to) else { return Err(format!("no block {to}")) };
+                let Some(Object::Block(b)) = find_mut(&mut pr.objects, to) else {
+                    return Err(format!("no block {to}"));
+                };
                 let world = at.unwrap_or(Frame::IDENTITY).then(&b.frame);
                 let f = frame_mut(&mut o);
                 let r = world.relative(f);
-                *f = Frame { origin: clean3(r.origin), x: clean3(r.x), y: clean3(r.y), z: clean3(r.z) };
+                *f = Frame {
+                    origin: clean3(r.origin),
+                    x: clean3(r.x),
+                    y: clean3(r.y),
+                    z: clean3(r.z),
+                };
                 b.children.push(o);
             }
         }
@@ -241,7 +285,9 @@ fn duplicate(pr: &mut Project, id: u32) -> Result<u32, String> {
     } else if let Some(c) = pr.countertops.iter().find(|c| c.id == id).cloned() {
         pr.countertops.push(super::Countertop { id: new, ..c });
     } else {
-        let mut o = find_mut(&mut pr.objects, id).ok_or_else(|| format!("no object {id}"))?.clone();
+        let mut o = find_mut(&mut pr.objects, id)
+            .ok_or_else(|| format!("no object {id}"))?
+            .clone();
         let mut next = new;
         renumber(&mut o, &mut next);
         pr.objects.push(o);
@@ -268,12 +314,25 @@ fn renumber(o: &mut Object, next: &mut u32) {
 }
 
 fn remove_any(pr: &mut Project, id: u32) -> Result<(), String> {
-    let before = (pr.cabinets.len(), pr.corners.len(), pr.countertops.len(), pr.sliding.len());
+    let before = (
+        pr.cabinets.len(),
+        pr.corners.len(),
+        pr.countertops.len(),
+        pr.sliding.len(),
+    );
     pr.cabinets.retain(|c| c.id != id);
     pr.corners.retain(|c| c.id != id);
     pr.countertops.retain(|c| c.id != id);
     pr.sliding.retain(|s| s.id != id);
-    if before != (pr.cabinets.len(), pr.corners.len(), pr.countertops.len(), pr.sliding.len()) || remove(&mut pr.objects, id).is_some() {
+    if before
+        != (
+            pr.cabinets.len(),
+            pr.corners.len(),
+            pr.countertops.len(),
+            pr.sliding.len(),
+        )
+        || remove(&mut pr.objects, id).is_some()
+    {
         Ok(())
     } else {
         Err(format!("no object {id}"))
@@ -305,7 +364,8 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
             for &id in &a.ids {
                 tree_frame(pr, id)?;
                 let target = if a.copy { duplicate(pr, id)? } else { id };
-                let o = find_mut(&mut pr.objects, target).ok_or_else(|| format!("no object {target}"))?;
+                let o = find_mut(&mut pr.objects, target)
+                    .ok_or_else(|| format!("no object {target}"))?;
                 mirror_object(o, axis, a.at)?;
                 out.push(target);
             }
@@ -333,26 +393,48 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
         "object.reparent" => {
             let to = match p.get("block") {
                 None | Some(Value::Null) => None,
-                Some(v) => Some(v.as_u64().and_then(|v| u32::try_from(v).ok()).ok_or("block: a block number or null (the root)")?),
+                Some(v) => Some(
+                    v.as_u64()
+                        .and_then(|v| u32::try_from(v).ok())
+                        .ok_or("block: a block number or null (the root)")?,
+                ),
             };
             reparent(pr, &a.ids, to)?;
         }
         "block.create" => {
             let mut children = Vec::new();
             for &id in &a.ids {
-                if pr.cabinets.iter().any(|c| c.id == id) || pr.corners.iter().any(|c| c.id == id) || pr.countertops.iter().any(|c| c.id == id) {
-                    return Err(format!("object {id} is a template: put it into a block after “Explode”"));
+                if pr.cabinets.iter().any(|c| c.id == id)
+                    || pr.corners.iter().any(|c| c.id == id)
+                    || pr.countertops.iter().any(|c| c.id == id)
+                {
+                    return Err(format!(
+                        "object {id} is a template: put it into a block after “Explode”"
+                    ));
                 }
                 // shortcut: an object from a nested block moves into the new block ignoring the old block's position.
-                children.push(remove(&mut pr.objects, id).ok_or_else(|| format!("no object {id}"))?);
+                children
+                    .push(remove(&mut pr.objects, id).ok_or_else(|| format!("no object {id}"))?);
             }
             let id = pr.next_id();
-            let name = if a.name.is_empty() { crate::i18n::t(format!("Block {id}")) } else { a.name };
-            pr.objects.push(Object::Block(Block { id, name, frame: Frame::IDENTITY, children }));
+            let name = if a.name.is_empty() {
+                crate::i18n::t(format!("Block {id}"))
+            } else {
+                a.name
+            };
+            pr.objects.push(Object::Block(Block {
+                id,
+                name,
+                frame: Frame::IDENTITY,
+                children,
+            }));
             return Ok(json!({ "id": id }));
         }
         "block.explode" => {
-            let id = p.get("id").and_then(Value::as_u64).ok_or("a block id is required")? as u32;
+            let id = p
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or("a block id is required")? as u32;
             if !matches!(find_mut(&mut pr.objects, id), Some(Object::Block(_))) {
                 return Err(format!("no block {id}"));
             }

@@ -14,7 +14,12 @@ enum Row {
     Part(usize),
     Furniture(u32, String),
     /// Group: title, key for the expanded state, block number (if it's a project block), contents.
-    Group { title: String, key: String, block: Option<u32>, rows: Vec<Row> },
+    Group {
+        title: String,
+        key: String,
+        block: Option<u32>,
+        rows: Vec<Row>,
+    },
 }
 
 impl Row {
@@ -48,7 +53,11 @@ struct Dragged(u32);
 
 /// A tree row's name: selectable, and draggable to another group when it is a project object (`id`, not 0).
 fn row_label(ui: &mut egui::Ui, selected: bool, text: String, id: u32) -> egui::Response {
-    let sense = if id != 0 { egui::Sense::click_and_drag() } else { egui::Sense::click() };
+    let sense = if id != 0 {
+        egui::Sense::click_and_drag()
+    } else {
+        egui::Sense::click()
+    };
     let r = ui.add(egui::Button::selectable(selected, text).sense(sense));
     if id != 0 {
         r.dnd_set_drag_payload(Dragged(id));
@@ -68,14 +77,34 @@ fn kind_title(k: Kind) -> &'static str {
 
 /// Template parts (cabinet, corner module, countertop) by role; a single group — without subgroups.
 fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
-    let mine: Vec<usize> = (0..parts.len()).filter(|&i| parts[i].owner == owner && parts[i].id == 0).collect();
-    let kinds: Vec<Kind> = [Kind::Body, Kind::Back, Kind::Door, Kind::Drawer, Kind::Sliding].into_iter().filter(|k| mine.iter().any(|&i| parts[i].kind == *k)).collect();
+    let mine: Vec<usize> = (0..parts.len())
+        .filter(|&i| parts[i].owner == owner && parts[i].id == 0)
+        .collect();
+    let kinds: Vec<Kind> = [
+        Kind::Body,
+        Kind::Back,
+        Kind::Door,
+        Kind::Drawer,
+        Kind::Sliding,
+    ]
+    .into_iter()
+    .filter(|k| mine.iter().any(|&i| parts[i].kind == *k))
+    .collect();
     if kinds.len() <= 1 {
         return mine.into_iter().map(Row::Part).collect();
     }
     kinds
         .into_iter()
-        .map(|k| Row::Group { title: kind_title(k).into(), key: format!("t{owner}{k:?}"), block: None, rows: mine.iter().filter(|&&i| parts[i].kind == k).map(|&i| Row::Part(i)).collect() })
+        .map(|k| Row::Group {
+            title: kind_title(k).into(),
+            key: format!("t{owner}{k:?}"),
+            block: None,
+            rows: mine
+                .iter()
+                .filter(|&&i| parts[i].kind == k)
+                .map(|&i| Row::Part(i))
+                .collect(),
+        })
         .collect()
 }
 
@@ -84,10 +113,32 @@ fn object_rows(parts: &[Part], objects: &[Object]) -> Vec<Row> {
     objects
         .iter()
         .map(|o| match o {
-            Object::Block(b) => Row::Group { title: format!("Block: {}", b.name), key: format!("b{}", b.id), block: Some(b.id), rows: object_rows(parts, &b.children) },
+            Object::Block(b) => Row::Group {
+                title: format!("Block: {}", b.name),
+                key: format!("b{}", b.id),
+                block: Some(b.id),
+                rows: object_rows(parts, &b.children),
+            },
             Object::Panel(p) => {
-                let mine: Vec<Row> = (0..parts.len()).filter(|&i| parts[i].id == p.id).map(Row::Part).collect();
-                if mine.len() == 1 { mine.into_iter().next().unwrap_or(Row::Group { title: String::new(), key: String::new(), block: None, rows: Vec::new() }) } else { Row::Group { title: format!("Panel: {}", p.name), key: format!("p{}", p.id), block: None, rows: mine } }
+                let mine: Vec<Row> = (0..parts.len())
+                    .filter(|&i| parts[i].id == p.id)
+                    .map(Row::Part)
+                    .collect();
+                if mine.len() == 1 {
+                    mine.into_iter().next().unwrap_or(Row::Group {
+                        title: String::new(),
+                        key: String::new(),
+                        block: None,
+                        rows: Vec::new(),
+                    })
+                } else {
+                    Row::Group {
+                        title: format!("Panel: {}", p.name),
+                        key: format!("p{}", p.id),
+                        block: None,
+                        rows: mine,
+                    }
+                }
             }
             Object::Furniture(f) => Row::Furniture(f.id, f.name.clone()),
         })
@@ -103,17 +154,43 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
                 owners.push(p.owner);
             }
         }
-        return owners.into_iter().map(|o| Row::Group { title: "Bazis model".into(), key: format!("o{o}"), block: None, rows: (0..parts.len()).filter(|&i| parts[i].owner == o).map(Row::Part).collect() }).collect();
+        return owners
+            .into_iter()
+            .map(|o| Row::Group {
+                title: "Bazis model".into(),
+                key: format!("o{o}"),
+                block: None,
+                rows: (0..parts.len())
+                    .filter(|&i| parts[i].owner == o)
+                    .map(Row::Part)
+                    .collect(),
+            })
+            .collect();
     };
     let mut rows = Vec::new();
     for c in &pr.cabinets {
-        rows.push(Row::Group { title: format!("Cabinet: {}", c.name), key: format!("c{}", c.id), block: None, rows: template_rows(parts, c.id) });
+        rows.push(Row::Group {
+            title: format!("Cabinet: {}", c.name),
+            key: format!("c{}", c.id),
+            block: None,
+            rows: template_rows(parts, c.id),
+        });
     }
     for c in &pr.corners {
-        rows.push(Row::Group { title: format!("Corner unit: {}", c.name), key: format!("c{}", c.id), block: None, rows: template_rows(parts, c.id) });
+        rows.push(Row::Group {
+            title: format!("Corner unit: {}", c.name),
+            key: format!("c{}", c.id),
+            block: None,
+            rows: template_rows(parts, c.id),
+        });
     }
     for c in &pr.countertops {
-        rows.push(Row::Group { title: format!("Countertop: {}", c.name), key: format!("c{}", c.id), block: None, rows: template_rows(parts, c.id) });
+        rows.push(Row::Group {
+            title: format!("Countertop: {}", c.name),
+            key: format!("c{}", c.id),
+            block: None,
+            rows: template_rows(parts, c.id),
+        });
     }
     rows.extend(object_rows(parts, &pr.objects));
     rows
@@ -122,9 +199,24 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
 impl App {
     fn eye(&self, ui: &mut egui::Ui, idx: &[usize], acts: &mut Acts) {
         let parts = self.parts.as_ref().map(Vec::as_slice).unwrap_or_default();
-        let hidden = !idx.is_empty() && idx.iter().all(|&i| self.hidden.contains(&Sel::of(parts, i)));
-        let tip = if hidden { "Show" } else { "Hide in 3D and the front view (stays in parts and cutting)" };
-        if icons::button(ui, if hidden { Icon::EyeOff } else { Icon::Eye }, 18.0, tip, false).clicked() {
+        let hidden = !idx.is_empty()
+            && idx
+                .iter()
+                .all(|&i| self.hidden.contains(&Sel::of(parts, i)));
+        let tip = if hidden {
+            "Show"
+        } else {
+            "Hide in 3D and the front view (stays in parts and cutting)"
+        };
+        if icons::button(
+            ui,
+            if hidden { Icon::EyeOff } else { Icon::Eye },
+            18.0,
+            tip,
+            false,
+        )
+        .clicked()
+        {
             acts.toggle = Some(idx.to_vec());
         }
     }
@@ -138,7 +230,12 @@ impl App {
                     let p = &parts[*i].panel;
                     ui.horizontal(|ui| {
                         self.eye(ui, &[*i], acts);
-                        let r = row_label(ui, all.contains(i), format!("{} {}", p.pos, p.name).trim().to_string(), parts[*i].id);
+                        let r = row_label(
+                            ui,
+                            all.contains(i),
+                            format!("{} {}", p.pos, p.name).trim().to_string(),
+                            parts[*i].id,
+                        );
                         if r.clicked() {
                             acts.select = Some(vec![*i]);
                             acts.add = ui.input(|i| i.modifiers.command);
@@ -152,17 +249,34 @@ impl App {
                 Row::Furniture(id, name) => {
                     ui.horizontal(|ui| {
                         ui.add_space(22.0);
-                        if row_label(ui, self.furniture_sel == Some(*id), crate::i18n::t(format!("Hardware: {name}")), *id).clicked() {
+                        if row_label(
+                            ui,
+                            self.furniture_sel == Some(*id),
+                            crate::i18n::t(format!("Hardware: {name}")),
+                            *id,
+                        )
+                        .clicked()
+                        {
                             acts.furniture = Some(*id);
                         }
                     });
                 }
-                Row::Group { title, key, block, rows } => {
+                Row::Group {
+                    title,
+                    key,
+                    block,
+                    rows,
+                } => {
                     let mut idx = Vec::new();
                     row.parts(&mut idx);
                     let id = ui.make_persistent_id(("structure", key));
                     let open_sel = idx.iter().any(|i| all.contains(i));
-                    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+                    let mut state =
+                        egui::collapsing_header::CollapsingState::load_with_default_open(
+                            ui.ctx(),
+                            id,
+                            false,
+                        );
                     if open_sel && all.len() == 1 {
                         state.set_open(true);
                     }
@@ -170,13 +284,25 @@ impl App {
                         .show_header(ui, |ui| {
                             self.eye(ui, &idx, acts);
                             let chosen = !idx.is_empty() && idx.iter().all(|i| all.contains(i));
-                            let r = row_label(ui, chosen, crate::i18n::t(format!("{title} ({})", idx.len())), block.unwrap_or(0));
+                            let r = row_label(
+                                ui,
+                                chosen,
+                                crate::i18n::t(format!("{title} ({})", idx.len())),
+                                block.unwrap_or(0),
+                            );
                             // A project block takes what is dropped on its name.
                             if let Some(b) = block {
                                 if r.dnd_hover_payload::<Dragged>().is_some_and(|d| d.0 != *b) {
-                                    ui.painter().rect_stroke(r.rect, 2.0, egui::Stroke::new(1.5, crate::viewport::GUIDE), egui::StrokeKind::Outside);
+                                    ui.painter().rect_stroke(
+                                        r.rect,
+                                        2.0,
+                                        egui::Stroke::new(1.5, crate::viewport::GUIDE),
+                                        egui::StrokeKind::Outside,
+                                    );
                                 }
-                                if let Some(d) = r.dnd_release_payload::<Dragged>().filter(|d| d.0 != *b) {
+                                if let Some(d) =
+                                    r.dnd_release_payload::<Dragged>().filter(|d| d.0 != *b)
+                                {
                                     acts.reparent = Some((d.0, Some(*b)));
                                 }
                             }
@@ -188,7 +314,9 @@ impl App {
                                 r.context_menu(|ui| {
                                     let name = title.strip_prefix("Block: ").unwrap_or(title);
                                     ui.label(crate::i18n::t("Group name"));
-                                    if let Some(n) = crate::editors::text_field(ui, ("block_name", *b), name) {
+                                    if let Some(n) =
+                                        crate::editors::text_field(ui, ("block_name", *b), name)
+                                    {
                                         acts.rename = Some((*b, n));
                                     }
                                     if ui.button(crate::i18n::t("Ungroup")).clicked() {
@@ -212,13 +340,37 @@ impl App {
         let selected_block = self.selected_block();
         let mut acts = Acts::default();
         ui.horizontal_wrapped(|ui| {
-            if ui.add_enabled(editable && !self.targets().is_empty(), egui::Button::new(crate::i18n::t("Group"))).on_hover_text(crate::i18n::t("Group the selection into a block: it moves and copies together")).clicked() {
+            if ui
+                .add_enabled(
+                    editable && !self.targets().is_empty(),
+                    egui::Button::new(crate::i18n::t("Group")),
+                )
+                .on_hover_text(crate::i18n::t(
+                    "Group the selection into a block: it moves and copies together",
+                ))
+                .clicked()
+            {
                 acts.menu = Some(MenuAct::Block);
             }
-            if ui.add_enabled(editable && selected_block.is_some(), egui::Button::new(crate::i18n::t("Ungroup"))).on_hover_text(crate::i18n::t("Select a group (click its name) — its contents move one level up")).clicked() {
+            if ui
+                .add_enabled(
+                    editable && selected_block.is_some(),
+                    egui::Button::new(crate::i18n::t("Ungroup")),
+                )
+                .on_hover_text(crate::i18n::t(
+                    "Select a group (click its name) — its contents move one level up",
+                ))
+                .clicked()
+            {
                 acts.ungroup = selected_block;
             }
-            if ui.add_enabled(!self.hidden.is_empty(), egui::Button::new(crate::i18n::t("Show hidden"))).clicked() {
+            if ui
+                .add_enabled(
+                    !self.hidden.is_empty(),
+                    egui::Button::new(crate::i18n::t("Show hidden")),
+                )
+                .clicked()
+            {
                 acts.toggle = Some(Vec::new());
             }
         });
@@ -226,9 +378,12 @@ impl App {
         self.rows(ui, &rows, &mut acts);
         // While something is dragged: a place to drop it at the top level, out of every block.
         if editable && egui::DragAndDrop::has_payload_of_type::<Dragged>(ui.ctx()) {
-            let (_, r) = ui.dnd_drop_zone::<Dragged, ()>(egui::Frame::new().inner_margin(6), |ui| {
-                ui.weak(crate::i18n::t("Drop here — out of the block, to the top level"));
-            });
+            let (_, r) =
+                ui.dnd_drop_zone::<Dragged, ()>(egui::Frame::new().inner_margin(6), |ui| {
+                    ui.weak(crate::i18n::t(
+                        "Drop here — out of the block, to the top level",
+                    ));
+                });
             if let Some(d) = r {
                 acts.reparent = Some((d.0, None));
             }
@@ -246,7 +401,13 @@ impl App {
             for o in objects {
                 if let Object::Block(b) = o {
                     let mut idx = Vec::new();
-                    Row::Group { title: String::new(), key: String::new(), block: None, rows: object_rows(parts, &b.children) }.parts(&mut idx);
+                    Row::Group {
+                        title: String::new(),
+                        key: String::new(),
+                        block: None,
+                        rows: object_rows(parts, &b.children),
+                    }
+                    .parts(&mut idx);
                     idx.sort_unstable();
                     if !idx.is_empty() && idx == sel {
                         return Some(b.id);
@@ -320,7 +481,9 @@ impl App {
 
     /// Parts hidden by the eye: their indices in the current list.
     pub(crate) fn hidden_parts(&self) -> HashSet<usize> {
-        let Ok(parts) = &self.parts else { return HashSet::new() };
+        let Ok(parts) = &self.parts else {
+            return HashSet::new();
+        };
         self.hidden.iter().filter_map(|s| s.find(parts)).collect()
     }
 }

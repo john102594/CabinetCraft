@@ -264,8 +264,23 @@ pub fn fixing_height(c: &Cabinet) -> f64 {
 
 /// A mounting view: its box in the cabinet's frame.
 fn view(id: u32, name: String, origin: [f64; 3], size: [f64; 3]) -> (Furniture, Frame) {
-    let f = Furniture { id, name, kind: VIEW_KIND.into(), source: String::new(), frame: Frame::IDENTITY, holes: Vec::new(), lo: [0.0; 3], hi: size };
-    (f, Frame { origin, ..Frame::IDENTITY })
+    let f = Furniture {
+        id,
+        name,
+        kind: VIEW_KIND.into(),
+        source: String::new(),
+        frame: Frame::IDENTITY,
+        holes: Vec::new(),
+        lo: [0.0; 3],
+        hi: size,
+    };
+    (
+        f,
+        Frame {
+            origin,
+            ..Frame::IDENTITY
+        },
+    )
 }
 
 /// 3D furniture views of the mounting: the French cleat, the hanging rail, the suspension rods and their ceiling plates.
@@ -285,7 +300,16 @@ pub fn views(c: &Cabinet) -> Vec<(Furniture, Frame)> {
             }
             // On the wall behind the cabinet: the profile stands off it by its own height.
             let z = -(clearance + bar.offset.max(0.0) + hgt);
-            out.push(view(c.id, crate::i18n::t("French cleat"), [o[0] + (c.width - len) / 2.0, o[1] + fixing_height(c) - hgt / 2.0, o[2] + z], [len, hgt, hgt]));
+            out.push(view(
+                c.id,
+                crate::i18n::t("French cleat"),
+                [
+                    o[0] + (c.width - len) / 2.0,
+                    o[1] + fixing_height(c) - hgt / 2.0,
+                    o[2] + z,
+                ],
+                [len, hgt, hgt],
+            ));
         }
         MountKind::HangingRail => {
             let rail = c.rail.unwrap_or_else(Cleat::rail);
@@ -294,23 +318,50 @@ pub fn views(c: &Cabinet) -> Vec<(Furniture, Frame)> {
                 return out;
             }
             let z = -(clearance + rail.offset.max(0.0) + dia);
-            out.push(view(c.id, crate::i18n::t("Hanging rail"), [o[0] + (c.width - len) / 2.0, o[1] + fixing_height(c) - dia / 2.0, o[2] + z], [len, dia, dia]));
+            out.push(view(
+                c.id,
+                crate::i18n::t("Hanging rail"),
+                [
+                    o[0] + (c.width - len) / 2.0,
+                    o[1] + fixing_height(c) - dia / 2.0,
+                    o[2] + z,
+                ],
+                [len, dia, dia],
+            ));
         }
         MountKind::Suspended => {
             // The ceiling is not part of the part file: the clearance is the visible gap above the cabinet.
             let len = clearance.max(100.0);
             let (w, d) = (c.width, c.depth);
             let (ix, iz) = ((w / 4.0).min(50.0), (d / 4.0).min(50.0));
-            let xs: Vec<f64> = if w > 1200.0 { vec![ix, w / 2.0, w - ix] } else { vec![ix, w - ix] };
+            let xs: Vec<f64> = if w > 1200.0 {
+                vec![ix, w / 2.0, w - ix]
+            } else {
+                vec![ix, w - ix]
+            };
             for &x in &xs {
                 for z in [iz, d - iz] {
-                    out.push(view(c.id, crate::i18n::t("Suspension rod"), [o[0] + x - 10.0, o[1] + c.height, o[2] + z - 10.0], [20.0, len, 20.0]));
-                    out.push(view(c.id, crate::i18n::t("Ceiling plate"), [o[0] + x - 40.0, o[1] + c.height + len, o[2] + z - 40.0], [80.0, 4.0, 80.0]));
+                    out.push(view(
+                        c.id,
+                        crate::i18n::t("Suspension rod"),
+                        [o[0] + x - 10.0, o[1] + c.height, o[2] + z - 10.0],
+                        [20.0, len, 20.0],
+                    ));
+                    out.push(view(
+                        c.id,
+                        crate::i18n::t("Ceiling plate"),
+                        [o[0] + x - 40.0, o[1] + c.height + len, o[2] + z - 40.0],
+                        [80.0, 4.0, 80.0],
+                    ));
                 }
             }
         }
         // Screws, dowels and the legs are not drawn as a second model.
-        MountKind::Standing | MountKind::Anchored | MountKind::AdjustableLegs | MountKind::BuiltIn | MountKind::Island => {}
+        MountKind::Standing
+        | MountKind::Anchored
+        | MountKind::AdjustableLegs
+        | MountKind::BuiltIn
+        | MountKind::Island => {}
     }
     out
 }

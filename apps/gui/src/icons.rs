@@ -84,10 +84,12 @@ impl Pen<'_> {
         Stroke::new(self.w, c)
     }
     fn l(&self, x1: f32, y1: f32, x2: f32, y2: f32) {
-        self.p.line_segment([self.at(x1, y1), self.at(x2, y2)], self.st(self.base));
+        self.p
+            .line_segment([self.at(x1, y1), self.at(x2, y2)], self.st(self.base));
     }
     fn la(&self, x1: f32, y1: f32, x2: f32, y2: f32) {
-        self.p.line_segment([self.at(x1, y1), self.at(x2, y2)], self.st(self.acc));
+        self.p
+            .line_segment([self.at(x1, y1), self.at(x2, y2)], self.st(self.acc));
     }
     fn poly(&self, pts: &[(f32, f32)], closed: bool, c: Color32) {
         let mut v: Vec<Pos2> = pts.iter().map(|(x, y)| self.at(*x, *y)).collect();
@@ -97,7 +99,8 @@ impl Pen<'_> {
         self.p.line(v, self.st(c));
     }
     fn c(&self, x: f32, y: f32, r: f32, c: Color32) {
-        self.p.circle_stroke(self.at(x, y), r * self.sc(), self.st(c));
+        self.p
+            .circle_stroke(self.at(x, y), r * self.sc(), self.st(c));
     }
     fn fill_c(&self, x: f32, y: f32, r: f32, c: Color32) {
         self.p.circle_filled(self.at(x, y), r * self.sc(), c);
@@ -117,10 +120,18 @@ impl Pen<'_> {
         self.poly(&[(x, y), (x + w, y), (x + w, y + h), (x, y + h)], true, c);
     }
     fn fill_rect(&self, x: f32, y: f32, w: f32, h: f32, c: Color32) {
-        self.p.rect_filled(Rect::from_min_max(self.at(x, y), self.at(x + w, y + h)), 0.0, c);
+        self.p.rect_filled(
+            Rect::from_min_max(self.at(x, y), self.at(x + w, y + h)),
+            0.0,
+            c,
+        );
     }
     fn fill_poly(&self, pts: &[(f32, f32)], c: Color32) {
-        self.p.add(egui::Shape::convex_polygon(pts.iter().map(|(x, y)| self.at(*x, *y)).collect(), c, Stroke::NONE));
+        self.p.add(egui::Shape::convex_polygon(
+            pts.iter().map(|(x, y)| self.at(*x, *y)).collect(),
+            c,
+            Stroke::NONE,
+        ));
     }
     fn dot(&self, x: f32, y: f32) {
         self.fill_c(x, y, 1.6, self.pt);
@@ -132,7 +143,14 @@ impl Pen<'_> {
         let l = (dx * dx + dy * dy).sqrt().max(1e-3);
         let (ux, uy) = (dx / l, dy / l);
         let (nx, ny) = (-uy, ux);
-        self.tri([(x, y), (x - ux * 3.0 + nx * 1.4, y - uy * 3.0 + ny * 1.4), (x - ux * 3.0 - nx * 1.4, y - uy * 3.0 - ny * 1.4)], c);
+        self.tri(
+            [
+                (x, y),
+                (x - ux * 3.0 + nx * 1.4, y - uy * 3.0 + ny * 1.4),
+                (x - ux * 3.0 - nx * 1.4, y - uy * 3.0 - ny * 1.4),
+            ],
+            c,
+        );
     }
     /// Cabinet from the front: side panels, top, bottom, plinth (`plinth`) — from `y0` to `y1`.
     fn carcass(&self, x0: f32, y0: f32, x1: f32, y1: f32, plinth: f32) {
@@ -144,8 +162,16 @@ impl Pen<'_> {
     /// Bar in axonometry: front face `w × h` at (x, y), depth `d` up and to the right.
     fn boxy(&self, x: f32, y: f32, w: f32, h: f32, d: f32, c: Color32) {
         self.rect(x, y, w, h, c);
-        self.poly(&[(x, y), (x + d, y - d), (x + w + d, y - d), (x + w, y)], false, c);
-        self.poly(&[(x + w + d, y - d), (x + w + d, y + h - d), (x + w, y + h)], false, c);
+        self.poly(
+            &[(x, y), (x + d, y - d), (x + w + d, y - d), (x + w, y)],
+            false,
+            c,
+        );
+        self.poly(
+            &[(x + w + d, y - d), (x + w + d, y + h - d), (x + w, y + h)],
+            false,
+            c,
+        );
     }
 }
 
@@ -153,22 +179,64 @@ impl Pen<'_> {
 pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
     let alpha = |c: Color32| if dim { c.gamma_multiply(0.35) } else { c };
     let t = crate::theme::current();
-    let pen = Pen { p, r: rect, w: (rect.width() / 16.0).clamp(1.0, 1.6), base: alpha(t.text()), acc: alpha(t.accent()), pt: alpha(Color32::from_rgb(0xf5, 0x9e, 0x3b)) };
+    let pen = Pen {
+        p,
+        r: rect,
+        w: (rect.width() / 16.0).clamp(1.0, 1.6),
+        base: alpha(t.text()),
+        acc: alpha(t.accent()),
+        pt: alpha(Color32::from_rgb(0xf5, 0x9e, 0x3b)),
+    };
     let (b, a) = (pen.base, pen.acc);
     use Icon::*;
     match icon {
         New => {
-            pen.poly(&[(6.0, 3.0), (15.0, 3.0), (19.0, 7.0), (19.0, 21.0), (6.0, 21.0)], true, b);
+            pen.poly(
+                &[
+                    (6.0, 3.0),
+                    (15.0, 3.0),
+                    (19.0, 7.0),
+                    (19.0, 21.0),
+                    (6.0, 21.0),
+                ],
+                true,
+                b,
+            );
             pen.poly(&[(15.0, 3.0), (15.0, 7.0), (19.0, 7.0)], false, b);
             pen.la(12.5, 11.0, 12.5, 17.0);
             pen.la(9.5, 14.0, 15.5, 14.0);
         }
         Open => {
-            pen.poly(&[(3.0, 6.0), (9.0, 6.0), (11.0, 8.0), (20.0, 8.0), (20.0, 19.0), (3.0, 19.0)], true, b);
-            pen.poly(&[(3.0, 19.0), (6.0, 11.0), (22.0, 11.0), (20.0, 19.0)], false, a);
+            pen.poly(
+                &[
+                    (3.0, 6.0),
+                    (9.0, 6.0),
+                    (11.0, 8.0),
+                    (20.0, 8.0),
+                    (20.0, 19.0),
+                    (3.0, 19.0),
+                ],
+                true,
+                b,
+            );
+            pen.poly(
+                &[(3.0, 19.0), (6.0, 11.0), (22.0, 11.0), (20.0, 19.0)],
+                false,
+                a,
+            );
         }
         Save | SaveAs => {
-            pen.poly(&[(4.0, 4.0), (17.0, 4.0), (20.0, 7.0), (20.0, 20.0), (4.0, 20.0)], true, b);
+            pen.poly(
+                &[
+                    (4.0, 4.0),
+                    (17.0, 4.0),
+                    (20.0, 7.0),
+                    (20.0, 20.0),
+                    (4.0, 20.0),
+                ],
+                true,
+                b,
+            );
             pen.rect(8.0, 4.0, 8.0, 5.0, b);
             pen.rect(7.0, 13.0, 10.0, 7.0, b);
             if icon == SaveAs {
@@ -185,7 +253,17 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             pen.arrow_tip(19.0, 9.0, 1.0, 2.5, b);
         }
         Export => {
-            pen.poly(&[(5.0, 3.0), (14.0, 3.0), (18.0, 7.0), (18.0, 21.0), (5.0, 21.0)], true, b);
+            pen.poly(
+                &[
+                    (5.0, 3.0),
+                    (14.0, 3.0),
+                    (18.0, 7.0),
+                    (18.0, 21.0),
+                    (5.0, 21.0),
+                ],
+                true,
+                b,
+            );
             pen.la(11.0, 13.0, 21.0, 13.0);
             pen.arrow_tip(23.0, 13.0, 1.0, 0.0, a);
         }
@@ -218,11 +296,24 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
         }
         Corner => {
             pen.poly(&[(3.0, 21.0), (3.0, 5.0), (21.0, 5.0)], false, b);
-            pen.poly(&[(3.0, 21.0), (10.0, 21.0), (10.0, 12.0), (21.0, 12.0), (21.0, 5.0)], false, a);
+            pen.poly(
+                &[
+                    (3.0, 21.0),
+                    (10.0, 21.0),
+                    (10.0, 12.0),
+                    (21.0, 12.0),
+                    (21.0, 5.0),
+                ],
+                false,
+                a,
+            );
             pen.dot(3.0, 5.0);
         }
         Countertop => {
-            pen.fill_poly(&[(2.0, 9.0), (6.0, 5.0), (22.0, 5.0), (18.0, 9.0)], a.gamma_multiply(0.45));
+            pen.fill_poly(
+                &[(2.0, 9.0), (6.0, 5.0), (22.0, 5.0), (18.0, 9.0)],
+                a.gamma_multiply(0.45),
+            );
             pen.poly(&[(2.0, 9.0), (6.0, 5.0), (22.0, 5.0), (18.0, 9.0)], true, a);
             pen.rect(2.0, 9.0, 16.0, 2.5, a);
             pen.carcass(3.0, 11.5, 17.0, 21.0, 0.0);
@@ -256,12 +347,20 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
         }
         Furniture => {
             // Basket: frame and wires.
-            pen.poly(&[(3.0, 8.0), (21.0, 8.0), (18.0, 19.0), (6.0, 19.0)], true, b);
+            pen.poly(
+                &[(3.0, 8.0), (21.0, 8.0), (18.0, 19.0), (6.0, 19.0)],
+                true,
+                b,
+            );
             for x in [8.0, 12.0, 16.0] {
                 pen.l(x, 8.0, x - (x - 12.0) * 0.2, 19.0);
             }
             pen.l(4.5, 13.5, 19.5, 13.5);
-            pen.poly(&[(8.0, 8.0), (10.0, 4.0), (14.0, 4.0), (16.0, 8.0)], false, a);
+            pen.poly(
+                &[(8.0, 8.0), (10.0, 4.0), (14.0, 4.0), (16.0, 8.0)],
+                false,
+                a,
+            );
         }
         Fastener => {
             pen.rect(3.0, 4.0, 7.0, 16.0, b);
@@ -289,7 +388,11 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
         }
         Mirror | MirrorCopy => {
             if icon == Mirror {
-                pen.poly(&[(3.0, 18.0), (9.0, 6.0), (9.0, 18.0)], false, b.gamma_multiply(0.4));
+                pen.poly(
+                    &[(3.0, 18.0), (9.0, 6.0), (9.0, 18.0)],
+                    false,
+                    b.gamma_multiply(0.4),
+                );
             } else {
                 pen.poly(&[(3.0, 18.0), (9.0, 6.0), (9.0, 18.0)], true, b);
             }
@@ -299,14 +402,42 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             }
         }
         Erase => {
-            let red = if dim { DANGER.gamma_multiply(0.35) } else { DANGER };
-            pen.poly(&[(4.0, 16.0), (13.0, 7.0), (19.0, 13.0), (12.0, 20.0), (8.0, 20.0)], true, b);
+            let red = if dim {
+                DANGER.gamma_multiply(0.35)
+            } else {
+                DANGER
+            };
+            pen.poly(
+                &[
+                    (4.0, 16.0),
+                    (13.0, 7.0),
+                    (19.0, 13.0),
+                    (12.0, 20.0),
+                    (8.0, 20.0),
+                ],
+                true,
+                b,
+            );
             pen.poly(&[(9.0, 11.0), (15.0, 17.0)], false, red);
             pen.l(8.0, 20.0, 20.0, 20.0);
         }
         Block => {
-            pen.poly(&[(12.0, 3.0), (20.0, 7.0), (12.0, 11.0), (4.0, 7.0)], true, a);
-            pen.poly(&[(4.0, 7.0), (4.0, 16.0), (12.0, 20.0), (20.0, 16.0), (20.0, 7.0)], false, b);
+            pen.poly(
+                &[(12.0, 3.0), (20.0, 7.0), (12.0, 11.0), (4.0, 7.0)],
+                true,
+                a,
+            );
+            pen.poly(
+                &[
+                    (4.0, 7.0),
+                    (4.0, 16.0),
+                    (12.0, 20.0),
+                    (20.0, 16.0),
+                    (20.0, 7.0),
+                ],
+                false,
+                b,
+            );
             pen.l(12.0, 11.0, 12.0, 20.0);
         }
         Explode => {
@@ -332,13 +463,32 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             }
         }
         ViewIso => {
-            pen.poly(&[(12.0, 3.0), (20.0, 7.5), (12.0, 12.0), (4.0, 7.5)], true, b);
-            pen.poly(&[(4.0, 7.5), (4.0, 16.5), (12.0, 21.0), (20.0, 16.5), (20.0, 7.5)], false, b);
+            pen.poly(
+                &[(12.0, 3.0), (20.0, 7.5), (12.0, 12.0), (4.0, 7.5)],
+                true,
+                b,
+            );
+            pen.poly(
+                &[
+                    (4.0, 7.5),
+                    (4.0, 16.5),
+                    (12.0, 21.0),
+                    (20.0, 16.5),
+                    (20.0, 7.5),
+                ],
+                false,
+                b,
+            );
             pen.l(12.0, 12.0, 12.0, 21.0);
             pen.dot(12.0, 12.0);
         }
         Fit => {
-            for (x, y, dx, dy) in [(3.0, 3.0, 1.0, 1.0), (21.0, 3.0, -1.0, 1.0), (3.0, 21.0, 1.0, -1.0), (21.0, 21.0, -1.0, -1.0)] {
+            for (x, y, dx, dy) in [
+                (3.0, 3.0, 1.0, 1.0),
+                (21.0, 3.0, -1.0, 1.0),
+                (3.0, 21.0, 1.0, -1.0),
+                (21.0, 21.0, -1.0, -1.0),
+            ] {
                 pen.l(x, y, x + 5.0 * dx, y);
                 pen.l(x, y, x, y + 5.0 * dy);
             }
@@ -353,27 +503,47 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
         OpenFronts => {
             // A carcass with a door swung open and a drawer pulled out.
             pen.rect(4.0, 4.0, 12.0, 16.0, b);
-            pen.poly(&[(16.0, 4.0), (21.0, 7.0), (21.0, 17.0), (16.0, 20.0)], true, a);
+            pen.poly(
+                &[(16.0, 4.0), (21.0, 7.0), (21.0, 17.0), (16.0, 20.0)],
+                true,
+                a,
+            );
             pen.la(6.0, 14.0, 13.0, 14.0);
             pen.rect(3.0, 15.0, 9.0, 4.0, a);
         }
         Doors => {
             pen.carcass(4.0, 3.0, 20.0, 21.0, 0.0);
-            pen.poly(&[(4.0, 3.0), (10.0, 6.0), (10.0, 24.0 - 6.0), (4.0, 21.0)], true, a);
+            pen.poly(
+                &[(4.0, 3.0), (10.0, 6.0), (10.0, 24.0 - 6.0), (4.0, 21.0)],
+                true,
+                a,
+            );
         }
         Eye | EyeOff => {
-            let c = if icon == Eye { b } else { b.gamma_multiply(0.45) };
+            let c = if icon == Eye {
+                b
+            } else {
+                b.gamma_multiply(0.45)
+            };
             pen.arc(12.0, 18.0, 10.0, 35.0, 145.0, c);
             pen.arc(12.0, 6.0, 10.0, 215.0, 325.0, c);
             pen.c(12.0, 12.0, 2.8, c);
             if icon == EyeOff {
-                pen.poly(&[(4.0, 20.0), (20.0, 4.0)], false, DANGER.gamma_multiply(if dim { 0.35 } else { 1.0 }));
+                pen.poly(
+                    &[(4.0, 20.0), (20.0, 4.0)],
+                    false,
+                    DANGER.gamma_multiply(if dim { 0.35 } else { 1.0 }),
+                );
             }
         }
         Ruler => {
             pen.rect(2.0, 8.0, 20.0, 8.0, b);
             for (x, long) in [(6.0, false), (10.0, true), (14.0, false), (18.0, true)] {
-                if long { pen.l(x, 8.0, x, 13.0) } else { pen.la(x, 8.0, x, 11.0) }
+                if long {
+                    pen.l(x, 8.0, x, 13.0)
+                } else {
+                    pen.la(x, 8.0, x, 11.0)
+                }
             }
         }
         Guides => {
@@ -410,7 +580,12 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             pen.c(12.0, 12.0, 3.0, b);
             for k in 0..8 {
                 let a = (k as f32 * 45.0).to_radians();
-                pen.l(12.0 + 5.5 * a.cos(), 12.0 + 5.5 * a.sin(), 12.0 + 8.5 * a.cos(), 12.0 + 8.5 * a.sin());
+                pen.l(
+                    12.0 + 5.5 * a.cos(),
+                    12.0 + 5.5 * a.sin(),
+                    12.0 + 8.5 * a.cos(),
+                    12.0 + 8.5 * a.sin(),
+                );
             }
             pen.c(12.0, 12.0, 6.0, b);
         }
@@ -430,7 +605,14 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
                     pen.fill_poly(&s, a.gamma_multiply(0.25));
                 }
                 ModeTextured => {
-                    pen.fill_poly(&f, Color32::from_rgb(0xb8, 0x8a, 0x5a).gamma_multiply(if dim { 0.35 } else { 1.0 }));
+                    pen.fill_poly(
+                        &f,
+                        Color32::from_rgb(0xb8, 0x8a, 0x5a).gamma_multiply(if dim {
+                            0.35
+                        } else {
+                            1.0
+                        }),
+                    );
                     for y in [12.0, 15.0, 18.0] {
                         pen.l(5.0, y, 14.0, y - 1.0);
                     }
@@ -455,7 +637,11 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
 
 fn style() -> IconButtonStyle {
     let t = crate::theme::current();
-    let visuals = |fill| ButtonVisuals { fill, stroke: Stroke::NONE, icon: t.text() };
+    let visuals = |fill| ButtonVisuals {
+        fill,
+        stroke: Stroke::NONE,
+        icon: t.text(),
+    };
     IconButtonStyle {
         normal: visuals(Color32::TRANSPARENT),
         hovered: visuals(t.control_hover().gamma_multiply(0.6)),
@@ -500,11 +686,24 @@ pub fn caption(icon: Icon) -> &'static str {
 }
 
 /// Palette tool: icon with a caption under it (like labeled palettes), tooltip on hover.
-pub fn tool(ui: &mut egui::Ui, enabled: bool, icon: Icon, tooltip: &str, selected: bool) -> egui::Response {
+pub fn tool(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: Icon,
+    tooltip: &str,
+    selected: bool,
+) -> egui::Response {
     let enabled = enabled && ui.is_enabled();
     let tooltip = crate::i18n::t(tooltip);
     let text = crate::i18n::t(caption(icon));
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(74.0, 54.0), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(74.0, 54.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
     let t = crate::theme::current();
     let fill = if selected {
         t.accent().gamma_multiply(0.75)
@@ -514,31 +713,79 @@ pub fn tool(ui: &mut egui::Ui, enabled: bool, icon: Icon, tooltip: &str, selecte
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, 4.0, fill);
-    let icon_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 19.0), egui::vec2(30.0, 30.0));
+    let icon_rect = egui::Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 19.0),
+        egui::vec2(30.0, 30.0),
+    );
     paint(ui.painter(), icon_rect, icon, !enabled);
-    let color = if enabled { t.text() } else { t.text_faint().gamma_multiply(0.7) };
+    let color = if enabled {
+        t.text()
+    } else {
+        t.text_faint().gamma_multiply(0.7)
+    };
     // A long caption (Russian "Guide lines") gets a smaller font rather than breaking mid-word.
-    let wide = ui.painter().layout_no_wrap(text.clone(), egui::FontId::proportional(11.0), color).size().x;
-    let size = if wide > rect.width() - 2.0 { (11.0 * (rect.width() - 2.0) / wide).max(8.0) } else { 11.0 };
-    let galley = ui.painter().layout(text, egui::FontId::proportional(size), color, rect.width());
-    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 37.0), galley, color);
-    remember_hover(&resp, &if enabled { tooltip.clone() } else { crate::i18n::t(format!("{tooltip} (not available now)")) });
+    let wide = ui
+        .painter()
+        .layout_no_wrap(text.clone(), egui::FontId::proportional(11.0), color)
+        .size()
+        .x;
+    let size = if wide > rect.width() - 2.0 {
+        (11.0 * (rect.width() - 2.0) / wide).max(8.0)
+    } else {
+        11.0
+    };
+    let galley = ui
+        .painter()
+        .layout(text, egui::FontId::proportional(size), color, rect.width());
+    ui.painter().galley(
+        egui::pos2(rect.center().x - galley.size().x / 2.0, rect.top() + 37.0),
+        galley,
+        color,
+    );
+    remember_hover(
+        &resp,
+        &if enabled {
+            tooltip.clone()
+        } else {
+            crate::i18n::t(format!("{tooltip} (not available now)"))
+        },
+    );
     resp.on_hover_text(tooltip)
 }
 
 /// Top-bar "icon + text" button; `selected` — the selected view.
-pub fn labeled(ui: &mut egui::Ui, icon: Icon, text: &str, tooltip: &str, selected: bool) -> egui::Response {
+pub fn labeled(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    text: &str,
+    tooltip: &str,
+    selected: bool,
+) -> egui::Response {
     labeled_if(ui, true, icon, text, tooltip, selected)
 }
 
 /// Same, can be disabled (pale, not clickable).
-pub fn labeled_if(ui: &mut egui::Ui, enabled: bool, icon: Icon, text: &str, tooltip: &str, selected: bool) -> egui::Response {
+pub fn labeled_if(
+    ui: &mut egui::Ui,
+    enabled: bool,
+    icon: Icon,
+    text: &str,
+    tooltip: &str,
+    selected: bool,
+) -> egui::Response {
     let text = crate::i18n::t(text);
     let t = crate::theme::current();
     let color = if enabled { t.text() } else { t.text_faint() };
-    let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(13.0), color);
-    let sense = if enabled { egui::Sense::click() } else { egui::Sense::hover() };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(28.0 + galley.size().x + 10.0, 26.0), sense);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text, egui::FontId::proportional(13.0), color);
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(28.0 + galley.size().x + 10.0, 26.0), sense);
     let fill = if selected {
         t.accent().gamma_multiply(0.75)
     } else if resp.hovered() {
@@ -547,20 +794,46 @@ pub fn labeled_if(ui: &mut egui::Ui, enabled: bool, icon: Icon, text: &str, tool
         Color32::TRANSPARENT
     };
     ui.painter().rect_filled(rect, 3.0, fill);
-    paint(ui.painter(), egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 3.0), egui::vec2(20.0, 20.0)), icon, !enabled);
-    ui.painter().galley(egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0), galley, color);
-    let tooltip = if enabled { crate::i18n::t(tooltip) } else { crate::i18n::t(format!("{tooltip} (not available now)")) };
+    paint(
+        ui.painter(),
+        egui::Rect::from_min_size(rect.min + egui::vec2(4.0, 3.0), egui::vec2(20.0, 20.0)),
+        icon,
+        !enabled,
+    );
+    ui.painter().galley(
+        egui::pos2(rect.left() + 28.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    let tooltip = if enabled {
+        crate::i18n::t(tooltip)
+    } else {
+        crate::i18n::t(format!("{tooltip} (not available now)"))
+    };
     remember_hover(&resp, &tooltip);
     resp.on_hover_text(tooltip)
 }
 
 /// Icon button of size `size` with a tooltip; `selected` — pressed state (active tool, mode).
-pub fn button(ui: &mut egui::Ui, icon: Icon, size: f32, tooltip: &str, selected: bool) -> egui::Response {
+pub fn button(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    size: f32,
+    tooltip: &str,
+    selected: bool,
+) -> egui::Response {
     let tooltip = &crate::i18n::t(tooltip);
     let style = style();
-    let resp = IconButton::new(tooltip, egui::vec2(size, size), &style).selected(selected).show(ui, |ui, rect, _| {
-        paint(ui.painter(), rect.shrink(size * 0.1), icon, !ui.is_enabled());
-    });
+    let resp = IconButton::new(tooltip, egui::vec2(size, size), &style)
+        .selected(selected)
+        .show(ui, |ui, rect, _| {
+            paint(
+                ui.painter(),
+                rect.shrink(size * 0.1),
+                icon,
+                !ui.is_enabled(),
+            );
+        });
     remember_hover(&resp, tooltip);
     resp.on_hover_text(tooltip)
 }
@@ -572,7 +845,8 @@ fn hover_id() -> egui::Id {
 /// Description of the hovered icon — for the status bar (like command hints in cadcraft).
 fn remember_hover(resp: &egui::Response, tooltip: &str) {
     if resp.hovered() {
-        resp.ctx.data_mut(|d| d.insert_temp(hover_id(), tooltip.to_string()));
+        resp.ctx
+            .data_mut(|d| d.insert_temp(hover_id(), tooltip.to_string()));
     }
 }
 
@@ -593,19 +867,34 @@ mod tests {
         let mut rect = egui::Rect::NOTHING;
         let mut open = false;
         let mut time = 0.0;
-        let frame = |events: Vec<egui::Event>, time: f64, rect: &mut egui::Rect, open: &mut bool| {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), events, time: Some(time), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let r = super::button(ui, super::Icon::Cabinet, 36.0, "Floor cabinet", false);
-                    *rect = r.rect;
-                    *open = r.is_tooltip_open();
+        let frame =
+            |events: Vec<egui::Event>, time: f64, rect: &mut egui::Rect, open: &mut bool| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let r =
+                            super::button(ui, super::Icon::Cabinet, 36.0, "Floor cabinet", false);
+                        *rect = r.rect;
+                        *open = r.is_tooltip_open();
+                    });
                 });
-            });
-            out.textures_delta.clear();
-        };
+                out.textures_delta.clear();
+            };
         frame(vec![], time, &mut rect, &mut open);
-        frame(vec![egui::Event::PointerMoved(rect.center())], time, &mut rect, &mut open);
+        frame(
+            vec![egui::Event::PointerMoved(rect.center())],
+            time,
+            &mut rect,
+            &mut open,
+        );
         for _ in 0..20 {
             time += 0.1;
             frame(vec![], time, &mut rect, &mut open);
@@ -619,27 +908,63 @@ mod tests {
         use craft_ui::docking::{DockArea, DockStyle, Layout, Node, Permissions, StackEntry};
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let layout = Layout { root: Some(Node::Stack { entries: vec![StackEntry { panel: 1u8, open: true, height: None }] }), floating: Vec::new() };
+        let layout = Layout {
+            root: Some(Node::Stack {
+                entries: vec![StackEntry {
+                    panel: 1u8,
+                    open: true,
+                    height: None,
+                }],
+            }),
+            floating: Vec::new(),
+        };
         let mut rect = egui::Rect::NOTHING;
         let mut open = false;
         let mut time = 0.0;
-        let frame = |events: Vec<egui::Event>, time: f64, rect: &mut egui::Rect, open: &mut bool| {
-            let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 300.0))), events, time: Some(time), ..Default::default() };
-            let mut out = ctx.run_ui(input, |ui| {
-                egui::CentralPanel::default().show(ui, |ui| {
-                    let style = DockStyle::from_ui(ui);
-                    let _ = DockArea::new(egui::Id::new("dock")).show(ui, &layout, &style, |_| "Tools".to_string(), |_| Permissions::default(), |ui, _| {
-                        let r = super::button(ui, super::Icon::Cabinet, 36.0, "Floor cabinet", false);
-                        *rect = r.rect;
-                        *open = r.is_tooltip_open();
+        let frame =
+            |events: Vec<egui::Event>, time: f64, rect: &mut egui::Rect, open: &mut bool| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(400.0, 300.0),
+                    )),
+                    events,
+                    time: Some(time),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        let style = DockStyle::from_ui(ui);
+                        let _ = DockArea::new(egui::Id::new("dock")).show(
+                            ui,
+                            &layout,
+                            &style,
+                            |_| "Tools".to_string(),
+                            |_| Permissions::default(),
+                            |ui, _| {
+                                let r = super::button(
+                                    ui,
+                                    super::Icon::Cabinet,
+                                    36.0,
+                                    "Floor cabinet",
+                                    false,
+                                );
+                                *rect = r.rect;
+                                *open = r.is_tooltip_open();
+                            },
+                        );
                     });
                 });
-            });
-            out.textures_delta.clear();
-        };
+                out.textures_delta.clear();
+            };
         frame(vec![], time, &mut rect, &mut open);
         frame(vec![], time, &mut rect, &mut open);
-        frame(vec![egui::Event::PointerMoved(rect.center())], time, &mut rect, &mut open);
+        frame(
+            vec![egui::Event::PointerMoved(rect.center())],
+            time,
+            &mut rect,
+            &mut open,
+        );
         for _ in 0..20 {
             time += 0.1;
             frame(vec![], time, &mut rect, &mut open);

@@ -29,13 +29,20 @@ pub struct Group {
 }
 
 /// Sheet size, kerf and trim per material, falling back to the default for every field the material leaves unset.
-pub fn sheet_map(materials: &[crate::design::Material], default: Params) -> BTreeMap<String, Params> {
+pub fn sheet_map(
+    materials: &[crate::design::Material],
+    default: Params,
+) -> BTreeMap<String, Params> {
     materials
         .iter()
         .map(|m| {
             (
                 m.name.clone(),
-                Params { sheet: m.sheet, kerf: m.kerf.unwrap_or(default.kerf), trim: m.trim.unwrap_or(default.trim) },
+                Params {
+                    sheet: m.sheet,
+                    kerf: m.kerf.unwrap_or(default.kerf),
+                    trim: m.trim.unwrap_or(default.trim),
+                },
             )
         })
         .collect()
@@ -52,10 +59,13 @@ pub fn consolidated(parts: &[Part]) -> Vec<Group> {
         }
         let material = material_name(&panel.material).to_string();
         let grain = panel.grain();
-        if let Some(g) = groups
-            .iter_mut()
-            .find(|g| g.material == material && (g.thickness - panel.thickness).abs() < 1e-9 && (g.length - length).abs() < 1e-6 && (g.width - width).abs() < 1e-6 && g.grain == grain)
-        {
+        if let Some(g) = groups.iter_mut().find(|g| {
+            g.material == material
+                && (g.thickness - panel.thickness).abs() < 1e-9
+                && (g.length - length).abs() < 1e-6
+                && (g.width - width).abs() < 1e-6
+                && g.grain == grain
+        }) {
             g.qty += 1;
         } else {
             groups.push(Group {
@@ -70,7 +80,13 @@ pub fn consolidated(parts: &[Part]) -> Vec<Group> {
             });
         }
     }
-    groups.sort_by(|a, b| a.material.cmp(&b.material).then(b.length.total_cmp(&a.length)).then(b.width.total_cmp(&a.width)).then(a.name.cmp(&b.name)));
+    groups.sort_by(|a, b| {
+        a.material
+            .cmp(&b.material)
+            .then(b.length.total_cmp(&a.length))
+            .then(b.width.total_cmp(&a.width))
+            .then(a.name.cmp(&b.name))
+    });
     for (i, g) in groups.iter_mut().enumerate() {
         g.id = i;
     }
@@ -98,7 +114,11 @@ impl BoardRun {
 
     /// Area of the parts, m².
     pub fn part_area(&self) -> f64 {
-        self.groups.iter().map(|g| g.length * g.width * g.qty as f64).sum::<f64>() / 1e6
+        self.groups
+            .iter()
+            .map(|g| g.length * g.width * g.qty as f64)
+            .sum::<f64>()
+            / 1e6
     }
 
     /// Sheet area, m².
@@ -120,7 +140,12 @@ impl BoardRun {
             .filter_map(|&id| self.groups.get(id))
             .map(|g| (g.name.clone(), (g.length, g.width), self.material.clone()))
             .collect();
-        out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.0.total_cmp(&b.1.0)).then(a.1.1.total_cmp(&b.1.1)).then(a.2.cmp(&b.2)));
+        out.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then(a.1.0.total_cmp(&b.1.0))
+                .then(a.1.1.total_cmp(&b.1.1))
+                .then(a.2.cmp(&b.2))
+        });
         out.dedup();
         out
     }
@@ -141,10 +166,17 @@ pub struct Run {
 impl Run {
     /// Nests every material on its own sheets. The map overrides the sheet size, kerf and trim
     /// per material; materials missing from the map use the default.
-    pub fn create(groups: &[Group], default: Params, sheets: &BTreeMap<String, Params>, name: &str) -> Self {
+    pub fn create(
+        groups: &[Group],
+        default: Params,
+        sheets: &BTreeMap<String, Params>,
+        name: &str,
+    ) -> Self {
         let mut boards: Vec<BoardRun> = Vec::new();
         for g in groups {
-            let idx = boards.iter().position(|b: &BoardRun| b.material == g.material && (b.thickness - g.thickness).abs() < 1e-9);
+            let idx = boards.iter().position(|b: &BoardRun| {
+                b.material == g.material && (b.thickness - g.thickness).abs() < 1e-9
+            });
             let idx = match idx {
                 Some(i) => i,
                 None => {
@@ -159,21 +191,39 @@ impl Run {
                 }
             };
             let local = boards[idx].groups.len();
-            match boards[idx].groups.iter_mut().find(|x| x.name == g.name && (x.length - g.length).abs() < 1e-6 && (x.width - g.width).abs() < 1e-6 && x.grain == g.grain) {
+            match boards[idx].groups.iter_mut().find(|x| {
+                x.name == g.name
+                    && (x.length - g.length).abs() < 1e-6
+                    && (x.width - g.width).abs() < 1e-6
+                    && x.grain == g.grain
+            }) {
                 Some(x) => x.qty += g.qty,
-                None => boards[idx].groups.push(Group { id: local, ..g.clone() }),
+                None => boards[idx].groups.push(Group {
+                    id: local,
+                    ..g.clone()
+                }),
             }
         }
         for board in &mut boards {
             let mut items = Vec::new();
             for g in &board.groups {
                 for _ in 0..g.qty {
-                    items.push(nest::Item { id: g.id, length: g.length, width: g.width, grain: g.grain });
+                    items.push(nest::Item {
+                        id: g.id,
+                        length: g.length,
+                        width: g.width,
+                        grain: g.grain,
+                    });
                 }
             }
             board.layout = nest::nest(&items, &board.params);
         }
-        Run { id: 0, name: name.into(), params: default, boards }
+        Run {
+            id: 0,
+            name: name.into(),
+            params: default,
+            boards,
+        }
     }
 
     pub fn parts(&self) -> usize {
@@ -290,6 +340,12 @@ impl History {
 }
 
 /// Runs a new optimisation and records it in the document history.
-pub fn run(history: &mut History, groups: &[Group], params: Params, sheets: &BTreeMap<String, Params>, name: &str) -> u32 {
+pub fn run(
+    history: &mut History,
+    groups: &[Group],
+    params: Params,
+    sheets: &BTreeMap<String, Params>,
+    name: &str,
+) -> u32 {
     history.add(Run::create(groups, params, sheets, name))
 }
