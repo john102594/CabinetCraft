@@ -774,6 +774,8 @@ pub fn labeled_if(
     selected: bool,
 ) -> egui::Response {
     let text = crate::i18n::t(text);
+    // The label is painted by hand, so the accessibility tree needs it spelled out.
+    let label = text.clone();
     let t = crate::theme::current();
     let color = if enabled { t.text() } else { t.text_faint() };
     let galley = ui
@@ -810,6 +812,7 @@ pub fn labeled_if(
     } else {
         crate::i18n::t(format!("{tooltip} (not available now)"))
     };
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, &label));
     remember_hover(&resp, &tooltip);
     resp.on_hover_text(tooltip)
 }
