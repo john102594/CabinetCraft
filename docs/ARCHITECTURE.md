@@ -1,5 +1,7 @@
 # Architecture
 
+![Arquitectura: núcleo, adaptadores y MCP](images/architecture.svg)
+
 ## Principles
 
 1. **Core first.** `crates/dowel` owns the domain and must not depend on egui, CLI parsing or MCP transport.
