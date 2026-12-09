@@ -4,24 +4,25 @@ pub mod assembly;
 pub mod b3d;
 pub mod budget;
 pub mod config;
-pub mod cut;
 pub mod contour;
+pub mod cut;
 pub mod design;
+pub mod document;
 pub mod drawing;
 pub mod drawing_doc;
 pub mod export;
 pub mod fasteners;
 pub mod geom;
+pub mod i18n;
 pub mod job;
 pub mod library;
-pub mod i18n;
 pub mod live;
 pub mod mesh;
 pub mod nest;
 pub mod obj;
-pub mod pdf;
 pub mod panel;
 pub mod partlib;
+pub mod pdf;
 pub mod raskroy;
 pub mod render_doc;
 pub mod report;
@@ -39,8 +40,15 @@ pub fn write(path: impl AsRef<std::path::Path>, data: impl AsRef<[u8]>) -> std::
     if std::fs::metadata(&path).is_ok_and(|m| !m.is_file()) || path.starts_with("/dev") {
         return std::fs::write(&path, data);
     }
-    let name = path.file_name().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name"))?;
-    let tmp = path.with_file_name(format!(".{}.{}-{}.tmp", name.to_string_lossy(), std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name"))?;
+    let tmp = path.with_file_name(format!(
+        ".{}.{}-{}.tmp",
+        name.to_string_lossy(),
+        std::process::id(),
+        N.fetch_add(1, Ordering::Relaxed)
+    ));
     let mut f = match std::fs::File::create(&tmp) {
         Ok(f) => f,
         // A writable file in a folder we may not add to (or a name too long for the extra suffix): written in place as before.

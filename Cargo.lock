@@ -788,6 +788,7 @@ dependencies = [
  "encoding_rs",
  "flate2",
  "i_overlay",
+ "image",
  "interprocess",
  "rusqlite",
  "serde",

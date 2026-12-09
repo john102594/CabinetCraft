@@ -1,0 +1,1024 @@
+//! The printable document of a model, in the order of the shop set: cover, views, front elevation,
+//! side section with the gola detail, illustrated despiece, cut list and the cutting maps.
+//! Every sheet is an SVG page; pdf::from_svg_pages lays each one out at the size its root declares.
+
+use std::path::{Path, PathBuf};
+
+use crate::job::{self, Job};
+use crate::nest::Params;
+use crate::panel::{Panel, Side};
+
+/// Which optional sheets the document holds. The cutting maps are always printed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pages {
+    pub cover: bool,
+    pub renders: bool,
+    pub sheets: bool,
+}
+
+impl Default for Pages {
+    fn default() -> Self {
+        Pages {
+            cover: true,
+            renders: true,
+            sheets: true,
+        }
+    }
+}
+
+impl Pages {
+    /// Parses a comma separated list: portada, renders, planos. An empty list keeps everything.
+    pub fn parse(list: &str) -> Result<Pages, String> {
+        let mut pages = Pages {
+            cover: false,
+            renders: false,
+            sheets: false,
+        };
+        for name in list.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+            match name {
+                "portada" | "cover" => pages.cover = true,
+                "renders" | "vistas" => pages.renders = true,
+                "planos" | "despiece" | "lista" | "sheets" => pages.sheets = true,
+                "corte" | "cut" => {}
+                other => {
+                    return Err(format!(
+                        "unknown sheet “{other}”: portada, renders, planos (corte is always printed)"
+                    ));
+                }
+            }
+        }
+        Ok(pages)
+    }
+}
+
+/// What the document takes from the caller.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Printed on the cover and in every title block.
+    pub client: String,
+    pub pages: Pages,
+    /// Closed and open pictures for the views sheet, in that order.
+    pub renders: Vec<PathBuf>,
+}
+
+/// A sheet being drawn: the title block needs to know where it sits in the set.
+struct Sheet<'a> {
+    job: &'a Job,
+    title: &'a str,
+    scale: &'a str,
+    number: usize,
+    total: usize,
+    svg: String,
+}
+
+impl<'a> Sheet<'a> {
+    fn new(job: &'a Job, title: &'a str, scale: &'a str, number: usize, total: usize) -> Self {
+        let mut svg = String::from(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">"#,
+        );
+        svg.push_str(r##"<rect x="0" y="0" width="297" height="210" fill="#ffffff"/>"##);
+        svg.push_str(r##"<rect x="8" y="8" width="281" height="194" fill="none" stroke="#000000" stroke-width="0.5"/>"##);
+        svg.push_str(&text(12.0, 20.0, 4.4, title, true, 0));
+        Sheet {
+            job,
+            title,
+            scale,
+            number,
+            total,
+            svg,
+        }
+    }
+    fn push(&mut self, body: &str) {
+        self.svg.push_str(body);
+    }
+}
+
+impl Drop for Sheet<'_> {
+    fn drop(&mut self) {
+        let _ = &self.svg;
+    }
+}
+
+/// The title block: project, sheet, scale, number and material.
+fn title_block(job: &Job, title: &str, scale: &str, number: usize, total: usize) -> String {
+    let mut s = String::new();
+    let (x, y, w, h) = (180.0f32, 168.0, 109.0, 34.0);
+    s.push_str(&format!(r##"<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="none" stroke="#000000" stroke-width="0.4"/>"##));
+    s.push_str(&format!(
+        r##"<line x1="{x}" y1="{}" x2="{}" y2="{}" stroke="#000000" stroke-width="0.3"/>"##,
+        y + 12.0,
+        x + w,
+        y + 12.0
+    ));
+    s.push_str(&format!(
+        r##"<line x1="{x}" y1="{}" x2="{}" y2="{}" stroke="#000000" stroke-width="0.3"/>"##,
+        y + 23.0,
+        x + w,
+        y + 23.0
+    ));
+    s.push_str(&format!(
+        r##"<line x1="{}" y1="{}" x2="{}" y2="{}" stroke="#000000" stroke-width="0.3"/>"##,
+        x + 62.0,
+        y + 23.0,
+        x + 62.0,
+        y + h
+    ));
+    s.push_str(&text(x + 2.0, y + 5.0, 3.0, &job.name, true, 0));
+    s.push_str(&text(x + 2.0, y + 10.0, 2.5, title, false, 60));
+    s.push_str(&text(
+        x + 2.0,
+        y + 16.5,
+        2.4,
+        &format!("Escala {scale}"),
+        false,
+        0,
+    ));
+    s.push_str(&text(x + 2.0, y + 21.0, 2.4, "Material", false, 60));
+    s.push_str(&text(
+        x + 2.0,
+        y + 26.5,
+        2.4,
+        &format!("Hoja {number} de {total}"),
+        false,
+        0,
+    ));
+    s.push_str(&text(x + 65.0, y + 26.5, 2.4, "CabinetCraft", false, 60));
+    let material = job
+        .panels
+        .first()
+        .map(|p| crate::panel::material_name(&p.material).to_string())
+        .unwrap_or_default();
+    s.push_str(&text(x + 2.0, y + 31.0, 2.4, &material, false, 0));
+    s
+}
+
+/// Closes a sheet: the title block and the SVG end.
+fn finish(mut sheet: Sheet, body: &str) -> String {
+    sheet.push(body);
+    sheet.push(&title_block(
+        sheet.job,
+        sheet.title,
+        sheet.scale,
+        sheet.number,
+        sheet.total,
+    ));
+    sheet.push("</svg>");
+    std::mem::take(&mut sheet.svg)
+}
+
+fn xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Base64 of an image file, for the data URI of an SVG image.
+fn base64(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        out.push(ALPHABET[(n >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn text(x: f32, y: f32, size: f32, body: &str, bold: bool, gray: u8) -> String {
+    format!(
+        r##"<text x="{x:.1}" y="{y:.1}" font-size="{size:.1}" fill="#{gray:02x}{gray:02x}{gray:02x}"{}>{}</text>"##,
+        if bold { r#" font-weight="bold""# } else { "" },
+        xml(body)
+    )
+}
+
+fn mm(v: f64) -> String {
+    let r = (v * 10.0).round() / 10.0;
+    let r = if r == 0.0 { 0.0 } else { r };
+    if r.fract() == 0.0 {
+        format!("{r:.0}")
+    } else {
+        format!("{r:.1}").replace('.', ",")
+    }
+}
+
+/// World box of a panel: the contour box turned by its frame and given its thickness.
+fn bounds(p: &Panel) -> ([f64; 3], [f64; 3]) {
+    let Some(frame) = &p.frame else {
+        return ([0.0, 0.0, 0.0], [p.size.0, p.size.1, p.thickness]);
+    };
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for u in [0.0, p.size.0] {
+        for v in [0.0, p.size.1] {
+            for w in [0.0, p.thickness] {
+                let q = frame.apply([u, v, w]);
+                for k in 0..3 {
+                    lo[k] = lo[k].min(q[k]);
+                    hi[k] = hi[k].max(q[k]);
+                }
+            }
+        }
+    }
+    (lo, hi)
+}
+
+/// Sorted distinct edge values of the panels that pass the filter.
+fn edges(job: &Job, keep: impl Fn(&Panel, [f64; 3], [f64; 3]) -> bool, axis: usize) -> Vec<f64> {
+    let mut out: Vec<f64> = Vec::new();
+    for p in &job.panels {
+        let (lo, hi) = bounds(p);
+        if !keep(p, lo, hi) {
+            continue;
+        }
+        for v in [lo[axis], hi[axis]] {
+            if !out.iter().any(|e| (e - v).abs() < 0.25) {
+                out.push(v);
+            }
+        }
+    }
+    out.sort_by(f64::total_cmp);
+    out
+}
+
+fn name_has(p: &Panel, needle: &str) -> bool {
+    p.name.to_lowercase().contains(needle)
+}
+
+/// Whether the name holds any of the words (Spanish or English part names).
+fn named(p: &Panel, keys: &[&str]) -> bool {
+    keys.iter().any(|k| name_has(p, k))
+}
+
+/// The front elevation: every board seen from the front, the widths and the heights chained.
+fn front_sheet(job: &Job, number: usize, total: usize) -> String {
+    let sheet = Sheet::new(job, "Plano de armado - Frente", "1:8", number, total);
+    let scale = 1.0 / 8.0;
+    let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
+        let (_, hi) = bounds(p);
+        (w.max(hi[0]), h.max(hi[1]))
+    });
+    let (ox, oy) = (20.0, 150.0);
+    let sx = |x: f64| ox + x * scale;
+    let sy = |y: f64| oy - y * scale;
+    let mut body = String::new();
+    for p in &job.panels {
+        let (lo, hi) = bounds(p);
+        if hi[2] - lo[2] < 0.5 && hi[1] - lo[1] < 0.5 {
+            continue;
+        }
+        let (x, y) = (sx(lo[0]) as f32, sy(hi[1]) as f32);
+        let (pw, ph) = ((hi[0] - lo[0]) * scale, (hi[1] - lo[1]) * scale);
+        if pw < 0.2 || ph < 0.2 {
+            continue;
+        }
+        body.push_str(&format!(r##"<rect x="{x:.2}" y="{y:.2}" width="{pw:.2}" height="{ph:.2}" fill="none" stroke="#000000" stroke-width="0.22"/>"##));
+    }
+    // Bottom chain: the vertical boards (the sides and the partition).
+    let xs = edges(
+        job,
+        |p, _, _| {
+            named(
+                p,
+                &[
+                    "lateral",
+                    "side",
+                    "costado",
+                    "división",
+                    "division",
+                    "partition",
+                ],
+            )
+        },
+        0,
+    );
+    let y_chain = oy + 12.0;
+    for pair in xs.windows(2) {
+        let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
+        body.push_str(&dim_h(a, b, y_chain as f32, &mm(pair[1] - pair[0]), None));
+    }
+    body.push_str(&dim_h(
+        sx(0.0) as f32,
+        sx(w) as f32,
+        (oy + 22.0) as f32,
+        &mm(w),
+        None,
+    ));
+    // Left chain: the horizontal boards, the gola included.
+    let ys = edges(
+        job,
+        |p, _, _| named(p, &["piso", "bottom", "techo", "top", "gola"]),
+        1,
+    );
+    for pair in ys.windows(2) {
+        let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
+        body.push_str(&dim_v(24.0, a, b, &mm(pair[1] - pair[0])));
+    }
+    // Right chain: the fronts, the reveal and the gola gap.
+    let fronts = edges(
+        job,
+        |p, _, _| {
+            p.name.to_lowercase().starts_with("frente")
+                || p.name.to_lowercase().starts_with("front")
+        },
+        1,
+    );
+    let mut shown = fronts.clone();
+    if !shown.is_empty() {
+        shown.push(0.0);
+        shown.push(h);
+        shown.sort_by(f64::total_cmp);
+        shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
+        for pair in shown.windows(2) {
+            let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
+            body.push_str(&dim_v(176.0, a, b, &mm(pair[1] - pair[0])));
+        }
+    }
+    body.push_str(&dim_v(8.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&text(
+        14.0,
+        196.0,
+        2.4,
+        "Cotas en mm. Línea de trazos: piezas ocultas detrás de los frentes.",
+        false,
+        110,
+    ));
+    finish(sheet, &body)
+}
+
+/// A horizontal dimension: the line, its ticks and the value above it.
+fn dim_h(x1: f32, x2: f32, y: f32, label: &str, from: Option<f32>) -> String {
+    let mut s = String::new();
+    if let Some(from) = from {
+        s.push_str(&format!(r##"<line x1="{x1:.1}" y1="{from:.1}" x2="{x1:.1}" y2="{:.1}" stroke="#999999" stroke-width="0.18"/>"##, y - 1.2));
+        s.push_str(&format!(r##"<line x1="{x2:.1}" y1="{from:.1}" x2="{x2:.1}" y2="{:.1}" stroke="#999999" stroke-width="0.18"/>"##, y - 1.2));
+    }
+    s.push_str(&format!(r##"<line x1="{x1:.1}" y1="{y:.1}" x2="{x2:.1}" y2="{y:.1}" stroke="#000000" stroke-width="0.22"/>"##));
+    for x in [x1, x2] {
+        s.push_str(&format!(r##"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#000000" stroke-width="0.22"/>"##, x - 0.5, y - 0.5, x + 0.5, y + 0.5));
+    }
+    let ly = if (x2 - x1).abs() < 9.0 {
+        y - 4.2
+    } else {
+        y - 1.0
+    };
+    s.push_str(&text(
+        (x1 + x2) / 2.0 - label.len() as f32 * 0.6,
+        ly,
+        2.4,
+        label,
+        false,
+        0,
+    ));
+    s
+}
+
+/// A vertical dimension between two sheet heights.
+fn dim_v(x: f32, y1: f32, y2: f32, label: &str) -> String {
+    let mut s = format!(
+        r##"<line x1="{x:.1}" y1="{y1:.1}" x2="{x:.1}" y2="{y2:.1}" stroke="#000000" stroke-width="0.22"/>"##
+    );
+    for y in [y1, y2] {
+        s.push_str(&format!(r##"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#000000" stroke-width="0.22"/>"##, x - 0.5, y - 0.5, x + 0.5, y + 0.5));
+    }
+    let (lx, ly) = if (y1 - y2).abs() < 9.0 {
+        (x - 4.2, (y1 + y2) / 2.0 + 1.6)
+    } else {
+        (x - 1.0, (y1 + y2) / 2.0 + 1.6)
+    };
+    s.push_str(&format!(
+        r##"<text x="{lx:.1}" y="{ly:.1}" font-size="2.4" fill="#000000" transform="rotate(-90 {lx:.1} {ly:.1})" text-anchor="middle">{}</text>"##,
+        xml(label)
+    ));
+    s
+}
+
+/// The side section through the drawer zone: depth and heights chained, the gola detailed at 1:2.
+fn section_sheet(job: &Job, number: usize, total: usize) -> String {
+    let scale = 1.0 / 8.0;
+    let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
+        let (_, hi) = bounds(p);
+        (w.max(hi[2]), h.max(hi[1]))
+    });
+    let (ox, oy) = (30.0, 150.0);
+    let sx = |z: f64| ox + z * scale;
+    let sy = |y: f64| oy - y * scale;
+    let mut body = String::new();
+    let mut order: Vec<&Panel> = job.panels.iter().collect();
+    order.sort_by(|a, b| bounds(a).0[2].total_cmp(&bounds(b).0[2]));
+    for p in order {
+        let (lo, hi) = bounds(p);
+        let (x, y) = (sx(lo[2]) as f32, sy(hi[1]) as f32);
+        let (pw, ph) = ((hi[2] - lo[2]) * scale, (hi[1] - lo[1]) * scale);
+        if pw < 0.15 || ph < 0.15 {
+            continue;
+        }
+        body.push_str(&format!(r##"<rect x="{x:.2}" y="{y:.2}" width="{pw:.2}" height="{ph:.2}" fill="none" stroke="#000000" stroke-width="0.22"/>"##));
+    }
+    // Bottom chain: the depth, from the back to the fronts.
+    let zs = edges(
+        job,
+        |p, _, _| {
+            let n = p.name.to_lowercase();
+            named(
+                p,
+                &[
+                    "lateral",
+                    "side",
+                    "división",
+                    "division",
+                    "partition",
+                    "fondo",
+                    "bottom",
+                ],
+            ) || n.starts_with("frente")
+                || n.starts_with("front")
+        },
+        2,
+    );
+    for pair in zs.windows(2) {
+        let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
+        body.push_str(&dim_h(a, b, 170.0, &mm(pair[1] - pair[0]), None));
+    }
+    body.push_str(&dim_h(sx(0.0) as f32, sx(w) as f32, 180.0, &mm(w), None));
+    // Left chain: the horizontal boards and the gola; right chain: the fronts.
+    let ys = edges(
+        job,
+        |p, _, _| named(p, &["piso", "bottom", "techo", "top", "gola"]),
+        1,
+    );
+    for pair in ys.windows(2) {
+        let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
+        body.push_str(&dim_v(22.0, a, b, &mm(pair[1] - pair[0])));
+    }
+    let fronts = edges(
+        job,
+        |p, _, _| {
+            p.name.to_lowercase().starts_with("frente")
+                || p.name.to_lowercase().starts_with("front")
+        },
+        1,
+    );
+    let mut shown = fronts.clone();
+    if !shown.is_empty() {
+        shown.push(0.0);
+        shown.push(h);
+        shown.sort_by(f64::total_cmp);
+        shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
+        for pair in shown.windows(2) {
+            let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
+            body.push_str(&dim_v(100.0, a, b, &mm(pair[1] - pair[0])));
+        }
+    }
+    body.push_str(&dim_v(110.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&text(
+        14.0,
+        184.0,
+        2.4,
+        "Corte por el sector de cajones; se omite el lateral derecho. Cotas en mm.",
+        false,
+        110,
+    ));
+    // The gola detail: the panels around it, clamped to the window, at 1:2.
+    let gola: Vec<&Panel> = job.panels.iter().filter(|p| name_has(p, "gola")).collect();
+    if !gola.is_empty() {
+        let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+        for p in &gola {
+            let (a, b) = bounds(p);
+            for k in 0..3 {
+                lo[k] = lo[k].min(a[k]);
+                hi[k] = hi[k].max(b[k]);
+            }
+        }
+        let (win_z, win_y) = ((lo[2] - 45.0, hi[2] + 20.0), (lo[1] - 20.0, hi[1] + 20.0));
+        let d = 1.0 / 2.0;
+        let (dx, dy) = (200.0, 150.0);
+        let dx_s = |z: f64| dx + (z - win_z.0) * d;
+        let dy_s = |y: f64| dy - (y - win_y.0) * d;
+        let (ww, wh) = ((win_z.1 - win_z.0) * d, (win_y.1 - win_y.0) * d);
+        body.push_str(&format!(r##"<rect x="{dx}" y="{:.1}" width="{ww:.1}" height="{wh:.1}" fill="none" stroke="#000000" stroke-width="0.3"/>"##, dy - wh));
+        for p in &job.panels {
+            let (a, b) = bounds(p);
+            if b[2] < win_z.0 || a[2] > win_z.1 || b[1] < win_y.0 || a[1] > win_y.1 {
+                continue;
+            }
+            let (z0, z1) = (a[2].max(win_z.0), b[2].min(win_z.1));
+            let (y0, y1) = (a[1].max(win_y.0), b[1].min(win_y.1));
+            let (x, y) = (dx_s(z0) as f32, dy_s(y1) as f32);
+            let (pw, ph) = ((z1 - z0) * d, (y1 - y0) * d);
+            let fill = if name_has(p, "gola") { 0.9 } else { 0.97 };
+            body.push_str(&format!(r##"<rect x="{x:.2}" y="{y:.2}" width="{pw:.2}" height="{ph:.2}" fill="#{0:02x}{0:02x}{0:02x}" stroke="#000000" stroke-width="0.22"/>"##, (fill * 255.0) as u8));
+        }
+        body.push_str(&text(
+            dx as f32,
+            (dy + 4.0) as f32,
+            2.6,
+            "Detalle gola 1:2",
+            false,
+            0,
+        ));
+        // The gola's own sizes: thicknesses and the depth of the two strips.
+        let mut strip = gola.clone();
+        strip.sort_by(|a, b| bounds(a).0[1].total_cmp(&bounds(b).0[1]));
+        if let Some(first) = strip.first() {
+            let (a, b) = bounds(first);
+            body.push_str(&dim_h(
+                dx_s(a[2]) as f32,
+                dx_s(b[2]) as f32,
+                (dy + 12.0) as f32,
+                &mm(b[2] - a[2]),
+                None,
+            ));
+            body.push_str(&dim_v(
+                (dx - 6.0) as f32,
+                dy_s(b[1]) as f32,
+                dy_s(a[1]) as f32,
+                &mm(b[1] - a[1]),
+            ));
+        }
+        if let Some(last) = strip.last() {
+            let (a, b) = bounds(last);
+            body.push_str(&dim_h(
+                dx_s(a[2]) as f32,
+                dx_s(b[2]) as f32,
+                (dy + 18.0) as f32,
+                &mm(b[2] - a[2]),
+                None,
+            ));
+            body.push_str(&dim_v(
+                (dx + ww + 8.0) as f32,
+                dy_s(b[1]) as f32,
+                dy_s(a[1]) as f32,
+                &mm(b[1] - a[1]),
+            ));
+        }
+    }
+    finish(
+        Sheet::new(job, "Plano de armado - Corte lateral", "1:8", number, total),
+        &body,
+    )
+}
+
+/// Groups of the despiece and the cut list, by the name of the panel.
+const GROUPS: [&str; 4] = [
+    "CUERPO",
+    "FRENTES Y GOLA",
+    "CAJON INFERIOR",
+    "CAJON SUPERIOR",
+];
+
+fn group_of(name: &str) -> usize {
+    let n = name.to_lowercase();
+    if n.starts_with("frente") || n.starts_with("gola") {
+        1
+    } else if n.contains("cajón sup") || n.contains("cajon sup") {
+        3
+    } else if n.contains("cajón inf") || n.contains("cajon inf") {
+        2
+    } else {
+        0
+    }
+}
+
+fn is_priority(name: &str) -> bool {
+    let n = name.to_lowercase();
+    n.contains("lateral") || n.contains("side") || n.contains("costado") || n.contains(" lat.")
+}
+
+/// Packs every panel of a group into rows: (panel, left, top) and the top of the next row.
+fn pack(panels: &[usize], job: &Job, scale: f64, mut top: f64) -> (Vec<(usize, f64, f64)>, f64) {
+    let mut items = Vec::new();
+    let (mut x, mut row) = (14.0f64, 0.0f64);
+    for &i in panels {
+        let p = &job.panels[i];
+        let (w, h) = (p.size.0 * scale, p.size.1 * scale);
+        let label = format!(
+            "{}  {}  {} x {}",
+            job.number(i),
+            p.name,
+            mm(p.size.0),
+            mm(p.size.1)
+        );
+        let need = (label.chars().count() as f64 * 1.15 + 2.0).max(w);
+        if x + need > 283.0 {
+            x = 14.0;
+            top += row + 5.0;
+            row = 0.0;
+        }
+        items.push((i, x, top));
+        x += need + 6.0;
+        row = row.max(h + 3.5);
+    }
+    (items, top + row + 5.0)
+}
+
+/// The illustrated despiece: every board flat, at one scale, numbered like the cut map.
+fn despiece(job: &Job, number: usize, total: usize) -> String {
+    let count = job.panels.len();
+    let fits = |scale: f64| {
+        let mut top = 34.0;
+        for g in 0..4 {
+            let idx: Vec<usize> = (0..count)
+                .filter(|&i| group_of(&job.panels[i].name) == g)
+                .collect();
+            if idx.is_empty() {
+                continue;
+            }
+            top += 5.0;
+            let (_, next) = pack(&idx, job, scale, top);
+            top = next;
+        }
+        top <= 194.0
+    };
+    let scale = [1.0 / 15.0, 1.0 / 18.0, 1.0 / 20.0, 1.0 / 25.0, 1.0 / 30.0]
+        .into_iter()
+        .find(|s| fits(*s))
+        .unwrap_or(1.0 / 30.0);
+    let mut body = String::new();
+    body.push_str(&text(
+        14.0,
+        28.0,
+        2.6,
+        &format!("Escala 1:{}", mm(1.0 / scale)),
+        false,
+        120,
+    ));
+    let mut top = 34.0;
+    for g in 0..4 {
+        let idx: Vec<usize> = (0..count)
+            .filter(|&i| group_of(&job.panels[i].name) == g)
+            .collect();
+        if idx.is_empty() {
+            continue;
+        }
+        body.push_str(&text(14.0, (top + 3.0) as f32, 3.0, GROUPS[g], false, 90));
+        body.push_str(&format!(r##"<line x1="14" y1="{:.1}" x2="54" y2="{:.1}" stroke="#999999" stroke-width="0.2"/>"##, top + 4.6, top + 4.6));
+        top += 5.0;
+        let (items, next) = pack(&idx, job, scale, top);
+        top = next;
+        for (i, x, y) in items {
+            let p = &job.panels[i];
+            let (w, h) = (p.size.0 * scale, p.size.1 * scale);
+            let mut points = String::new();
+            for seg in &p.segs {
+                for q in crate::contour::tessellate(seg, 0.5) {
+                    points.push_str(&format!(
+                        "{:.2},{:.2} ",
+                        x + q[0] * scale,
+                        y + h - q[1] * scale
+                    ));
+                }
+            }
+            body.push_str(&format!(
+                r##"<polyline points="{}" fill="#f6f6f6" stroke="#000000" stroke-width="{}"/>"##,
+                points.trim(),
+                if is_priority(&p.name) { 0.45 } else { 0.25 }
+            ));
+            for groove in &p.grooves {
+                let width = (groove.across[1] - groove.across[0]).abs();
+                let (a, b) = (groove.path[0], groove.path[1]);
+                if a[1].abs() < 0.5 && b[1].abs() < 0.5 {
+                    let yy = y + h - width * scale;
+                    body.push_str(&format!(
+                        r##"<line x1="{:.2}" y1="{yy:.2}" x2="{:.2}" y2="{yy:.2}" stroke="#555555" stroke-width="0.2" stroke-dasharray="0.8 0.6"/>"##,
+                        x + a[0].min(b[0]) * scale,
+                        x + a[0].max(b[0]) * scale
+                    ));
+                }
+            }
+            if h >= 9.0 && w >= 9.0 {
+                body.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="2.7" fill="#ffffff" stroke="#000000" stroke-width="0.2"/>"##, x + 4.6, y + 4.8));
+                body.push_str(&text(
+                    (x + 4.6) as f32,
+                    (y + 5.7) as f32,
+                    2.6,
+                    &job.number(i).to_string(),
+                    false,
+                    0,
+                ));
+            } else {
+                body.push_str(&text(
+                    (x + 1.5) as f32,
+                    (y + 3.2) as f32,
+                    2.4,
+                    &job.number(i).to_string(),
+                    false,
+                    0,
+                ));
+            }
+            if is_priority(&p.name) {
+                body.push_str(&format!(
+                    r##"<rect x="{:.2}" y="{:.2}" width="3.6" height="3.6" fill="#000000"/>"##,
+                    x + w - 4.4,
+                    y + 0.7
+                ));
+                body.push_str(&text(
+                    (x + w - 3.5) as f32,
+                    (y + 3.3) as f32,
+                    2.3,
+                    "P",
+                    false,
+                    255,
+                ));
+            }
+            let label = format!("{}  {}", job.number(i), p.name);
+            body.push_str(&text(x as f32, (y + h + 3.2) as f32, 2.4, &label, false, 0));
+            let after = (label.chars().count() as f64 * 1.25) + 1.5;
+            body.push_str(&text(
+                (x + after) as f32,
+                (y + h + 3.2) as f32,
+                2.4,
+                &format!("{} × {}", mm(p.size.0), mm(p.size.1)),
+                false,
+                128,
+            ));
+        }
+    }
+    finish(
+        Sheet::new(
+            job,
+            "Despiece ilustrado",
+            &format!("1:{}", mm(1.0 / scale)),
+            number,
+            total,
+        ),
+        &body,
+    )
+}
+
+/// Edge banding of a panel in words: 4 lados, 1 largo, 1 ancho...
+fn edges_text(p: &Panel) -> &'static str {
+    let count = |side: [Side; 2]| p.edges.iter().filter(|e| side.contains(&p.side(e))).count();
+    match (count([Side::L1, Side::L2]), count([Side::W1, Side::W2])) {
+        (2, 2) => "4 lados",
+        (2, 1) => "2 largos + 1 ancho",
+        (2, 0) => "2 largos",
+        (0, 2) => "2 anchos",
+        (1, 1) => "1 largo + 1 ancho",
+        (1, 0) => "1 largo",
+        (0, 1) => "1 ancho",
+        _ => "sin canto",
+    }
+}
+
+/// The cut list: every board with its final size, edge banding and observation, grouped like the
+/// illustrated despiece.
+fn cut_list(job: &Job, number: usize, total: usize) -> String {
+    let mut body = String::new();
+    let cols = [14.0f32, 22.0, 88.0, 112.0, 136.0, 154.0, 194.0, 232.0];
+    let heads = [
+        "N°",
+        "Pieza",
+        "Largo",
+        "Ancho",
+        "Esp.",
+        "Cantos",
+        "Material",
+        "Observación",
+    ];
+    for (i, h) in heads.iter().enumerate() {
+        body.push_str(&text(cols[i] + 1.0, 36.0, 2.6, h, false, 110));
+    }
+    body.push_str(
+        r##"<line x1="14" y1="38" x2="283" y2="38" stroke="#000000" stroke-width="0.3"/>"##,
+    );
+    let mut y = 44.0f32;
+    for g in 0..4 {
+        let idx: Vec<usize> = (0..job.panels.len())
+            .filter(|&i| group_of(&job.panels[i].name) == g)
+            .collect();
+        if idx.is_empty() {
+            continue;
+        }
+        body.push_str(&format!(
+            r##"<rect x="14" y="{:.1}" width="269" height="5.2" fill="#dddddd"/>"##,
+            y - 3.6
+        ));
+        body.push_str(&text(16.0, y, 2.6, GROUPS[g], false, 0));
+        y += 7.0;
+        for i in idx {
+            let p = &job.panels[i];
+            let (l, w) = p.cut_size();
+            let row = [
+                job.number(i).to_string(),
+                p.name.clone(),
+                mm(l),
+                mm(w),
+                mm(p.thickness),
+                edges_text(p).to_string(),
+                crate::panel::material_name(&p.material).to_string(),
+                p.designation.clone(),
+            ];
+            for (k, value) in row.iter().enumerate() {
+                body.push_str(&text(
+                    cols[k] + 1.0,
+                    y,
+                    2.5,
+                    value,
+                    false,
+                    if k == 6 { 90 } else { 0 },
+                ));
+            }
+            y += 4.6;
+        }
+        y += 1.4;
+    }
+    body.push_str(&format!(
+        r##"<line x1="14" y1="{:.1}" x2="283" y2="{:.1}" stroke="#000000" stroke-width="0.3"/>"##,
+        y - 2.4,
+        y - 2.4
+    ));
+    body.push_str(&text(
+        14.0,
+        y + 2.0,
+        2.6,
+        &format!("Total: {} piezas", job.panels.len()),
+        false,
+        0,
+    ));
+    finish(
+        Sheet::new(job, "Lista de cortes", "-", number, total),
+        &body,
+    )
+}
+
+/// The cover: order name, client and the size of the job.
+fn cover(job: &Job, client: &str) -> String {
+    let mut materials: Vec<String> = Vec::new();
+    for p in &job.panels {
+        let name = crate::panel::material_name(&p.material).to_string();
+        if !materials.contains(&name) {
+            materials.push(name);
+        }
+    }
+    let mut s = String::from(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="297mm" height="210mm" viewBox="0 0 297 210">"#,
+    );
+    s.push_str(r##"<rect x="0" y="0" width="297" height="210" fill="#ffffff"/>"##);
+    s.push_str(r##"<rect x="8" y="8" width="281" height="194" fill="none" stroke="#000000" stroke-width="0.5"/>"##);
+    s.push_str(&text(16.0, 44.0, 13.0, &job.name, true, 0));
+    s.push_str(&text(
+        16.0,
+        56.0,
+        5.0,
+        &format!("Cliente: {client}"),
+        false,
+        0,
+    ));
+    s.push_str(r##"<line x1="16" y1="62" x2="281" y2="62" stroke="#000000" stroke-width="0.4"/>"##);
+    s.push_str(&text(
+        16.0,
+        76.0,
+        4.2,
+        &format!("Piezas: {}", job.panels.len()),
+        false,
+        0,
+    ));
+    s.push_str(&text(
+        16.0,
+        84.0,
+        4.2,
+        &format!("Materiales: {}", materials.len()),
+        false,
+        0,
+    ));
+    let mut y = 94.0;
+    for name in materials.iter().take(8) {
+        s.push_str(&text(22.0, y, 3.6, name, false, 90));
+        y += 6.0;
+    }
+    s.push_str(&text(
+        16.0,
+        192.0,
+        2.6,
+        "Documento generado por CabinetCraft",
+        false,
+        120,
+    ));
+    s.push_str("</svg>");
+    s
+}
+
+/// The two pictures on one sheet: the model closed and with its fronts open.
+fn views(job: &Job, closed: &Path, open: &Path, number: usize, total: usize) -> String {
+    let mut body = String::new();
+    for (i, (path, caption)) in [(closed, "Cerrado"), (open, "Frentes abiertos")]
+        .iter()
+        .enumerate()
+    {
+        let x = 14.0 + i as f32 * 140.0;
+        let Ok(data) = std::fs::read(path) else {
+            continue;
+        };
+        body.push_str(&format!(
+            r##"<image x="{x:.1}" y="34" width="135" height="84" href="data:image/png;base64,{}"/>"##,
+            base64(&data)
+        ));
+        body.push_str(&text(x, 124.0, 3.4, caption, false, 0));
+    }
+    finish(Sheet::new(job, "Vistas", "-", number, total), &body)
+}
+
+/// The whole document as PDF bytes, in the order of the shop set.
+pub fn pdf(job: &Job, options: &Options) -> Result<Vec<u8>, String> {
+    let cuts = job::cut(job, |material| {
+        job.params(
+            material,
+            Params {
+                sheet: job.sheet(material, (2800.0, 2070.0)),
+                kerf: 4.0,
+                trim: 10.0,
+            },
+        )
+    });
+    let cards = job::cards(job, &cuts);
+    let sheets = if options.pages.sheets { 4 } else { 0 };
+    let total = usize::from(options.pages.cover)
+        + usize::from(options.pages.renders)
+        + sheets
+        + cards.len();
+    let mut pages: Vec<String> = Vec::new();
+    let mut number = 1;
+    if options.pages.cover {
+        pages.push(cover(job, &options.client));
+        number += 1;
+    }
+    if options.pages.renders && options.renders.len() >= 2 {
+        pages.push(views(
+            job,
+            &options.renders[0],
+            &options.renders[1],
+            number,
+            total,
+        ));
+        number += 1;
+    }
+    if options.pages.sheets {
+        pages.push(front_sheet(job, number, total));
+        pages.push(section_sheet(job, number + 1, total));
+        pages.push(despiece(job, number + 2, total));
+        pages.push(cut_list(job, number + 3, total));
+    }
+    pages.extend(cards);
+    crate::pdf::from_svg_pages(&pages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_parse_keeps_the_cut_maps_out_of_the_list() {
+        assert_eq!(
+            Pages::parse("portada,renders").unwrap(),
+            Pages {
+                cover: true,
+                renders: true,
+                sheets: false
+            }
+        );
+        assert_eq!(
+            Pages::parse("corte").unwrap(),
+            Pages {
+                cover: false,
+                renders: false,
+                sheets: false
+            }
+        );
+        assert!(Pages::parse("otra").is_err());
+    }
+
+    #[test]
+    fn groups_follow_the_panel_names() {
+        assert_eq!(group_of("Lateral izq."), 0);
+        assert_eq!(group_of("Frente cajón inf."), 1);
+        assert_eq!(group_of("Gola piso"), 1);
+        assert_eq!(group_of("Cajón inf. fondo"), 2);
+        assert_eq!(group_of("Cajón sup. tras. izq."), 3);
+        assert!(is_priority("Cajón sup. lat. izq."));
+        assert!(!is_priority("Piso"));
+    }
+
+    #[test]
+    fn base64_matches_the_alphabet_and_padding() {
+        assert_eq!(base64(b"Man"), "TWFu");
+        assert_eq!(base64(b"Ma"), "TWE=");
+        assert_eq!(base64(b"M"), "TQ==");
+    }
+}
