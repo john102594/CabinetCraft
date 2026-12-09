@@ -41,4 +41,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 PLIST
 
 # Ad-hoc signature: not a Developer ID, but Apple Silicon refuses to start a bundle without any signature.
+# The render helper is nested code: sign it first, or codesign fails on Intel with "code object is not signed at all".
+if [ -f "$app/Contents/MacOS/cabinetcraft-render" ]; then
+  codesign --force --sign - "$app/Contents/MacOS/cabinetcraft-render"
+fi
 codesign --force --sign - "$app"
