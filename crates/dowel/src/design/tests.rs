@@ -4318,3 +4318,86 @@ fn a_custom_hinge_changes_the_drilling() {
         hinge.0.holes
     );
 }
+
+/// Drawers in their own space: a shelf divides the cabinet, the lower space gets two fronts with a
+/// shared gola and the upper space one front with the gola above it under the top panel.
+#[test]
+fn drawers_in_spaces() {
+    let mut s = Session::new(Project::new("Spaces"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Blanco 18", "thickness": 18}),
+    )
+    .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola {
+            gap: 25.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "name": "Bajo cajones 430", "width": 430, "height": 800, "depth": 550,
+            "material": "Blanco 18", "method": "Gola 25", "gola": true,
+            "shelves": [{"section": 0, "height": 536.0}],
+            "drawer_spaces": [
+                {"section": 0, "bottom": 0.0, "heights": [250.0, 250.0]},
+                {"section": 0, "bottom": 554.0, "heights": [150.0]}
+            ]
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let mut fronts: Vec<(f64, f64)> = parts
+        .iter()
+        .filter(|p| p.kind == Kind::Drawer)
+        .map(|p| (p.origin[1], p.size[1]))
+        .collect();
+    fronts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // Space floor at 0: the fronts start at the 25 mm gap; the shelf runs 554…572; the upper front
+    // ends where the gola under the top panel starts.
+    assert_eq!(fronts, [(25.0, 250.0), (300.0, 250.0), (572.0, 150.0)]);
+    // Two profiles: one between the lower fronts, one above the upper front. Two strips each.
+    let gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
+    assert_eq!(gola.len(), 4, "two profiles of a floor and a back");
+    let above = gola
+        .iter()
+        .filter(|p| p.size[1] == 18.0)
+        .map(|p| p.origin[1])
+        .fold(f64::MIN, f64::max);
+    assert!(
+        (above - (722.0 - 10.0 - 18.0)).abs() < 1e-9,
+        "the top floor sits under the front edge: {above}"
+    );
+    // A shelf inside a stack's space stops the stack: it does not fit any more.
+    assert!(
+        s.execute(
+            "cabinet.set",
+            &json!({"id": 1, "shelves": [{"section": 0, "height": 150.0}]})
+        )
+        .is_err()
+    );
+    // Half drawers: the same lower space and a door above it — the door starts above the last front.
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "name": "Half drawers", "width": 600, "height": 800, "depth": 550,
+            "material": "Blanco 18", "doors": 1,
+            "drawer_spaces": [{"section": 0, "bottom": 0.0, "heights": [250.0, 250.0]}]
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts
+        .iter()
+        .find(|p| p.owner == 2 && p.kind == Kind::Door)
+        .expect("a door above the drawers");
+    assert!(
+        (door.origin[1] - 506.0).abs() < 1e-9,
+        "the door starts above the last front: {:?}",
+        door.origin
+    );
+}

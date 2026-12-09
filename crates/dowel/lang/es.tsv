@@ -1432,3 +1432,9 @@ Handle model	Modelo de tirador
 Check clearances	Comprobar holguras
 Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way	Puertas que no pueden abrir y cajones que no pueden salir porque hay una pared u otro mueble en el medio
 No clearance problems	Sin problemas de holguras
+Space	Hueco
+floor	piso
++ Front	+ Frente
++ Drawers in a space	+ Cajones en un espacio
+Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel	Cada pila vive en un hueco: desde el piso del cuerpo o un estante hasta el siguiente estante de su sección, o hasta el techo
+Auto fronts share the rest of the space equally (a cabinet without doors)	Los frentes automáticos reparten el resto del hueco por igual (un mueble sin puertas)

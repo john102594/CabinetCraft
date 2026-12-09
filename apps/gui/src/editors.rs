@@ -1068,45 +1068,104 @@ pub fn cabinet_editor_at(
     });
     ui.label(crate::i18n::t(
         "Drawers (front heights from the bottom up, mm):",
+    ))
+    .on_hover_text(crate::i18n::t(
+        "Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel",
     ));
-    if !c.partitions.is_empty() {
-        let mut sec = c.drawer_section;
-        let r = crate::expr::add(ui, &mut sec, |d| {
-            d.range(0..=c.partitions.len()).prefix("in section")
-        });
-        if (r.drag_stopped() || (r.changed() && !r.dragged())) && sec != c.drawer_section {
-            cmds.push(("cabinet.set", json!({ "id": id, "drawer_section": sec })));
-        }
-    }
-    for (i, &hf) in c.drawers.iter().enumerate() {
+    // One stack per space: the drawer list is edited on its own space, not on the whole cabinet.
+    let mut spaces = c.spaces();
+    let mut spaces_dirty = false;
+    let t = project.material(&c.material).map_or(18.0, |m| m.thickness);
+    for j in 0..spaces.len() {
         ui.horizontal(|ui| {
-            // "Auto" (height 0): the auto fronts share the free height of a cabinet without doors.
-            let mut auto = hf == 0.0;
-            if ui.checkbox(&mut auto, crate::i18n::t("auto")).on_hover_text(crate::i18n::t("Auto fronts share the free height of the cabinet front equally (a cabinet without doors)")).changed() {
-                let mut ds = c.drawers.clone();
-                ds[i] = if auto { 0.0 } else { 140.0 };
-                cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
-            }
-            let mut v = hf;
-            if !auto {
-                let r = crate::expr::add(ui, &mut v, |d| d.range(100.0..=1000.0).suffix(crate::i18n::t(" mm")));
-                if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != hf {
-                    let mut ds = c.drawers.clone();
-                    ds[i] = v;
-                    cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
+            ui.strong(format!("{} {}", crate::i18n::t("Space"), j + 1));
+            if !c.partitions.is_empty() {
+                let mut sec = spaces[j].section;
+                let r = crate::expr::add(ui, &mut sec, |d| {
+                    d.range(0..=c.partitions.len())
+                        .prefix(crate::i18n::t("section"))
+                });
+                if (r.drag_stopped() || (r.changed() && !r.dragged())) && sec != spaces[j].section {
+                    spaces[j].section = sec;
+                    spaces_dirty = true;
                 }
             }
+            ui.label(crate::i18n::t("floor"));
+            let mut bottom = spaces[j].bottom;
+            let r = crate::expr::add(ui, &mut bottom, |d| {
+                d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
+            });
+            if (r.drag_stopped() || (r.changed() && !r.dragged())) && bottom != spaces[j].bottom {
+                spaces[j].bottom = bottom;
+                spaces_dirty = true;
+            }
             if ui.small_button(crate::i18n::t("delete")).clicked() {
-                let mut ds = c.drawers.clone();
-                ds.remove(i);
-                cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
+                spaces.remove(j);
+                spaces_dirty = true;
             }
         });
+        if spaces_dirty && j >= spaces.len() {
+            break;
+        }
+        let n = spaces[j].heights.len();
+        for i in 0..n {
+            ui.horizontal(|ui| {
+                // "Auto" (height 0): the auto fronts share the rest of the space.
+                let hf = spaces[j].heights[i];
+                let mut auto = hf == 0.0;
+                if ui
+                    .checkbox(&mut auto, crate::i18n::t("auto"))
+                    .on_hover_text(crate::i18n::t(
+                        "Auto fronts share the rest of the space equally (a cabinet without doors)",
+                    ))
+                    .changed()
+                {
+                    spaces[j].heights[i] = if auto { 0.0 } else { 140.0 };
+                    spaces_dirty = true;
+                }
+                let mut v = hf;
+                if !auto {
+                    let r = crate::expr::add(ui, &mut v, |d| {
+                        d.range(100.0..=1000.0).suffix(crate::i18n::t(" mm"))
+                    });
+                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != hf {
+                        spaces[j].heights[i] = v;
+                        spaces_dirty = true;
+                    }
+                }
+                if ui.small_button(crate::i18n::t("delete")).clicked() {
+                    spaces[j].heights.remove(i);
+                    spaces_dirty = true;
+                }
+            });
+        }
+        if ui.small_button(crate::i18n::t("+ Front")).clicked() {
+            spaces[j].heights.push(280.0);
+            spaces_dirty = true;
+        }
     }
-    if ui.button(crate::i18n::t("+ Drawer")).clicked() {
-        let mut ds = c.drawers.clone();
-        ds.push(if ds.is_empty() { 140.0 } else { 280.0 });
-        cmds.push(("cabinet.set", json!({ "id": id, "drawers": ds })));
+    if ui.button(crate::i18n::t("+ Drawers in a space")).clicked() {
+        // A new space goes above the highest shelf of the section, or at the bottom.
+        let above = c
+            .shelves
+            .iter()
+            .filter(|s| s.section == 0)
+            .map(|s| s.height)
+            .fold(0.0, f64::max);
+        let bottom = if above > 0.0 { above + t } else { 0.0 };
+        spaces.push(design::DrawerSpace {
+            section: 0,
+            bottom,
+            heights: vec![140.0],
+        });
+        spaces_dirty = true;
+    }
+    if spaces_dirty {
+        // The explicit spaces replace the legacy single stack.
+        cmds.push((
+            "cabinet.set",
+            json!({ "id": id, "drawer_spaces": spaces, "drawers": [] }),
+        ));
     }
     front_section(ui, project, c, front, cmds);
     if ui.button(crate::i18n::t("Delete cabinet")).clicked() {

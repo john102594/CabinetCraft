@@ -705,12 +705,28 @@ pub struct Front {
     pub z: f64,
 }
 
-/// Fronts of a cabinet: the resolved drawer heights, their front rectangles, the door leaves and the gola in effect.
+/// A drawer stack in place: the space it fills and the fronts that belong to it.
+pub(super) struct Stack {
+    /// Section left face and width.
+    pub dx: f64,
+    pub dw: f64,
+    /// Space floor: top face of the bottom panel or of the shelf below.
+    pub floor: f64,
+    /// The space reaches the top panel: the gola profile closes it above the last front.
+    pub top_gola: bool,
+    /// First and last front in `drawer_fronts`.
+    pub first: usize,
+    pub last: usize,
+}
+
+/// Fronts of a cabinet: the drawer front rectangles of every space, the door leaves and the gola in effect.
 pub(super) struct Fronts {
-    /// Drawer front heights, bottom to top; empty — no drawers.
-    pub drawers: Vec<f64>,
-    /// Drawer front rectangles, bottom to top.
+    /// Drawer front rectangles: by space, from the bottom up inside each.
     pub drawer_fronts: Vec<Front>,
+    /// Stack each drawer front belongs to, parallel to `drawer_fronts`.
+    pub stack_of: Vec<usize>,
+    /// The spaces with drawers, in the order they were given.
+    pub stacks: Vec<Stack>,
     /// Door leaves, left to right.
     pub leaves: Vec<Front>,
     /// Height of the free front position above the drawers, from the cabinet bottom, mm.
@@ -738,57 +754,100 @@ pub(super) fn layout(
         .gola
         .then(|| method.and_then(|m| m.gola).unwrap_or_default());
     let dg = go.map_or(g, |go| go.gap);
-    // Fronts with height 0 ("Auto") share what is left of the cabinet front; with doors there is no fixed space for them.
-    let drawers = if c.drawers.contains(&0.0) {
-        if c.doors > 0 {
-            return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
-        }
-        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
-        let space = match go {
-            Some(go) => h - t - c.plinth - dg - (go.strip - go.lip),
-            None => h - c.plinth - 2.0 * dg,
-        };
-        super::front_heights(&c.drawers, space, dg * (c.drawers.len() - 1) as f64)?
-    } else {
-        c.drawers.clone()
-    };
     let dm = match &c.door_material {
         Some(n) => p.material(n)?,
         None => m,
     };
-    let &(dsx, dsw) = sections.get(c.drawer_section).ok_or_else(|| {
-        format!(
-            "drawers: no section {} (there are {})",
-            c.drawer_section,
-            sections.len()
-        )
-    })?;
-    // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
-    let fx0 = if c.drawer_section == 0 {
-        0.0
-    } else {
-        dsx - t / 2.0
-    };
-    let fx1 = if c.drawer_section + 1 == sections.len() {
-        w
-    } else {
-        dsx + dsw + t / 2.0
-    };
-    // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
-    let fw = fx1 - fx0 - 2.0 * g;
-    let mut front_y = c.plinth + if drawers.is_empty() { g } else { dg };
-    let mut drawer_fronts = Vec::with_capacity(drawers.len());
-    for (index, &hf) in drawers.iter().enumerate() {
-        drawer_fronts.push(Front {
-            index,
-            kind: FrontKind::Drawer,
-            x: fx0 + g,
-            y: front_y,
-            w: fw,
-            h: hf,
-            z: d,
+    // One stack per space: the space runs from the carcass floor or a shelf up to the next shelf of
+    // its section, or to the top panel. Each space brings its own front heights.
+    let spaces = c.spaces();
+    let mut stacks: Vec<Stack> = Vec::new();
+    let mut drawer_fronts: Vec<Front> = Vec::new();
+    let mut stack_of: Vec<usize> = Vec::new();
+    let mut front_top = c.plinth + if spaces.is_empty() { g } else { dg };
+    for sp in &spaces {
+        let &(dsx, dsw) = sections.get(sp.section).ok_or_else(|| {
+            format!(
+                "drawers: no section {} (there are {})",
+                sp.section,
+                sections.len()
+            )
+        })?;
+        let floor = c.plinth + t + sp.bottom;
+        // The space ends at the next shelf of its section, or at the top panel.
+        let shelf_above = c
+            .shelves
+            .iter()
+            .filter(|s| s.section == sp.section && s.height >= sp.bottom - 1e-9)
+            .map(|s| c.plinth + t + s.height)
+            .min_by(f64::total_cmp);
+        // The fronts overlay the carcass: a front may cover the front edge of the shelf above, up to
+        // its top face; with no shelf the limit is the carcass top.
+        let top = shelf_above.map_or(h, |y| y + t);
+        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
+        let top_gola = shelf_above.is_none() && go.is_some();
+        let limit = if top_gola {
+            h - t - go.map_or(0.0, |go| go.strip) + go.map_or(0.0, |go| go.lip)
+        } else {
+            top
+        };
+        let start = if sp.bottom.abs() < 1e-9 {
+            c.plinth + dg
+        } else {
+            floor
+        };
+        let n = sp.heights.len();
+        // Fronts with height 0 ("Auto") share what is left of the space; with doors there is no fixed space for them.
+        let heights = if sp.heights.contains(&0.0) {
+            if c.doors > 0 {
+                return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
+            }
+            let space = limit - start - if top_gola { 0.0 } else { dg };
+            super::front_heights(&sp.heights, space, dg * (n - 1) as f64)?
+        } else {
+            sp.heights.clone()
+        };
+        // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
+        let fx0 = if sp.section == 0 { 0.0 } else { dsx - t / 2.0 };
+        let fx1 = if sp.section + 1 == sections.len() {
+            w
+        } else {
+            dsx + dsw + t / 2.0
+        };
+        // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
+        let fw = fx1 - fx0 - 2.0 * g;
+        let first = drawer_fronts.len();
+        let mut y = start;
+        for &hf in &heights {
+            drawer_fronts.push(Front {
+                index: drawer_fronts.len(),
+                kind: FrontKind::Drawer,
+                x: fx0 + g,
+                y,
+                w: fw,
+                h: hf,
+                z: d,
+            });
+            stack_of.push(stacks.len());
+            y += hf + dg;
+        }
+        let last = drawer_fronts.len() - 1;
+        let last_top = drawer_fronts[last].y + drawer_fronts[last].h;
+        if last_top > limit + 1e-6 {
+            return Err(format!(
+                "the drawers of the space at {:.0} mm end at {last_top:.0} mm and the space ends at {limit:.0} mm: lower the fronts or lower the space",
+                sp.bottom
+            ));
+        }
+        front_top = front_top.max(last_top + dg);
+        stacks.push(Stack {
+            dx: dsx,
+            dw: dsw,
+            floor,
+            top_gola,
+            first,
+            last,
         });
-        front_y += hf + dg;
     }
     // The door rule comes from the method; without one the cabinet keeps its own overhang.
     let rule = method.map_or(
@@ -806,10 +865,10 @@ pub(super) fn layout(
     let left = ex + g - rule.side;
     let right = w - ex - g + rule.side;
     // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
-    let bottom = if rule.mount == super::Mount::Inset && c.drawers.is_empty() {
+    let bottom = if rule.mount == super::Mount::Inset && spaces.is_empty() {
         c.plinth + t + g - rule.bottom
     } else {
-        front_y - rule.bottom
+        front_top - rule.bottom
     };
     // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
     let top = match go {
@@ -842,10 +901,11 @@ pub(super) fn layout(
     }
     apply_overrides(c, &mut drawer_fronts, &mut leaves)?;
     Ok(Fronts {
-        drawers,
         drawer_fronts,
+        stack_of,
+        stacks,
         leaves,
-        front_top: front_y,
+        front_top,
         gola: go,
     })
 }
@@ -1403,11 +1463,8 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
             }
         }
     }
-    if !c.drawers.is_empty()
-        && let (Ok(model), Some(&(dsx, dsw))) = (
-            p.cabinet_hardware(c, super::HardwareKind::Runner),
-            sections.get(c.drawer_section),
-        )
+    if !fronts.drawer_fronts.is_empty()
+        && let Ok(model) = p.cabinet_hardware(c, super::HardwareKind::Runner)
     {
         let method = c
             .method
@@ -1437,8 +1494,10 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
             .and_then(|name| p.material(name).ok())
             .unwrap_or(m);
         for (i, front) in fronts.drawer_fronts.iter().enumerate() {
-            let floor = if i == 0 { c.plinth + t } else { front.y - g };
-            let gola_below = go.is_some() && i > 0;
+            let st = &fronts.stacks[fronts.stack_of[i]];
+            let (dsx, dsw) = (st.dx, st.dw);
+            let floor = if i == st.first { st.floor } else { front.y - g };
+            let gola_below = go.is_some() && i != st.first;
             let lift = (floor + dr.bottom + bm.thickness - (front.y + 20.0)).max(0.0)
                 + if gola_below {
                     go.map_or(0.0, |go| go.strip - go.gap - go.lip)
