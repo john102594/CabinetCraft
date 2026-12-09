@@ -3,6 +3,7 @@
 use cabinetcraft_core::design::hardware_catalog::{self, Hardware, Kind};
 use eframe::egui;
 
+#[derive(Default)]
 pub struct State {
     pub open: bool,
     entries: Vec<Hardware>,
@@ -10,12 +11,6 @@ pub struct State {
     draft: Option<Hardware>,
     error: Option<String>,
     status: String,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        State { open: false, entries: Vec::new(), selected: None, draft: None, error: None, status: String::new() }
-    }
 }
 
 impl State {
@@ -54,8 +49,7 @@ impl State {
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button(t("New")).clicked() {
-                        let mut h = Hardware::default();
-                        h.name = self.free_name("New hinge");
+                        let h = Hardware { name: self.free_name("New hinge"), ..Hardware::default() };
                         self.selected = None;
                         self.draft = Some(h);
                         self.error = None;
@@ -165,19 +159,6 @@ impl State {
                 }
             });
         self.open = open;
-        if open && self.draft.is_some() {
-            // Keep the list in step with a saved draft without losing the selection.
-            self.reload_if_changed();
-        }
-    }
-
-    fn reload_if_changed(&mut self) {
-        let Some(draft) = &self.draft else { return };
-        if let Some(entry) = self.entries.iter().find(|h| h.name == draft.name) {
-            if entry == draft && self.selected.is_none() {
-                self.selected = self.entries.iter().position(|h| h.name == draft.name);
-            }
-        }
     }
 }
 

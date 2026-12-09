@@ -2103,7 +2103,7 @@ fn rotate_bounds(lo: [f64; 3], hi: [f64; 3], origin: [f64; 3], degrees: f64) -> 
 }
 
 /// Boxes of a wall segment in project coordinates, one per segment.
-fn wall_boxes(w: &Wall) -> Vec<(String, [f64; 3], [f64; 3])> {
+fn wall_boxes(w: &Wall) -> Vec<ClearanceBox> {
     let name = if w.name.is_empty() { format!("Wall {}", w.id) } else { w.name.clone() };
     let half = w.thickness / 2.0;
     w.points
@@ -2117,6 +2117,12 @@ fn wall_boxes(w: &Wall) -> Vec<(String, [f64; 3], [f64; 3])> {
         .collect()
 }
 
+/// A labelled box in project coordinates: what it is, lower corner, upper corner.
+pub type ClearanceBox = (String, [f64; 3], [f64; 3]);
+
+/// An instance's id, name and bounding box.
+type InstanceBounds = (u32, String, [f64; 3], [f64; 3]);
+
 /// Two axis-aligned boxes overlap by more than `tolerance`.
 fn boxes_overlap(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3], tolerance: f64) -> bool {
     (0..3).all(|j| a[j] < d[j] - tolerance && c[j] < b[j] - tolerance)
@@ -2124,7 +2130,7 @@ fn boxes_overlap(a: [f64; 3], b: [f64; 3], c: [f64; 3], d: [f64; 3], tolerance: 
 
 impl Instance {
     /// Door swing and drawer pull boxes, in project coordinates: (what, lower corner, upper corner).
-    pub fn clearance_boxes(&self) -> Result<Vec<(String, [f64; 3], [f64; 3])>, String> {
+    pub fn clearance_boxes(&self) -> Result<Vec<ClearanceBox>, String> {
         let p = self.resolved()?;
         let mut out = Vec::new();
         for c in &p.cabinets {
@@ -2155,8 +2161,8 @@ impl Assembly {
     /// Doors that cannot swing and drawers that cannot pull out, because a wall or another
     /// instance is in the way. Conservative: a door needs a square of its width in front.
     pub fn clearance(&self, tolerance: f64) -> Result<Vec<String>, String> {
-        let walls: Vec<(String, [f64; 3], [f64; 3])> = self.walls.iter().filter(|w| w.visible).flat_map(wall_boxes).collect();
-        let bounds: Vec<(u32, String, [f64; 3], [f64; 3])> = self
+        let walls: Vec<ClearanceBox> = self.walls.iter().filter(|w| w.visible).flat_map(wall_boxes).collect();
+        let bounds: Vec<InstanceBounds> = self
             .instances
             .iter()
             .filter(|i| i.visible)
