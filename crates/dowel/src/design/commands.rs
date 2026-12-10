@@ -1075,6 +1075,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let shelf = Shelf {
                 section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize,
                 height: f(p, "height")?,
+                null: p.get("null").and_then(Value::as_bool).unwrap_or(false),
             };
             cabinet_mut(pr, p, "cabinet")?.shelves.push(shelf);
         }

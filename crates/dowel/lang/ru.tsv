@@ -1369,3 +1369,5 @@ floor	пол
 + Drawers in a space	+ Ящики в отделении
 Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel	Каждая стопка ящиков в своём отделении: от пола корпуса или полки до следующей полки своей секции или до крыши
 Auto fronts share the rest of the space equally (a cabinet without doors)	Фасады «Авто» делят остаток отделения поровну (корпус без дверей)
+null panel	нулевая панель
+No board: the line only divides the section into spaces, for drawers above and below	Без полки: линия только делит секцию на отделения для ящиков сверху и снизу

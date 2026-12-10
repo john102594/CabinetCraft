@@ -1143,12 +1143,26 @@ pub fn cabinet_editor_at(
                 d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
             });
             let r2 = crate::editors::named(ui, r2, format!("Estante {} altura", i + 1));
+            let mut null = sh.null;
+            let null_resp = ui
+                .checkbox(&mut null, crate::i18n::t("null panel"))
+                .on_hover_text(crate::i18n::t(
+                    "No board: the line only divides the section into spaces, for drawers above and below",
+                ));
+            let null_resp = crate::editors::named(
+                ui,
+                null_resp,
+                format!("Estante {} panel nulo", i + 1),
+            );
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
-            if (done(&r1) || done(&r2)) && (sec != sh.section || h != sh.height) {
+            if (done(&r1) || done(&r2) || null_resp.changed())
+                && (sec != sh.section || h != sh.height || null != sh.null)
+            {
                 let mut shelves = c.shelves.clone();
                 shelves[i] = design::Shelf {
                     section: sec,
                     height: h,
+                    null,
                 };
                 cmds.push(("cabinet.set", json!({ "id": id, "shelves": shelves })));
             }

@@ -1438,3 +1438,5 @@ floor	piso
 + Drawers in a space	+ Cajones en un espacio
 Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel	Cada pila vive en un hueco: desde el piso del cuerpo o un estante hasta el siguiente estante de su sección, o hasta el techo
 Auto fronts share the rest of the space equally (a cabinet without doors)	Los frentes automáticos reparten el resto del hueco por igual (un mueble sin puertas)
+null panel	panel nulo
+No board: the line only divides the section into spaces, for drawers above and below	Sin tablero: la línea solo divide la sección en huecos, para cajones arriba y abajo

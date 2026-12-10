@@ -159,14 +159,14 @@ fn shift(objects: &mut [Object], d: [f64; 3]) {
     for o in objects {
         match o {
             Object::Panel(p) => {
-                for k in 0..3 {
-                    p.frame.origin[k] -= d[k];
+                for (k, origin) in p.frame.origin.iter_mut().enumerate() {
+                    *origin -= d[k];
                 }
             }
             Object::Block(b) => shift(&mut b.children, d),
             Object::Furniture(f) => {
-                for k in 0..3 {
-                    f.frame.origin[k] -= d[k];
+                for (k, origin) in f.frame.origin.iter_mut().enumerate() {
+                    *origin -= d[k];
                 }
             }
         }
@@ -821,7 +821,7 @@ pub(super) fn layout(
         let shelf_above = c
             .shelves
             .iter()
-            .filter(|s| s.section == sp.section && s.height >= sp.bottom - 1e-9)
+            .filter(|s| s.section == sp.section && s.height > sp.bottom + 1e-9)
             .map(|s| c.plinth + t + s.height)
             .min_by(f64::total_cmp);
         // The fronts overlay the carcass: a front may cover the front edge of the shelf above, up to
@@ -834,7 +834,7 @@ pub(super) fn layout(
         } else {
             top
         };
-        let start = if sp.bottom.abs() < 1e-9 {
+        let floor_start = if sp.bottom.abs() < 1e-9 {
             c.plinth + dg
         } else {
             floor
@@ -845,11 +845,36 @@ pub(super) fn layout(
             if c.doors > 0 {
                 return Err("auto drawer fronts (height 0) fill a cabinet without doors; with doors give the heights".into());
             }
-            let space = limit - start - if top_gola { 0.0 } else { dg };
+            let space = match shelf_above {
+                // Under a divider the fronts hang from it: the top reveal is the door gap.
+                Some(cap) => cap - floor - g,
+                None => limit - floor_start - if top_gola { 0.0 } else { dg },
+            };
             super::front_heights(&sp.heights, space, dg * (n - 1) as f64)?
         } else {
             sp.heights.clone()
         };
+        let total: f64 =
+            heights.iter().sum::<f64>() + dg * (heights.len().saturating_sub(1)) as f64;
+        // Under a divider the stack hangs from it so the fronts touch the space above: the only
+        // line between them is the door gap, not the band of a shelf.
+        let start = match shelf_above {
+            Some(cap) => cap - total - g,
+            None => floor_start,
+        };
+        let lowest = if sp.bottom.abs() < 1e-9 {
+            c.plinth
+        } else {
+            floor
+        };
+        if start < lowest - 1e-6 {
+            return Err(format!(
+                "the drawers of the space at {:.0} mm need {:.0} mm and the space is {:.0} mm tall",
+                sp.bottom,
+                total + g,
+                shelf_above.unwrap_or(h) - floor
+            ));
+        }
         // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
         let fx0 = if sp.section == 0 { 0.0 } else { dsx - t / 2.0 };
         let fx1 = if sp.section + 1 == sections.len() {

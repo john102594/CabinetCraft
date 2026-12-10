@@ -185,6 +185,10 @@ pub struct Shelf {
     #[serde(default)]
     pub section: usize,
     pub height: f64,
+    /// No board: the line only divides the section into spaces (drawers above and below), like a
+    /// null panel in a cabinet program. The space above starts at the same line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
 }
 
 /// Override of a generated cabinet front: an absolute size and a shift from where the generator put it.
@@ -1841,11 +1845,16 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let &(sx, sw) = sections
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
-        if s.height < 0.0 || s.height + t > inner_top {
+        let thick = if s.null { 0.0 } else { t };
+        if s.height < 0.0 || s.height + thick > inner_top {
             return Err(format!(
                 "a shelf at {} mm does not fit (inside is {} mm)",
                 s.height, inner_top
             ));
+        }
+        if s.null {
+            // A null panel: the line divides the spaces, there is no board.
+            continue;
         }
         add(
             Kind::Body,
@@ -2059,10 +2068,12 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let first = out.len();
         objects(p, c.id, &c.parts, &Frame::IDENTITY, out)?;
         for part in &mut out[first..] {
-            for k in 0..3 {
-                part.origin[k] += o[k];
-                if let Some(frame) = &mut part.panel.frame {
-                    frame.origin[k] += o[k];
+            for (k, origin) in part.origin.iter_mut().enumerate() {
+                *origin += o[k];
+            }
+            if let Some(frame) = &mut part.panel.frame {
+                for (k, origin) in frame.origin.iter_mut().enumerate() {
+                    *origin += o[k];
                 }
             }
         }

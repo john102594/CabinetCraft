@@ -4342,7 +4342,7 @@ fn drawers_in_spaces() {
         &json!({
             "name": "Bajo cajones 430", "width": 430, "height": 800, "depth": 550,
             "material": "Blanco 18", "method": "Gola 25", "gola": true,
-            "shelves": [{"section": 0, "height": 536.0}],
+            "shelves": [{"section": 0, "height": 554.0, "null": true}],
             "drawer_spaces": [
                 {"section": 0, "bottom": 0.0, "heights": [250.0, 250.0]},
                 {"section": 0, "bottom": 554.0, "heights": [150.0]}
@@ -4357,9 +4357,14 @@ fn drawers_in_spaces() {
         .map(|p| (p.origin[1], p.size[1]))
         .collect();
     fronts.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // Space floor at 0: the fronts start at the 25 mm gap; the shelf runs 554…572; the upper front
-    // ends where the gola under the top panel starts.
-    assert_eq!(fronts, [(25.0, 250.0), (300.0, 250.0), (572.0, 150.0)]);
+    // The null panel at 554 divides at 572 (18 + 554): the lower fronts hang from it, two millimetres
+    // below, so nothing but the door gap shows between the top front and them; the upper front ends
+    // where the gola under the top panel starts.
+    assert_eq!(fronts, [(45.0, 250.0), (320.0, 250.0), (572.0, 150.0)]);
+    assert!(
+        !parts.iter().any(|p| p.panel.name == "Shelf"),
+        "a null panel has no board"
+    );
     // Two profiles: one between the lower fronts, one above the upper front. Two strips each.
     let gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
     assert_eq!(gola.len(), 4, "two profiles of a floor and a back");
