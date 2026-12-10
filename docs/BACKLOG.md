@@ -118,3 +118,15 @@ Orden sugerido: DOC-011, después DOC-010 (el diálogo expone el formato), y en 
 
 Criterio de aceptación para cada una: la suite del workspace sigue verde, el comportamiento nuevo tiene test (unitario donde se pueda y manual con captura donde toque GUI) y la documentación de usuario (docs/DOCUMENTS.md o docs/MCP.md) queda al día.
 
+
+## Piezas libres dentro de un mueble (2026-12-09)
+
+Hoy el árbol del mueble solo agrupa lo que el gabinete genera por parámetros (laterales, piso, techo, estantes, división, puertas, cajones). Las piezas que agregan las herramientas de la paleta ("Panel libre", "Estante en un hueco", "Separador en un hueco", "Puerta/Cajones en un hueco") son piezas libres: entran al bloque de piezas libres (o a la raíz) y aparecen como ítem aparte, no dentro del mueble.
+
+| ID | Feature | Priority | Status | Notes |
+|---|---|---|---|---|
+| STR-001 | Piezas libres dentro del gabinete | P1 | todo | Cabinet gana su propia lista de piezas libres (plano, tamaño, posición relativa al mueble, material, cantos, ranuras). panel.add acepta cabinet (excluyente con block); design::build las emite con owner = id del gabinete, así la Estructura del modelo las muestra adentro. Las herramientas de la paleta apuntan al gabinete bajo el clic. El estante/división paramétricos (shelf.add, partition.add) ya cuelgan del mueble: esto cubre solo las libres. |
+| STR-002 | Mover el mueble mueve sus piezas libres | P2 | todo | Las piezas libres se guardan relativas al origen del gabinete, para que mover el mueble las arrastre; hoy el panel.add usa posición absoluta. |
+
+Riesgo: el formato .cabprt/.cabprj suma un campo con default vacío (compatible). El rebuild paramétrico no toca las piezas libres: quedan donde están, que es el comportamiento esperado. Pruebas: unitarias de build (owner y posiciones) y una de ida y vuelta del archivo.
+
