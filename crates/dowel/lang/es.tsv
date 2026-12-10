@@ -1456,3 +1456,12 @@ Auto fronts share the rest of the space equally (a cabinet without doors)	Los fr
 null panel	panel nulo
 No board: the line only divides the section into spaces, for drawers above and below	Sin tablero: la línea solo divide la sección en huecos, para cajones arriba y abajo
 Update from source ({})	Actualizar desde el origen ({})
+snap to {} ({})	enganche a {} ({})
+Add model	Agregar modelo
+From file…	Desde archivo…
+A part (.cabprt) or a project (.cabprj)	Una pieza (.cabprt) o un proyecto (.cabprj)
+Search templates	Buscar plantillas
+No templates: index a folder in the Library tab	No hay plantillas: indexá una carpeta en la pestaña Biblioteca
+Pick a model to see it here	Elegí un modelo para verlo acá
+No parts in this file	No hay piezas en este archivo
+In the project	En el proyecto

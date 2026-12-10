@@ -4,6 +4,8 @@
 
 use cabinetcraft_core::design::{Guide, Kind, Part};
 use cabinetcraft_core::mesh::{self, Mesh};
+
+use crate::connect;
 use eframe::egui::{self, Color32, Pos2, Vec2};
 use eframe::egui_wgpu::{self, wgpu};
 use wgpu::util::DeviceExt;
@@ -680,6 +682,11 @@ pub struct Viewport {
     pub opening: Option<Opening>,
     /// Drag a selected part on the floor plane (X/Z) instead of the dominant screen axis.
     pub floor_drag: bool,
+    /// Connection assistant: boxes the dragged instance can snap to, the dragged box before the
+    /// move, and the contact found in the last frame (highlighted in the view).
+    pub connect_targets: Vec<crate::connect::Target>,
+    pub drag_box: Option<([f64; 3], [f64; 3])>,
+    connect_fit: Option<crate::connect::Fit>,
     opening_built: Option<Opening>,
     /// Shift+drag selection frame: where it started (screen point) and whether Ctrl was held then.
     framing: Option<(egui::Pos2, bool)>,
@@ -746,6 +753,9 @@ impl Default for Viewport {
             opening: None,
             opening_built: None,
             floor_drag: false,
+            connect_targets: Vec::new(),
+            drag_box: None,
+            connect_fit: None,
             offset_built: [0.0; 3],
         }
     }
@@ -1873,7 +1883,8 @@ impl Viewport {
         ]
     }
 
-    fn drag_offset(&self) -> [f64; 3] {
+    fn drag_offset(&mut self) -> [f64; 3] {
+        self.connect_fit = None;
         let Some(d) = self.dragging else {
             return [0.0; 3];
         };
@@ -1895,14 +1906,38 @@ impl Viewport {
                 let (dx, dy) = (f64::from(d.x), f64::from(d.y));
                 out[0] = ((dx * f64::from(sz.y) - dy * f64::from(sz.x)) / det).round();
                 out[2] = ((f64::from(sx.x) * dy - f64::from(sx.y) * dx) / det).round();
-                return out;
+                return self.snap_contact(out);
             }
         }
         if let Some(k) = best {
             let s = screen(k);
             out[k] = f64::from(d.dot(s) / s.length_sq()).round();
         }
+        self.snap_contact(out)
+    }
+
+    /// Applies the connection assistant to a floor-plane offset: the moved box is snapped to the
+    /// nearest side of another instance and the correction is added to the offset.
+    fn snap_contact(&mut self, mut out: [f64; 3]) -> [f64; 3] {
+        if !self.floor_drag {
+            return out;
+        }
+        let Some((lo, hi)) = self.drag_box else {
+            return out;
+        };
+        let moved_lo: [f64; 3] = std::array::from_fn(|k| lo[k] + out[k]);
+        let moved_hi: [f64; 3] = std::array::from_fn(|k| hi[k] + out[k]);
+        if let Some(fit) = connect::snap(moved_lo, moved_hi, &self.connect_targets, 80.0) {
+            out[0] += fit.dx;
+            out[2] += fit.dz;
+            self.connect_fit = Some(fit);
+        }
         out
+    }
+
+    /// True when the last drag frame found a connection: the move must land without the grid.
+    pub fn connected(&self) -> bool {
+        self.connect_fit.is_some()
     }
 
     /// Things under a screen point (offset from the window center in egui points), nearest first: parts (`Ok`) and fittings (`Err` — object number).
@@ -2628,6 +2663,26 @@ impl Viewport {
                 text,
                 egui::FontId::proportional(15.0),
                 Color32::from_rgb(0xf5, 0x9e, 0x3b),
+            );
+        }
+        if let Some(fit) = &self.connect_fit {
+            let c = rect.center();
+            let a = c + self.to_screen(fit.edge.0);
+            let b = c + self.to_screen(fit.edge.1);
+            let ink = Color32::from_rgb(0xf5, 0x9e, 0x3b);
+            ui.painter()
+                .line_segment([a, b], egui::Stroke::new(3.0, ink));
+            let label = crate::i18n::t(format!(
+                "snap to {} ({})",
+                fit.name,
+                crate::i18n::t(fit.side.key())
+            ));
+            ui.painter().text(
+                a + (b - a) * 0.5 + Vec2::new(8.0, -6.0),
+                egui::Align2::LEFT_BOTTOM,
+                label,
+                egui::FontId::proportional(14.0),
+                ink,
             );
         }
         // Overall width and height of each cabinet, in the front view.

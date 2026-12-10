@@ -29,10 +29,16 @@ enum RoomTool {
     Floor,
 }
 
+/// Box of one part in the wireframe preview: minimum and maximum corners, mm.
+type WireBox = ([f64; 3], [f64; 3]);
+
 struct PlanItem {
     id: u32,
     lo: [f64; 2],
     hi: [f64; 2],
+    /// The same box in 3D: the connection assistant snaps against it.
+    lo3: [f64; 3],
+    hi3: [f64; 3],
 }
 
 /// New position for an instance dragged in 3D: the floor axes snap to the 10 mm grid used by the
@@ -44,6 +50,77 @@ fn dragged_position(position: [f64; 3], delta: [f64; 3], snap: bool) -> [f64; 3]
         position[1] + delta[1],
         grid(position[2] + delta[2]),
     ]
+}
+
+/// One box per part of a part or project file, for the wireframe preview.
+fn wire_boxes(path: &Path) -> Result<Vec<WireBox>, String> {
+    let job = cabinetcraft_core::job::Job::open(path)?;
+    let project = job
+        .project
+        .ok_or_else(|| crate::i18n::t("No parts in this file"))?;
+    let parts = cabinetcraft_core::design::build(&project)?;
+    Ok(parts
+        .iter()
+        .map(|p| (p.origin, std::array::from_fn(|k| p.origin[k] + p.size[k])))
+        .collect())
+}
+
+/// Draws the boxes as an axonometric wireframe, fitted inside `rect`.
+fn draw_wire(painter: &egui::Painter, rect: Rect, boxes: &[WireBox], ink: Color32) {
+    let Some((lo, hi)) = boxes.iter().copied().reduce(|(alo, ahi), (blo, bhi)| {
+        (
+            std::array::from_fn(|k| alo[k].min(blo[k])),
+            std::array::from_fn(|k| ahi[k].max(bhi[k])),
+        )
+    }) else {
+        return;
+    };
+    let center: [f64; 3] = std::array::from_fn(|k| (lo[k] + hi[k]) / 2.0);
+    let iso = |p: [f64; 3]| {
+        let (x, y, z) = (p[0] - center[0], p[1] - center[1], p[2] - center[2]);
+        Vec2::new(((x - z) * 0.866) as f32, (-y + (x + z) * 0.5) as f32)
+    };
+    let corners: Vec<[Vec2; 8]> = boxes
+        .iter()
+        .map(|&(a, b)| {
+            std::array::from_fn(|k| {
+                iso([
+                    if k & 1 == 0 { a[0] } else { b[0] },
+                    if k & 2 == 0 { a[1] } else { b[1] },
+                    if k & 4 == 0 { a[2] } else { b[2] },
+                ])
+            })
+        })
+        .collect();
+    let (mut min, mut max) = (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY));
+    for c in corners.iter().flatten() {
+        min = min.min(*c);
+        max = max.max(*c);
+    }
+    let extent = (max - min).max(Vec2::splat(1.0));
+    let scale = (rect.width() / extent.x).min(rect.height() / extent.y) * 0.82;
+    let offset = rect.center().to_vec2() - (min + max) * 0.5 * scale;
+    let at = |p: Vec2| (p * scale + offset).to_pos2();
+    let edges = [
+        (0, 1),
+        (2, 3),
+        (4, 5),
+        (6, 7),
+        (0, 2),
+        (1, 3),
+        (4, 6),
+        (5, 7),
+        (0, 4),
+        (1, 5),
+        (2, 6),
+        (3, 7),
+    ];
+    let stroke = Stroke::new(1.0, ink.gamma_multiply(0.85));
+    for c in &corners {
+        for (a, b) in edges {
+            painter.line_segment([at(c[a]), at(c[b])], stroke);
+        }
+    }
 }
 
 pub struct State {
@@ -85,6 +162,12 @@ pub struct State {
     lib_entry_collection: String,
     /// Cached library thumbnail: file path and its texture.
     preview: Option<(String, egui::TextureHandle)>,
+    /// Model picked in the left panel of the assembly, waiting for «Add to project».
+    model_file: Option<PathBuf>,
+    /// Wireframe boxes of that model, for the preview: the file and one box per part.
+    wire: Option<(PathBuf, Vec<WireBox>)>,
+    /// Why the wireframe preview could not be built.
+    wire_error: Option<String>,
     parts: Vec<Part>,
     revision: u64,
     viewport: crate::viewport::Viewport,
@@ -147,6 +230,9 @@ impl State {
             lib_favorite: false,
             lib_entry_collection: String::new(),
             preview: None,
+            model_file: None,
+            wire: None,
+            wire_error: None,
             parts: Vec::new(),
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
@@ -292,6 +378,8 @@ impl State {
                 id: i.id,
                 lo: [lo[0], lo[2]],
                 hi: [hi[0], hi[2]],
+                lo3: lo,
+                hi3: hi,
             });
         }
         // A selection that no longer exists (removed, undone) must not keep the panel blank.
@@ -308,24 +396,6 @@ impl State {
             .is_none_or(|id| !self.doc.instances.iter().any(|i| i.id == id))
         {
             self.join_to = self.doc.instances.first().map(|i| i.id);
-        }
-    }
-
-    fn add_part(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter(crate::i18n::t("CabinetCraft part"), &["cabprt", "dcraft"])
-            .pick_file()
-        else {
-            return;
-        };
-        match self.doc.add(&path, None, [0.0, 0.0, 0.0], 0.0) {
-            Ok(id) => {
-                self.select(Some(id));
-                self.dirty = true;
-                self.error = None;
-                self.refresh();
-            }
-            Err(e) => self.error = Some(e),
         }
     }
 
@@ -375,9 +445,6 @@ impl State {
             }
         });
         ui.horizontal(|ui| {
-            if ui.button(crate::i18n::t("Add part…")).clicked() {
-                self.add_part();
-            }
             if ui.button(crate::i18n::t("Save")).clicked() {
                 self.save();
             }
@@ -434,86 +501,270 @@ impl State {
         }
 
         self.instance_tools(ui);
-        ui.columns(2, |cols| {
-            let ids: Vec<(u32, String)> = self
-                .doc
-                .instances
-                .iter()
-                .map(|i| (i.id, i.name.clone()))
-                .collect();
-            egui::ScrollArea::vertical()
-                .id_salt("instances")
-                .max_height(420.0)
-                .show(&mut cols[0], |ui| {
-                    for (id, name) in ids {
-                        let on = self.selected == Some(id) || self.selected_more.contains(&id);
-                        if ui.selectable_label(on, name).clicked() {
-                            // Ctrl+click adds to the selection; a plain click keeps the old behavior.
-                            if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
-                                self.toggle_selection(id);
-                            } else {
-                                self.select(Some(id));
+        egui::Panel::left("assembly_models")
+            .resizable(true)
+            .default_size(270.0)
+            .size_range(210.0..=430.0)
+            .show(ui, |ui| self.models(ui));
+        egui::Panel::right("assembly_properties")
+            .resizable(true)
+            .default_size(330.0)
+            .size_range(250.0..=500.0)
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("assembly_properties")
+                    .show(ui, |ui| {
+                        if let Some(id) = self.selected {
+                            self.properties(ui, id);
+                        } else {
+                            ui.label(crate::i18n::t("Select a part to see its properties"));
+                        }
+                    });
+            });
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("3D"));
+                    ui.checkbox(
+                        &mut self.snap,
+                        crate::i18n::t("Snap furniture to a 10 mm grid"),
+                    );
+                });
+                egui::Frame::new().show(ui, |ui| {
+                    ui.set_min_height(260.0);
+                    let selection = self.selection();
+                    let selected_parts: Vec<usize> = self
+                        .parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| selection.contains(&p.owner))
+                        .map(|(i, _)| i)
+                        .collect();
+                    self.viewport.floor_drag = true;
+                    // Connection assistant: every other instance's box, and the selected one before the move.
+                    self.viewport.connect_targets = self
+                        .plan
+                        .iter()
+                        .filter(|p| Some(p.id) != self.selected)
+                        .filter_map(|p| {
+                            self.doc
+                                .instance(p.id)
+                                .ok()
+                                .map(|i| crate::connect::Target {
+                                    id: p.id,
+                                    name: i.name.clone(),
+                                    lo: p.lo3,
+                                    hi: p.hi3,
+                                })
+                        })
+                        .collect();
+                    self.viewport.drag_box = self
+                        .selected
+                        .and_then(|id| self.plan.iter().find(|p| p.id == id))
+                        .map(|p| (p.lo3, p.hi3));
+                    let (click, _) = self.viewport.show(
+                        ui,
+                        frame,
+                        &self.parts,
+                        self.revision,
+                        &selected_parts,
+                        |_| false,
+                    );
+                    match click {
+                        crate::viewport::Click::Part(i) => {
+                            if let Some(owner) = self.parts.get(i).map(|p| p.owner)
+                                && self.doc.instance(owner).is_ok()
+                            {
+                                self.select(Some(owner));
                             }
                         }
+                        // The viewport previews the drag and reports the whole offset once, on release:
+                        // apply it to the instance exactly once.
+                        crate::viewport::Click::Move(d) => {
+                            if let Some(id) = self.selected {
+                                // A connection is exact: the grid would pull the boxes apart again.
+                                let connected = self.viewport.connected();
+                                let before = self.doc.clone();
+                                if let Ok(instance) = self.doc.instance_mut(id) {
+                                    instance.position = if connected {
+                                        [
+                                            instance.position[0] + d[0],
+                                            instance.position[1] + d[1],
+                                            instance.position[2] + d[2],
+                                        ]
+                                    } else {
+                                        dragged_position(instance.position, d, self.snap)
+                                    };
+                                }
+                                self.push_undo(before);
+                                self.dirty = true;
+                                self.refresh();
+                            }
+                        }
+                        _ => {}
                     }
                 });
-            if let Some(id) = self.selected {
-                self.properties(&mut cols[1], id);
-            } else {
-                cols[1].label(crate::i18n::t("Select a part to see its properties"));
+            });
+    }
+
+    /// Left panel of the assembly: add a model from a file or the template library, preview it as
+    /// a wireframe, and pick an instance already in the project.
+    fn models(&mut self, ui: &mut egui::Ui) {
+        ui.heading(crate::i18n::t("Add model"));
+        if ui
+            .button(crate::i18n::t("From file…"))
+            .on_hover_text(crate::i18n::t("A part (.cabprt) or a project (.cabprj)"))
+            .clicked()
+            && let Some(path) = rfd::FileDialog::new()
+                .add_filter(
+                    crate::i18n::t("CabinetCraft part"),
+                    &["cabprt", "dcraft", "cabprj"],
+                )
+                .pick_file()
+        {
+            self.pick_candidate(path);
+        }
+        ui.add(
+            egui::TextEdit::singleline(&mut self.lib_search)
+                .hint_text(crate::i18n::t("Search templates"))
+                .desired_width(f32::INFINITY),
+        );
+        let search = self.lib_search.to_lowercase();
+        let rows: Vec<(String, String)> = self
+            .entries
+            .iter()
+            .filter(|e| search.is_empty() || e.name.to_lowercase().contains(&search))
+            .map(|e| (e.path.clone(), e.name.clone()))
+            .collect();
+        // Two templates in different folders can share a name: the folder keeps every row unique
+        // in the accessibility tree, which a desktop agent needs to pick the right one.
+        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+        for (_, name) in &rows {
+            *seen.entry(name.clone()).or_default() += 1;
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("assembly_templates")
+            .max_height(140.0)
+            .show(ui, |ui| {
+                if rows.is_empty() {
+                    ui.weak(crate::i18n::t(
+                        "No templates: index a folder in the Library tab",
+                    ));
+                }
+                for (path, name) in rows {
+                    let label = if seen.get(&name).copied().unwrap_or(0) > 1 {
+                        let folder = Path::new(&path)
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        format!("{name} ({folder})")
+                    } else {
+                        name
+                    };
+                    let on = self.model_file.as_deref() == Some(Path::new(&path));
+                    if ui.selectable_label(on, label).clicked() {
+                        self.pick_candidate(PathBuf::from(path));
+                    }
+                }
+            });
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(ui.available_width(), 190.0),
+            egui::Sense::hover(),
+        );
+        let ink = crate::theme::current().text();
+        ui.painter()
+            .rect_filled(rect, 4.0, ink.gamma_multiply(0.06));
+        match (&self.wire, &self.wire_error) {
+            (Some((_, boxes)), _) => draw_wire(ui.painter(), rect, boxes, ink),
+            (None, Some(e)) => {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    e,
+                    FontId::proportional(12.0),
+                    Color32::from_rgb(230, 110, 110),
+                );
             }
-        });
+            (None, None) => {
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    crate::i18n::t("Pick a model to see it here"),
+                    FontId::proportional(12.0),
+                    ink.gamma_multiply(0.6),
+                );
+            }
+        }
+        ui.add_space(4.0);
+        if ui
+            .add_enabled(
+                self.model_file.is_some(),
+                egui::Button::new(crate::i18n::t("Add to project")),
+            )
+            .clicked()
+        {
+            self.add_candidate();
+        }
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("3D"));
-            ui.checkbox(
-                &mut self.snap,
-                crate::i18n::t("Snap furniture to a 10 mm grid"),
-            );
-        });
-        egui::Frame::new().show(ui, |ui| {
-            ui.set_min_height(260.0);
-            let selection = self.selection();
-            let selected_parts: Vec<usize> = self
-                .parts
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| selection.contains(&p.owner))
-                .map(|(i, _)| i)
-                .collect();
-            self.viewport.floor_drag = true;
-            let (click, _) = self.viewport.show(
-                ui,
-                frame,
-                &self.parts,
-                self.revision,
-                &selected_parts,
-                |_| false,
-            );
-            match click {
-                crate::viewport::Click::Part(i) => {
-                    if let Some(owner) = self.parts.get(i).map(|p| p.owner)
-                        && self.doc.instance(owner).is_ok()
-                    {
-                        self.select(Some(owner));
-                    }
-                }
-                // The viewport previews the drag and reports the whole offset once, on release:
-                // apply it to the instance exactly once.
-                crate::viewport::Click::Move(d) => {
-                    if let Some(id) = self.selected {
-                        let before = self.doc.clone();
-                        if let Ok(instance) = self.doc.instance_mut(id) {
-                            instance.position = dragged_position(instance.position, d, self.snap);
+        ui.label(crate::i18n::t("In the project"));
+        let ids: Vec<(u32, String)> = self
+            .doc
+            .instances
+            .iter()
+            .map(|i| (i.id, i.name.clone()))
+            .collect();
+        egui::ScrollArea::vertical()
+            .id_salt("instances")
+            .show(ui, |ui| {
+                for (id, name) in ids {
+                    // The instance id keeps every row unique: several instances share a name.
+                    let label = format!("{name} ({id})");
+                    let on = self.selected == Some(id) || self.selected_more.contains(&id);
+                    if ui.selectable_label(on, label).clicked() {
+                        // Ctrl+click adds to the selection; a plain click keeps the old behavior.
+                        if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                            self.toggle_selection(id);
+                        } else {
+                            self.select(Some(id));
                         }
-                        self.push_undo(before);
-                        self.dirty = true;
-                        self.refresh();
                     }
                 }
-                _ => {}
+            });
+    }
+
+    /// Picks a model in the left panel: builds its wireframe preview.
+    fn pick_candidate(&mut self, path: PathBuf) {
+        self.wire = None;
+        self.wire_error = None;
+        self.model_file = Some(path.clone());
+        match wire_boxes(&path) {
+            Ok(boxes) => self.wire = Some((path, boxes)),
+            Err(e) => self.wire_error = Some(e),
+        }
+    }
+
+    /// Adds the model picked in the left panel, to the right of the run.
+    fn add_candidate(&mut self) {
+        let Some(path) = self.model_file.clone() else {
+            return;
+        };
+        let x = self.plan.iter().map(|p| p.hi[0]).fold(f64::MIN, f64::max);
+        let position = if self.plan.is_empty() {
+            [0.0, 0.0, 0.0]
+        } else {
+            [x, 0.0, 0.0]
+        };
+        match self.doc.add(&path, None, position, 0.0) {
+            Ok(id) => {
+                self.select(Some(id));
+                self.dirty = true;
+                self.error = None;
+                self.refresh();
             }
-        });
+            Err(e) => self.error = Some(e),
+        }
     }
 
     /// Align, distribute and group movement for the current selection.
@@ -695,15 +946,18 @@ impl State {
 
         ui.horizontal(|ui| {
             let mut x = instance.position[0];
+            let mut y = instance.position[1];
             let mut z = instance.position[2];
             ui.label("X");
             ui.add(egui::DragValue::new(&mut x).speed(10.0));
+            ui.label("Y");
+            ui.add(egui::DragValue::new(&mut y).speed(10.0));
             ui.label("Z");
             ui.add(egui::DragValue::new(&mut z).speed(10.0));
             if ui.button(crate::i18n::t("Move")).clicked() {
                 self.exec(
                     "instance.set",
-                    serde_json::json!({"id": id, "position": [x, instance.position[1], z]}),
+                    serde_json::json!({"id": id, "position": [x, y, z]}),
                 );
             }
             let mut rot = instance.rotation;
@@ -1182,32 +1436,6 @@ impl State {
                         }
                     }
                 });
-                cols[1].horizontal(|ui| {
-                    if ui
-                        .add_enabled(
-                            e.kind == "part",
-                            egui::Button::new(crate::i18n::t("Add to project")),
-                        )
-                        .clicked()
-                    {
-                        // A new module goes to the right of the run, touching the last one: kitchen
-                        // modules share the front line and only differ in X.
-                        let x = self
-                            .doc
-                            .instances
-                            .iter()
-                            .map(|i| i.position[0] + part_width(&i.snapshot))
-                            .fold(0.0, f64::max);
-                        match self.doc.add(Path::new(&e.path), None, [x, 0.0, 0.0], 0.0) {
-                            Ok(id) => {
-                                self.selected = Some(id);
-                                self.dirty = true;
-                                self.refresh();
-                            }
-                            Err(err) => self.error = Some(err),
-                        }
-                    }
-                });
                 cols[1].separator();
                 cols[1].checkbox(&mut self.lib_favorite, crate::i18n::t("Favorite"));
                 cols[1].label(crate::i18n::t("Collection"));
@@ -1443,21 +1671,6 @@ impl State {
 }
 
 /// Renders a small PNG of a library part or project into the config folder.
-/// Width of the part's furniture in X: the right edge of everything it contains.
-fn part_width(part: &cabinetcraft_core::design::Project) -> f64 {
-    let mut width = 0.0f64;
-    for c in &part.cabinets {
-        width = width.max(c.position[0] + c.width);
-    }
-    for k in &part.corners {
-        width = width.max(k.position[0] + k.width_x);
-    }
-    for ct in &part.countertops {
-        width = width.max(ct.position[0] + ct.length);
-    }
-    width
-}
-
 fn render_preview(path: &Path) -> Result<PathBuf, String> {
     let dir = partlib::roots_path()
         .and_then(|p| p.parent().map(|d| d.join("library-thumbs")))

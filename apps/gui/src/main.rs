@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod catalog;
 mod chrome;
+mod connect;
 mod docs;
 mod draw_doc;
 mod editors;
