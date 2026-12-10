@@ -28,11 +28,15 @@ pub fn props<R>(
         .inner
 }
 
+/// egui memory keys: the caption drawn right before a field, so the field can name itself by it.
+const LAST_CAPTION: &str = "cc_last_caption";
+const LAST_CAPTION_TEXT: &str = "cc_last_caption_text";
+
 /// Property label: dimmed, right-aligned in a fixed-width column; long ones get "…".
 pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
     let color = ui.visuals().weak_text_color();
-    let text = &crate::i18n::t(text);
-    let galley = egui::WidgetText::from(text).into_galley(
+    let text = crate::i18n::t(text);
+    let galley = egui::WidgetText::from(text.as_str()).into_galley(
         ui,
         Some(egui::TextWrapMode::Truncate),
         KEY_W,
@@ -47,9 +51,76 @@ pub fn caption(ui: &mut egui::Ui, text: &str) -> egui::Response {
         rect.center().y - galley.size().y / 2.0,
     );
     ui.painter().galley(at, galley.clone(), color);
+    // The caption is an accessible label: the field it precedes takes its text as the accessible name.
+    resp.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, resp.enabled(), text.clone())
+    });
+    remember_caption(ui, resp.id, &text);
     if galley.elided {
-        return resp.on_hover_text(crate::i18n::t(text));
+        return resp.on_hover_text(crate::i18n::t(&text));
     }
+    resp
+}
+
+/// Makes the label just drawn the caption of the fields that follow it.
+pub(crate) fn remember_caption(ui: &egui::Ui, label: egui::Id, text: &str) {
+    ui.data_mut(|d| {
+        d.insert_temp(egui::Id::new(LAST_CAPTION), label);
+        d.insert_temp(egui::Id::new(LAST_CAPTION_TEXT), text.to_owned());
+    });
+}
+
+/// A plain form label (not a property caption): it becomes the accessible name of the field after it.
+pub(crate) fn field_label(ui: &mut egui::Ui, text: &str) -> egui::Response {
+    let text = crate::i18n::t(text);
+    let resp = ui.label(&text);
+    remember_caption(ui, resp.id, &text);
+    resp
+}
+
+/// Drops the caption without naming any field (a caption followed by a note, not a form field).
+pub(crate) fn forget_caption(ui: &egui::Ui) {
+    ui.data_mut(|d| {
+        d.remove::<egui::Id>(egui::Id::new(LAST_CAPTION));
+        d.remove::<String>(egui::Id::new(LAST_CAPTION_TEXT));
+    });
+}
+
+/// Links a field to the caption drawn right before it: the caption text becomes its accessible name,
+/// so desktop automation can address the field by the label the user sees.
+pub(crate) fn labelled(ui: &egui::Ui, resp: egui::Response) -> egui::Response {
+    let Some(label) = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::new(LAST_CAPTION))) else {
+        return resp;
+    };
+    // A checkbox with an empty text carries an empty label of its own, and that one wins over
+    // `labelled_by`; give the node the caption text instead. The caption stays for the field next
+    // to the checkbox (its value), which keeps the same name but a different role.
+    let empty_label = ui
+        .ctx()
+        .accesskit_node_builder(resp.id, |node| node.label().is_some_and(str::is_empty));
+    if empty_label == Some(true) {
+        if let Some(text) = ui.data(|d| d.get_temp::<String>(egui::Id::new(LAST_CAPTION_TEXT))) {
+            ui.ctx()
+                .accesskit_node_builder(resp.id, |node| node.set_label(text));
+        }
+        return resp;
+    }
+    ui.data_mut(|d| {
+        d.remove::<egui::Id>(egui::Id::new(LAST_CAPTION));
+        d.remove::<String>(egui::Id::new(LAST_CAPTION_TEXT));
+    });
+    resp.labelled_by(label)
+}
+
+/// Give a widget an accessible name directly: a repeated row (a shelf, a drawer front) has no
+/// caption of its own, so the name carries the row number to stay unique.
+pub(crate) fn named(
+    ui: &egui::Ui,
+    resp: egui::Response,
+    text: impl Into<String>,
+) -> egui::Response {
+    ui.ctx()
+        .accesskit_node_builder(resp.id, |node| node.set_label(text.into()));
     resp
 }
 
@@ -87,7 +158,8 @@ fn optional_mm(ui: &mut egui::Ui, value: Option<f64>, default_text: &str) -> Opt
     let mut on = value.is_some();
     let mut out = None;
     ui.horizontal(|ui| {
-        if ui.checkbox(&mut on, "").changed() {
+        let resp = ui.checkbox(&mut on, "");
+        if labelled(ui, resp).changed() {
             out = Some(if on { Some(500.0) } else { None });
         }
         match value {
@@ -110,8 +182,9 @@ pub fn position_editor(ui: &mut egui::Ui, pos: [f64; 3]) -> Option<[f64; 3]> {
     ui.horizontal(|ui| {
         let mut p = pos;
         let mut changed = false;
-        for v in &mut p {
+        for (k, v) in p.iter_mut().enumerate() {
             let r = crate::expr::add(ui, v, |d| d.range(-20000.0..=20000.0).speed(1.0));
+            let r = crate::editors::named(ui, r, format!("Posición {}", ["X", "Y", "Z"][k]));
             changed |= done(&r);
         }
         if changed && p != pos {
@@ -131,7 +204,7 @@ pub fn choose(
 ) -> Option<Option<String>> {
     let mut chosen = value.map(str::to_owned);
     // Built-in names (fasteners) are stored in English and shown in the interface language.
-    egui::ComboBox::from_id_salt(key)
+    let resp = egui::ComboBox::from_id_salt(key)
         .width(VALUE_W)
         .selected_text(value.map_or_else(|| "—".to_string(), crate::i18n::t))
         .show_ui(ui, |ui| {
@@ -142,6 +215,7 @@ pub fn choose(
                 ui.selectable_value(&mut chosen, Some(n.clone()), crate::i18n::t(n));
             }
         });
+    labelled(ui, resp.response);
     (chosen.as_deref() != value).then_some(chosen)
 }
 
@@ -164,7 +238,7 @@ fn choose_pick(
 ) -> Option<Pick> {
     let mut chosen = value.map(str::to_owned);
     let mut import = false;
-    egui::ComboBox::from_id_salt(key)
+    let resp = egui::ComboBox::from_id_salt(key)
         .width(VALUE_W)
         .selected_text(value.map_or_else(|| "—".to_string(), str::to_owned))
         .show_ui(ui, |ui| {
@@ -190,6 +264,7 @@ fn choose_pick(
                 }
             }
         });
+    labelled(ui, resp.response);
     (chosen.as_deref() != value).then_some(Pick {
         name: chosen,
         import,
@@ -287,7 +362,8 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
         ui.end_row();
         caption(ui, "Doors");
         let mut doors = c.doors;
-        if ui.checkbox(&mut doors, "").changed() {
+        let resp = ui.checkbox(&mut doors, "");
+        if labelled(ui, resp).changed() {
             set("doors", json!(doors));
         }
         ui.end_row();
@@ -459,7 +535,7 @@ pub fn panel_editor(
         ui.end_row();
         caption(ui, "Purpose");
         let mut kind = fp.kind;
-        egui::ComboBox::from_id_salt(("pk", id))
+        let resp = egui::ComboBox::from_id_salt(("pk", id))
             .selected_text(kind_name(kind))
             .show_ui(ui, |ui| {
                 for k in [
@@ -472,19 +548,21 @@ pub fn panel_editor(
                     ui.selectable_value(&mut kind, k, kind_name(k));
                 }
             });
+        labelled(ui, resp.response);
         if kind != fp.kind {
             set("kind", json!(kind));
         }
         ui.end_row();
         caption(ui, "Texture");
         let mut tex = fp.texture;
-        egui::ComboBox::from_id_salt(("pt", id))
+        let resp = egui::ComboBox::from_id_salt(("pt", id))
             .selected_text(texture_name(tex))
             .show_ui(ui, |ui| {
                 for t in [Texture::Horizontal, Texture::Vertical, Texture::Default] {
                     ui.selectable_value(&mut tex, t, texture_name(t));
                 }
             });
+        labelled(ui, resp.response);
         if tex != fp.texture {
             set("texture", json!(tex));
         }
@@ -494,6 +572,7 @@ pub fn panel_editor(
             "{} × {} × {} mm",
             size.0, size.1, size.2
         )));
+        forget_caption(ui);
         ui.end_row();
         caption(ui, "Panel origin").on_hover_text(crate::i18n::t(
             "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis",
@@ -576,15 +655,28 @@ pub fn handle_position_label(position: design::HandlePosition) -> &'static str {
 /// Text field with a draft: typed text is kept while the field has focus
 /// and returned on leaving the field or Enter, if it differs from `value`.
 pub fn text_field(ui: &mut egui::Ui, key: impl egui::AsId, value: &str) -> Option<String> {
+    text_field_named(ui, key, value, None)
+}
+
+/// `text_field` with an accessible name for fields that have no caption next to them.
+pub fn text_field_named(
+    ui: &mut egui::Ui,
+    key: impl egui::AsId,
+    value: &str,
+    name: Option<&str>,
+) -> Option<String> {
     let id = egui::Id::new(key);
     let mut draft = ui
         .data_mut(|d| d.get_temp::<String>(id))
         .unwrap_or_else(|| value.to_owned());
-    let r = ui.add(
-        egui::TextEdit::singleline(&mut draft)
-            .id(id.with("edit"))
-            .desired_width(ui.available_width().min(320.0)),
-    );
+    let edit = egui::TextEdit::singleline(&mut draft)
+        .id(id.with("edit"))
+        .desired_width(ui.available_width().min(320.0));
+    let r = ui.add(edit);
+    let r = match name {
+        Some(name) => named(ui, r, crate::i18n::t(name)),
+        None => labelled(ui, r),
+    };
     if r.lost_focus() {
         ui.data_mut(|d| d.remove::<String>(id));
         return (draft != value).then_some(draft);
@@ -637,7 +729,8 @@ pub fn cabinet_editor_at(
                 "Adjustable legs instead of the plinth board: the side panels stand on them",
             ));
             let mut on = c.legs;
-            if ui.checkbox(&mut on, "").changed() {
+            let resp = ui.checkbox(&mut on, "");
+            if labelled(ui, resp).changed() {
                 set("legs", json!(on));
             }
             ui.end_row();
@@ -673,7 +766,15 @@ pub fn cabinet_editor_at(
         }
         ui.end_row();
         caption(ui, "Method").on_hover_text(crate::i18n::t("Manufacturing method of this cabinet"));
-        let method_names: Vec<String> = project.methods.iter().map(|m| m.name.clone()).collect();
+        // The project keeps copies of the methods it uses; the global library is offered too, and
+        // `cabinet.set` copies the chosen one into the project on use.
+        let mut method_names: Vec<String> =
+            project.methods.iter().map(|m| m.name.clone()).collect();
+        for name in design::methods::load().into_iter().map(|m| m.name) {
+            if !method_names.contains(&name) {
+                method_names.push(name);
+            }
+        }
         if let Some(v) = choose(
             ui,
             ("cab_method", id),
@@ -686,7 +787,8 @@ pub fn cabinet_editor_at(
         ui.end_row();
         caption(ui, "Gola profile").on_hover_text(crate::i18n::t("Handleless front: doors cut at the top, two strips inside; a wide gap between drawer fronts"));
         let mut gola = c.gola;
-        if ui.checkbox(&mut gola, "").changed() {
+        let resp = ui.checkbox(&mut gola, "");
+        if labelled(ui, resp).changed() {
             set("gola", json!(gola));
         }
         ui.end_row();
@@ -706,7 +808,7 @@ pub fn cabinet_editor_at(
         if c.doors > 0 {
             caption(ui, "Door style").on_hover_text(crate::i18n::t("Flat — one panel, gola — handleless profile, frame — stiles and rails, glass — a frame with a glass panel"));
             let mut style = c.door_style();
-            egui::ComboBox::from_id_salt(("cab_style", id))
+            let resp = egui::ComboBox::from_id_salt(("cab_style", id))
                 .width(VALUE_W)
                 .selected_text(crate::i18n::t(door_style_label(style)))
                 .show_ui(ui, |ui| {
@@ -714,6 +816,7 @@ pub fn cabinet_editor_at(
                         ui.selectable_value(&mut style, s, crate::i18n::t(door_style_label(s)));
                     }
                 });
+            labelled(ui, resp.response);
             if style != c.door_style() {
                 set("style", json!(style));
             }
@@ -724,7 +827,7 @@ pub fn cabinet_editor_at(
                 "A bar or a knob on the doors and drawer fronts, or the handleless gola profile",
             ));
             let mut handle = c.handle_kind();
-            egui::ComboBox::from_id_salt(("cab_handle", id))
+            let resp = egui::ComboBox::from_id_salt(("cab_handle", id))
                 .width(VALUE_W)
                 .selected_text(crate::i18n::t(handle_label(handle)))
                 .show_ui(ui, |ui| {
@@ -732,6 +835,7 @@ pub fn cabinet_editor_at(
                         ui.selectable_value(&mut handle, k, crate::i18n::t(handle_label(k)));
                     }
                 });
+            labelled(ui, resp.response);
             if handle != c.handle_kind() {
                 set("handle", json!(handle));
             }
@@ -750,7 +854,7 @@ pub fn cabinet_editor_at(
                     "Where the handle sits on the front: top, middle or bottom",
                 ));
                 let mut position = c.handle_position;
-                egui::ComboBox::from_id_salt(("cab_handle_pos", id))
+                let resp = egui::ComboBox::from_id_salt(("cab_handle_pos", id))
                     .width(VALUE_W)
                     .selected_text(crate::i18n::t(handle_position_label(position)))
                     .show_ui(ui, |ui| {
@@ -762,6 +866,7 @@ pub fn cabinet_editor_at(
                             );
                         }
                     });
+                labelled(ui, resp.response);
                 if position != c.handle_position {
                     set("handle_position", json!(position));
                 }
@@ -789,7 +894,7 @@ pub fn cabinet_editor_at(
             } else {
                 chosen.clone()
             };
-            egui::ComboBox::from_id_salt(("cab_hw", kind.as_str(), id))
+            let resp = egui::ComboBox::from_id_salt(("cab_hw", kind.as_str(), id))
                 .width(VALUE_W)
                 .selected_text(shown)
                 .show_ui(ui, |ui| {
@@ -798,6 +903,7 @@ pub fn cabinet_editor_at(
                         ui.selectable_value(&mut chosen, name.clone(), name);
                     }
                 });
+            labelled(ui, resp.response);
             if chosen != current.unwrap_or_default() {
                 let field = match kind {
                     design::HardwareKind::Hinge => "hinge",
@@ -840,7 +946,8 @@ pub fn cabinet_editor_at(
         if c.back.is_some() {
             caption(ui, "Back panel in grooves").on_hover_text(crate::i18n::t("Grooves in the sides, bottom and top instead of nailing the back panel on; shelves and partitions stop in front of it"));
             let mut on = c.back_groove.is_some();
-            if ui.checkbox(&mut on, "").changed() {
+            let resp = ui.checkbox(&mut on, "");
+            if labelled(ui, resp).changed() {
                 set("back_groove", if on { json!({}) } else { Value::Null });
             }
             ui.end_row();
@@ -881,7 +988,7 @@ pub fn cabinet_editor_at(
         let kind = c.mount_kind();
         caption(ui, "Type");
         let mut chosen = kind;
-        egui::ComboBox::from_id_salt(("cab_mount", id))
+        let resp = egui::ComboBox::from_id_salt(("cab_mount", id))
             .width(VALUE_W)
             .selected_text(crate::i18n::t(mount_label(chosen)))
             .show_ui(ui, |ui| {
@@ -889,6 +996,7 @@ pub fn cabinet_editor_at(
                     ui.selectable_value(&mut chosen, k, crate::i18n::t(mount_label(k)));
                 }
             });
+        labelled(ui, resp.response);
         if chosen != kind {
             // The default hardware of the type, so its fields appear and the mount validates at once.
             let mut p = design::templates::mount_fields(chosen);
@@ -1030,9 +1138,11 @@ pub fn cabinet_editor_at(
             let r1 = crate::expr::add(ui, &mut sec, |d| {
                 d.range(0..=c.partitions.len()).prefix("section")
             });
+            let r1 = crate::editors::named(ui, r1, format!("Estante {} sección", i + 1));
             let r2 = crate::expr::add(ui, &mut h, |d| {
                 d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
             });
+            let r2 = crate::editors::named(ui, r2, format!("Estante {} altura", i + 1));
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
             if (done(&r1) || done(&r2)) && (sec != sh.section || h != sh.height) {
                 let mut shelves = c.shelves.clone();
@@ -1090,11 +1200,16 @@ pub fn cabinet_editor_at(
                     spaces_dirty = true;
                 }
             }
-            ui.label(crate::i18n::t("floor"));
+            crate::editors::field_label(ui, "floor");
             let mut bottom = spaces[j].bottom;
             let r = crate::expr::add(ui, &mut bottom, |d| {
                 d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
             });
+            let r = crate::editors::named(
+                ui,
+                r,
+                format!("{} {} {}", crate::i18n::t("Space"), j + 1, "piso"),
+            );
             if (r.drag_stopped() || (r.changed() && !r.dragged())) && bottom != spaces[j].bottom {
                 spaces[j].bottom = bottom;
                 spaces_dirty = true;
@@ -1128,6 +1243,17 @@ pub fn cabinet_editor_at(
                     let r = crate::expr::add(ui, &mut v, |d| {
                         d.range(100.0..=1000.0).suffix(crate::i18n::t(" mm"))
                     });
+                    let r = crate::editors::named(
+                        ui,
+                        r,
+                        format!(
+                            "{} {} {} {}",
+                            crate::i18n::t("Space"),
+                            j + 1,
+                            "frente",
+                            i + 1
+                        ),
+                    );
                     if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != hf {
                         spaces[j].heights[i] = v;
                         spaces_dirty = true;
@@ -1139,7 +1265,13 @@ pub fn cabinet_editor_at(
                 }
             });
         }
-        if ui.small_button(crate::i18n::t("+ Front")).clicked() {
+        let add_front = ui.small_button(crate::i18n::t("+ Front"));
+        let add_front = crate::editors::named(
+            ui,
+            add_front,
+            format!("{} {} {}", crate::i18n::t("+ Front"), "hueco", j + 1),
+        );
+        if add_front.clicked() {
             spaces[j].heights.push(280.0);
             spaces_dirty = true;
         }
@@ -1160,6 +1292,42 @@ pub fn cabinet_editor_at(
         });
         spaces_dirty = true;
     }
+    // Quick edit: every space on one line, "floor:heights; floor:heights" with heights comma
+    // separated, e.g. "554:150; 0:250,250". Typing a whole layout is faster than the rows above.
+    let text_id = egui::Id::new(("spaces_text", id));
+    let current = spaces
+        .iter()
+        .map(|s| {
+            let heights: Vec<String> = s
+                .heights
+                .iter()
+                .map(|h| format!("{}", h.round() as i64))
+                .collect();
+            format!("{}:{}", s.bottom.round() as i64, heights.join(","))
+        })
+        .collect::<Vec<_>>()
+        .join("; ");
+    let mut draft = ui
+        .data_mut(|d| d.get_temp::<String>(text_id))
+        .unwrap_or_else(|| current.clone());
+    let edit = egui::TextEdit::singleline(&mut draft)
+        .id(text_id.with("edit"))
+        .desired_width(320.0)
+        .hint_text("554x150 0x250x250");
+    let r = ui.add(edit);
+    let r = crate::editors::named(ui, r, "Espacios (piso x alturas)");
+    if r.has_focus() {
+        ui.data_mut(|d| d.insert_temp(text_id, draft.clone()));
+    }
+    if r.lost_focus() {
+        ui.data_mut(|d| d.remove::<String>(text_id));
+        if let Some(next) = parse_spaces(&draft, c) {
+            cmds.push((
+                "cabinet.set",
+                json!({ "id": id, "drawer_spaces": next, "drawers": [] }),
+            ));
+        }
+    }
     if spaces_dirty {
         // The explicit spaces replace the legacy single stack.
         cmds.push((
@@ -1171,6 +1339,41 @@ pub fn cabinet_editor_at(
     if ui.button(crate::i18n::t("Delete cabinet")).clicked() {
         cmds.push(("cabinet.remove", json!({ "id": id })));
     }
+}
+
+/// Parses the one-line space layout into spaces of the section 0: groups separated by spaces, the
+/// numbers of a group by "x", the floor first — "554x150 0x250x250". Letters and digits only, so the
+/// line does not depend on the keyboard layout.
+fn parse_spaces(text: &str, c: &design::Cabinet) -> Option<Vec<design::DrawerSpace>> {
+    let mut out = Vec::new();
+    for part in text.split_whitespace() {
+        let mut nums = part
+            .split(['x', 'X'])
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .map(str::parse::<f64>);
+        let bottom = nums.next()?.ok()?;
+        if !(0.0..=c.height).contains(&bottom) {
+            return None;
+        }
+        let mut hs = Vec::new();
+        for h in nums {
+            let v = h.ok()?;
+            if !(0.0..=c.height).contains(&v) {
+                return None;
+            }
+            hs.push(v);
+        }
+        if hs.is_empty() {
+            return None;
+        }
+        out.push(design::DrawerSpace {
+            section: 0,
+            bottom,
+            heights: hs,
+        });
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// The front shown in the properties panel: a newly selected front from the 3D view wins once, then the row
@@ -1258,13 +1461,10 @@ fn front_section(
         caption(ui, "Width");
         ui.horizontal(|ui| {
             let mut on = entry.width.is_some();
-            if ui
-                .checkbox(&mut on, "")
-                .on_hover_text(crate::i18n::t(
-                    "A width of its own instead of the generated one",
-                ))
-                .changed()
-            {
+            let resp = ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t(
+                "A width of its own instead of the generated one",
+            ));
+            if labelled(ui, resp).changed() {
                 entry.width = on.then_some(f.w);
                 changed = true;
             }
@@ -1288,13 +1488,10 @@ fn front_section(
         caption(ui, "Height");
         ui.horizontal(|ui| {
             let mut on = entry.height.is_some();
-            if ui
-                .checkbox(&mut on, "")
-                .on_hover_text(crate::i18n::t(
-                    "A height of its own instead of the generated one",
-                ))
-                .changed()
-            {
+            let resp = ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t(
+                "A height of its own instead of the generated one",
+            ));
+            if labelled(ui, resp).changed() {
                 entry.height = on.then_some(f.h);
                 changed = true;
             }

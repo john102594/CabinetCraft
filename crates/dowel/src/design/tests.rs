@@ -4401,3 +4401,80 @@ fn drawers_in_spaces() {
         door.origin
     );
 }
+
+#[test]
+fn a_panel_added_to_a_cabinet_hangs_from_it() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    let id = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [400.0, 300.0], "position": [1100.0, 400.0, 100.0], "cabinet": 1}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    // The panel lives in the cabinet, not in the project tree.
+    assert_eq!(
+        s.project
+            .objects
+            .iter()
+            .filter(|o| matches!(o, Object::Panel(p) if p.id == id))
+            .count(),
+        0
+    );
+    let c = &s.project.cabinets[0];
+    assert!(
+        c.parts
+            .iter()
+            .any(|o| matches!(o, Object::Panel(p) if p.id == id))
+    );
+    // It is built with the cabinet as owner and measured from its corner.
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.owner, 1);
+    assert!(
+        (p.origin[0] - 1100.0).abs() < 1.0,
+        "x from the cabinet corner: {:?}",
+        p.origin
+    );
+    assert!(
+        (p.origin[1] - 400.0).abs() < 1.0,
+        "y as given: {:?}",
+        p.origin
+    );
+}
+
+#[test]
+fn a_door_added_to_a_cabinet_hangs_from_it() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    s.execute(
+        "door.add",
+        &json!({"at": [1300.0, 400.0], "material": "Board", "cabinet": 1}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts
+        .iter()
+        .find(|p| p.panel.name.contains("Door") || p.panel.name.contains("Puerta"))
+        .expect("a door part");
+    assert_eq!(door.owner, 1, "the door hangs from the cabinet");
+    assert!(
+        door.origin[0] >= 1000.0 && door.origin[0] <= 1300.0,
+        "inside the cabinet: {:?}",
+        door.origin
+    );
+}

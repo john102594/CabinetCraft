@@ -265,6 +265,10 @@ pub struct Cabinet {
     pub partitions: Vec<f64>,
     #[serde(default)]
     pub shelves: Vec<Shelf>,
+    /// Parts drawn by hand inside the cabinet (panels, doors, drawers): they hang from it in the
+    /// model tree and their positions are measured from its bottom-left-back corner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Object>,
     /// Number of doors across the width; 0 — open cabinet.
     #[serde(default)]
     pub doors: u32,
@@ -2049,6 +2053,19 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             "drawers are higher than the cabinet: fronts up to {} mm with a height of {h} mm",
             fronts.front_top
         ));
+    }
+    // The parts drawn inside the cabinet hang from it: same owner, measured from its corner.
+    if !c.parts.is_empty() {
+        let first = out.len();
+        objects(p, c.id, &c.parts, &Frame::IDENTITY, out)?;
+        for part in &mut out[first..] {
+            for k in 0..3 {
+                part.origin[k] += o[k];
+                if let Some(frame) = &mut part.panel.frame {
+                    frame.origin[k] += o[k];
+                }
+            }
+        }
     }
     Ok(())
 }

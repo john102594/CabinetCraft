@@ -196,7 +196,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("corner.remove", "{id}"),
     (
         "panel.add",
-        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?} → {id}. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
+        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?, cabinet?} → {id}. With cabinet the panel hangs from that cabinet and its position is measured from the cabinet corner. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
     ),
     (
         "panel.fill",
@@ -1723,6 +1723,10 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         /// Block to put the panel into; none — the root.
         #[serde(default)]
         block: Option<u32>,
+        /// Cabinet to put the panel into: it hangs from the cabinet and its position is measured
+        /// from the cabinet's bottom-left-back corner. Excludes block.
+        #[serde(default)]
+        cabinet: Option<u32>,
     }
     let a: Args = serde_json::from_value(p.clone()).map_err(|e| format!("panel: {e}"))?;
     let [sx, sy] = a.size;
@@ -1763,13 +1767,30 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         kind: a.kind,
         frame,
     };
-    match a.block {
-        None => pr.objects.push(Object::Panel(fp)),
-        Some(b) => match find_mut(&mut pr.objects, b) {
-            // shortcut: position is given in block coordinates; imported blocks sit at the origin.
-            Some(Object::Block(block)) => block.children.push(Object::Panel(fp)),
-            _ => return Err(format!("no block {b}")),
-        },
+    if let Some(cid) = a.cabinet {
+        if a.block.is_some() {
+            return Err("panel.add: block and cabinet cannot both be given".into());
+        }
+        let c = pr
+            .cabinets
+            .iter_mut()
+            .find(|c| c.id == cid)
+            .ok_or_else(|| format!("no cabinet {cid}"))?;
+        // Stored from the cabinet corner (the build adds it back): moving the cabinet takes the panel.
+        let mut fp = fp;
+        for k in 0..3 {
+            fp.frame.origin[k] -= c.position[k];
+        }
+        c.parts.push(Object::Panel(fp));
+    } else {
+        match a.block {
+            None => pr.objects.push(Object::Panel(fp)),
+            Some(b) => match find_mut(&mut pr.objects, b) {
+                // shortcut: position is given in block coordinates; imported blocks sit at the origin.
+                Some(Object::Block(block)) => block.children.push(Object::Panel(fp)),
+                _ => return Err(format!("no block {b}")),
+            },
+        }
     }
     Ok(json!({ "id": id }))
 }

@@ -142,6 +142,37 @@ fn hinge_count(h: f64) -> usize {
 }
 
 /// `door.add {at, material, mount?, double?, gap?, edge?, hinges?: "left"|"right"|"none"}` → {block id}.
+/// Moves a block built in world coordinates into a cabinet: the children are stored from the
+/// cabinet corner (the build adds it back), so the block hangs from the cabinet in the tree.
+fn into_cabinet(pr: &mut Project, cid: u32, mut block: Block) -> Result<(), String> {
+    let c = pr
+        .cabinets
+        .iter_mut()
+        .find(|c| c.id == cid)
+        .ok_or_else(|| format!("no cabinet {cid}"))?;
+    shift(&mut block.children, c.position);
+    c.parts.push(Object::Block(block));
+    Ok(())
+}
+
+fn shift(objects: &mut [Object], d: [f64; 3]) {
+    for o in objects {
+        match o {
+            Object::Panel(p) => {
+                for k in 0..3 {
+                    p.frame.origin[k] -= d[k];
+                }
+            }
+            Object::Block(b) => shift(&mut b.children, d),
+            Object::Furniture(f) => {
+                for k in 0..3 {
+                    f.frame.origin[k] -= d[k];
+                }
+            }
+        }
+    }
+}
+
 pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct A {
@@ -157,6 +188,8 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         edge: Option<String>,
         #[serde(default = "left")]
         hinges: String,
+        #[serde(default)]
+        cabinet: Option<u32>,
     }
     fn overlay() -> Mount {
         Mount::Overlay
@@ -249,12 +282,16 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         }
     }
     let id = next;
-    pr.objects.push(Object::Block(Block {
+    let block = Block {
         id,
         name: crate::i18n::t(if a.double { "Double door" } else { "Door" }),
         frame: Frame::IDENTITY,
         children,
-    }));
+    };
+    match a.cabinet {
+        Some(cid) => into_cabinet(pr, cid, block)?,
+        None => pr.objects.push(Object::Block(block)),
+    }
     Ok(json!({ "id": id }))
 }
 
@@ -276,6 +313,8 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         bottom: Option<String>,
         #[serde(default)]
         edge: Option<String>,
+        #[serde(default)]
+        cabinet: Option<u32>,
     }
     fn overlay() -> Mount {
         Mount::Overlay
@@ -478,12 +517,16 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         next += 1;
     }
     let id = next;
-    pr.objects.push(Object::Block(Block {
+    let block = Block {
         id,
         name: crate::i18n::t("Drawers"),
         frame: Frame::IDENTITY,
         children,
-    }));
+    };
+    match a.cabinet {
+        Some(cid) => into_cabinet(pr, cid, block)?,
+        None => pr.objects.push(Object::Block(block)),
+    }
     Ok(json!({ "id": id }))
 }
 

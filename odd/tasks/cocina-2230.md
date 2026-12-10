@@ -52,3 +52,7 @@ L2 (decision): the brief's shelf inside the drawer stack is impossible today (mo
 inside the drawer zone and drawers are one stack per cabinet). Asked the user; 2026-12-08 verbatim:
 "Arregla eso de los cajones debe permitir agregar cajones or espacios no a miebles xq si quiero hacer
 un mueble mitad cajones no me dejaría". Work continues with the core fix first.
+L3 (2026-12-09, decision): the GUI fields expose no accessible name, so agent-desktop cannot target
+them (anonymous twins) and every edit degraded into long Tab walks; the portal's RemoteDesktop dialog
+also stole focus. Delegated a small UI fix: attach each caption to its field with
+`Response::labelled_by` so fields are addressable by name and `set_value` works.

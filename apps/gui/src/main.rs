@@ -33,7 +33,7 @@ mod viewport;
 
 use craft_ui::docking::{Action, DockArea, DockStyle, Layout, Node, Permissions, StackEntry};
 use craft_ui::layout::{SplitAxis, SplitSize};
-use editors::{Cmds, text_field};
+use editors::{Cmds, text_field_named};
 
 use cabinetcraft_core::design::{self, Part, Project, Session};
 use cabinetcraft_core::i18n::bazis;
@@ -2764,7 +2764,7 @@ impl App {
         let project = s.project.clone();
         let mut cmds: Cmds = Vec::new();
 
-        if let Some(name) = text_field(ui, "project_name", &project.name) {
+        if let Some(name) = text_field_named(ui, "project_name", &project.name, Some("Project")) {
             cmds.push(("project.rename", json!({ "name": name })));
         }
         // New projects copy the library; the choice is kept between launches.
@@ -2948,7 +2948,8 @@ impl App {
                 ui.strong(crate::i18n::t("➕ New material"));
                 editors::props(ui, "new_mat", |ui| {
                     editors::caption(ui, "Name");
-                    ui.add(egui::TextEdit::singleline(&mut nm.name).id(name_id).desired_width(ui.available_width()));
+                    let field = ui.add(egui::TextEdit::singleline(&mut nm.name).id(name_id).desired_width(ui.available_width()));
+                    editors::labelled(ui, field);
                     ui.end_row();
                     if taken {
                         editors::caption(ui, "");
@@ -3045,7 +3046,8 @@ impl App {
                 ui.strong(crate::i18n::t("➕ New edge banding"));
                 editors::props(ui, "new_edge", |ui| {
                     editors::caption(ui, "Name");
-                    ui.add(egui::TextEdit::singleline(n).id(name_id).desired_width(ui.available_width()));
+                    let field = ui.add(egui::TextEdit::singleline(n).id(name_id).desired_width(ui.available_width()));
+                    editors::labelled(ui, field);
                     ui.end_row();
                     if taken {
                         editors::caption(ui, "");
@@ -4052,9 +4054,27 @@ impl App {
         }
     }
 
+    /// Cabinet whose front rectangle holds the point (mm in the front view): what is added in an
+    /// opening belongs to that cabinet.
+    fn cabinet_at(&self, at: [f64; 2]) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        session
+            .project
+            .cabinets
+            .iter()
+            .find(|c| {
+                at[0] >= c.position[0]
+                    && at[0] <= c.position[0] + c.width
+                    && at[1] >= c.position[1]
+                    && at[1] <= c.position[1] + c.height
+            })
+            .map(|c| c.id)
+    }
+
     /// The "into opening" mode panel: toggle, plane, material, gaps.
     /// The "into opening" tool clicked at `at` (mm in the front view): a shelf, partition or front panel, a door or drawers.
     fn fill_at(&mut self, at: [f64; 2]) {
+        let cabinet = self.cabinet_at(at);
         let Some(t) = &self.fill else { return };
         let (cmd, args) = match t.plane {
             // Sliding doors are a separate system in front of the opening, not a hinged leaf.
@@ -4066,7 +4086,7 @@ impl App {
             ),
             "door" => (
                 "door.add",
-                json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge }),
+                json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet }),
             ),
             "drawers" => {
                 // "auto" (in either language) or 0 — an auto front.
@@ -4084,12 +4104,12 @@ impl App {
                     .collect();
                 (
                     "drawers.add",
-                    json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights }),
+                    json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights, "cabinet": cabinet }),
                 )
             }
             plane => (
                 "panel.fill",
-                json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps }),
+                json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps, "cabinet": cabinet }),
             ),
         };
         self.exec(cmd, args);
@@ -4503,15 +4523,15 @@ impl App {
             ));
         } else {
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Sheet for the Bazis model materials"));
+                crate::editors::field_label(ui, "Sheet for the Bazis model materials");
                 crate::expr::add(ui, &mut self.params.sheet.0, |d| d.range(500.0..=6000.0));
                 ui.label("×");
                 crate::expr::add(ui, &mut self.params.sheet.1, |d| d.range(500.0..=6000.0));
-                ui.label(crate::i18n::t("Kerf"));
+                crate::editors::field_label(ui, "Kerf");
                 crate::expr::add(ui, &mut self.params.kerf, |d| {
                     d.range(0.0..=10.0).speed(0.1)
                 });
-                ui.label(crate::i18n::t("Sheet trim"));
+                crate::editors::field_label(ui, "Sheet trim");
                 crate::expr::add(ui, &mut self.params.trim, |d| d.range(0.0..=50.0));
             });
         }
@@ -4628,8 +4648,9 @@ impl App {
                 let m = &mut self.method_list[i];
                 egui::CollapsingHeader::new(if m.name.is_empty() { t("(no name)") } else { m.name.clone() }).id_salt(("method", i)).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(t("Name"));
-                        ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(220.0));
+                        let label = ui.label(t("Name"));
+                        ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(220.0))
+                            .labelled_by(label.id);
                     });
                     ui.horizontal(|ui| {
                         ui.label(t("Panel priority"));
@@ -4646,15 +4667,17 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(t("Door extra, mm"));
                         for (label, v) in [("below", &mut m.doors.bottom), ("above", &mut m.doors.top), ("sides", &mut m.doors.side)] {
-                            ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.5));
+                            let name = ui.label(t(label));
+                            ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.5))
+                                .labelled_by(name.id);
                         }
                     });
                     ui.horizontal(|ui| {
                         ui.label(t("Drawer box, mm"));
                         for (label, v, min, max) in [("top", &mut m.drawers.top, 0.0, 200.0), ("side", &mut m.drawers.side, 0.0, 100.0), ("bottom", &mut m.drawers.bottom, 0.0, 100.0)] {
-                            ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(min..=max).speed(0.5));
+                            let name = ui.label(t(label));
+                            ui.add(egui::DragValue::new(v).range(min..=max).speed(0.5))
+                                .labelled_by(name.id);
                         }
                     });
                     let mut on = m.gola.is_some();
@@ -4664,8 +4687,9 @@ impl App {
                     if let Some(g) = &mut m.gola {
                         ui.horizontal(|ui| {
                             for (label, v) in [("strip", &mut g.strip), ("lip", &mut g.lip), ("setback", &mut g.setback), ("gap", &mut g.gap)] {
-                                ui.label(t(label));
-                                ui.add(egui::DragValue::new(v).range(0.0..=200.0).speed(0.5));
+                                let name = ui.label(t(label));
+                                ui.add(egui::DragValue::new(v).range(0.0..=200.0).speed(0.5))
+                                    .labelled_by(name.id);
                             }
                         });
                     }

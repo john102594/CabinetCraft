@@ -744,21 +744,24 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
         .spacing([12.0, 5.0])
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 300.0;
-            ui.label(crate::i18n::t("Name"));
-            ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(300.0));
+            crate::editors::field_label(ui, "Name");
+            let field = ui.add(egui::TextEdit::singleline(&mut m.name).desired_width(300.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Description"));
-            ui.add(egui::TextEdit::singleline(&mut m.description).desired_width(300.0));
+            crate::editors::field_label(ui, "Description");
+            let field = ui.add(egui::TextEdit::singleline(&mut m.description).desired_width(300.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Thickness, mm"));
-            ui.add(
+            crate::editors::field_label(ui, "Thickness, mm");
+            let field = ui.add(
                 egui::DragValue::new(&mut m.thickness)
                     .range(0.1..=100.0)
                     .speed(0.1)
                     .suffix(crate::i18n::t(" mm")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
             ui.label(crate::i18n::t("Grain (Fibra)"));
@@ -768,7 +771,7 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
             );
             ui.end_row();
 
-            ui.label(crate::i18n::t("Price"));
+            crate::editors::field_label(ui, "Price");
             ui.horizontal(|ui| {
                 let area = m.sheet.0 * m.sheet.1 / 1e6;
                 let per_sheet = m.price_per_sheet && area > 0.0;
@@ -784,35 +787,38 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
                         .speed(0.1)
                         .suffix(suffix),
                 );
+                let resp = crate::editors::labelled(ui, resp);
                 if resp.changed() && factor > 0.0 {
                     m.price = shown / factor;
                 }
             });
             ui.end_row();
 
-            ui.label(crate::i18n::t("Colour"));
+            crate::editors::field_label(ui, "Colour");
             colour_editor(ui, &mut m.color);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Transparency"));
-            ui.add(
+            crate::editors::field_label(ui, "Transparency");
+            let field = ui.add(
                 egui::DragValue::new(&mut m.transparency)
                     .range(0.0..=100.0)
                     .speed(0.5)
                     .suffix(crate::i18n::t(" %")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Gloss"));
-            ui.add(
+            crate::editors::field_label(ui, "Gloss");
+            let field = ui.add(
                 egui::DragValue::new(&mut m.gloss)
                     .range(0.0..=100.0)
                     .speed(0.5)
                     .suffix(crate::i18n::t(" %")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Texture"));
+            crate::editors::field_label(ui, "Texture");
             texture_editor(ui, &mut m.texture);
             ui.end_row();
         });
@@ -827,14 +833,15 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
         .spacing([12.0, 5.0])
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 160.0;
-            ui.label(crate::i18n::t("Sheet, mm"));
+            crate::editors::field_label(ui, "Sheet, mm");
             ui.horizontal(|ui| {
-                ui.add(
+                let field = ui.add(
                     egui::DragValue::new(&mut m.sheet.0)
                         .range(100.0..=6000.0)
                         .speed(1.0)
                         .suffix(crate::i18n::t(" mm")),
                 );
+                crate::editors::labelled(ui, field);
                 ui.label("×");
                 ui.add(
                     egui::DragValue::new(&mut m.sheet.1)
@@ -845,36 +852,39 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
             });
             ui.end_row();
 
-            ui.label(crate::i18n::t("Coefficient"));
-            ui.add(
+            crate::editors::field_label(ui, "Coefficient");
+            let field = ui.add(
                 egui::DragValue::new(&mut m.coef)
                     .range(0.1..=5.0)
                     .speed(0.05),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Article"));
-            ui.add(egui::TextEdit::singleline(&mut m.article).desired_width(200.0));
+            crate::editors::field_label(ui, "Article");
+            let field = ui.add(egui::TextEdit::singleline(&mut m.article).desired_width(200.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Tile along, mm"));
+            crate::editors::field_label(ui, "Tile along, mm");
             tile_editor(ui, &mut m.texture_size, 0);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Tile across, mm"));
+            crate::editors::field_label(ui, "Tile across, mm");
             tile_editor(ui, &mut m.texture_size, 1);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Weight of 1 m², kg"));
-            ui.add(
+            crate::editors::field_label(ui, "Weight of 1 m², kg");
+            let field = ui.add(
                 egui::DragValue::new(&mut m.weight)
                     .range(0.0..=1e6)
                     .speed(0.1)
                     .suffix(crate::i18n::t(" kg/m²")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Trim, mm"));
+            crate::editors::field_label(ui, "Trim, mm");
             optional_mm(
                 ui,
                 &mut m.trim,
@@ -884,7 +894,7 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
             );
             ui.end_row();
 
-            ui.label(crate::i18n::t("Kerf, mm"));
+            crate::editors::field_label(ui, "Kerf, mm");
             optional_mm(
                 ui,
                 &mut m.kerf,
@@ -912,68 +922,76 @@ fn edge_form(ui: &mut egui::Ui, e: &mut EdgeMaterial) {
         .spacing([12.0, 5.0])
         .show(ui, |ui| {
             ui.spacing_mut().interact_size.x = 300.0;
-            ui.label(crate::i18n::t("Name"));
-            ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.0));
+            crate::editors::field_label(ui, "Name");
+            let field = ui.add(egui::TextEdit::singleline(&mut e.name).desired_width(300.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Description"));
-            ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(300.0));
+            crate::editors::field_label(ui, "Description");
+            let field = ui.add(egui::TextEdit::singleline(&mut e.description).desired_width(300.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Article"));
-            ui.add(egui::TextEdit::singleline(&mut e.article).desired_width(200.0));
+            crate::editors::field_label(ui, "Article");
+            let field = ui.add(egui::TextEdit::singleline(&mut e.article).desired_width(200.0));
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Thickness, mm"));
-            ui.add(
+            crate::editors::field_label(ui, "Thickness, mm");
+            let field = ui.add(
                 egui::DragValue::new(&mut e.thickness)
                     .range(0.1..=100.0)
                     .speed(0.1)
                     .suffix(crate::i18n::t(" mm")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Width, mm"));
-            ui.add(
+            crate::editors::field_label(ui, "Width, mm");
+            let field = ui.add(
                 egui::DragValue::new(&mut e.width)
                     .range(1.0..=200.0)
                     .speed(0.5)
                     .suffix(crate::i18n::t(" mm")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Price"));
-            ui.add(
+            crate::editors::field_label(ui, "Price");
+            let field = ui.add(
                 egui::DragValue::new(&mut e.price)
                     .range(0.0..=1e7)
                     .speed(0.1)
                     .suffix(format!(" {}", crate::i18n::t("per metre"))),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Colour"));
+            crate::editors::field_label(ui, "Colour");
             colour_editor(ui, &mut e.color);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Transparency"));
-            ui.add(
+            crate::editors::field_label(ui, "Transparency");
+            let field = ui.add(
                 egui::DragValue::new(&mut e.transparency)
                     .range(0.0..=100.0)
                     .speed(0.5)
                     .suffix(crate::i18n::t(" %")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Gloss"));
-            ui.add(
+            crate::editors::field_label(ui, "Gloss");
+            let field = ui.add(
                 egui::DragValue::new(&mut e.gloss)
                     .range(0.0..=100.0)
                     .speed(0.5)
                     .suffix(crate::i18n::t(" %")),
             );
+            crate::editors::labelled(ui, field);
             ui.end_row();
 
-            ui.label(crate::i18n::t("Texture"));
+            crate::editors::field_label(ui, "Texture");
             texture_editor(ui, &mut e.texture);
             ui.end_row();
         });
@@ -982,18 +1000,16 @@ fn edge_form(ui: &mut egui::Ui, e: &mut EdgeMaterial) {
 fn colour_editor(ui: &mut egui::Ui, color: &mut Option<[u8; 3]>) {
     ui.horizontal(|ui| {
         let mut on = color.is_some();
-        if ui
-            .checkbox(&mut on, "")
-            .on_hover_text(crate::i18n::t(
-                "Use a colour; otherwise it is guessed from the name",
-            ))
-            .changed()
-        {
+        let toggle = ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t(
+            "Use a colour; otherwise it is guessed from the name",
+        ));
+        if crate::editors::labelled(ui, toggle).changed() {
             *color = on.then_some([200, 200, 200]);
         }
         match color {
             Some(c) => {
-                ui.color_edit_button_srgb(c);
+                let field = ui.color_edit_button_srgb(c);
+                crate::editors::labelled(ui, field);
             }
             None => {
                 ui.weak(crate::i18n::t("auto"));
@@ -1010,6 +1026,7 @@ fn texture_editor(ui: &mut egui::Ui, texture: &mut Option<String>) {
                 .desired_width(320.0)
                 .hint_text(crate::i18n::t("none")),
         );
+        let resp = crate::editors::labelled(ui, resp);
         if resp.changed() {
             *texture = (!path.trim().is_empty()).then(|| path.trim().to_string());
         }
@@ -1033,6 +1050,7 @@ fn tile_editor(ui: &mut egui::Ui, size: &mut Option<[f64; 2]>, axis: usize) {
             .speed(1.0)
             .suffix(crate::i18n::t(" mm")),
     );
+    let resp = crate::editors::labelled(ui, resp);
     if resp.changed() {
         *size = if tile == [1000.0, 1000.0] {
             None
@@ -1047,17 +1065,19 @@ fn optional_mm(ui: &mut egui::Ui, value: &mut Option<f64>, hint: String) {
     ui.horizontal(|ui| {
         ui.spacing_mut().interact_size.x = 80.0;
         let mut on = value.is_some();
-        if ui.checkbox(&mut on, "").on_hover_text(hint).changed() {
+        let toggle = ui.checkbox(&mut on, "").on_hover_text(hint);
+        if crate::editors::labelled(ui, toggle).changed() {
             *value = on.then_some(0.0);
         }
         match value {
             Some(v) => {
-                ui.add(
+                let field = ui.add(
                     egui::DragValue::new(v)
                         .range(0.0..=50.0)
                         .speed(0.1)
                         .suffix(crate::i18n::t(" mm")),
                 );
+                crate::editors::labelled(ui, field);
             }
             None => {
                 ui.weak(crate::i18n::t("the general setting"));
