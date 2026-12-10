@@ -404,7 +404,14 @@ impl State {
                 for s in &changed {
                     ui.horizontal(|ui| {
                         ui.label(format!("{} — {}", s.name, s.path));
-                        if ui.button(crate::i18n::t("Update from source")).clicked() {
+                        // The instance id makes each row's button unique: several instances share a name.
+                        if ui
+                            .button(crate::i18n::t(format!(
+                                "Update from source ({})",
+                                s.instance
+                            )))
+                            .clicked()
+                        {
                             self.exec("instance.sync", serde_json::json!({"id": s.instance}));
                         }
                     });
