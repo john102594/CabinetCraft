@@ -56,3 +56,8 @@ L3 (2026-12-09, decision): the GUI fields expose no accessible name, so agent-de
 them (anonymous twins) and every edit degraded into long Tab walks; the portal's RemoteDesktop dialog
 also stole focus. Delegated a small UI fix: attach each caption to its field with
 `Response::labelled_by` so fields are addressable by name and `set_value` works.
+L4 (2026-12-09): module B built in the app as 430x800x550 with the Gola cocina 25 method, a null
+divider at 554 and two spaces (554:150 and 0:250,250); saved as out/plantillas/bajo-cajones-430.cabprt
+and indexed. Project Cocina John (client John) with 3 x 600 + 1 x 430 at X 0/600/1200/1800, same front
+line, no clearance problems. Renders pair (2400x1500) and the 8-page A4 document PDF exported from the
+app. Delivery folder out/cocina-2230/ with the step-by-step HTML.
