@@ -1904,16 +1904,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let front_y = front.y;
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
-        // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the space floor
-        // or the drawer below: the box is lifted, and the sides get shorter.
-        let bm = match &c.back {
-            Some(n) => p.material(n)?,
-            None => m,
-        };
+        // The box hangs from the front and must clear the space floor or the drawer below.
         let floor = if i == st.first { st.floor } else { front_y - g };
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
         let gola_below = go.is_some() && i != st.first;
-        let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0)
+        let lift = (floor + dr.bottom - (front_y + 20.0)).max(0.0)
             + if gola_below {
                 go.map_or(0.0, |go| go.strip - go.gap - go.lip)
             } else {
@@ -1951,7 +1946,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             [front.w, front.h, dm.thickness],
         )?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
-        // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
+        // Box: side panels (X — depth, Y — height), walls between the side panels, and the bottom cut to
+        // the inner size so it sits inside the four walls, in the box material.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
         add(Kind::Body, side("Drawer side"), [bx, by, bz], [t, bh, bd])?;
         add(
@@ -1975,9 +1971,17 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         )?;
         add(
             Kind::Body,
-            rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None),
-            [bx, by - bm.thickness, bz],
-            [bw, bm.thickness, bd],
+            rect(
+                "Drawer bottom",
+                m,
+                bw - 2.0 * t,
+                bd - 2.0 * t,
+                Texture::Default,
+                &[],
+                None,
+            ),
+            [bx + t, by, bz + t],
+            [bw - 2.0 * t, t, bd - 2.0 * t],
         )?;
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.

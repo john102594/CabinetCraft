@@ -345,7 +345,7 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(24.0, a, b, &mm(pair[1] - pair[0])));
+        body.push_str(&dim_v(12.0, a, b, &mm(pair[1] - pair[0])));
     }
     // Right chain: the fronts, the reveal and the gola gap.
     let fronts = edges(
@@ -364,10 +364,10 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(176.0, a, b, &mm(pair[1] - pair[0])));
+            body.push_str(&dim_v(82.0, a, b, &mm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(8.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&dim_v(4.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
     body.push_str(&text(
         14.0,
         196.0,

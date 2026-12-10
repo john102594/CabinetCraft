@@ -227,13 +227,14 @@ fn drawers_countertop_and_wall_module() {
         ),
         (3, 6, 3)
     );
-    // Box: 600 − 2·16 − 2·13 = 542 wide, drawer runners 550 (depth 560 → multiple of 50).
+    // Box: 600 − 2·16 − 2·13 = 542 wide, drawer runners 550 (depth 560 → multiple of 50); the bottom
+    // is cut to the inner size and sits inside the four walls, in the box material.
     let bottom = mine
         .iter()
         .find(|p| p.panel.name == "Drawer bottom")
         .unwrap();
-    assert_eq!(bottom.panel.size, (542.0, 550.0));
-    assert_eq!(bottom.panel.thickness, 3.0);
+    assert_eq!(bottom.panel.size, (510.0, 518.0));
+    assert_eq!(bottom.panel.thickness, 16.0);
     let side = mine.iter().find(|p| p.panel.name == "Drawer side").unwrap();
     assert_eq!(side.panel.size, (550.0, 100.0));
     // Fronts don't extend beyond the cabinet: 100 + 2 + 140+2 + 280+2 + 280+2 = 808 ≤ 820.
@@ -261,8 +262,9 @@ fn drawers_countertop_and_wall_module() {
         .iter()
         .find(|p| p.panel.name == "Drawer bottom")
         .unwrap();
-    // Section 408…984 (576 mm) − 2·13 = 550; the box starts at the partition + 13.
-    assert_eq!((bottom.panel.size.0, bottom.origin[0]), (550.0, 421.0));
+    // Section 408…984 (576 mm) − 2·13 = 550; the bottom sits inside the walls (550 − 2·16 = 518),
+    // at the partition + 13 + 16.
+    assert_eq!((bottom.panel.size.0, bottom.origin[0]), (518.0, 437.0));
     let facade = tumba.iter().find(|p| p.kind == Kind::Drawer).unwrap();
     // From the partition middle (400) to the right edge (1000), minus gaps of 2.
     assert_eq!((facade.origin[0], facade.size[0]), (402.0, 596.0));
@@ -3843,7 +3845,10 @@ fn drawer_front_override_resizes_the_facade_and_its_box() {
         .collect();
     assert_eq!(sides.len(), 4);
     let top = sides.iter().map(|p| p.size[1]).fold(0.0, f64::max);
-    assert!(top < 180.0 - 20.0, "the top drawer box is {top} mm high");
+    assert!(
+        (top - (180.0 - 20.0)).abs() < 1e-6,
+        "the top drawer box is {top} mm high"
+    );
 }
 /// Invalid overrides are reported and the command leaves the project unchanged.
 #[test]
