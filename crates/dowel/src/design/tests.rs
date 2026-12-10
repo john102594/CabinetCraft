@@ -227,13 +227,14 @@ fn drawers_countertop_and_wall_module() {
         ),
         (3, 6, 3)
     );
-    // Box: 600 − 2·16 − 2·13 = 542 wide, drawer runners 550 (depth 560 → multiple of 50).
+    // Box: 600 − 2·16 − 2·13 = 542 wide, drawer runners 550 (depth 560 → multiple of 50); the bottom
+    // is cut to the inner size and sits inside the four walls, in the box material.
     let bottom = mine
         .iter()
         .find(|p| p.panel.name == "Drawer bottom")
         .unwrap();
-    assert_eq!(bottom.panel.size, (542.0, 550.0));
-    assert_eq!(bottom.panel.thickness, 3.0);
+    assert_eq!(bottom.panel.size, (510.0, 518.0));
+    assert_eq!(bottom.panel.thickness, 16.0);
     let side = mine.iter().find(|p| p.panel.name == "Drawer side").unwrap();
     assert_eq!(side.panel.size, (550.0, 100.0));
     // Fronts don't extend beyond the cabinet: 100 + 2 + 140+2 + 280+2 + 280+2 = 808 ≤ 820.
@@ -261,8 +262,9 @@ fn drawers_countertop_and_wall_module() {
         .iter()
         .find(|p| p.panel.name == "Drawer bottom")
         .unwrap();
-    // Section 408…984 (576 mm) − 2·13 = 550; the box starts at the partition + 13.
-    assert_eq!((bottom.panel.size.0, bottom.origin[0]), (550.0, 421.0));
+    // Section 408…984 (576 mm) − 2·13 = 550; the bottom sits inside the walls (550 − 2·16 = 518),
+    // at the partition + 13 + 16.
+    assert_eq!((bottom.panel.size.0, bottom.origin[0]), (518.0, 437.0));
     let facade = tumba.iter().find(|p| p.kind == Kind::Drawer).unwrap();
     // From the partition middle (400) to the right edge (1000), minus gaps of 2.
     assert_eq!((facade.origin[0], facade.size[0]), (402.0, 596.0));
@@ -3843,7 +3845,10 @@ fn drawer_front_override_resizes_the_facade_and_its_box() {
         .collect();
     assert_eq!(sides.len(), 4);
     let top = sides.iter().map(|p| p.size[1]).fold(0.0, f64::max);
-    assert!(top < 180.0 - 20.0, "the top drawer box is {top} mm high");
+    assert!(
+        (top - (180.0 - 20.0)).abs() < 1e-6,
+        "the top drawer box is {top} mm high"
+    );
 }
 /// Invalid overrides are reported and the command leaves the project unchanged.
 #[test]
@@ -5000,4 +5005,170 @@ fn legacy_kitchen_fixture_loads_with_unique_keys() {
     );
     let back = Project::load(&project.save()).unwrap();
     assert_eq!(build(&back).unwrap(), parts, "save and load keep the parts");
+}
+
+/// Drawers in their own space: a shelf divides the cabinet, the lower space gets two fronts with a
+/// shared gola and the upper space one front with the gola above it under the top panel.
+#[test]
+fn drawers_in_spaces() {
+    let mut s = Session::new(Project::new("Spaces"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Blanco 18", "thickness": 18}),
+    )
+    .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola {
+            gap: 25.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "name": "Bajo cajones 430", "width": 430, "height": 800, "depth": 550,
+            "material": "Blanco 18", "method": "Gola 25", "gola": true,
+            "shelves": [{"section": 0, "height": 554.0, "null": true}],
+            "drawer_spaces": [
+                {"section": 0, "bottom": 0.0, "heights": [250.0, 250.0]},
+                {"section": 0, "bottom": 554.0, "heights": [150.0]}
+            ]
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let mut fronts: Vec<(f64, f64)> = parts
+        .iter()
+        .filter(|p| p.kind == Kind::Drawer)
+        .map(|p| (p.origin[1], p.size[1]))
+        .collect();
+    fronts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // The null panel at 554 divides at 572 (18 + 554): the lower fronts hang from it, two millimetres
+    // below, so nothing but the door gap shows between the top front and them; the upper front ends
+    // where the gola under the top panel starts.
+    // The bottom front covers the bottom panel's edge: it reaches 2 mm above the floor.
+    assert_eq!(fronts, [(2.0, 293.0), (320.0, 250.0), (572.0, 150.0)]);
+    assert!(
+        !parts.iter().any(|p| p.panel.name == "Shelf"),
+        "a null panel has no board"
+    );
+    // Two profiles: one between the lower fronts, one above the upper front. Two strips each.
+    let gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
+    assert_eq!(gola.len(), 4, "two profiles of a floor and a back");
+    let above = gola
+        .iter()
+        .filter(|p| p.size[1] == 18.0)
+        .map(|p| p.origin[1])
+        .fold(f64::MIN, f64::max);
+    assert!(
+        (above - (722.0 - 10.0 - 18.0)).abs() < 1e-9,
+        "the top floor sits under the front edge: {above}"
+    );
+    // A shelf inside a stack's space stops the stack: it does not fit any more.
+    assert!(
+        s.execute(
+            "cabinet.set",
+            &json!({"id": 1, "shelves": [{"section": 0, "height": 150.0}]})
+        )
+        .is_err()
+    );
+    // Half drawers: the same lower space and a door above it — the door starts above the last front.
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "name": "Half drawers", "width": 600, "height": 800, "depth": 550,
+            "material": "Blanco 18", "doors": 1,
+            "drawer_spaces": [{"section": 0, "bottom": 0.0, "heights": [250.0, 250.0]}]
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts
+        .iter()
+        .find(|p| p.owner == 2 && p.kind == Kind::Door)
+        .expect("a door above the drawers");
+    assert!(
+        (door.origin[1] - 506.0).abs() < 1e-9,
+        "the door starts above the last front: {:?}",
+        door.origin
+    );
+}
+
+#[test]
+fn a_panel_added_to_a_cabinet_hangs_from_it() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    let id = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [400.0, 300.0], "position": [1100.0, 400.0, 100.0], "cabinet": 1}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    // The panel lives in the cabinet, not in the project tree.
+    assert_eq!(
+        s.project
+            .objects
+            .iter()
+            .filter(|o| matches!(o, Object::Panel(p) if p.id == id))
+            .count(),
+        0
+    );
+    let c = &s.project.cabinets[0];
+    assert!(
+        c.parts
+            .iter()
+            .any(|o| matches!(o, Object::Panel(p) if p.id == id))
+    );
+    // It is built with the cabinet as owner and measured from its corner.
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.owner, 1);
+    assert!(
+        (p.origin[0] - 1100.0).abs() < 1.0,
+        "x from the cabinet corner: {:?}",
+        p.origin
+    );
+    assert!(
+        (p.origin[1] - 400.0).abs() < 1.0,
+        "y as given: {:?}",
+        p.origin
+    );
+}
+
+#[test]
+fn a_door_added_to_a_cabinet_hangs_from_it() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    s.execute(
+        "door.add",
+        &json!({"at": [1300.0, 400.0], "material": "Board", "cabinet": 1}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts
+        .iter()
+        .find(|p| p.panel.name.contains("Door") || p.panel.name.contains("Puerta"))
+        .expect("a door part");
+    assert_eq!(door.owner, 1, "the door hangs from the cabinet");
+    assert!(
+        door.origin[0] >= 1000.0 && door.origin[0] <= 1300.0,
+        "inside the cabinet: {:?}",
+        door.origin
+    );
 }

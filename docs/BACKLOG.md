@@ -100,3 +100,32 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | UI-010 | Render camera by hand | done | Interactive 3D preview written to `.cabredr` |
 | UI-011 | Render openings | done | Door/drawer opening in document, preview and PNG |
 
+
+## Documento imprimible y accesibilidad — pendientes (2026-12-08)
+
+El documento PDF nativo ya imprime portada con cliente, vistas, frente acotado, corte con detalle de gola, despiece ilustrado y lista de cortes (crates/dowel/src/document.rs; CLI document; MCP document_pdf; entrada en Exportar de la GUI). Queda por delante:
+
+| ID | Feature | Priority | Status | Notes |
+|---|---|---|---|---|
+| DOC-010 | Diálogo del documento en la GUI | P1 | todo | Ventana con cliente (precargado del proyecto), formato de hoja y casillas de portada, vistas y planos; el plano de corte va siempre. Hoy la entrada de Exportar usa el cliente del proyecto y todas las secciones. |
+| DOC-011 | Formato de hoja nativo | P1 | todo | pdf.rs ya pagina con el tamaño que declara cada SVG, pero portada y vistas están fijas en A4 y el plano de corte sale siempre A4. Falta un enum Sheet (A4, A3, A2, A5, Carta, Oficio) en document::Options y aplicarlo; decidir si los planos de corte se escalan o se avisa que van en A4. |
+| DOC-012 | Tabla de posiciones en el frente acotado | P2 | todo | El PDF hecho a mano tenía una tabla con x/y/z de las piezas principales y se perdió al portarlo: ahora solo hay cadenas de cotas. Reconstruirla por grupos (cuerpo, frentes y gola, caja de cada cajón). |
+| DOC-013 | Canto propio de las puertas | P2 | todo | Cabinet tiene un solo canto para cuerpo y puertas, y las piezas que genera no admiten edición individual: panel.edge solo acepta Object::Panel y el editor de canteado de la GUI solo aparece para paneles sueltos, así que las puertas hoy solo heredan el canto del mueble. Agregar door_edge opcional a Cabinet y usarlo en las hojas de puerta; si está vacío, cae al canto del mueble. |
+| MOD-001 | Edición por pieza sobre partes generadas | P2 | todo | Las piezas de un gabinete se regeneran desde los parámetros (design::build llama a cabinet() en cada pasada): cualquier edición individual de una pieza generada se pierde, y hoy ni siquiera se puede aplicar porque panel.edge/panel.groove/panel.cutout solo aceptan Object::Panel. El patrón de override ya existe para frentes (Cabinet::fronts: Vec<FrontOverride>, tamaño y desplazamiento por índice en la lista generada). Falta generalizarlo a una capa de overrides por identidad de pieza generada (lado, piso, techo, estante, puerta, frente de cajón) para canto, material, contorno y mecanizados, aplicada al final de cabinet(). DOC-013 es un subconjunto: si MOD-001 entra, se resuelve dentro. |
+| A11Y-001 | Accesibilidad de menús y paleta | P1 | todo | Los botones de la barra superior ya tienen nombre (commit eb9b2d7) y el MCP puede abrirlos. Falta verificar los ítems de los menús desplegables y nombrar los botones de icono de la paleta, la barra de vistas y la estructura del modelo, para que un agente de escritorio opere sin coordenadas. |
+
+Orden sugerido: DOC-011, después DOC-010 (el diálogo expone el formato), y en paralelo A11Y-001 (verificar menús con un snapshot y nombrar lo que falte). MOD-001 es la mejora de fondo y absorbe a DOC-013; DOC-012 queda independiente.
+
+Criterio de aceptación para cada una: la suite del workspace sigue verde, el comportamiento nuevo tiene test (unitario donde se pueda y manual con captura donde toque GUI) y la documentación de usuario (docs/DOCUMENTS.md o docs/MCP.md) queda al día.
+
+
+## El mueble es el contenedor (2026-12-09)
+
+Un mueble es **una sola cosa**: todo lo que se agrega en modo mueble (puerta, panel, gaveta, estante, división, montante) tiene que colgar de ese mueble en la Estructura del modelo. Hoy las herramientas de la paleta crean piezas "libres" que van a un bloque aparte (o a la raíz) y aparecen como ítem independiente. El bloque de piezas libres queda solo para documentos sin mueble.
+
+| ID | Feature | Priority | Status | Notes |
+|---|---|---|---|---|
+| STR-001 | Todo lo agregado en modo mueble cuelga del mueble | P1 | done | El gabinete gana su propia lista de piezas (plano, tamaño, material, cantos, ranuras, posición relativa al mueble). panel.add y las herramientas de la paleta apuntan al mueble activo (o al que está bajo el clic) y design::build las emite con owner = id del gabinete, así el árbol las muestra adentro. El estante/división/frentes paramétricos ya cuelgan del mueble; esto cubre las piezas dibujadas a mano. Sin bloque de libres cuando hay mueble. |
+| STR-002 | Mover el mueble mueve sus piezas | P2 | done | Las piezas se guardan relativas al origen del gabinete, para que mover el mueble las arrastre. |
+
+Hecho en la rama feat/cabinet-container (4fea3c3): Cabinet.parts; panel.add, door.add y drawers.add aceptan cabinet; build las emite con owner del mueble y su posición; las herramientas "en un hueco" pasan el mueble bajo el clic; posición mundial a la entrada, guardada relativa al mueble (mover el mueble las mueve). Pruebas: panel y puerta agregados a un mueble quedan con owner del mueble y dentro de su caja; suite del workspace 20/20.

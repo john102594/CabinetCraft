@@ -266,6 +266,12 @@ fn named(p: &Panel, keys: &[&str]) -> bool {
     keys.iter().any(|k| name_has(p, k))
 }
 
+/// A part of a drawer: its box, its bottom, its front or its runners. Their names carry the same
+/// words as the carcass boards ("side", "bottom"), so the chains must leave them out.
+fn is_drawer(p: &Panel) -> bool {
+    named(p, &["cajón", "cajon", "drawer", "caja"])
+}
+
 /// The front elevation: every board seen from the front, the widths and the heights chained.
 fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     let sheet = Sheet::new(job, "Plano de armado - Frente", "1:8", number, total);
@@ -291,20 +297,23 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         body.push_str(&format!(r##"<rect x="{x:.2}" y="{y:.2}" width="{pw:.2}" height="{ph:.2}" fill="none" stroke="#000000" stroke-width="0.22"/>"##));
     }
     // Bottom chain: the vertical boards (the sides and the partition).
+    // Only the carcass sides and partitions: the sides of the drawer boxes carry "side" in their
+    // name too, and their edges are not part of the elevation.
     let xs = edges(
         job,
         |p, _, _| {
-            named(
-                p,
-                &[
-                    "lateral",
-                    "side",
-                    "costado",
-                    "división",
-                    "division",
-                    "partition",
-                ],
-            )
+            !is_drawer(p)
+                && named(
+                    p,
+                    &[
+                        "lateral",
+                        "side",
+                        "costado",
+                        "división",
+                        "division",
+                        "partition",
+                    ],
+                )
         },
         0,
     );
@@ -321,14 +330,22 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         None,
     ));
     // Left chain: the horizontal boards, the gola included.
+    // The boards across the width: the bottom, the top, the shelves and the gola floor. The bottoms
+    // and walls of the drawer boxes are narrow and must not add points to the chain.
     let ys = edges(
         job,
-        |p, _, _| named(p, &["piso", "bottom", "techo", "top", "gola"]),
+        |p, _, _| {
+            !is_drawer(p)
+                && named(
+                    p,
+                    &["piso", "bottom", "techo", "top", "gola", "estante", "shelf"],
+                )
+        },
         1,
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(24.0, a, b, &mm(pair[1] - pair[0])));
+        body.push_str(&dim_v(12.0, a, b, &mm(pair[1] - pair[0])));
     }
     // Right chain: the fronts, the reveal and the gola gap.
     let fronts = edges(
@@ -347,10 +364,10 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(176.0, a, b, &mm(pair[1] - pair[0])));
+            body.push_str(&dim_v(82.0, a, b, &mm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(8.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&dim_v(4.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
     body.push_str(&text(
         14.0,
         196.0,
@@ -458,9 +475,17 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
     }
     body.push_str(&dim_h(sx(0.0) as f32, sx(w) as f32, 180.0, &mm(w), None));
     // Left chain: the horizontal boards and the gola; right chain: the fronts.
+    // The boards across the width: the bottom, the top, the shelves and the gola floor. The bottoms
+    // and walls of the drawer boxes are narrow and must not add points to the chain.
     let ys = edges(
         job,
-        |p, _, _| named(p, &["piso", "bottom", "techo", "top", "gola"]),
+        |p, _, _| {
+            !is_drawer(p)
+                && named(
+                    p,
+                    &["piso", "bottom", "techo", "top", "gola", "estante", "shelf"],
+                )
+        },
         1,
     );
     for pair in ys.windows(2) {
@@ -684,6 +709,12 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
                         y + h - q[1] * scale
                     ));
                 }
+            }
+            // A polyline does not stroke its closing segment: repeat the first point so the whole
+            // contour is drawn, white boards included.
+            let first = points.split(' ').next().unwrap_or("").to_string();
+            if !first.is_empty() {
+                points.push_str(&first);
             }
             body.push_str(&format!(
                 r##"<polyline points="{}" fill="#f6f6f6" stroke="#000000" stroke-width="{}"/>"##,

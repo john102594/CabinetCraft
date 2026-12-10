@@ -239,6 +239,8 @@ pub fn add<N: egui::emath::Numeric + Send + Sync + 'static>(
             ui.add(style(drag(value)))
         })
         .inner;
+    // The caption drawn next to the field (properties panel) is its accessible name.
+    let r = crate::editors::labelled(ui, r);
     let r = r.on_hover_text(formula_help());
     if r.dragged() {
         ui.data_mut(|d| d.insert_temp(id, *value));

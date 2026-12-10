@@ -404,7 +404,14 @@ impl State {
                 for s in &changed {
                     ui.horizontal(|ui| {
                         ui.label(format!("{} — {}", s.name, s.path));
-                        if ui.button(crate::i18n::t("Update from source")).clicked() {
+                        // The instance id makes each row's button unique: several instances share a name.
+                        if ui
+                            .button(crate::i18n::t(format!(
+                                "Update from source ({})",
+                                s.instance
+                            )))
+                            .clicked()
+                        {
                             self.exec("instance.sync", serde_json::json!({"id": s.instance}));
                         }
                     });
@@ -1183,7 +1190,15 @@ impl State {
                         )
                         .clicked()
                     {
-                        match self.doc.add(Path::new(&e.path), None, [0.0, 0.0, 0.0], 0.0) {
+                        // A new module goes to the right of the run, touching the last one: kitchen
+                        // modules share the front line and only differ in X.
+                        let x = self
+                            .doc
+                            .instances
+                            .iter()
+                            .map(|i| i.position[0] + part_width(&i.snapshot))
+                            .fold(0.0, f64::max);
+                        match self.doc.add(Path::new(&e.path), None, [x, 0.0, 0.0], 0.0) {
                             Ok(id) => {
                                 self.selected = Some(id);
                                 self.dirty = true;
@@ -1428,6 +1443,21 @@ impl State {
 }
 
 /// Renders a small PNG of a library part or project into the config folder.
+/// Width of the part's furniture in X: the right edge of everything it contains.
+fn part_width(part: &cabinetcraft_core::design::Project) -> f64 {
+    let mut width = 0.0f64;
+    for c in &part.cabinets {
+        width = width.max(c.position[0] + c.width);
+    }
+    for k in &part.corners {
+        width = width.max(k.position[0] + k.width_x);
+    }
+    for ct in &part.countertops {
+        width = width.max(ct.position[0] + ct.length);
+    }
+    width
+}
+
 fn render_preview(path: &Path) -> Result<PathBuf, String> {
     let dir = partlib::roots_path()
         .and_then(|p| p.parent().map(|d| d.join("library-thumbs")))

@@ -105,24 +105,26 @@ impl State {
                     });
                     if let Some(h) = &mut self.draft {
                         egui::Grid::new("hardware_fields").num_columns(2).spacing([10.0, 5.0]).show(&mut cols[1], |ui| {
-                            ui.label(t("Name"));
-                            ui.text_edit_singleline(&mut h.name);
+                            let label = ui.label(t("Name"));
+                            ui.text_edit_singleline(&mut h.name).labelled_by(label.id);
                             ui.end_row();
-                            ui.label(t("Kind"));
-                            egui::ComboBox::from_id_salt("hardware_kind").selected_text(t(h.kind.label())).show_ui(ui, |ui| {
+                            let label = ui.label(t("Kind"));
+                            let combo = egui::ComboBox::from_id_salt("hardware_kind").selected_text(t(h.kind.label())).show_ui(ui, |ui| {
                                 for kind in Kind::ALL {
                                     ui.selectable_value(&mut h.kind, kind, t(kind.label()));
                                 }
                             });
+                            combo.response.labelled_by(label.id);
                             ui.end_row();
-                            ui.label(t("Article"));
-                            ui.text_edit_singleline(&mut h.article);
+                            let label = ui.label(t("Article"));
+                            ui.text_edit_singleline(&mut h.article).labelled_by(label.id);
                             ui.end_row();
-                            ui.label(t("Unit"));
-                            ui.text_edit_singleline(&mut h.unit);
+                            let label = ui.label(t("Unit"));
+                            ui.text_edit_singleline(&mut h.unit).labelled_by(label.id);
                             ui.end_row();
-                            ui.label(t("Price"));
-                            ui.add(egui::DragValue::new(&mut h.price).speed(0.05).range(0.0..=1e6));
+                            let label = ui.label(t("Price"));
+                            ui.add(egui::DragValue::new(&mut h.price).speed(0.05).range(0.0..=1e6))
+                                .labelled_by(label.id);
                             ui.end_row();
                             match h.kind {
                                 Kind::Hinge => {
@@ -164,12 +166,13 @@ impl State {
 
 /// One millimetre or percentage field in the form.
 fn field(ui: &mut egui::Ui, label: &'static str, value: &mut f64) {
-    ui.label(crate::i18n::t(label));
+    let caption = ui.label(crate::i18n::t(label));
     ui.add(
         egui::DragValue::new(value)
             .speed(0.1)
             .range(0.0..=1e5)
             .suffix(" mm"),
-    );
+    )
+    .labelled_by(caption.id);
     ui.end_row();
 }

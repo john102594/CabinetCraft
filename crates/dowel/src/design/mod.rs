@@ -163,6 +163,21 @@ fn is_default_handle_length(v: &f64) -> bool {
     *v == fronts::DEFAULT_HANDLE_LENGTH
 }
 
+/// Drawer fronts in one space: a space runs from the carcass floor or the top face of a shelf up to
+/// the next shelf of its section or, with no shelf above, the top panel. Its own list of front
+/// heights, bottom to top, is what makes a cabinet with drawers in some spaces and not in others.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct DrawerSpace {
+    /// Section the space belongs to, left to right from 0.
+    pub section: usize,
+    /// Height of the space's floor above the top face of the bottom panel, mm, like a shelf;
+    /// 0 — the lowest space.
+    pub bottom: f64,
+    /// Front heights bottom to top, mm; 0 — auto, sharing the rest of the space; empty — no drawers.
+    pub heights: Vec<f64>,
+}
+
 /// Shelf: which section (between partitions, left to right from 0) and at what height
 /// its bottom face is above the top face of the bottom, mm.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -173,6 +188,10 @@ pub struct Shelf {
     #[serde(default)]
     pub section: usize,
     pub height: f64,
+    /// No board: the line only divides the section into spaces (drawers above and below), like a
+    /// null panel in a cabinet program. The space above starts at the same line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
 }
 
 /// Override of a generated cabinet front: an absolute size and a shift from where the generator put it.
@@ -256,6 +275,10 @@ pub struct Cabinet {
     pub partition_ids: Vec<u32>,
     #[serde(default)]
     pub shelves: Vec<Shelf>,
+    /// Parts drawn by hand inside the cabinet (panels, doors, drawers): they hang from it in the
+    /// model tree and their positions are measured from its bottom-left-back corner.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<Object>,
     /// Number of doors across the width; 0 — open cabinet.
     #[serde(default)]
     pub doors: u32,
@@ -266,11 +289,16 @@ pub struct Cabinet {
     #[serde(default = "default_gap")]
     pub door_gap: f64,
     /// Drawers: front heights bottom to top, mm. Doors cover the height above them.
+    /// The legacy single stack at the bottom of `drawer_section`; `drawer_spaces` replaces it.
     #[serde(default)]
     pub drawers: Vec<f64>,
     /// Persistent ids parallel to `drawers`; assigned on load and kept in sync by the commands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawer_ids: Vec<u32>,
+    /// Drawer stacks in their own spaces: drawers in the lower shelf compartment and a door above,
+    /// or drawers above a shelf, without touching `drawers`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawer_spaces: Vec<DrawerSpace>,
     /// Drawer runner length (box depth), mm; none — cabinet depth rounded down to 50 mm.
     #[serde(default)]
     pub drawer_depth: Option<f64>,
@@ -315,6 +343,26 @@ pub struct Cabinet {
     /// Handle model from the project or the catalogue; none — the handle kind's built-in model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle_hardware: Option<String>,
+}
+
+impl Cabinet {
+    /// The drawer stacks in effect: the spaces of the file, or one stack at the bottom of
+    /// `drawer_section` for the legacy `drawers` list.
+    pub fn spaces(&self) -> Vec<DrawerSpace> {
+        let mut out = self.drawer_spaces.clone();
+        if !out.is_empty() {
+            out.retain(|s| !s.heights.is_empty());
+            return out;
+        }
+        if self.drawers.is_empty() {
+            return Vec::new();
+        }
+        vec![DrawerSpace {
+            section: self.drawer_section,
+            bottom: 0.0,
+            heights: self.drawers.clone(),
+        }]
+    }
 }
 
 /// Drawer front heights where 0 means "Auto": what is left of `space` after the given fronts and the `gaps` is shared
@@ -2075,16 +2123,15 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     if c.doors > 0 {
         p.cabinet_hardware(c, HardwareKind::Hinge)?;
     }
-    if !c.drawers.is_empty() {
+    if !c.spaces().is_empty() {
         p.cabinet_hardware(c, HardwareKind::Runner)?;
     }
     let dr = method.map_or_else(DrawerRule::default, |m| m.drawers);
     let go = c
         .gola
         .then(|| method.and_then(|m| m.gola).unwrap_or_default());
-    // Door gap, and the wider gap between drawer fronts that a gola profile needs.
+    // Door gap; the wider gap between drawer fronts that a gola profile needs is applied by the layout.
     let g = c.door_gap;
-    let dg = go.map_or(g, |go| go.gap);
     let inner_w = w - 2.0 * t;
     let inner_h = h - c.plinth - 2.0 * t;
     if !(t > 0.0 && d > 0.0 && inner_w > 0.0 && inner_h > 0.0 && c.plinth >= 0.0) {
@@ -2255,6 +2302,15 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         )?;
     }
 
+    // With doors and a gola the profile lies under the top panel: the partitions and the shelves
+    // stop below it, like they stop at a grooved back panel.
+    let gola_top = if c.doors > 0 {
+        go.map_or(0.0, |g| g.strip)
+    } else {
+        0.0
+    };
+    // The gola floor is a board of its own under the top: the partitions and the shelves end below it.
+    let inner_top = inner_h - if gola_top > 0.0 { gola_top + t } else { 0.0 };
     // Partitions and the sections between them.
     let mut xs: Vec<(f64, u32)> = c
         .partitions
@@ -2276,9 +2332,9 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         add(
             Kind::Body,
             &format!("partition:{uid}"),
-            vertical("Partition", inner_h),
+            vertical("Partition", inner_top),
             [x, c.plinth + t, back_z],
-            [t, inner_h, inner_d],
+            [t, inner_top, inner_d],
         )?;
         left = x + t;
     }
@@ -2287,40 +2343,26 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         return Err(format!("the partitions leave a section {sw} mm wide"));
     }
 
-    let &(dsx, dsw) = sections.get(c.drawer_section).ok_or_else(|| {
-        format!(
-            "drawers: no section {} (there are {})",
-            c.drawer_section,
-            sections.len()
-        )
-    })?;
-    // Drawer runner length is a multiple of 50 mm; the drawer zone top is above the top front, measured from the top of the bottom.
+    // Drawer runner length is a multiple of 50 mm.
     let drawer_depth = c
         .drawer_depth
         .unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
     // Drawer fronts, door leaves and the gola profile, shared with the 3D handles.
     let fronts = fronts::layout(p, c, &sections)?;
-    let drawers = fronts.drawers.clone();
-    let drawer_zone = if drawers.is_empty() {
-        0.0
-    } else {
-        dg + drawers.iter().map(|hf| hf + dg).sum::<f64>() - t
-    };
     for (si, s) in c.shelves.iter().enumerate() {
         let &(sx, sw) = sections
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
-        if s.height < 0.0 || s.height + t > inner_h {
+        let thick = if s.null { 0.0 } else { t };
+        if s.height < 0.0 || s.height + thick > inner_top {
             return Err(format!(
-                "a shelf at {} mm does not fit (inside is {inner_h} mm)",
-                s.height
+                "a shelf at {} mm does not fit (inside is {} mm)",
+                s.height, inner_top
             ));
         }
-        if s.section == c.drawer_section && s.height < drawer_zone {
-            return Err(format!(
-                "a shelf at {} mm falls into the drawer zone (up to {drawer_zone} mm)",
-                s.height
-            ));
+        if s.null {
+            // A null panel: the line divides the spaces, there is no board.
+            continue;
         }
         add(
             Kind::Body,
@@ -2366,23 +2408,20 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         Some(n) => p.material(n)?,
         None => m,
     };
-    // Drawers: fronts bottom to top with gap dg, box for ball-bearing drawer runners (13 mm per side).
+    // Drawers: fronts bottom to top in each space with gap dg, box for ball-bearing drawer runners (13 mm per side).
     let dids = element_ids(&c.drawer_ids, fronts.drawer_fronts.len());
     for (i, &front) in fronts.drawer_fronts.iter().enumerate() {
+        let st = &fronts.stacks[fronts.stack_of[i]];
+        let (dsx, dsw) = (st.dx, st.dw);
         let front_y = front.y;
         let duid = dids[i];
         let bw = dsw - 2.0 * dr.side;
         let bd = drawer_depth;
-        // A thick drawer bottom (15 mm instead of the usual 3 mm back panel) must clear the carcass bottom
-        // or the drawer below: the box is lifted, and the sides get shorter.
-        let bm = match &c.back {
-            Some(n) => p.material(n)?,
-            None => m,
-        };
-        let floor = if i == 0 { c.plinth + t } else { front_y - g };
+        // The box hangs from the front and must clear the space floor or the drawer below.
+        let floor = if i == st.first { st.floor } else { front_y - g };
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
-        let gola_below = go.is_some() && i > 0;
-        let lift = (floor + dr.bottom + bm.thickness - (front_y + 20.0)).max(0.0)
+        let gola_below = go.is_some() && i != st.first;
+        let lift = (floor + dr.bottom - (front_y + 20.0)).max(0.0)
             + if gola_below {
                 go.map_or(0.0, |go| go.strip - go.gap - go.lip)
             } else {
@@ -2421,7 +2460,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             [front.w, front.h, dm.thickness],
         )?;
         let (bx, by, bz) = (dsx + dr.side, front_y + 20.0 + lift, d - bd);
-        // Box: side panels (X — depth, Y — height), walls between the side panels, bottom under the box.
+        // Box: side panels (X — depth, Y — height), walls between the side panels, and the bottom cut to
+        // the inner size so it sits inside the four walls, in the box material.
         let side = |name| rect(name, m, bd, bh, Texture::Horizontal, &[TOP], edge);
         add(
             Kind::Body,
@@ -2455,13 +2495,21 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         add(
             Kind::Body,
             &format!("drawer:{duid}:bottom"),
-            rect("Drawer bottom", bm, bw, bd, Texture::Default, &[], None),
-            [bx, by - bm.thickness, bz],
-            [bw, bm.thickness, bd],
+            rect(
+                "Drawer bottom",
+                m,
+                bw - 2.0 * t,
+                bd - 2.0 * t,
+                Texture::Default,
+                &[],
+                None,
+            ),
+            [bx + t, by, bz + t],
+            [bw - 2.0 * t, t, bd - 2.0 * t],
         )?;
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
-        if let Some(go) = go.filter(|_| i + 1 < drawers.len()) {
+        if let Some(go) = go.filter(|_| i != st.last) {
             let lip = front.y + front.h - go.lip;
             add(
                 Kind::Body,
@@ -2479,27 +2527,29 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             )?;
         }
     }
-    // The same profile above the top drawer, under the top panel.
-    if let Some(go) = go.filter(|_| !drawers.is_empty()) {
-        let lip = fronts
-            .drawer_fronts
-            .last()
-            .map_or(fronts.front_top - dg, |f| f.y + f.h)
-            - go.lip;
-        add(
-            Kind::Body,
-            "gola-top-floor",
-            rect("Gola", m, dsw, go.strip, Texture::Horizontal, &[], edge),
-            [dsx, lip - t, d - go.strip],
-            [dsw, t, go.strip],
-        )?;
-        add(
-            Kind::Body,
-            "gola-top-back",
-            rect("Gola", m, dsw, go.strip, Texture::Vertical, &[], edge),
-            [dsx, lip, d - go.setback - t],
-            [dsw, go.strip, t],
-        )?;
+    // The same profile above the top drawer of every space that reaches the top panel.
+    if let Some(go) = go {
+        for (k, st) in fronts.stacks.iter().enumerate() {
+            if !st.top_gola {
+                continue;
+            }
+            let front = &fronts.drawer_fronts[st.last];
+            let lip = front.y + front.h - go.lip;
+            add(
+                Kind::Body,
+                &format!("gola-top-{k}-floor"),
+                rect("Gola", m, st.dw, go.strip, Texture::Horizontal, &[], edge),
+                [st.dx, lip - t, d - go.strip],
+                [st.dw, t, go.strip],
+            )?;
+            add(
+                Kind::Body,
+                &format!("gola-top-{k}-back"),
+                rect("Gola", m, st.dw, go.strip, Texture::Vertical, &[], edge),
+                [st.dx, lip, d - go.setback - t],
+                [st.dw, go.strip, t],
+            )?;
+        }
     }
 
     if let Some(error) = fronts::handle_error(c, &fronts) {
@@ -2553,6 +2603,21 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             "drawers are higher than the cabinet: fronts up to {} mm with a height of {h} mm",
             fronts.front_top
         ));
+    }
+    // The parts drawn inside the cabinet hang from it: same owner, measured from its corner.
+    if !c.parts.is_empty() {
+        let first = out.len();
+        objects(p, c.id, &c.parts, &Frame::IDENTITY, out)?;
+        for part in &mut out[first..] {
+            for (k, origin) in part.origin.iter_mut().enumerate() {
+                *origin += o[k];
+            }
+            if let Some(frame) = &mut part.panel.frame {
+                for (k, origin) in frame.origin.iter_mut().enumerate() {
+                    *origin += o[k];
+                }
+            }
+        }
     }
     Ok(())
 }

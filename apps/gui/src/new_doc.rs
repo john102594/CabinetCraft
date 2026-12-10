@@ -541,13 +541,14 @@ impl State {
                     .num_columns(2)
                     .spacing([12.0, 6.0])
                     .show(ui, |ui| {
-                        ui.label(crate::i18n::t("Name"));
-                        ui.text_edit_singleline(&mut self.name);
+                        let label = ui.label(crate::i18n::t("Name"));
+                        ui.text_edit_singleline(&mut self.name)
+                            .labelled_by(label.id);
                         ui.end_row();
                         match kind {
                             Kind::Part => {
                                 self.ensure_materials();
-                                ui.label(crate::i18n::t("Template"));
+                                let label = ui.label(crate::i18n::t("Template"));
                                 let templates = design::templates::all();
                                 let selected = self
                                     .template
@@ -557,7 +558,7 @@ impl State {
                                         || crate::i18n::t("Custom"),
                                         |t| crate::i18n::t(t.name),
                                     );
-                                egui::ComboBox::from_id_salt("new_doc_template")
+                                let resp = egui::ComboBox::from_id_salt("new_doc_template")
                                     .selected_text(selected)
                                     .show_ui(ui, |ui| {
                                         if ui
@@ -582,9 +583,10 @@ impl State {
                                             }
                                         }
                                     });
+                                resp.response.labelled_by(label.id);
                                 ui.end_row();
-                                ui.label(crate::i18n::t("Furniture type"));
-                                egui::ComboBox::from_id_salt("new_doc_part_kind")
+                                let label = ui.label(crate::i18n::t("Furniture type"));
+                                let resp = egui::ComboBox::from_id_salt("new_doc_part_kind")
                                     .selected_text(crate::i18n::t(self.part_kind.label()))
                                     .show_ui(ui, |ui| {
                                         for kind in [
@@ -600,6 +602,7 @@ impl State {
                                             );
                                         }
                                     });
+                                resp.response.labelled_by(label.id);
                                 ui.end_row();
                                 match self.part_kind {
                                     PartKind::Basic | PartKind::WithDoors => {
@@ -608,12 +611,13 @@ impl State {
                                             ("Height", &mut self.height),
                                             ("Depth", &mut self.depth),
                                         ] {
-                                            ui.label(crate::i18n::t(label));
+                                            let name = ui.label(crate::i18n::t(label));
                                             ui.add(
                                                 egui::DragValue::new(value)
                                                     .speed(1.0)
                                                     .suffix(" mm"),
-                                            );
+                                            )
+                                            .labelled_by(name.id);
                                             ui.end_row();
                                         }
                                     }
@@ -624,12 +628,13 @@ impl State {
                                             ("Height", &mut self.height),
                                             ("Depth", &mut self.depth),
                                         ] {
-                                            ui.label(crate::i18n::t(label));
+                                            let name = ui.label(crate::i18n::t(label));
                                             ui.add(
                                                 egui::DragValue::new(value)
                                                     .speed(1.0)
                                                     .suffix(" mm"),
-                                            );
+                                            )
+                                            .labelled_by(name.id);
                                             ui.end_row();
                                         }
                                     }
@@ -638,17 +643,18 @@ impl State {
                                             ("Length", &mut self.width),
                                             ("Depth", &mut self.depth),
                                         ] {
-                                            ui.label(crate::i18n::t(label));
+                                            let name = ui.label(crate::i18n::t(label));
                                             ui.add(
                                                 egui::DragValue::new(value)
                                                     .speed(1.0)
                                                     .suffix(" mm"),
-                                            );
+                                            )
+                                            .labelled_by(name.id);
                                             ui.end_row();
                                         }
                                     }
                                 }
-                                ui.label(crate::i18n::t("Material"));
+                                let label = ui.label(crate::i18n::t("Material"));
                                 ui.horizontal(|ui| {
                                     if self.materials.is_empty() {
                                         ui.weak(crate::i18n::t("No materials in the library"));
@@ -665,7 +671,7 @@ impl State {
                                         } else {
                                             material_label(&self.material, self.thickness)
                                         };
-                                        egui::ComboBox::from_id_salt("new_doc_material")
+                                        let resp = egui::ComboBox::from_id_salt("new_doc_material")
                                             .selected_text(selected)
                                             .show_ui(ui, |ui| {
                                                 for m in &materials {
@@ -684,6 +690,7 @@ impl State {
                                                     }
                                                 }
                                             });
+                                        resp.response.labelled_by(label.id);
                                     }
                                     if ui.button(crate::i18n::t("New material…")).clicked() {
                                         self.new_material = true;
@@ -700,35 +707,39 @@ impl State {
                                 });
                                 ui.end_row();
                                 if self.new_material {
-                                    ui.label(crate::i18n::t("New material name"));
-                                    ui.text_edit_singleline(&mut self.material);
+                                    let label = ui.label(crate::i18n::t("New material name"));
+                                    ui.text_edit_singleline(&mut self.material)
+                                        .labelled_by(label.id);
                                     ui.end_row();
-                                    ui.label(crate::i18n::t("Thickness"));
+                                    let label = ui.label(crate::i18n::t("Thickness"));
                                     ui.add(
                                         egui::DragValue::new(&mut self.thickness)
                                             .speed(0.5)
                                             .suffix(" mm"),
-                                    );
+                                    )
+                                    .labelled_by(label.id);
                                     ui.end_row();
-                                    ui.label(crate::i18n::t("Sheet"));
+                                    let label = ui.label(crate::i18n::t("Sheet"));
                                     ui.horizontal(|ui| {
                                         ui.add(
                                             egui::DragValue::new(&mut self.sheet.0)
                                                 .speed(10.0)
                                                 .suffix(" mm"),
-                                        );
+                                        )
+                                        .labelled_by(label.id);
                                         ui.label("×");
                                         ui.add(
                                             egui::DragValue::new(&mut self.sheet.1)
                                                 .speed(10.0)
                                                 .suffix(" mm"),
-                                        );
+                                        )
+                                        .labelled_by(label.id);
                                     });
                                     ui.end_row();
                                 }
                                 if self.part_kind == PartKind::WithDoors {
-                                    ui.label(crate::i18n::t("Door type"));
-                                    egui::ComboBox::from_id_salt("new_doc_door_type")
+                                    let label = ui.label(crate::i18n::t("Door type"));
+                                    let resp = egui::ComboBox::from_id_salt("new_doc_door_type")
                                         .selected_text(crate::i18n::t(self.door_type.label()))
                                         .show_ui(ui, |ui| {
                                             for kind in [
@@ -743,30 +754,37 @@ impl State {
                                                 );
                                             }
                                         });
+                                    resp.response.labelled_by(label.id);
                                     ui.end_row();
                                     if self.door_type == DoorType::Hinged {
-                                        ui.label(crate::i18n::t("Doors"));
-                                        stepper(ui, &mut self.doors, 0, 4);
+                                        let label = ui.label(crate::i18n::t("Doors"));
+                                        stepper(ui, &mut self.doors, 0, 4).labelled_by(label.id);
                                         ui.end_row();
-                                        ui.label(crate::i18n::t("Door style"));
-                                        egui::ComboBox::from_id_salt("new_doc_door_style")
-                                            .selected_text(crate::i18n::t(
-                                                crate::editors::door_style_label(self.door_style),
-                                            ))
-                                            .show_ui(ui, |ui| {
-                                                for style in design::DoorStyle::ALL {
-                                                    ui.selectable_value(
-                                                        &mut self.door_style,
-                                                        style,
-                                                        crate::i18n::t(
-                                                            crate::editors::door_style_label(style),
-                                                        ),
-                                                    );
-                                                }
-                                            });
+                                        let label = ui.label(crate::i18n::t("Door style"));
+                                        let resp =
+                                            egui::ComboBox::from_id_salt("new_doc_door_style")
+                                                .selected_text(crate::i18n::t(
+                                                    crate::editors::door_style_label(
+                                                        self.door_style,
+                                                    ),
+                                                ))
+                                                .show_ui(ui, |ui| {
+                                                    for style in design::DoorStyle::ALL {
+                                                        ui.selectable_value(
+                                                            &mut self.door_style,
+                                                            style,
+                                                            crate::i18n::t(
+                                                                crate::editors::door_style_label(
+                                                                    style,
+                                                                ),
+                                                            ),
+                                                        );
+                                                    }
+                                                });
+                                        resp.response.labelled_by(label.id);
                                         ui.end_row();
-                                        ui.label(crate::i18n::t("Handle"));
-                                        egui::ComboBox::from_id_salt("new_doc_handle")
+                                        let label = ui.label(crate::i18n::t("Handle"));
+                                        let resp = egui::ComboBox::from_id_salt("new_doc_handle")
                                             .selected_text(crate::i18n::t(
                                                 crate::editors::handle_label(self.handle),
                                             ))
@@ -781,10 +799,12 @@ impl State {
                                                     );
                                                 }
                                             });
+                                        resp.response.labelled_by(label.id);
                                         ui.end_row();
                                     } else if self.door_type == DoorType::Sliding {
-                                        ui.label(crate::i18n::t("Leaves"));
-                                        stepper(ui, &mut self.door_leaves, 2, 3);
+                                        let label = ui.label(crate::i18n::t("Leaves"));
+                                        stepper(ui, &mut self.door_leaves, 2, 3)
+                                            .labelled_by(label.id);
                                         ui.end_row();
                                     }
                                 } else if self.part_kind == PartKind::Corner {
@@ -796,25 +816,26 @@ impl State {
                                     ui.end_row();
                                 }
                                 if matches!(self.part_kind, PartKind::Basic | PartKind::WithDoors) {
-                                    ui.label(crate::i18n::t("Drawers"));
-                                    stepper(ui, &mut self.drawers, 0, 6);
+                                    let label = ui.label(crate::i18n::t("Drawers"));
+                                    stepper(ui, &mut self.drawers, 0, 6).labelled_by(label.id);
                                     ui.end_row();
                                 }
                                 if self.part_kind != PartKind::Countertop {
-                                    ui.label(crate::i18n::t("Plinth"));
+                                    let label = ui.label(crate::i18n::t("Plinth"));
                                     ui.add(
                                         egui::DragValue::new(&mut self.plinth)
                                             .speed(1.0)
                                             .suffix(" mm"),
-                                    );
+                                    )
+                                    .labelled_by(label.id);
                                     ui.end_row();
                                     ui.label(crate::i18n::t("Back panel"));
                                     ui.checkbox(&mut self.back, crate::i18n::t("with back"));
                                     ui.end_row();
                                 }
                                 if matches!(self.part_kind, PartKind::Basic | PartKind::WithDoors) {
-                                    ui.label(crate::i18n::t("Mounting"));
-                                    egui::ComboBox::from_id_salt("new_doc_mount")
+                                    let label = ui.label(crate::i18n::t("Mounting"));
+                                    let resp = egui::ComboBox::from_id_salt("new_doc_mount")
                                         .selected_text(crate::i18n::t(crate::editors::mount_label(
                                             self.mount,
                                         )))
@@ -829,28 +850,33 @@ impl State {
                                                 );
                                             }
                                         });
+                                    resp.response.labelled_by(label.id);
                                     ui.end_row();
                                 }
                             }
                             Kind::Project => {
-                                ui.label(crate::i18n::t("Client"));
-                                ui.text_edit_singleline(&mut self.client);
+                                let label = ui.label(crate::i18n::t("Client"));
+                                ui.text_edit_singleline(&mut self.client)
+                                    .labelled_by(label.id);
                                 ui.end_row();
-                                ui.label(crate::i18n::t("Notes"));
-                                ui.text_edit_singleline(&mut self.notes);
+                                let label = ui.label(crate::i18n::t("Notes"));
+                                ui.text_edit_singleline(&mut self.notes)
+                                    .labelled_by(label.id);
                                 ui.end_row();
                             }
                             Kind::Drawing | Kind::Render => {
-                                ui.label(crate::i18n::t("Source (.cabprt or .cabprj)"));
+                                let label = ui.label(crate::i18n::t("Source (.cabprt or .cabprj)"));
                                 ui.horizontal(|ui| {
-                                    ui.text_edit_singleline(&mut self.source);
+                                    ui.text_edit_singleline(&mut self.source)
+                                        .labelled_by(label.id);
                                     if ui.button(crate::i18n::t("Browse…")).clicked() {
                                         self.choose_source();
                                     }
                                 });
                                 ui.end_row();
-                                ui.label(crate::i18n::t("Client"));
-                                ui.text_edit_singleline(&mut self.client);
+                                let label = ui.label(crate::i18n::t("Client"));
+                                ui.text_edit_singleline(&mut self.client)
+                                    .labelled_by(label.id);
                                 ui.end_row();
                             }
                         }
@@ -902,7 +928,7 @@ fn material_label(name: &str, thickness: f64) -> String {
 
 /// Compact minus, number, plus: one click changes the value by one, the ends disable at the
 /// limits, and the number still takes typing and scrolling.
-fn stepper(ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32) {
+fn stepper(ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32) -> egui::Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         let button = Vec2::new(22.0, 20.0);
@@ -912,7 +938,7 @@ fn stepper(ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32) {
         {
             *value = (*value).saturating_sub(1).max(min);
         }
-        ui.add_sized(
+        let field = ui.add_sized(
             [36.0, 20.0],
             egui::DragValue::new(value).range(min..=max).speed(0.2),
         );
@@ -922,7 +948,9 @@ fn stepper(ui: &mut egui::Ui, value: &mut u32, min: u32, max: u32) {
         {
             *value = (*value + 1).min(max);
         }
-    });
+        field
+    })
+    .inner
 }
 
 /// One of the four large choices, with a small drawn icon.

@@ -159,7 +159,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "cabinet.add",
-        "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
+        "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_spaces?: [{section?: 0, bottom?: 0 — the space's floor above the bottom panel, like a shelf, heights: [front heights bottom up; 0 — auto]}] — one stack per space, a space runs from the floor or a shelf to the next shelf of its section or the top panel (replaces drawers), drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
     ),
     (
         "cabinet.set",
@@ -224,7 +224,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("corner.remove", "{id}"),
     (
         "panel.add",
-        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?} → {id}. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
+        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?, cabinet?} → {id}. With cabinet the panel hangs from that cabinet and its position is measured from the cabinet corner. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
     ),
     (
         "panel.fill",
@@ -1108,6 +1108,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 id: 0,
                 section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize,
                 height: f(p, "height")?,
+                null: p.get("null").and_then(Value::as_bool).unwrap_or(false),
             };
             cabinet_mut(pr, p, "cabinet")?.shelves.push(shelf);
         }
@@ -1926,6 +1927,10 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         /// Block to put the panel into; none — the root.
         #[serde(default)]
         block: Option<u32>,
+        /// Cabinet to put the panel into: it hangs from the cabinet and its position is measured
+        /// from the cabinet's bottom-left-back corner. Excludes block.
+        #[serde(default)]
+        cabinet: Option<u32>,
     }
     let a: Args = serde_json::from_value(p.clone()).map_err(|e| format!("panel: {e}"))?;
     let [sx, sy] = a.size;
@@ -1966,13 +1971,30 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         kind: a.kind,
         frame,
     };
-    match a.block {
-        None => pr.objects.push(Object::Panel(fp)),
-        Some(b) => match find_mut(&mut pr.objects, b) {
-            // shortcut: position is given in block coordinates; imported blocks sit at the origin.
-            Some(Object::Block(block)) => block.children.push(Object::Panel(fp)),
-            _ => return Err(format!("no block {b}")),
-        },
+    if let Some(cid) = a.cabinet {
+        if a.block.is_some() {
+            return Err("panel.add: block and cabinet cannot both be given".into());
+        }
+        let c = pr
+            .cabinets
+            .iter_mut()
+            .find(|c| c.id == cid)
+            .ok_or_else(|| format!("no cabinet {cid}"))?;
+        // Stored from the cabinet corner (the build adds it back): moving the cabinet takes the panel.
+        let mut fp = fp;
+        for k in 0..3 {
+            fp.frame.origin[k] -= c.position[k];
+        }
+        c.parts.push(Object::Panel(fp));
+    } else {
+        match a.block {
+            None => pr.objects.push(Object::Panel(fp)),
+            Some(b) => match find_mut(&mut pr.objects, b) {
+                // shortcut: position is given in block coordinates; imported blocks sit at the origin.
+                Some(Object::Block(block)) => block.children.push(Object::Panel(fp)),
+                _ => return Err(format!("no block {b}")),
+            },
+        }
     }
     Ok(json!({ "id": id }))
 }

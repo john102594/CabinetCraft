@@ -818,7 +818,8 @@ impl App {
                     ui.end_row();
                     crate::editors::caption(ui, "Doors");
                     let mut doors = a.get("doors").and_then(Value::as_u64).unwrap_or(0);
-                    ui.add(egui::DragValue::new(&mut doors).range(0..=8));
+                    let field = ui.add(egui::DragValue::new(&mut doors).range(0..=8));
+                    crate::editors::labelled(ui, field);
                     a["doors"] = json!(doors);
                     ui.end_row();
                     crate::editors::caption(ui, "Method").on_hover_text(t(
@@ -846,7 +847,8 @@ impl App {
                         .floor()
                         .max(0.0) as u32;
                     nc.shelves = nc.shelves.min(most);
-                    ui.add(egui::DragValue::new(&mut nc.shelves).range(0..=most));
+                    let field = ui.add(egui::DragValue::new(&mut nc.shelves).range(0..=most));
+                    crate::editors::labelled(ui, field);
                     ui.end_row();
                     for (key, label, banding) in [
                         ("material", "Material", false),
@@ -999,7 +1001,7 @@ impl App {
             ui.end_row();
             if t.plane == "door" {
                 crate::editors::caption(ui, "Type");
-                egui::ComboBox::from_id_salt("fill_door_type")
+                let field = egui::ComboBox::from_id_salt("fill_door_type")
                     .width(120.0)
                     .selected_text(crate::i18n::t(t.door.label()))
                     .show_ui(ui, |ui| {
@@ -1007,6 +1009,7 @@ impl App {
                             ui.selectable_value(&mut t.door, d, crate::i18n::t(d.label()));
                         }
                     });
+                crate::editors::labelled(ui, field.response);
                 ui.end_row();
                 crate::editors::caption(ui, "Edge banding");
                 if let Some(p) =
@@ -1021,6 +1024,7 @@ impl App {
                 if t.door == DoorType::Sliding {
                     crate::editors::caption(ui, "Leaves");
                     ui.weak(crate::i18n::t("two leaves, two tracks, 50 mm overlap"));
+                    crate::editors::forget_caption(ui);
                 } else {
                     crate::editors::caption(ui, "Gap");
                     crate::expr::add(ui, &mut t.gap, |d| {
@@ -1043,7 +1047,11 @@ impl App {
                 });
                 ui.end_row();
                 crate::editors::caption(ui, "Fronts, mm");
-                ui.add(egui::TextEdit::singleline(&mut t.heights).desired_width(120.0)).on_hover_text(crate::i18n::t("Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening"));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut t.heights).desired_width(120.0),
+                )
+                .on_hover_text(crate::i18n::t("Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening"));
+                crate::editors::labelled(ui, field);
                 ui.end_row();
                 return;
             }
@@ -1185,7 +1193,8 @@ impl App {
                 let mut changed = def.clone();
                 crate::editors::caption(ui, "32 mm system").on_hover_text(crate::i18n::t("Spacing between points is a multiple of 32 mm and the points are centred on the joint, as drilling heads need"));
                 let mut on = def.grid > 0.0;
-                if ui.checkbox(&mut on, "").changed() {
+                let field = ui.checkbox(&mut on, "");
+                if crate::editors::labelled(ui, field).changed() {
                     changed.grid = if on {
                         cabinetcraft_core::fasteners::GRID
                     } else {
