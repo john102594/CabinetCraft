@@ -125,7 +125,7 @@ Un mueble es **una sola cosa**: todo lo que se agrega en modo mueble (puerta, pa
 
 | ID | Feature | Priority | Status | Notes |
 |---|---|---|---|---|
-| STR-001 | Todo lo agregado en modo mueble cuelga del mueble | P1 | todo | El gabinete gana su propia lista de piezas (plano, tamaño, material, cantos, ranuras, posición relativa al mueble). panel.add y las herramientas de la paleta apuntan al mueble activo (o al que está bajo el clic) y design::build las emite con owner = id del gabinete, así el árbol las muestra adentro. El estante/división/frentes paramétricos ya cuelgan del mueble; esto cubre las piezas dibujadas a mano. Sin bloque de libres cuando hay mueble. |
-| STR-002 | Mover el mueble mueve sus piezas | P2 | todo | Las piezas se guardan relativas al origen del gabinete, para que mover el mueble las arrastre. |
+| STR-001 | Todo lo agregado en modo mueble cuelga del mueble | P1 | done | El gabinete gana su propia lista de piezas (plano, tamaño, material, cantos, ranuras, posición relativa al mueble). panel.add y las herramientas de la paleta apuntan al mueble activo (o al que está bajo el clic) y design::build las emite con owner = id del gabinete, así el árbol las muestra adentro. El estante/división/frentes paramétricos ya cuelgan del mueble; esto cubre las piezas dibujadas a mano. Sin bloque de libres cuando hay mueble. |
+| STR-002 | Mover el mueble mueve sus piezas | P2 | done | Las piezas se guardan relativas al origen del gabinete, para que mover el mueble las arrastre. |
 
-Riesgo: el formato suma un campo con default vacío (compatible). El rebuild paramétrico no toca las piezas dibujadas: quedan donde están. Pruebas: unitarias de build (owner y posiciones) y de ida y vuelta del archivo.
+Hecho en la rama feat/cabinet-container (4fea3c3): Cabinet.parts; panel.add, door.add y drawers.add aceptan cabinet; build las emite con owner del mueble y su posición; las herramientas "en un hueco" pasan el mueble bajo el clic; posición mundial a la entrada, guardada relativa al mueble (mover el mueble las mueve). Pruebas: panel y puerta agregados a un mueble quedan con owner del mueble y dentro de su caja; suite del workspace 20/20.
