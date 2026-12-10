@@ -941,10 +941,16 @@ impl Project {
         let t = self.countertops.iter().map(|c| c.id);
         let f = self.fasteners.iter().map(|f| f.id);
         let s = self.sliding.iter().map(|s| s.id);
+        // The parts a cabinet holds carry ids of the same space: a new one must not repeat them.
+        let p = self
+            .cabinets
+            .iter()
+            .flat_map(|c| c.parts.iter().map(|p| p.id()));
         c.chain(k)
             .chain(t)
             .chain(f)
             .chain(s)
+            .chain(p)
             .chain([max_id(&self.objects)])
             .max()
             .unwrap_or(0)
