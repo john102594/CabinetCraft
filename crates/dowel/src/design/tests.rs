@@ -4360,7 +4360,8 @@ fn drawers_in_spaces() {
     // The null panel at 554 divides at 572 (18 + 554): the lower fronts hang from it, two millimetres
     // below, so nothing but the door gap shows between the top front and them; the upper front ends
     // where the gola under the top panel starts.
-    assert_eq!(fronts, [(45.0, 250.0), (320.0, 250.0), (572.0, 150.0)]);
+    // The bottom front covers the bottom panel's edge: it reaches 2 mm above the floor.
+    assert_eq!(fronts, [(2.0, 293.0), (320.0, 250.0), (572.0, 150.0)]);
     assert!(
         !parts.iter().any(|p| p.panel.name == "Shelf"),
         "a null panel has no board"

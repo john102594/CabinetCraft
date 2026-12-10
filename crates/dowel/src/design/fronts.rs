@@ -885,15 +885,28 @@ pub(super) fn layout(
         // Fronts overlay the carcass: the door gap at the edges, the wide gap only between fronts.
         let fw = fx1 - fx0 - 2.0 * g;
         let first = drawer_fronts.len();
+        // The lowest front of the cabinet covers the front edge of the bottom panel like a door: it
+        // reaches the door gap instead of leaving the carcass band under it. The top of the stack
+        // stays where it is (under the divider or the carcass), so only that front grows downwards.
+        let reveal = c.plinth + g;
+        let mut grow = 0.0;
+        if sp.bottom.abs() < 1e-9 && start > reveal + 1e-6 {
+            grow = start - reveal;
+        }
         let mut y = start;
-        for &hf in &heights {
+        for (k, &hf) in heights.iter().enumerate() {
+            let (fy, fh) = if k == 0 && grow > 0.0 {
+                (reveal, hf + grow)
+            } else {
+                (y, hf)
+            };
             drawer_fronts.push(Front {
                 index: drawer_fronts.len(),
                 kind: FrontKind::Drawer,
                 x: fx0 + g,
-                y,
+                y: fy,
                 w: fw,
-                h: hf,
+                h: fh,
                 z: d,
             });
             stack_of.push(stacks.len());
