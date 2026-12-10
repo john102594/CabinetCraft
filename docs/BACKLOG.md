@@ -119,14 +119,13 @@ Orden sugerido: DOC-011, después DOC-010 (el diálogo expone el formato), y en 
 Criterio de aceptación para cada una: la suite del workspace sigue verde, el comportamiento nuevo tiene test (unitario donde se pueda y manual con captura donde toque GUI) y la documentación de usuario (docs/DOCUMENTS.md o docs/MCP.md) queda al día.
 
 
-## Piezas libres dentro de un mueble (2026-12-09)
+## El mueble es el contenedor (2026-12-09)
 
-Hoy el árbol del mueble solo agrupa lo que el gabinete genera por parámetros (laterales, piso, techo, estantes, división, puertas, cajones). Las piezas que agregan las herramientas de la paleta ("Panel libre", "Estante en un hueco", "Separador en un hueco", "Puerta/Cajones en un hueco") son piezas libres: entran al bloque de piezas libres (o a la raíz) y aparecen como ítem aparte, no dentro del mueble.
+Un mueble es **una sola cosa**: todo lo que se agrega en modo mueble (puerta, panel, gaveta, estante, división, montante) tiene que colgar de ese mueble en la Estructura del modelo. Hoy las herramientas de la paleta crean piezas "libres" que van a un bloque aparte (o a la raíz) y aparecen como ítem independiente. El bloque de piezas libres queda solo para documentos sin mueble.
 
 | ID | Feature | Priority | Status | Notes |
 |---|---|---|---|---|
-| STR-001 | Piezas libres dentro del gabinete | P1 | todo | Cabinet gana su propia lista de piezas libres (plano, tamaño, posición relativa al mueble, material, cantos, ranuras). panel.add acepta cabinet (excluyente con block); design::build las emite con owner = id del gabinete, así la Estructura del modelo las muestra adentro. Las herramientas de la paleta apuntan al gabinete bajo el clic. El estante/división paramétricos (shelf.add, partition.add) ya cuelgan del mueble: esto cubre solo las libres. |
-| STR-002 | Mover el mueble mueve sus piezas libres | P2 | todo | Las piezas libres se guardan relativas al origen del gabinete, para que mover el mueble las arrastre; hoy el panel.add usa posición absoluta. |
+| STR-001 | Todo lo agregado en modo mueble cuelga del mueble | P1 | todo | El gabinete gana su propia lista de piezas (plano, tamaño, material, cantos, ranuras, posición relativa al mueble). panel.add y las herramientas de la paleta apuntan al mueble activo (o al que está bajo el clic) y design::build las emite con owner = id del gabinete, así el árbol las muestra adentro. El estante/división/frentes paramétricos ya cuelgan del mueble; esto cubre las piezas dibujadas a mano. Sin bloque de libres cuando hay mueble. |
+| STR-002 | Mover el mueble mueve sus piezas | P2 | todo | Las piezas se guardan relativas al origen del gabinete, para que mover el mueble las arrastre. |
 
-Riesgo: el formato .cabprt/.cabprj suma un campo con default vacío (compatible). El rebuild paramétrico no toca las piezas libres: quedan donde están, que es el comportamiento esperado. Pruebas: unitarias de build (owner y posiciones) y una de ida y vuelta del archivo.
-
+Riesgo: el formato suma un campo con default vacío (compatible). El rebuild paramétrico no toca las piezas dibujadas: quedan donde están. Pruebas: unitarias de build (owner y posiciones) y de ida y vuelta del archivo.
