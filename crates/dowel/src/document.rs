@@ -272,14 +272,39 @@ fn is_drawer(p: &Panel) -> bool {
     named(p, &["cajón", "cajon", "drawer", "caja"])
 }
 
+/// The largest standard scale (1:8 and down) at which a `w` × `h` view fits the drawing area:
+/// a 2.3 m door or a wardrobe does not fit a sheet at 1:8.
+fn sheet_scale(w: f64, h: f64) -> (&'static str, f64) {
+    const AREA_W: f64 = 250.0;
+    const AREA_H: f64 = 124.0;
+    const SCALES: [(&str, f64); 10] = [
+        ("1:8", 8.0),
+        ("1:10", 10.0),
+        ("1:12", 12.0),
+        ("1:16", 16.0),
+        ("1:20", 20.0),
+        ("1:25", 25.0),
+        ("1:30", 30.0),
+        ("1:40", 40.0),
+        ("1:50", 50.0),
+        ("1:100", 100.0),
+    ];
+    for (label, divisor) in SCALES {
+        if w / divisor <= AREA_W && h / divisor <= AREA_H {
+            return (label, 1.0 / divisor);
+        }
+    }
+    ("1:100", 1.0 / 100.0)
+}
+
 /// The front elevation: every board seen from the front, the widths and the heights chained.
 fn front_sheet(job: &Job, number: usize, total: usize) -> String {
-    let sheet = Sheet::new(job, "Plano de armado - Frente", "1:8", number, total);
-    let scale = 1.0 / 8.0;
     let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
         let (_, hi) = bounds(p);
         (w.max(hi[0]), h.max(hi[1]))
     });
+    let (label, scale) = sheet_scale(w, h);
+    let sheet = Sheet::new(job, "Plano de armado - Frente", label, number, total);
     let (ox, oy) = (20.0, 150.0);
     let sx = |x: f64| ox + x * scale;
     let sy = |y: f64| oy - y * scale;
@@ -428,11 +453,11 @@ fn dim_v(x: f32, y1: f32, y2: f32, label: &str) -> String {
 
 /// The side section through the drawer zone: depth and heights chained, the gola detailed at 1:2.
 fn section_sheet(job: &Job, number: usize, total: usize) -> String {
-    let scale = 1.0 / 8.0;
     let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
         let (_, hi) = bounds(p);
         (w.max(hi[2]), h.max(hi[1]))
     });
+    let (label, scale) = sheet_scale(w, h);
     let (ox, oy) = (30.0, 150.0);
     let sx = |z: f64| ox + z * scale;
     let sy = |y: f64| oy - y * scale;
@@ -595,7 +620,7 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
         }
     }
     finish(
-        Sheet::new(job, "Plano de armado - Corte lateral", "1:8", number, total),
+        Sheet::new(job, "Plano de armado - Corte lateral", label, number, total),
         &body,
     )
 }
