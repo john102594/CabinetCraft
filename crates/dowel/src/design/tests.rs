@@ -148,8 +148,8 @@ fn wardrobe_parts_and_sizes() {
     assert_eq!(parts.len(), 11);
     let side = by_name(&parts, "Left side")[0];
     assert_eq!(side.panel.size, (600.0, 2000.0));
-    // Front edge banding 0.4 trims the blank in depth; length along the grain is the height.
-    assert_eq!(side.panel.cut_size(), (2000.0, 599.6));
+    // A 0.4 mm edge banding does not trim the blank; only 2 mm banding does.
+    assert_eq!(side.panel.cut_size(), (2000.0, 600.0));
     assert_eq!(by_name(&parts, "Bottom")[0].panel.size, (768.0, 600.0));
     assert_eq!(
         by_name(&parts, "Partition")[0].panel.size,
@@ -602,15 +602,33 @@ fn panel_edges_by_segment() {
         &json!({"id": id, "segments": [1, 3], "edge": "PVC 0.4 white", "allowance": 1}),
     )
     .unwrap();
-    // Length: 600 − 2·0.4 + 2·1 (allowance); width: 400 − 0.4.
+    // 0.4 mm banding does not trim; the allowance still adds: 600 + 2·1 × 400.
     let (l, w) = cut(&s);
     assert!(
-        (l - 601.2).abs() < 1e-9 && (w - 399.6).abs() < 1e-9,
+        (l - 602.0).abs() < 1e-9 && (w - 400.0).abs() < 1e-9,
         "{l} × {w}"
     );
     s.execute(
         "panel.edge",
         &json!({"id": id, "segments": [1, 2, 3], "edge": null}),
+    )
+    .unwrap();
+    assert_eq!(cut(&s), (600.0, 400.0));
+    // A 2 mm edge banding does trim the blank: 400 − 2.
+    s.execute(
+        "edge.add",
+        &json!({"name": "PVC 2", "thickness": 2.0, "width": 19}),
+    )
+    .unwrap();
+    s.execute(
+        "panel.edge",
+        &json!({"id": id, "segments": [2], "edge": "PVC 2"}),
+    )
+    .unwrap();
+    assert_eq!(cut(&s), (600.0, 398.0));
+    s.execute(
+        "panel.edge",
+        &json!({"id": id, "segments": [2], "edge": null}),
     )
     .unwrap();
     assert_eq!(cut(&s), (600.0, 400.0));
@@ -724,7 +742,7 @@ fn contour_editing() {
         .find(|p| json!(p.id) == id2)
         .unwrap();
     assert_eq!(p.panel.size, (800.0, 450.0));
-    assert_eq!(p.panel.cut_size(), (800.0, 449.6));
+    assert_eq!(p.panel.cut_size(), (800.0, 450.0));
     // Whole contour: a triangle offset from (0, 0) is normalized, the axes origin moves.
     s.execute("panel.contour", &json!({"id": id2, "segs": [
         {"Line": {"a": [10, 10], "b": [110, 10]}}, {"Line": {"a": [110, 10], "b": [10, 60]}}, {"Line": {"a": [10, 60], "b": [10, 10]}}]})).unwrap();
