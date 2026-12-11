@@ -800,6 +800,7 @@ dependencies = [
 name = "cabinetcraft-mcp"
 version = "0.10.12"
 dependencies = [
+ "cabinetcraft-cli",
  "cabinetcraft-core",
  "interprocess",
  "script",

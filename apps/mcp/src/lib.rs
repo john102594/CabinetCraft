@@ -572,7 +572,7 @@ impl Server {
                     Some(list) => cabinetcraft_core::document::Pages::parse(list)?,
                     None => cabinetcraft_core::document::Pages::default(),
                 };
-                let renders: Vec<PathBuf> = a
+                let mut renders: Vec<PathBuf> = a
                     .get("renders")
                     .and_then(Value::as_array)
                     .map(|list| {
@@ -582,6 +582,14 @@ impl Server {
                             .collect()
                     })
                     .unwrap_or_default();
+                // Without pictures, render the two views from the open file: the document is
+                // the same the CLI writes (cover, views, plans, maps).
+                if pages.renders
+                    && renders.len() < 2
+                    && let Some(source) = self.path.as_ref().or(self.assembly_path.as_ref())
+                {
+                    renders = cabinetcraft_cli::document_renders(&source.to_string_lossy());
+                }
                 let options = cabinetcraft_core::document::Options {
                     client,
                     pages,

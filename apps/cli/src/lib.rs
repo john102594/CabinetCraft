@@ -176,7 +176,7 @@ fn write_or_print(args: &[String], text: &str) -> Result<(), String> {
 
 /// Closed and open pictures of the model for the document, rendered by the helper; an unavailable
 /// helper leaves the views sheet out instead of failing the whole document.
-fn document_renders(source: &str) -> Vec<PathBuf> {
+pub fn document_renders(source: &str) -> Vec<PathBuf> {
     let stem = std::process::id();
     let dir = std::env::temp_dir();
     let closed = dir.join(format!("cabinetcraft-document-{stem}-closed.png"));
