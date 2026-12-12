@@ -26,3 +26,5 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.cabinetcraft-core]
 opt-level = 2
+[profile.dev.package.guillotine]
+opt-level = 2

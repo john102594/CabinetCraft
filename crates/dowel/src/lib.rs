@@ -19,6 +19,7 @@ pub mod library;
 pub mod live;
 pub mod mesh;
 pub mod nest;
+pub mod nest_opt;
 pub mod obj;
 pub mod panel;
 pub mod partlib;

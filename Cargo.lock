@@ -816,6 +816,7 @@ dependencies = [
  "ab_glyph",
  "encoding_rs",
  "flate2",
+ "guillotine",
  "i_overlay",
  "image",
  "interprocess",

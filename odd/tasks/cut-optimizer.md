@@ -29,7 +29,7 @@ Aceptación: `cut.run` acepta el motor como parámetro y la corrida lo recuerda.
 
 | ID | Spec | Qué | Ruta | Estado | Evidencia |
 |---|---|---|---|---|---|
-| T1 | S2 | Vendorizar `guillotine` en `crates/guillotine` (sin los JSON de debug), atribución en NOTICE.md, workspace verde | inline | pendiente | |
+| T1 | S2 | Vendorizar `guillotine` en `vendor/cutopt/guillotine` con sus fixtures y corpora, atribución en NOTICE.md, workspace verde | inline | hecho | 734ffaf — 407 tests verdes, clippy y fmt limpios |
 | T2 | S1,S3,S4 | Adaptador en el core: `nest::Item`/`Params` → `InstanceBuilder` → `optimize` → `nest::Layout`, con tests | inline | pendiente | |
 | T3 | S1,S5 | Selección de motor y persistencia en `cut::Run`/`BoardRun` y `job::cut`; `cut.run` con `engine` | inline | pendiente | |
 | T4 | S1 | Exponer el motor en GUI, CLI y MCP | inline | pendiente | |
@@ -41,3 +41,4 @@ L1 (2026-12-12): «Quiero que me ayudes con una feature quiro implementar el opt
 L2 (2026-12-12): «En resumen si quiero que todo el código esté en este reporte ese código es mio asi que la idea es integrarlo acá como un modulo puede ser pero que quede todo al buildear cabinet» — el motor se vendoriza dentro del repo, no como dependencia externa.
 L3 (2026-12-12): mapas de `CutOptimazing/rust/guillotine` y del pipeline de corte de CabinetCraft. El motor es lib+bin, MIT, 0 `unsafe`, sin FFI salvo el feature opcional `lp` (HiGHS). `nest::nest` se llama solo en `cut.rs:219` y `job.rs:254`: el resto de la app cuelga de ahí.
 L4 (2026-12-12): medido en el repo del motor con la toolchain local (cargo 1.99.0): `cargo clippy --workspace --all-targets` con 0 warnings, `cargo fmt --all --check` limpio y `cargo test --workspace` verde en 162 s. Los tres `search.json_guide_*.json` (141M/220M/249M) están en `.gitignore` y no se copian.
+L5 (2026-12-12): T1 hecho. El crate quedó en `vendor/cutopt/guillotine` y no en `crates/` porque su suite lee `../tests/fixtures` y `../../packingsolver/data/...`: con esa ruta los corpora del C++ caen bajo `vendor/packingsolver` y todo lo sincronizado de CutOptimazing vive bajo `vendor/`. Copiados `rectangleguillotine/tests` (3,0 M), `rectangle/tests` (3,1 M), `rectangle/roadef2018` (820 K), `rectangle_solutions/roadef2018` (1,2 M) y `tests/fixtures` (72 K): 11 MB en total. Un test de la CLI del motor vuelca `search.json_guide_*.json` (141–249 MB) dentro del crate al correr la suite; quedan ignorados en `.gitignore` y se borran.

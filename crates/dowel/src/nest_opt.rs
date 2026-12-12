@@ -1,0 +1,358 @@
+//! Cutting optimizer adapter.
+//!
+//! [`crate::nest`] nests with a greedy guillotine heuristic; this module runs the vendored
+//! `guillotine` optimizer on the same parts and converts its cut tree back into a [`Layout`],
+//! keeping every convention of the greedy engine: coordinates are absolute on the sheet (the
+//! trim margin included), [`Placed::rotated`] tells whether the part length runs across the
+//! sheet width, and parts that do not fit a clean sheet are reported in [`Layout::too_big`].
+//!
+//! The engine works with integer lengths, so sizes are rounded to whole millimetres: parts and
+//! the kerf round up, the sheet and its trim round down, which never gives a part more room
+//! than it really has.
+
+use guillotine::{InstanceBuilder, Objective, OptimizationMode, OptimizeParameters, TrimType};
+
+use crate::nest::{Item, Layout, Params, Placed, Rect, Sheet};
+
+/// Size of the tree-search queue in the deterministic mode — the effort knob of the optimizer.
+///
+/// The default of the engine (2048) costs about eight times more on a kitchen-sized job and
+/// reached the same number of sheets on the cabinets measured here.
+pub const QUEUE_SIZE: i64 = 256;
+
+/// Nests `items` on sheets of `p` with the optimizer.
+///
+/// Fails when the engine cannot place every part; the caller decides whether to fall back to
+/// the greedy engine. Parts that do not fit a clean sheet are never handed to the engine: it
+/// rejects an instance with an unplaceable part as a whole.
+pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
+    let sheet = (down(p.sheet.0), down(p.sheet.1));
+    let trim = up(p.trim);
+    let kerf = up(p.kerf);
+    let usable = (sheet.0 - 2 * trim, sheet.1 - 2 * trim);
+
+    let mut too_big = Vec::new();
+    // (index in `items`, length, width, grain)
+    let mut kept: Vec<(usize, i64, i64, bool)> = Vec::new();
+    for (i, it) in items.iter().enumerate() {
+        let (w, h) = (up(it.length), up(it.width));
+        let fits = usable.0 > 0
+            && usable.1 > 0
+            && if it.grain {
+                w <= usable.0 && h <= usable.1
+            } else {
+                (w <= usable.0 && h <= usable.1) || (h <= usable.0 && w <= usable.1)
+            };
+        if fits {
+            kept.push((i, w, h, it.grain));
+        } else {
+            too_big.push(it.id);
+        }
+    }
+
+    let mut layout = Layout {
+        sheets: Vec::new(),
+        too_big,
+    };
+    if kept.is_empty() {
+        return Ok(layout);
+    }
+
+    let mut builder = InstanceBuilder::new();
+    builder.set_objective(Objective::BinPacking);
+    let bin = builder
+        .add_bin_type(sheet.0, sheet.1)
+        .map_err(|e| e.to_string())?;
+    // `-1` — as many sheets as the parts need.
+    builder
+        .set_bin_type_copies(bin, -1)
+        .map_err(|e| e.to_string())?;
+    builder
+        .add_trims(
+            bin,
+            trim,
+            TrimType::Hard,
+            trim,
+            TrimType::Hard,
+            trim,
+            TrimType::Hard,
+            trim,
+            TrimType::Hard,
+        )
+        .map_err(|e| e.to_string())?;
+    builder.set_cut_thickness(kerf);
+    builder.set_number_of_stages_unlimited();
+    for &(_, w, h, oriented) in &kept {
+        builder
+            .add_item_type(w, h, oriented)
+            .map_err(|e| e.to_string())?;
+    }
+    let instance = builder.build().map_err(|e| e.to_string())?;
+
+    // A wall-clock limit would make the result depend on the machine, so the effort is bounded
+    // by the queue size instead.
+    let parameters = OptimizeParameters {
+        optimization_mode: OptimizationMode::NotAnytimeDeterministic,
+        time_limit: f64::INFINITY,
+        verbosity_level: 0,
+        use_tree_search: true,
+        use_maximal_spaces: true,
+        use_greedy: true,
+        use_dp: false,
+        use_lp: false,
+        use_sequential_strips: false,
+        use_svc: false,
+        use_hypergraph: false,
+        use_dichotomic_search: false,
+        not_anytime_tree_search_queue_size: QUEUE_SIZE,
+        ..Default::default()
+    };
+
+    let output = guillotine::optimize(&instance, &parameters).map_err(|e| e.to_string())?;
+    if output.is_proven_infeasible {
+        return Err("the engine proved the instance infeasible".to_string());
+    }
+    let solution = output.solution_pool.best();
+    if !solution.feasible() {
+        return Err("the engine returned an infeasible solution".to_string());
+    }
+
+    for bin in solution.bins() {
+        let mut parts = Vec::new();
+        let mut free = Vec::new();
+        for node in &bin.nodes {
+            if node.f == -1 {
+                continue; // The sheet itself.
+            }
+            if node.item_type_id >= 0 {
+                let Some(&(i, w, h, oriented)) = kept.get(node.item_type_id as usize) else {
+                    return Err(format!(
+                        "the engine placed an unknown part type {}",
+                        node.item_type_id
+                    ));
+                };
+                let (nw, nh) = (node.r - node.l, node.t - node.b);
+                let rotated = if nw == w && nh == h {
+                    false
+                } else if !oriented && nw == h && nh == w {
+                    true
+                } else {
+                    return Err(format!(
+                        "part {} was placed as {nw}x{nh}, which is neither {w}x{h} nor rotated",
+                        items[i].id
+                    ));
+                };
+                parts.push(Placed {
+                    id: items[i].id,
+                    x: node.l as f64,
+                    y: node.b as f64,
+                    w: nw as f64,
+                    h: nh as f64,
+                    rotated,
+                });
+            } else if node.children.is_empty()
+                && (node.item_type_id == -1 || node.item_type_id == -3)
+            {
+                // A waste or residual leaf. The hard trims are waste nodes in the margins, so
+                // the rectangle is clipped to the usable area.
+                let (x, y) = (node.l.max(trim), node.b.max(trim));
+                let (r, t) = (node.r.min(sheet.0 - trim), node.t.min(sheet.1 - trim));
+                if r > x && t > y {
+                    free.push(Rect {
+                        x: x as f64,
+                        y: y as f64,
+                        w: (r - x) as f64,
+                        h: (t - y) as f64,
+                    });
+                }
+            }
+        }
+        for _ in 0..bin.copies {
+            layout.sheets.push(Sheet {
+                parts: parts.clone(),
+                free: free.clone(),
+            });
+        }
+    }
+
+    let placed: usize = layout.sheets.iter().map(|s| s.parts.len()).sum();
+    if placed != kept.len() {
+        return Err(format!(
+            "the engine placed {placed} of {} parts",
+            kept.len()
+        ));
+    }
+    Ok(layout)
+}
+
+/// Millimetres, rounded up — a part or a kerf never gets less room than it needs.
+fn up(v: f64) -> i64 {
+    let r = v.round();
+    if (v - r).abs() < 1e-6 {
+        r as i64
+    } else {
+        v.ceil() as i64
+    }
+}
+
+/// Millimetres, rounded down — a sheet or a trim never offers more room than it has.
+fn down(v: f64) -> i64 {
+    let r = v.round();
+    if (v - r).abs() < 1e-6 {
+        r as i64
+    } else {
+        v.floor() as i64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::nest::nest;
+
+    const P: Params = Params {
+        sheet: (2800.0, 2070.0),
+        kerf: 4.0,
+        trim: 10.0,
+    };
+
+    fn item(id: usize, l: f64, w: f64, grain: bool) -> Item {
+        Item {
+            id,
+            length: l,
+            width: w,
+            grain,
+        }
+    }
+
+    fn check(items: &[Item], lay: &Layout, p: &Params) {
+        let placed: usize = lay.sheets.iter().map(|s| s.parts.len()).sum();
+        assert_eq!(
+            placed + lay.too_big.len(),
+            items.len(),
+            "every part is either placed or in too_big"
+        );
+        for s in &lay.sheets {
+            for (i, a) in s.parts.iter().enumerate() {
+                assert!(a.x >= p.trim - 1e-9 && a.y >= p.trim - 1e-9);
+                assert!(
+                    a.x + a.w <= p.sheet.0 - p.trim + 1e-9
+                        && a.y + a.h <= p.sheet.1 - p.trim + 1e-9
+                );
+                let it = items.iter().find(|it| it.id == a.id).unwrap();
+                if it.grain {
+                    assert!(!a.rotated, "a part with grain is rotated");
+                }
+                for b in &s.parts[i + 1..] {
+                    let apart = a.x + a.w + p.kerf <= b.x + 1e-9
+                        || b.x + b.w + p.kerf <= a.x + 1e-9
+                        || a.y + a.h + p.kerf <= b.y + 1e-9
+                        || b.y + b.h + p.kerf <= a.y + 1e-9;
+                    assert!(
+                        apart,
+                        "parts {} and {} are closer than the kerf",
+                        a.id, b.id
+                    );
+                }
+            }
+            for f in &s.free {
+                assert!(f.w > 0.0 && f.h > 0.0);
+                assert!(f.x >= p.trim - 1e-9 && f.y >= p.trim - 1e-9);
+                assert!(
+                    f.x + f.w <= p.sheet.0 - p.trim + 1e-9
+                        && f.y + f.h <= p.sheet.1 - p.trim + 1e-9
+                );
+            }
+        }
+    }
+
+    fn wardrobe() -> Vec<Item> {
+        [
+            (1868.0, 513.0, true),
+            (1868.0, 513.0, true),
+            (1868.0, 513.0, true),
+            (1868.0, 513.0, true),
+            (1075.0, 513.0, true),
+            (1075.0, 513.0, true),
+            (337.0, 513.0, false),
+            (337.0, 513.0, false),
+            (484.0, 153.0, false),
+            (484.0, 153.0, false),
+            (279.0, 153.0, false),
+            (279.0, 153.0, false),
+        ]
+        .iter()
+        .enumerate()
+        .map(|(i, &(l, w, g))| item(i, l, w, g))
+        .collect()
+    }
+
+    #[test]
+    fn wardrobe_parts() {
+        let items = wardrobe();
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert!(lay.too_big.is_empty());
+        assert!(
+            lay.sheets.len() <= nest(&items, &P).sheets.len(),
+            "the optimizer is worse than the greedy engine"
+        );
+    }
+
+    #[test]
+    fn oversize_is_reported_not_lost() {
+        let items = [
+            item(0, 3000.0, 100.0, true),
+            item(1, 100.0, 2790.0, true),
+            item(2, 2000.0, 100.0, false),
+        ];
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert_eq!(lay.too_big, vec![0, 1]);
+    }
+
+    #[test]
+    fn grain_blocks_rotation() {
+        let items = [item(0, 100.0, 2000.0, true)];
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert!(!lay.sheets[0].parts[0].rotated);
+    }
+
+    #[test]
+    fn no_parts_is_an_empty_layout() {
+        let lay = optimize(&[], &P).unwrap();
+        assert!(lay.sheets.is_empty() && lay.too_big.is_empty());
+    }
+
+    #[test]
+    fn the_same_input_gives_the_same_layout() {
+        let items = wardrobe();
+        assert_eq!(optimize(&items, &P).unwrap(), optimize(&items, &P).unwrap());
+    }
+
+    #[test]
+    fn many_parts_spill_to_new_sheets() {
+        let items: Vec<_> = (0..40).map(|i| item(i, 700.0, 500.0, i % 2 == 0)).collect();
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert!(
+            lay.sheets.len() <= nest(&items, &P).sheets.len(),
+            "the optimizer is worse than the greedy engine"
+        );
+    }
+
+    #[test]
+    fn fractional_sizes_round_up() {
+        let items = [item(0, 440.5, 100.25, false)];
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        let placed = &lay.sheets[0].parts[0];
+        let (l, w) = if placed.rotated {
+            (placed.h, placed.w)
+        } else {
+            (placed.w, placed.h)
+        };
+        assert!(l >= 440.5 && w >= 100.25, "{l}x{w}");
+    }
+}
