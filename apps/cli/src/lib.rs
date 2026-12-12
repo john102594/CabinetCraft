@@ -187,6 +187,8 @@ pub fn document_renders(source: &str) -> Vec<PathBuf> {
         ..Default::default()
     };
     let closed_done = render::run_source(Path::new(source), &closed, &options).is_ok();
+    // The open views: the doors and the drawers ajar.
+    options.open_doors = 1.0;
     options.open_drawers = 1.0;
     let open_done = render::run_source(Path::new(source), &open, &options).is_ok();
     if closed_done && open_done {
