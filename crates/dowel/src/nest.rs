@@ -23,6 +23,15 @@ pub enum Engine {
     Optimizer,
 }
 
+impl std::fmt::Display for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Engine::Greedy => "greedy",
+            Engine::Optimizer => "optimizer",
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     /// Part index on the caller's side.

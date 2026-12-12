@@ -39,7 +39,7 @@ use editors::{Cmds, text_field_named};
 use cabinetcraft_core::design::{self, Part, Project, Session};
 use cabinetcraft_core::i18n::bazis;
 use cabinetcraft_core::job::{self, Job, MaterialCut};
-use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::nest::{Engine, Params};
 use cabinetcraft_core::panel::{self, Side};
 use cabinetcraft_core::partlib;
 use eframe::egui::{self, Color32, Rect, Stroke, StrokeKind, Vec2};
@@ -983,6 +983,8 @@ struct App {
     /// Ctrl is held (this frame): a click adds to the selection.
     ctx_ctrl: bool,
     params: Params,
+    /// Engine that nests the parts of the cut view.
+    cut_engine: Engine,
     cuts: Vec<MaterialCut>,
     card: usize,
     show_doors: bool,
@@ -1166,6 +1168,7 @@ impl Default for App {
                 kerf: 4.0,
                 trim: 10.0,
             },
+            cut_engine: Engine::default(),
             cuts: Vec::new(),
             card: 0,
             show_doors: true,
@@ -1412,7 +1415,7 @@ impl App {
             self.job = Job::from_project(s.project.clone());
         }
         let (job, params) = (&self.job, self.params);
-        self.cuts = job::cut(job, |m| job.params(m, params));
+        self.cuts = job::cut_with(self.cut_engine, job, |m| job.params(m, params));
         self.parts = job::parts(&self.job);
         self.revision += 1;
     }
@@ -4894,6 +4897,19 @@ impl App {
         if self.params != before {
             self.refresh();
         }
+        ui.horizontal(|ui| {
+            crate::editors::field_label(ui, "Engine");
+            let engine = self.cut_engine;
+            ui.selectable_value(
+                &mut self.cut_engine,
+                Engine::Optimizer,
+                crate::i18n::t("Optimizer"),
+            );
+            ui.selectable_value(&mut self.cut_engine, Engine::Greedy, crate::i18n::t("Fast"));
+            if self.cut_engine != engine {
+                self.refresh();
+            }
+        });
         let sheets: Vec<(usize, usize)> = self
             .cuts
             .iter()

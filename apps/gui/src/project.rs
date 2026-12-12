@@ -10,7 +10,7 @@ use cabinetcraft_core::assembly::{self, Assembly, SourceState, SourceStatus};
 use cabinetcraft_core::budget::{self, Budget, Kind};
 use cabinetcraft_core::cut::Group;
 use cabinetcraft_core::design::Part;
-use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::nest::{Engine, Params};
 use cabinetcraft_core::partlib::{self, Entry};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
@@ -139,6 +139,8 @@ pub struct State {
     groups: Vec<Group>,
     budget: Option<Budget>,
     params: Params,
+    /// Engine used by the next cut run.
+    cut_engine: Engine,
     zoom: f32,
     pan: Vec2,
     room: Option<RoomTool>,
@@ -208,6 +210,7 @@ impl State {
                 kerf: 4.0,
                 trim: 10.0,
             },
+            cut_engine: Engine::default(),
             zoom: 0.12,
             pan: Vec2::ZERO,
             room: None,
@@ -1502,9 +1505,16 @@ impl State {
             ui.add(egui::DragValue::new(&mut self.params.kerf).speed(0.5));
             ui.label(crate::i18n::t("Trim"));
             ui.add(egui::DragValue::new(&mut self.params.trim).speed(1.0));
+            ui.label(crate::i18n::t("Engine"));
+            ui.selectable_value(
+                &mut self.cut_engine,
+                Engine::Optimizer,
+                crate::i18n::t("Optimizer"),
+            );
+            ui.selectable_value(&mut self.cut_engine, Engine::Greedy, crate::i18n::t("Fast"));
             if ui.button(crate::i18n::t("Optimise")).clicked() {
                 let name = format!("Run {}", self.doc.cut.runs.len() + 1);
-                match self.doc.cut_run(&name, self.params) {
+                match self.doc.cut_run_with(self.cut_engine, &name, self.params) {
                     Ok(_) => {
                         self.dirty = true;
                         self.error = None;
@@ -1522,7 +1532,7 @@ impl State {
             .id_salt("cut_history")
             .max_height(160.0)
             .show(ui, |ui| {
-                let runs: Vec<(u32, String, usize, f64, bool)> = self
+                let runs: Vec<(u32, String, usize, f64, bool, Engine)> = self
                     .doc
                     .cut
                     .runs
@@ -1534,15 +1544,19 @@ impl State {
                             r.sheets(),
                             r.usage(),
                             self.doc.cut.selected == Some(r.id),
+                            r.engine,
                         )
                     })
                     .collect();
-                for (id, name, sheets, usage, selected) in runs {
+                for (id, name, sheets, usage, selected, engine) in runs {
                     ui.horizontal(|ui| {
                         if ui
                             .selectable_label(
                                 selected,
-                                format!("{name} — {sheets} sheets, {:.1}% used", usage * 100.0),
+                                format!(
+                                    "{name} — {sheets} sheets, {:.1}% used ({engine})",
+                                    usage * 100.0
+                                ),
                             )
                             .clicked()
                         {

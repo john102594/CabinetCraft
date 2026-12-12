@@ -9,7 +9,7 @@ use cabinetcraft_core::design::{self, Project, Session};
 use cabinetcraft_core::drawing_doc;
 use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::job::{self, Job};
-use cabinetcraft_core::nest::Params;
+use cabinetcraft_core::nest::{Engine, Params};
 use cabinetcraft_core::panel;
 use cabinetcraft_core::partlib::{self, Search};
 use cabinetcraft_core::render_doc;
@@ -26,6 +26,7 @@ const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting
 A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:
   cabinetcraft spec    <model> [-o out.csv]             parts list
   cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+                                                        [--engine optimizer|greedy]
                                                         sheet cutting: maps and “Panels for production” (HTML to print)
   cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]
                                                         board (m²) and edge banding (m) usage, like the Bazis estimate
@@ -543,7 +544,11 @@ fn run(args: &[String]) -> Result<(), String> {
                 num(args, "--kerf")?.unwrap_or(4.0),
                 num(args, "--trim")?.unwrap_or(10.0),
             );
-            let cuts = job::cut(&job, |m| Params {
+            let engine = match opt(args, "--engine") {
+                None => Engine::default(),
+                Some(e) => cabinetcraft_core::cut::engine_arg(&serde_json::json!({ "engine": e }))?,
+            };
+            let cuts = job::cut_with(engine, &job, |m| Params {
                 sheet: sheet_for(m),
                 ..job.params(
                     m,
@@ -559,9 +564,10 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!(
                     "{}",
                     t(format!(
-                        "{}: parts {n}, sheets {}",
+                        "{}: parts {n}, sheets {} ({})",
                         panel::material_name(&c.material),
-                        c.layout.sheets.len()
+                        c.layout.sheets.len(),
+                        c.engine
                     ))
                 );
                 for (k, s) in c.layout.sheets.iter().enumerate() {

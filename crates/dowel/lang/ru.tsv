@@ -1372,3 +1372,6 @@ Auto fronts share the rest of the space equally (a cabinet without doors)	Фас
 null panel	нулевая панель
 No board: the line only divides the section into spaces, for drawers above and below	Без полки: линия только делит секцию на отделения для ящиков сверху и снизу
 Update from source ({})	Обновить из источника ({})
+Engine	Движок
+Optimizer	Оптимизатор
+Fast	Быстрый

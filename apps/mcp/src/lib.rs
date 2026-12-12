@@ -136,13 +136,15 @@ fn tools() -> Value {
         {"name": "cut", "description": "Nest the parts on sheets. Totals per material: sheets, % used, parts that did not fit.",
          "inputSchema": {"type": "object", "properties": {
              "sheet": {"type": "array", "items": {"type": "number"}, "description": "default sheet [length, width]"},
-             "kerf": {"type": "number"}, "trim": {"type": "number"}}}},
+             "kerf": {"type": "number"}, "trim": {"type": "number"},
+             "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine (default: optimizer)"}}}},
         {"name": "cut_history", "description": "The cut runs kept in the open document (a part or a project document) and the selected one.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "cut_run", "description": "Nest every part of the open document on sheets and keep the run in it: sheets, % used, parts that did not fit. A project document nests the placed instances, walls and floors.",
          "inputSchema": {"type": "object", "properties": {
              "sheet": {"type": "array", "items": {"type": "number"}, "description": "default sheet [length, width]"},
              "kerf": {"type": "number"}, "trim": {"type": "number"},
+             "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine (default: optimizer)"},
              "name": {"type": "string", "description": "run name"}}}},
         {"name": "cut_select", "description": "Choose the kept cut run to export.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
@@ -534,7 +536,8 @@ impl Server {
             }
             "cut" => {
                 let p = self.params(a);
-                let cuts = job::cut(&self.job, |m| self.job.params(m, p));
+                let engine = cabinetcraft_core::cut::engine_arg(a)?;
+                let cuts = job::cut_with(engine, &self.job, |m| self.job.params(m, p));
                 let mut t = String::new();
                 for c in &cuts {
                     let usage: Vec<String> = c
@@ -544,10 +547,11 @@ impl Server {
                         .map(|s| format!("{:.0}%", s.usage(&c.params) * 100.0))
                         .collect();
                     t += &format!(
-                        "{} (sheet {}×{}): sheets {}, usage {}\n",
+                        "{} (sheet {}×{}, {}): sheets {}, usage {}\n",
                         panel::material_name(&c.material),
                         c.params.sheet.0,
                         c.params.sheet.1,
+                        c.engine,
                         c.layout.sheets.len(),
                         usage.join(", ")
                     );
@@ -607,7 +611,8 @@ impl Server {
                 let bytes =
                     match str_arg("kind")? {
                         "cards_html" => {
-                            let cuts = job::cut(job, |m| job.params(m, p));
+                            let engine = cabinetcraft_core::cut::engine_arg(a)?;
+                            let cuts = job::cut_with(engine, job, |m| job.params(m, p));
                             job::document(job, &cuts).into_bytes()
                         }
                         "raskroy_xml" => {
