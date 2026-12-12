@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::job::{self, Job};
 use crate::nest::Params;
 use crate::panel::{Panel, Side};
+use crate::units::cm;
 
 /// Which optional sheets the document holds. The cutting maps are always printed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,7 +209,8 @@ fn text(x: f32, y: f32, size: f32, body: &str, bold: bool, gray: u8) -> String {
     )
 }
 
-fn mm(v: f64) -> String {
+/// A plain number for scales and counts, without a unit change: 8, 1,5.
+fn num(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
     let r = if r == 0.0 { 0.0 } else { r };
     if r.fract() == 0.0 {
@@ -345,13 +347,13 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     let y_chain = oy + 12.0;
     for pair in xs.windows(2) {
         let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
-        body.push_str(&dim_h(a, b, y_chain as f32, &mm(pair[1] - pair[0]), None));
+        body.push_str(&dim_h(a, b, y_chain as f32, &cm(pair[1] - pair[0]), None));
     }
     body.push_str(&dim_h(
         sx(0.0) as f32,
         sx(w) as f32,
         (oy + 22.0) as f32,
-        &mm(w),
+        &cm(w),
         None,
     ));
     // Left chain: the horizontal boards, the gola included.
@@ -370,7 +372,7 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(12.0, a, b, &mm(pair[1] - pair[0])));
+        body.push_str(&dim_v(12.0, a, b, &cm(pair[1] - pair[0])));
     }
     // Right chain: the fronts, the reveal and the gola gap.
     let fronts = edges(
@@ -389,15 +391,15 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(82.0, a, b, &mm(pair[1] - pair[0])));
+            body.push_str(&dim_v(82.0, a, b, &cm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(4.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&dim_v(4.0, sy(h) as f32, sy(0.0) as f32, &cm(h)));
     body.push_str(&text(
         14.0,
         196.0,
         2.4,
-        "Cotas en mm. Línea de trazos: piezas ocultas detrás de los frentes.",
+        "Cotas en cm. Línea de trazos: piezas ocultas detrás de los frentes.",
         false,
         110,
     ));
@@ -496,9 +498,9 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in zs.windows(2) {
         let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
-        body.push_str(&dim_h(a, b, 170.0, &mm(pair[1] - pair[0]), None));
+        body.push_str(&dim_h(a, b, 170.0, &cm(pair[1] - pair[0]), None));
     }
-    body.push_str(&dim_h(sx(0.0) as f32, sx(w) as f32, 180.0, &mm(w), None));
+    body.push_str(&dim_h(sx(0.0) as f32, sx(w) as f32, 180.0, &cm(w), None));
     // Left chain: the horizontal boards and the gola; right chain: the fronts.
     // The boards across the width: the bottom, the top, the shelves and the gola floor. The bottoms
     // and walls of the drawer boxes are narrow and must not add points to the chain.
@@ -515,7 +517,7 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(22.0, a, b, &mm(pair[1] - pair[0])));
+        body.push_str(&dim_v(22.0, a, b, &cm(pair[1] - pair[0])));
     }
     let fronts = edges(
         job,
@@ -533,15 +535,15 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(100.0, a, b, &mm(pair[1] - pair[0])));
+            body.push_str(&dim_v(100.0, a, b, &cm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(110.0, sy(h) as f32, sy(0.0) as f32, &mm(h)));
+    body.push_str(&dim_v(110.0, sy(h) as f32, sy(0.0) as f32, &cm(h)));
     body.push_str(&text(
         14.0,
         184.0,
         2.4,
-        "Corte por el sector de cajones; se omite el lateral derecho. Cotas en mm.",
+        "Corte por el sector de cajones; se omite el lateral derecho. Cotas en cm.",
         false,
         110,
     ));
@@ -592,14 +594,14 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
                 dx_s(a[2]) as f32,
                 dx_s(b[2]) as f32,
                 (dy + 12.0) as f32,
-                &mm(b[2] - a[2]),
+                &cm(b[2] - a[2]),
                 None,
             ));
             body.push_str(&dim_v(
                 (dx - 6.0) as f32,
                 dy_s(b[1]) as f32,
                 dy_s(a[1]) as f32,
-                &mm(b[1] - a[1]),
+                &cm(b[1] - a[1]),
             ));
         }
         if let Some(last) = strip.last() {
@@ -608,14 +610,14 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
                 dx_s(a[2]) as f32,
                 dx_s(b[2]) as f32,
                 (dy + 18.0) as f32,
-                &mm(b[2] - a[2]),
+                &cm(b[2] - a[2]),
                 None,
             ));
             body.push_str(&dim_v(
                 (dx + ww + 8.0) as f32,
                 dy_s(b[1]) as f32,
                 dy_s(a[1]) as f32,
-                &mm(b[1] - a[1]),
+                &cm(b[1] - a[1]),
             ));
         }
     }
@@ -662,11 +664,18 @@ fn pack(panels: &[usize], job: &Job, scale: f64, mut top: f64) -> (Vec<(usize, f
             "{}  {}  {} x {}",
             job.number(i),
             p.name,
-            mm(p.size.0),
-            mm(p.size.1)
+            cm(p.size.0),
+            cm(p.size.1)
         );
         let need = (label.chars().count() as f64 * 1.15 + 2.0).max(w);
-        if x + need > 283.0 {
+        // The title block fills the bottom-right corner: below its top a row may only use the narrow
+        // strip at the left of the sheet.
+        let limit = if top + row.max(h + 3.5) > 148.0 {
+            100.0
+        } else {
+            283.0
+        };
+        if x + need > limit {
             x = 14.0;
             top += row + 5.0;
             row = 0.0;
@@ -705,7 +714,7 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
         14.0,
         28.0,
         2.6,
-        &format!("Escala 1:{}", mm(1.0 / scale)),
+        &format!("Escala 1:{}", num(1.0 / scale)),
         false,
         120,
     ));
@@ -800,7 +809,7 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
                 (x + after) as f32,
                 (y + h + 3.2) as f32,
                 2.4,
-                &format!("{} × {}", mm(p.size.0), mm(p.size.1)),
+                &format!("{} × {}", cm(p.size.0), cm(p.size.1)),
                 false,
                 128,
             ));
@@ -810,7 +819,7 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
         Sheet::new(
             job,
             "Despiece ilustrado",
-            &format!("1:{}", mm(1.0 / scale)),
+            &format!("1:{}", num(1.0 / scale)),
             number,
             total,
         ),
@@ -841,9 +850,9 @@ fn cut_list(job: &Job, number: usize, total: usize) -> String {
     let heads = [
         "N°",
         "Pieza",
-        "Largo",
-        "Ancho",
-        "Esp.",
+        "Largo (cm)",
+        "Ancho (cm)",
+        "Esp. (cm)",
         "Cantos",
         "Material",
         "Observación",
@@ -874,9 +883,9 @@ fn cut_list(job: &Job, number: usize, total: usize) -> String {
             let row = [
                 job.number(i).to_string(),
                 p.name.clone(),
-                mm(l),
-                mm(w),
-                mm(p.thickness),
+                cm(l),
+                cm(w),
+                cm(p.thickness),
                 edges_text(p).to_string(),
                 crate::panel::material_name(&p.material).to_string(),
                 p.designation.clone(),

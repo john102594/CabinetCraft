@@ -7,6 +7,7 @@ use std::fmt::Write;
 use crate::i18n::t;
 use crate::nest::{Params, Sheet};
 use crate::panel::{MaterialRow, Side, SpecRow, material_name};
+use crate::units::cm;
 
 fn num(v: f64) -> String {
     let r = (v * 10.0).round() / 10.0;
@@ -264,7 +265,7 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
 "##,
         xml(&t(format!("Order No.: {}", c.order))),
         xml(&t(format!("Material: {}", c.material))),
-        t(format!("Sheet size for cutting {} x {}", num(sw), num(sh))),
+        t(format!("Sheet size for cutting {} x {} cm", cm(sw), cm(sh))),
         t(format!("Map {} / {}", c.index, c.total)),
         t("Sheets: 1"),
         t(format!("Panels: {}", sheet.parts.len())),
@@ -272,14 +273,14 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
         sh * k,
     );
     // Sheet edge trim: labels at the corners, as in BAZIS-Raskroy.
-    text(&mut s, ox + 1.5, oy - 1.0, 1.6, false, &num(p.trim));
+    text(&mut s, ox + 1.5, oy - 1.0, 1.6, false, &cm(p.trim));
     text(
         &mut s,
         ox + sw * k - 1.5,
         oy + sh * k + 1.5,
         1.6,
         false,
-        &num(p.trim),
+        &cm(p.trim),
     );
 
     for f in &sheet.free {
@@ -294,8 +295,8 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
         );
         let fs = (h.min(w) / 5.0).clamp(1.2, 3.5);
         text(&mut s, x + w / 2.0, y + h / 2.0, fs, h > w, &t("Offcut"));
-        text(&mut s, x + w / 2.0, y + h - fs, fs, false, &num(f.w));
-        text(&mut s, x + w - fs, y + h / 2.0, fs, true, &num(f.h));
+        text(&mut s, x + w / 2.0, y + h - fs, fs, false, &cm(f.w));
+        text(&mut s, x + w - fs, y + h / 2.0, fs, true, &cm(f.h));
     }
 
     for d in &sheet.parts {
@@ -350,7 +351,7 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
         if w.min(h) < 9.0 {
             // Narrow part: a single "number size" line along the long side.
             let fs = (w.min(h) * 0.6).clamp(0.8, 3.0);
-            let size = format!("{}x{}", num(lw), num(lh));
+            let size = format!("{}x{}", cm(lw), cm(lh));
             let room = w.max(h) * 0.9
                 - 0.55 * fs * (l.num.chars().count() + size.chars().count() + 4) as f64;
             let name = fit(&l.name, room, fs);
@@ -407,8 +408,8 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
                 };
                 text(&mut s, x + w / 2.0, y + h / 2.0, fs, along, &body);
             }
-            text(&mut s, x + w / 2.0, y + h - fs, fs, false, &num(lw));
-            text(&mut s, x + w - fs, y + h / 2.0, fs, true, &num(lh));
+            text(&mut s, x + w / 2.0, y + h - fs, fs, false, &cm(lw));
+            text(&mut s, x + w - fs, y + h / 2.0, fs, true, &cm(lh));
         }
     }
     s.push_str("</svg>\n");
@@ -449,21 +450,15 @@ pub fn production_html(
                 .panel
                 .grooves
                 .iter()
-                .map(|g| {
-                    format!(
-                        "{}×{}",
-                        num(g.across[1] - g.across[0]),
-                        num(g.z[1] - g.z[0])
-                    )
-                })
+                .map(|g| format!("{}×{}", cm(g.across[1] - g.across[0]), cm(g.z[1] - g.z[0])))
                 .collect::<Vec<_>>()
                 .join(", ");
             let cells = [
                 number(r),
                 r.panel.name.clone(),
-                num(l),
-                num(w),
-                num(r.panel.thickness),
+                cm(l),
+                cm(w),
+                cm(r.panel.thickness),
                 grooves,
             ];
             match lines.iter_mut().find(|(c, _)| *c == cells) {

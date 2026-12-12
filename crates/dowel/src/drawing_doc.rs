@@ -7,6 +7,8 @@
 
 use std::path::Path;
 
+use crate::units::cm;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -143,10 +145,10 @@ impl Dimension {
         angle_degrees(self.from, via, self.to)
     }
 
-    /// Text of one measured line: the override when set, otherwise the distance, mm.
+    /// Text of one measured line: the override when set, otherwise the distance in centimetres.
     pub fn segment_label(&self, a: [f64; 2], b: [f64; 2]) -> String {
         if self.text.is_empty() {
-            n((b[0] - a[0]).hypot(b[1] - a[1]))
+            cm((b[0] - a[0]).hypot(b[1] - a[1]))
         } else {
             self.text.clone()
         }
@@ -159,8 +161,8 @@ impl Dimension {
             return self.text.clone();
         }
         match self.kind {
-            DimensionKind::Radial => format!("R{}", n(self.distance())),
-            DimensionKind::Diametral => format!("Ø{}", n(self.distance() * 2.0)),
+            DimensionKind::Radial => format!("R{}", cm(self.distance())),
+            DimensionKind::Diametral => format!("Ø{}", cm(self.distance() * 2.0)),
             DimensionKind::Angular => self
                 .angle_degrees()
                 .map(|a| format!("{}°", n(a)))
@@ -172,7 +174,7 @@ impl Dimension {
                 .collect::<Vec<_>>()
                 .join(" · "),
             DimensionKind::Aligned | DimensionKind::Horizontal | DimensionKind::Vertical => {
-                n(self.distance())
+                cm(self.distance())
             }
         }
     }
@@ -788,7 +790,7 @@ pub fn cabinet_dimensions(
                 via: None,
                 points: Vec::new(),
                 offset: 8.0,
-                text: n(value),
+                text: cm(value),
                 layer: String::new(),
             });
         }
@@ -807,7 +809,7 @@ pub fn cabinet_dimensions(
                 points: Vec::new(),
                 // Inside the cabinet, clear of the view label under the front view.
                 offset: -8.0,
-                text: n(value),
+                text: cm(value),
                 layer: String::new(),
             });
         }
@@ -829,7 +831,7 @@ pub struct MountSchematic {
     pub rects: Vec<([f64; 2], [f64; 2])>,
     /// Screws: centre and radius.
     pub screws: Vec<([f64; 2], f64)>,
-    /// Dimensions with their millimetre text.
+    /// Dimensions with their text in centimetres.
     pub dimensions: Vec<Dimension>,
     /// Free labels: position, font size, text.
     pub labels: Vec<([f64; 2], f64, String)>,
@@ -934,7 +936,7 @@ pub fn mount_schematic(view: &View, cabinet: &CabinetInfo) -> MountSchematic {
             via: None,
             points: Vec::new(),
             offset,
-            text: n(value),
+            text: cm(value),
             layer: String::new(),
         });
     };
@@ -980,55 +982,59 @@ pub fn mount_schematic(view: &View, cabinet: &CabinetInfo) -> MountSchematic {
         let cleat = cabinet.cleat.unwrap_or_else(Cleat::french);
         if clearance <= 0.01 {
             // A zero-length dimension line says nothing: print the stored value.
-            push(format!("{} 0 mm", crate::i18n::t("Mount clearance")));
+            push(format!(
+                "{} {} cm",
+                crate::i18n::t("Mount clearance"),
+                cm(0.0)
+            ));
         }
         push(format!(
-            "{} {} mm",
+            "{} {} cm",
             crate::i18n::t("Cleat length"),
-            n(cleat.length_for(cabinet.size[0]))
+            cm(cleat.length_for(cabinet.size[0]))
         ));
     } else {
         push(format!(
-            "{} {} mm",
+            "{} {} cm",
             crate::i18n::t("Mount clearance"),
-            n(clearance)
+            cm(clearance)
         ));
         push(format!(
-            "{} {} mm",
+            "{} {} cm",
             crate::i18n::t("Mount height"),
-            n(fixing)
+            cm(fixing)
         ));
         if let Some(a) = cabinet.anchor {
             push(format!(
-                "{} {} mm · {} {} · {} {} mm",
+                "{} {} cm · {} {} · {} {} cm",
                 crate::i18n::t("Anchor setback"),
-                n(a.setback),
+                cm(a.setback),
                 crate::i18n::t("Anchor count"),
                 a.count,
                 crate::i18n::t("Anchor diameter"),
-                n(a.diameter)
+                cm(a.diameter)
             ));
         }
         if let Some(r) = cabinet.rail {
             push(format!(
-                "{} {} mm · {} {} mm · {} {} mm",
+                "{} {} cm · {} {} cm · {} {} cm",
                 crate::i18n::t("Rail length"),
-                n(r.length),
+                cm(r.length),
                 crate::i18n::t("Rail height"),
-                n(r.height),
+                cm(r.height),
                 crate::i18n::t("Rail offset"),
-                n(r.offset)
+                cm(r.offset)
             ));
         }
         if let Some(c) = cabinet.cleat {
             push(format!(
-                "{} {} mm · {} {} mm · {} {} mm",
+                "{} {} cm · {} {} cm · {} {} cm",
                 crate::i18n::t("Cleat length"),
-                n(c.length),
+                cm(c.length),
                 crate::i18n::t("Cleat height"),
-                n(c.height),
+                cm(c.height),
                 crate::i18n::t("Cleat offset"),
-                n(c.offset)
+                cm(c.offset)
             ));
         }
     }
@@ -1187,7 +1193,7 @@ fn sheet_svg(
             s.push_str(&text(bx + 162.0, head, 2.8, &crate::i18n::t("Qty")));
             for (i, r) in rows.iter().take(shown).enumerate() {
                 let ry = top + (i + 2) as f64 * row_h - 1.3;
-                let size = format!("{} × {} × {}", n(r.size[0]), n(r.size[1]), n(r.size[2]));
+                let size = format!("{} × {} × {}", cm(r.size[0]), cm(r.size[1]), cm(r.size[2]));
                 s.push_str(&text(bx + 2.0, ry, 2.8, &r.name));
                 s.push_str(&text(bx + 54.0, ry, 2.8, material_name(&r.material)));
                 s.push_str(&text(bx + 106.0, ry, 2.8, &size));
@@ -2305,7 +2311,7 @@ mod tests {
             .iter()
             .find(|x| x.kind == DimensionKind::Chain)
             .unwrap();
-        assert_eq!(chain.label(), "10 · 10");
+        assert_eq!(chain.label(), "1,0 · 1,0");
         assert_eq!(
             chain.segments().len(),
             2,

@@ -14,6 +14,7 @@ use cabinetcraft_core::drawing_doc::{
     layer_visible, mount_schematic, view_projection,
 };
 use cabinetcraft_core::panel::material_name;
+use cabinetcraft_core::units::cm;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// Validation and file errors.
@@ -1346,12 +1347,7 @@ impl State {
             text([bx + 162.0, head], 2.8, &crate::i18n::t("Qty"), INK);
             for (i, r) in rows.iter().take(shown).enumerate() {
                 let ry = top + (i + 2) as f64 * row_h - 1.3;
-                let size = format!(
-                    "{} × {} × {}",
-                    mm_text(r.size[0]),
-                    mm_text(r.size[1]),
-                    mm_text(r.size[2])
-                );
+                let size = format!("{} × {} × {}", cm(r.size[0]), cm(r.size[1]), cm(r.size[2]));
                 text([bx + 2.0, ry], 2.8, &r.name, INK);
                 text([bx + 54.0, ry], 2.8, material_name(&r.material), INK);
                 text([bx + 106.0, ry], 2.8, &size, INK);
@@ -1428,22 +1424,14 @@ impl State {
                         if circle_dimension(self.dimension_kind) {
                             let measured = (end[0] - a[0]).hypot(end[1] - a[1]);
                             let label = if self.dimension_kind == DimensionKind::Radial {
-                                format!("R{}", mm_text(measured))
+                                format!("R{}", cm(measured))
                             } else {
-                                format!("Ø{}", mm_text(measured * 2.0))
+                                format!("Ø{}", cm(measured * 2.0))
                             };
                             draw_radial_dim(&p, &to, a, end, self.dimension_kind, &label, font);
                         } else {
                             let line = dim_line(a, end, self.dimension_offset);
-                            draw_dim_line(
-                                &p,
-                                &to,
-                                &line,
-                                &mm_text(line.measured),
-                                font,
-                                DIM,
-                                false,
-                            );
+                            draw_dim_line(&p, &to, &line, &cm(line.measured), font, DIM, false);
                         }
                         if matches!(
                             self.dimension_kind,
@@ -1565,8 +1553,8 @@ fn view_title(view: &View) -> String {
     }
 }
 
-/// Same number formatting as the SVG: whole millimetres, one decimal otherwise.
-fn mm_text(value: f64) -> String {
+/// A plain number for angles and sheet coordinates: whole, one decimal otherwise.
+fn num_text(value: f64) -> String {
     let r = (value * 10.0).round() / 10.0;
     if r.fract() == 0.0 {
         format!("{r:.0}")
@@ -1741,7 +1729,7 @@ fn paint_mount(
 /// The label of an angular dimension while it is being placed.
 fn angle_text(from: [f64; 2], via: [f64; 2], to: [f64; 2]) -> String {
     angle_degrees(from, via, to)
-        .map(|value| format!("{}°", mm_text(value)))
+        .map(|value| format!("{}°", num_text(value)))
         .unwrap_or_default()
 }
 
@@ -1772,7 +1760,7 @@ fn draw_polyline_dim(
             continue;
         }
         let line = dim_line(a, b, offset);
-        draw_dim_line(p, map, &line, &mm_text(line.measured), font, DIM, true);
+        draw_dim_line(p, map, &line, &cm(line.measured), font, DIM, true);
     }
     for (a, b) in segments {
         p.line_segment([map(a), map(b)], Stroke::new(0.8, DIM.gamma_multiply(0.7)));
@@ -1995,12 +1983,12 @@ mod tests {
             text: String::new(),
             layer: String::new(),
         };
-        assert_eq!(dimension_label(&radial), "R50");
+        assert_eq!(dimension_label(&radial), "R5,0");
         let diametral = Dimension {
             kind: DimensionKind::Diametral,
             ..radial.clone()
         };
-        assert_eq!(dimension_label(&diametral), "Ø100");
+        assert_eq!(dimension_label(&diametral), "Ø10,0");
         let overridden = Dimension {
             text: "R50 typ.".into(),
             ..radial
@@ -2041,7 +2029,7 @@ mod tests {
             2,
             "one dimension line per consecutive pair"
         );
-        assert_eq!(dimension_label(&chain), "100 · 100");
+        assert_eq!(dimension_label(&chain), "10,0 · 10,0");
         let baseline = Dimension {
             kind: DimensionKind::Baseline,
             ..chain.clone()
@@ -2050,7 +2038,7 @@ mod tests {
             baseline.segments(),
             vec![([0.0, 0.0], [100.0, 0.0]), ([0.0, 0.0], [200.0, 0.0])]
         );
-        assert_eq!(dimension_label(&baseline), "100 · 200");
+        assert_eq!(dimension_label(&baseline), "10,0 · 20,0");
     }
 
     #[test]

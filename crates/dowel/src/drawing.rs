@@ -7,6 +7,7 @@ use crate::design::{Kind, Part};
 use crate::i18n::t as tr;
 use crate::panel::{Panel, Texture, material_name};
 use crate::report::xml;
+use crate::units::cm;
 
 /// Standard reduction scales.
 const SCALES: [f64; 10] = [1.0, 2.0, 2.5, 4.0, 5.0, 10.0, 15.0, 20.0, 25.0, 40.0];
@@ -100,9 +101,9 @@ pub fn part_svg(p: &Panel, qty: usize, number: &str, order: &str, sheet: (usize,
         &p.name,
         format!("{number} {}", p.designation).trim(),
         &tr(format!(
-            "{} — {} mm",
+            "{} — {} cm",
             material_name(&p.material),
-            n(p.thickness)
+            cm(p.thickness)
         )),
         &qty.to_string(),
         &scale_txt,
@@ -146,8 +147,9 @@ pub fn part_svg(p: &Panel, qty: usize, number: &str, order: &str, sheet: (usize,
                 line.join(" ")
             );
             let (tx, ty) = to([mid[0] + nx * 4.0 / k, mid[1] + ny * 4.0 / k]);
+            // Edge banding is a material thickness in millimetres, not a panel length.
             s += &format!(
-                r##"<text x="{tx:.2}" y="{ty:.2}" font-size="2.5" text-anchor="middle" font-family="Arial">{}</text>"##,
+                r##"<text x="{tx:.2}" y="{ty:.2}" font-size="2.5" text-anchor="middle" font-family="Arial">{} mm</text>"##,
                 n(e.thickness)
             );
         }
@@ -173,8 +175,8 @@ pub fn part_svg(p: &Panel, qty: usize, number: &str, order: &str, sheet: (usize,
         ]);
         let label = tr(format!(
             "groove {}×{}",
-            n(g.across[1] - g.across[0]),
-            n(g.z[1] - g.z[0])
+            cm(g.across[1] - g.across[0]),
+            cm(g.z[1] - g.z[0])
         ));
         s += &format!(
             r##"<text x="{:.2}" y="{:.2}" font-size="2.4" font-family="Arial">{}</text>"##,
@@ -211,14 +213,14 @@ pub fn part_svg(p: &Panel, qty: usize, number: &str, order: &str, sheet: (usize,
         yd + 1.0,
         yd + 1.0
     );
-    dim(&mut s, x0, yd, x1, yd, n(w), false);
+    dim(&mut s, x0, yd, x1, yd, cm(w), false);
     let xd = x0 - 8.0;
     s += &format!(
         r##"<line x1="{x0:.2}" y1="{y0:.2}" x2="{:.2}" y2="{y0:.2}" stroke="#000" stroke-width="0.2"/><line x1="{x0:.2}" y1="{y1:.2}" x2="{:.2}" y2="{y1:.2}" stroke="#000" stroke-width="0.2"/>"##,
         xd - 1.0,
         xd - 1.0
     );
-    dim(&mut s, xd, y0, xd, y1, n(h), true);
+    dim(&mut s, xd, y0, xd, y1, cm(h), true);
     // Grain direction.
     if p.texture != Texture::Default {
         let (cx, cy) = (x1 + 6.0, (y0 + y1) / 2.0);
@@ -272,10 +274,10 @@ pub fn part_svg(p: &Panel, qty: usize, number: &str, order: &str, sheet: (usize,
             rows += &format!(
                 r##"<text x="210" y="{ty}" font-size="2.6" font-family="Arial">{}</text><text x="220" y="{ty}" font-size="2.6" font-family="Arial">{}</text><text x="236" y="{ty}" font-size="2.6" font-family="Arial">{}</text><text x="252" y="{ty}" font-size="2.6" font-family="Arial">Ø{}×{}</text><text x="272" y="{ty}" font-size="2.6" font-family="Arial">{side}</text>"##,
                 i + 1,
-                n(hl.pos[0]),
-                n(hl.pos[1]),
-                n(hl.diameter),
-                n(hl.depth)
+                cm(hl.pos[0]),
+                cm(hl.pos[1]),
+                cm(hl.diameter),
+                cm(hl.depth)
             );
         }
     }
@@ -424,14 +426,15 @@ mod tests {
         let parts = build(&s.project).unwrap();
         let side = parts.iter().find(|p| p.panel.name == "Left side").unwrap();
         let svg = part_svg(&side.panel, 2, &side.panel.pos, "Order 7", (1, 5));
-        // Scale 1:20 (2000 mm in a 115 mm area), dimensions 600 and 2000, edge banding 2, holes in the table.
+        // Scale 1:20 (2000 mm in a 115 mm area); dimensions in cm: 60,0 and 200,0; edge banding 2 mm;
+        // holes in the table: Ø0,8 × 1,6 cm.
         assert!(
-            svg.contains(">1:20<") && svg.contains(">600<") && svg.contains(">2000<"),
+            svg.contains(">1:20<") && svg.contains(">60,0<") && svg.contains(">200,0<"),
             "{svg}"
         );
-        assert!(svg.contains(">2<"), "edge banding thickness");
+        assert!(svg.contains(">2 mm<"), "edge banding thickness stays in mm");
         assert!(
-            svg.contains("face") && svg.contains("Ø8×16"),
+            svg.contains("face") && svg.contains("Ø0,8×1,6"),
             "through Ø8 confirmat holes in the table"
         );
         assert!(svg.contains("Left side") && svg.contains("Chipboard 16"));

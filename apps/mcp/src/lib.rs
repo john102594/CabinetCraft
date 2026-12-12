@@ -146,7 +146,7 @@ fn tools() -> Value {
              "name": {"type": "string", "description": "run name"}}}},
         {"name": "cut_select", "description": "Choose the kept cut run to export.",
          "inputSchema": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
-        {"name": "document_pdf", "description": "Write the printable document of the open model as PDF: cover with the client, the two views (closed and open, when given), the cutting maps (always), the illustrated despiece and the cut list.",
+        {"name": "document_pdf", "description": "Write the printable document of the open model as PDF: cover with the client, the two views (closed and open, when given), the cutting maps (always), the illustrated despiece and the cut list. Lengths are printed in centimetres with one decimal.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string", "description": "where to write the PDF"},
              "client": {"type": "string", "description": "printed on the cover"},

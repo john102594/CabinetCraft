@@ -435,7 +435,7 @@ fn old_drawings_load_dimensions_as_aligned() {
     );
     let svg = drawing.svg(1).unwrap();
     assert!(
-        svg.contains(">100</text>"),
+        svg.contains(">10,0</text>"),
         "the dimension still prints its measured value"
     );
 
@@ -879,12 +879,12 @@ fn drawing_radial_and_diametral_dimensions_print_radius_and_diameter() {
 
     let svg = d.svg(sheet).unwrap();
     assert!(
-        svg.contains(">R30</text>"),
-        "the radius is printed with R: {svg}"
+        svg.contains(">R3,0</text>"),
+        "the radius is printed with R in cm: {svg}"
     );
     assert!(
-        svg.contains(">Ø60</text>"),
-        "the diameter is printed with Ø and doubled"
+        svg.contains(">Ø6,0</text>"),
+        "the diameter is printed with Ø and doubled, in cm"
     );
     // Each dimension draws a leader and its arrowheads, plus the centre dot of the radius.
     assert!(
@@ -953,19 +953,19 @@ fn drawing_mount_view_sections_the_french_cleat() {
         "the mount type is labelled: {svg}"
     );
     assert!(
-        svg.contains(">600</text>"),
-        "the mount height is dimensioned"
+        svg.contains(">60,0</text>"),
+        "the mount height is dimensioned in cm"
     );
     assert!(
-        svg.contains(">80</text>"),
-        "the cleat profile height is dimensioned"
+        svg.contains(">8,0</text>"),
+        "the cleat profile height is dimensioned in cm"
     );
     assert!(
-        svg.contains(">12</text>"),
-        "the wall clearance is dimensioned"
+        svg.contains(">1,2</text>"),
+        "the wall clearance is dimensioned in cm"
     );
     assert!(
-        svg.contains(">18</text>"),
+        svg.contains(">1,8</text>"),
         "the cleat thickness is dimensioned"
     );
     assert!(
@@ -1020,19 +1020,19 @@ fn drawing_mount_view_labels_a_generic_mount_with_its_fields() {
         "the generic mount type is labelled: {svg}"
     );
     assert!(
-        svg.contains("Mount clearance 8 mm"),
-        "the stored clearance is printed"
+        svg.contains("Mount clearance 0,8 cm"),
+        "the stored clearance is printed in cm"
     );
     assert!(
-        svg.contains("Mount height 540 mm"),
-        "the stored mount height is printed"
+        svg.contains("Mount height 54,0 cm"),
+        "the stored mount height is printed in cm"
     );
     assert!(
-        svg.contains("Anchor setback 8 mm"),
-        "the anchor fields are printed"
+        svg.contains("Anchor setback 0,8 cm"),
+        "the anchor fields are printed in cm"
     );
     assert!(
-        svg.contains(">540</text>"),
+        svg.contains(">54,0</text>"),
         "the mount height is dimensioned"
     );
 }
@@ -1081,15 +1081,15 @@ fn drawing_front_view_dimensions_cabinet_shelves_and_partitions() {
     let svg = d.svg(sheet).unwrap();
     // The shelf model height is above the bottom board: 100 mm plinth + 18 mm board + 300 mm.
     assert!(
-        svg.contains(">418</text>"),
-        "the shelf height is dimensioned in mm from the cabinet bottom: {svg}"
+        svg.contains(">41,8</text>"),
+        "the shelf height is dimensioned in cm from the cabinet bottom: {svg}"
     );
     assert!(
-        svg.contains(">618</text>"),
+        svg.contains(">61,8</text>"),
         "the second shelf is dimensioned"
     );
     assert!(
-        svg.contains(">400</text>"),
+        svg.contains(">40,0</text>"),
         "the partition position is dimensioned"
     );
     assert!(
@@ -1112,7 +1112,7 @@ fn drawing_front_view_dimensions_cabinet_shelves_and_partitions() {
     assert_eq!(dims.len(), 3);
     assert_eq!(
         dims.iter().map(|d| d.label()).collect::<Vec<_>>(),
-        ["418", "618", "400"]
+        ["41,8", "61,8", "40,0"]
     );
 
     // `view.set` toggles the automatic dimensions; a refused width leaves the view as it was.
@@ -1124,7 +1124,7 @@ fn drawing_front_view_dimensions_cabinet_shelves_and_partitions() {
     )
     .unwrap();
     assert!(
-        !d.svg(sheet).unwrap().contains(">418</text>"),
+        !d.svg(sheet).unwrap().contains(">41,8</text>"),
         "the checkbox removes the automatic dimensions"
     );
     let err = drawing_doc::execute(
@@ -1245,12 +1245,12 @@ fn drawing_angular_chain_and_baseline_dimensions_render_and_round_trip() {
         "the angular dimension draws an arc as a polyline"
     );
     assert_eq!(
-        svg.matches(">100</text>").count(),
+        svg.matches(">10,0</text>").count(),
         3,
         "two chain links and the first baseline: {svg}"
     );
     assert!(
-        svg.contains(">200</text>"),
+        svg.contains(">20,0</text>"),
         "the baseline reaches its far point"
     );
     assert!(

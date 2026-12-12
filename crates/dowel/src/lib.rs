@@ -26,6 +26,7 @@ pub mod pdf;
 pub mod raskroy;
 pub mod render_doc;
 pub mod report;
+pub mod units;
 pub mod view;
 
 /// Writes a file whole or not at all: the data goes to a temporary file beside it that then replaces the old one,
