@@ -39,7 +39,9 @@ the panel shows through only when the door material carries transparency). `hand
 (default), `bar`, `knob` or `gola`; `handle_length` is the bar length in mm and
 `handle_position` is `top` (default), `middle` or `bottom`. Handles add drilling and BOM rows;
 a bar handle must leave 60 mm clear on the front. Old files load as flat/none, and the legacy
-`gola: true` flag keeps its handleless behavior.
+`gola: true` flag keeps its handleless behavior. `gola_top: false` keeps the gola profile between
+the drawer fronts only: a space that reaches the top panel gets no strip above its last front, so the
+top front keeps the ordinary door gap to the top.
 
 `fronts` is an optional list of `{index, width?, height?, x?, y?}` overrides keyed by the generated
 order: drawer fronts bottom to top, then door leaves left to right. The door/drawer counts stay the

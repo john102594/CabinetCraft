@@ -5114,6 +5114,51 @@ fn drawers_in_spaces() {
     );
 }
 
+/// The gola between the fronts only: a space that reaches the top panel gets no profile above its last front,
+/// and the top front keeps the ordinary door gap to the top.
+#[test]
+fn gola_between_the_fronts_only() {
+    let mut s = Session::new(Project::new("Gola top"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Blanco 18", "thickness": 18}),
+    )
+    .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola {
+            gap: 25.0,
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    s.execute(
+        "cabinet.add",
+        &json!({
+            "width": 600, "height": 450, "depth": 450, "material": "Blanco 18",
+            "method": "Gola 25", "gola": true, "gola_top": false,
+            "drawer_spaces": [{"section": 0, "bottom": 0.0, "heights": [0.0, 0.0]}]
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let mut fronts: Vec<(f64, f64)> = parts
+        .iter()
+        .filter(|p| p.kind == Kind::Drawer)
+        .map(|p| (p.origin[1], p.size[1]))
+        .collect();
+    fronts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // 450 high, 18 boards: the space runs from 25 (the gola gap at the bottom, grown down to 2) to 448,
+    // the door gap below the top panel; the two fronts share 423 mm with the 25 mm profile gap between them.
+    assert_eq!(fronts, [(2.0, 222.0), (249.0, 199.0)]);
+    let gola: Vec<_> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
+    assert_eq!(
+        gola.len(),
+        2,
+        "one profile between the fronts, none above them"
+    );
+}
+
 #[test]
 fn a_panel_added_to_a_cabinet_hangs_from_it() {
     let mut s = Session::new(Project::new("Kitchen"));

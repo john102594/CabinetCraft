@@ -155,6 +155,14 @@ fn default_gap() -> f64 {
     2.0
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
 fn default_handle_length() -> f64 {
     fronts::DEFAULT_HANDLE_LENGTH
 }
@@ -313,6 +321,10 @@ pub struct Cabinet {
     /// drawer fronts get a wide gap with a strip between them.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub gola: bool,
+    /// The profile between the fronts only: no strip above the last front of a space that reaches the top
+    /// panel, so the top front keeps the ordinary gap to the top.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub gola_top: bool,
     /// Doors hang this much below the cabinet, mm (a shadow line over what is below).
     #[serde(default)]
     pub door_overhang: f64,
@@ -2604,10 +2616,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
                 [inner_w, go.strip, t],
             )?;
         }
-    } else if fronts.front_top > h + 1e-6 {
+    } else if fronts.drawer_fronts.iter().any(|f| f.y + f.h > h + 1e-6) {
+        let top = fronts
+            .drawer_fronts
+            .iter()
+            .map(|f| f.y + f.h)
+            .fold(0.0, f64::max);
         return Err(format!(
-            "drawers are higher than the cabinet: fronts up to {} mm with a height of {h} mm",
-            fronts.front_top
+            "drawers are higher than the cabinet: fronts up to {top} mm with a height of {h} mm"
         ));
     }
     // The parts drawn inside the cabinet hang from it: same owner, measured from its corner.

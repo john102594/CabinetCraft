@@ -772,8 +772,6 @@ pub(super) struct Fronts {
     pub stacks: Vec<Stack>,
     /// Door leaves, left to right.
     pub leaves: Vec<Front>,
-    /// Height of the free front position above the drawers, from the cabinet bottom, mm.
-    pub front_top: f64,
     /// The gola profile in effect, if the cabinet is handleless.
     pub gola: Option<super::Gola>,
 }
@@ -827,8 +825,9 @@ pub(super) fn layout(
         // The fronts overlay the carcass: a front may cover the front edge of the shelf above, up to
         // its top face; with no shelf the limit is the carcass top.
         let top = shelf_above.map_or(h, |y| y + t);
-        // With a gola the top front also leaves the door-like opening under the top panel for its profile.
-        let top_gola = shelf_above.is_none() && go.is_some();
+        // With a gola the top front also leaves the door-like opening under the top panel for its profile,
+        // unless the cabinet asks for the profile between the fronts only.
+        let top_gola = c.gola_top && shelf_above.is_none() && go.is_some();
         let limit = if top_gola {
             h - t - go.map_or(0.0, |go| go.strip) + go.map_or(0.0, |go| go.lip)
         } else {
@@ -848,7 +847,7 @@ pub(super) fn layout(
             let space = match shelf_above {
                 // Under a divider the fronts hang from it: the top reveal is the door gap.
                 Some(cap) => cap - floor - g,
-                None => limit - floor_start - if top_gola { 0.0 } else { dg },
+                None => limit - floor_start - if top_gola { 0.0 } else { g },
             };
             super::front_heights(&sp.heights, space, dg * (n - 1) as f64)?
         } else {
@@ -986,7 +985,6 @@ pub(super) fn layout(
         stack_of,
         stacks,
         leaves,
-        front_top,
         gola: go,
     })
 }
