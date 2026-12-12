@@ -506,6 +506,9 @@ fn run(args: &[String]) -> Result<(), String> {
         );
     }
     let sheet = sheet_arg(args)?;
+    if sheet.is_some_and(|(l, w)| l <= 0.0 || w <= 0.0) {
+        return Err(t("--sheet: the sheet must have a positive size"));
+    }
     let sheet_for = |m: &str| sheet.unwrap_or_else(|| job.sheet(m, DEFAULT_SHEET));
     match cmd.as_str() {
         "spec" => write_or_print(args, &report::spec_csv(&panel::spec(&job.panels)))?,
@@ -544,6 +547,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 num(args, "--kerf")?.unwrap_or(4.0),
                 num(args, "--trim")?.unwrap_or(10.0),
             );
+            if kerf < 0.0 || trim < 0.0 {
+                return Err(t("--kerf and --trim cannot be negative"));
+            }
             let engine = match opt(args, "--engine") {
                 None => Engine::default(),
                 Some(e) => cabinetcraft_core::cut::engine_arg(&serde_json::json!({ "engine": e }))?,

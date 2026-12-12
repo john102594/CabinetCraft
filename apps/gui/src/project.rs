@@ -1497,14 +1497,30 @@ impl State {
             ui.label(crate::i18n::t("Sheet"));
             let mut l = self.params.sheet.0;
             let mut w = self.params.sheet.1;
-            ui.add(egui::DragValue::new(&mut l).speed(10.0));
+            ui.add(
+                egui::DragValue::new(&mut l)
+                    .speed(10.0)
+                    .range(500.0..=6000.0),
+            );
             ui.label("×");
-            ui.add(egui::DragValue::new(&mut w).speed(10.0));
+            ui.add(
+                egui::DragValue::new(&mut w)
+                    .speed(10.0)
+                    .range(500.0..=6000.0),
+            );
             self.params.sheet = (l, w);
             ui.label(crate::i18n::t("Kerf"));
-            ui.add(egui::DragValue::new(&mut self.params.kerf).speed(0.5));
+            ui.add(
+                egui::DragValue::new(&mut self.params.kerf)
+                    .speed(0.5)
+                    .range(0.0..=10.0),
+            );
             ui.label(crate::i18n::t("Trim"));
-            ui.add(egui::DragValue::new(&mut self.params.trim).speed(1.0));
+            ui.add(
+                egui::DragValue::new(&mut self.params.trim)
+                    .speed(1.0)
+                    .range(0.0..=50.0),
+            );
             ui.label(crate::i18n::t("Engine"));
             ui.selectable_value(
                 &mut self.cut_engine,
@@ -1580,11 +1596,12 @@ impl State {
             )));
             for board in &run.boards {
                 ui.label(format!(
-                    "{} · {} mm · {} sheets · {:.1}% used",
+                    "{} · {} mm · {} sheets · {:.1}% used · {}",
                     board.material,
                     board.thickness,
                     board.sheets(),
-                    board.usage() * 100.0
+                    board.usage() * 100.0,
+                    board.engine
                 ));
                 for (k, sheet) in board.layout.sheets.iter().enumerate() {
                     let size = Vec2::new(

@@ -12,6 +12,15 @@ pub struct Params {
     pub trim: f64,
 }
 
+impl Params {
+    /// A sheet with a positive size and a kerf and trim that are not negative. No engine can
+    /// nest anything else: a negative kerf overlaps parts and a negative trim puts them outside
+    /// the sheet.
+    pub fn is_valid(&self) -> bool {
+        self.sheet.0 > 0.0 && self.sheet.1 > 0.0 && self.kerf >= 0.0 && self.trim >= 0.0
+    }
+}
+
 /// Which engine nests the parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

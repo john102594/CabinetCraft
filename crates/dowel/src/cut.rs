@@ -12,6 +12,11 @@ use crate::design::Part;
 use crate::nest::{self, Engine, Layout, Params};
 use crate::panel::material_name;
 
+/// Runs saved before the optimizer existed were nested by the greedy heuristic.
+fn greedy_engine() -> Engine {
+    Engine::Greedy
+}
+
 /// One repeated cut size in the consolidated list.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Group {
@@ -102,7 +107,7 @@ pub struct BoardRun {
     pub groups: Vec<Group>,
     pub layout: Layout,
     /// Engine that produced the layout.
-    #[serde(default)]
+    #[serde(default = "greedy_engine")]
     pub engine: Engine,
 }
 
@@ -163,7 +168,7 @@ pub struct Run {
     /// Default settings recorded for the history; each board stores its own.
     pub params: Params,
     /// Engine asked for; each board records the one that actually produced its layout.
-    #[serde(default)]
+    #[serde(default = "greedy_engine")]
     pub engine: Engine,
     #[serde(default)]
     pub boards: Vec<BoardRun>,
@@ -457,6 +462,19 @@ mod tests {
                 .iter()
                 .all(|b| b.engine == Engine::Optimizer)
         );
+    }
+
+    #[test]
+    fn a_run_saved_before_the_optimizer_loads_as_greedy() {
+        let run: Run = serde_json::from_str(
+            r#"{"id":1,"name":"old","params":{"sheet":[2800.0,2070.0],"kerf":4.0,"trim":10.0},
+                "boards":[{"material":"Board","thickness":18.0,
+                           "params":{"sheet":[2800.0,2070.0],"kerf":4.0,"trim":10.0},
+                           "groups":[],"layout":{"sheets":[],"too_big":[]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(run.engine, Engine::Greedy);
+        assert_eq!(run.boards[0].engine, Engine::Greedy);
     }
 
     #[test]

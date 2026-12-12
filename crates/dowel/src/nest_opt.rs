@@ -26,6 +26,12 @@ pub const QUEUE_SIZE: i64 = 256;
 /// the greedy engine. Parts that do not fit a clean sheet are never handed to the engine: it
 /// rejects an instance with an unplaceable part as a whole.
 pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
+    if !p.is_valid() {
+        return Err(
+            "the sheet must have a positive size and the kerf and trim cannot be negative"
+                .to_string(),
+        );
+    }
     let sheet = (down(p.sheet.0), down(p.sheet.1));
     let trim = up(p.trim);
     let kerf = up(p.kerf);
@@ -36,7 +42,10 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     let mut kept: Vec<(usize, i64, i64, bool)> = Vec::new();
     for (i, it) in items.iter().enumerate() {
         let (w, h) = (up(it.length), up(it.width));
-        let fits = usable.0 > 0
+        // A part without a size cannot be cut, and the engine would reject the whole board.
+        let fits = w > 0
+            && h > 0
+            && usable.0 > 0
             && usable.1 > 0
             && if it.grain {
                 w <= usable.0 && h <= usable.1
@@ -117,6 +126,7 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
         return Err("the engine returned an infeasible solution".to_string());
     }
 
+    let mut seen = vec![false; kept.len()];
     for bin in solution.bins() {
         let mut parts = Vec::new();
         let mut free = Vec::new();
@@ -131,6 +141,7 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
                         node.item_type_id
                     ));
                 };
+                seen[node.item_type_id as usize] = true;
                 let (nw, nh) = (node.r - node.l, node.t - node.b);
                 let rotated = if nw == w && nh == h {
                     false
@@ -175,11 +186,10 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
         }
     }
 
-    let placed: usize = layout.sheets.iter().map(|s| s.parts.len()).sum();
-    if placed != kept.len() {
+    if let Some(i) = seen.iter().position(|&s| !s) {
         return Err(format!(
-            "the engine placed {placed} of {} parts",
-            kept.len()
+            "the engine did not place part {}",
+            items[kept[i].0].id
         ));
     }
     Ok(layout)
@@ -197,6 +207,13 @@ pub struct Nested {
 /// The optimizer falls back to the greedy engine when it cannot place every part, so no part is
 /// ever lost; [`Nested::engine`] then reports which engine produced the layout.
 pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
+    // A negative kerf or trim — a bad stored material, a caller that did not validate — would
+    // make either engine overlap parts or place them outside the sheet.
+    let p = &Params {
+        sheet: (p.sheet.0.max(0.0), p.sheet.1.max(0.0)),
+        kerf: p.kerf.max(0.0),
+        trim: p.trim.max(0.0),
+    };
     if engine == Engine::Optimizer
         && let Ok(layout) = optimize(items, p)
     {
@@ -339,10 +356,55 @@ mod tests {
 
     #[test]
     fn grain_blocks_rotation() {
-        let items = [item(0, 100.0, 2000.0, true)];
+        // 2060 is wider than the usable width (2050): the part fits only turned by 90°.
+        let items = [item(0, 100.0, 2060.0, true)];
         let lay = optimize(&items, &P).unwrap();
         check(&items, &lay, &P);
-        assert!(!lay.sheets[0].parts[0].rotated);
+        assert_eq!(lay.too_big, vec![0]);
+
+        let items = [item(0, 100.0, 2060.0, false)];
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert!(lay.sheets[0].parts[0].rotated);
+    }
+
+    #[test]
+    fn a_negative_kerf_or_trim_never_overlaps_or_leaves_the_sheet() {
+        let items = [item(0, 400.0, 400.0, false), item(1, 400.0, 400.0, false)];
+        for bad in [
+            Params {
+                sheet: (1000.0, 1000.0),
+                kerf: -50.0,
+                trim: 10.0,
+            },
+            Params {
+                sheet: (1000.0, 1000.0),
+                kerf: 4.0,
+                trim: -20.0,
+            },
+            Params {
+                sheet: (0.0, 1000.0),
+                kerf: 4.0,
+                trim: 10.0,
+            },
+        ] {
+            assert!(optimize(&items, &bad).is_err());
+            let clean = Params {
+                sheet: (bad.sheet.0.max(0.0), bad.sheet.1.max(0.0)),
+                kerf: bad.kerf.max(0.0),
+                trim: bad.trim.max(0.0),
+            };
+            let nested = nest_with(Engine::Optimizer, &items, &bad);
+            check(&items, &nested.layout, &clean);
+        }
+    }
+
+    #[test]
+    fn a_part_without_a_size_is_reported_not_lost() {
+        let items = [item(0, 400.0, 400.0, false), item(1, 0.0, 300.0, false)];
+        let lay = optimize(&items, &P).unwrap();
+        check(&items, &lay, &P);
+        assert_eq!(lay.too_big, vec![1]);
     }
 
     #[test]

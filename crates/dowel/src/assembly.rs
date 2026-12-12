@@ -2120,7 +2120,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             }))
         }
         "cut.run" => {
-            let params = params_arg(args);
+            let params = params_arg(args)?;
             let name = args
                 .get("name")
                 .and_then(Value::as_str)
@@ -2344,7 +2344,7 @@ fn vec3(v: Option<&Value>) -> Option<[f64; 3]> {
     })
 }
 
-fn params_arg(v: &Value) -> crate::nest::Params {
+fn params_arg(v: &Value) -> Result<crate::nest::Params, String> {
     let sheet = v.get("sheet").and_then(Value::as_array).and_then(|a| {
         if a.len() == 2 {
             Some((a[0].as_f64()?, a[1].as_f64()?))
@@ -2352,11 +2352,17 @@ fn params_arg(v: &Value) -> crate::nest::Params {
             None
         }
     });
-    crate::nest::Params {
+    let p = crate::nest::Params {
         sheet: sheet.unwrap_or((2800.0, 2070.0)),
         kerf: v.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
         trim: v.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
+    };
+    if !p.is_valid() {
+        return Err(
+            "the sheet must have a positive size and the kerf and trim cannot be negative".into(),
+        );
     }
+    Ok(p)
 }
 
 fn budget_kind(v: &Value) -> Result<crate::budget::Kind, String> {

@@ -496,7 +496,7 @@ impl Session {
 }
 
 /// Nesting settings from a command: sheet (length × width), kerf and trim.
-fn cut_params(v: &Value) -> crate::nest::Params {
+fn cut_params(v: &Value) -> Result<crate::nest::Params, String> {
     let sheet = v.get("sheet").and_then(Value::as_array).and_then(|a| {
         if a.len() == 2 {
             Some((a[0].as_f64()?, a[1].as_f64()?))
@@ -504,11 +504,17 @@ fn cut_params(v: &Value) -> crate::nest::Params {
             None
         }
     });
-    crate::nest::Params {
+    let p = crate::nest::Params {
         sheet: sheet.unwrap_or((2800.0, 2070.0)),
         kerf: v.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
         trim: v.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
+    };
+    if !p.is_valid() {
+        return Err(
+            "the sheet must have a positive size and the kerf and trim cannot be negative".into(),
+        );
     }
+    Ok(p)
 }
 
 fn budget_kind(v: &Value) -> Result<crate::budget::Kind, String> {
@@ -980,7 +986,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if groups.is_empty() {
                 return Err("the project has no parts to cut".into());
             }
-            let params = cut_params(p);
+            let params = cut_params(p)?;
             let name = p.get("name").and_then(Value::as_str).unwrap_or("Cut run");
             let sheets = crate::cut::sheet_map(&pr.materials, params);
             let engine = crate::cut::engine_arg(p)?;
@@ -1006,7 +1012,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "cut.refresh" => {
             let groups = crate::cut::consolidated(&build(pr)?);
-            let sheets = crate::cut::sheet_map(&pr.materials, cut_params(p));
+            let sheets = crate::cut::sheet_map(&pr.materials, cut_params(p)?);
             pr.cut.refresh(&groups, &sheets);
             return Ok(json!({"runs": pr.cut.runs.len()}));
         }

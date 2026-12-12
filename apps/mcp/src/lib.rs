@@ -157,7 +157,8 @@ fn tools() -> Value {
         {"name": "export", "description": "Save a document: cards_html (cutting maps and “Panels for production”), raskroy_xml (a BAZIS-Raskroy project), spec_csv, smeta_csv, b3d (a Bazis-Mebelshchik model from your project), drawings_html (assembly and part drawings with holes), obj (a 3D model for visualisation, with a .mtl next to it).",
          "inputSchema": {"type": "object", "properties": {
              "kind": {"type": "string", "enum": ["cards_html", "raskroy_xml", "spec_csv", "smeta_csv", "b3d", "drawings_html", "obj"]},
-             "path": {"type": "string"}}, "required": ["kind", "path"]}},
+             "path": {"type": "string"},
+             "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine of the cutting maps in cards_html (default: optimizer)"}}, "required": ["kind", "path"]}},
         {"name": "render_iso", "description": "A 3D picture (PNG, axonometric from front-right-top) of the project or a Bazis model.",
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (900 by default)"},
@@ -535,7 +536,7 @@ impl Server {
                 Ok(text(out))
             }
             "cut" => {
-                let p = self.params(a);
+                let p = self.params(a)?;
                 let engine = cabinetcraft_core::cut::engine_arg(a)?;
                 let cuts = job::cut_with(engine, &self.job, |m| self.job.params(m, p));
                 let mut t = String::new();
@@ -607,7 +608,7 @@ impl Server {
             "export" => {
                 let path = PathBuf::from(str_arg("path")?);
                 let job = &self.job;
-                let p = self.params(a);
+                let p = self.params(a)?;
                 let bytes =
                     match str_arg("kind")? {
                         "cards_html" => {
@@ -1090,16 +1091,22 @@ impl Server {
         s.execute(command, args)
     }
 
-    fn params(&self, a: &Value) -> Params {
+    fn params(&self, a: &Value) -> Result<Params, String> {
         let sheet = a
             .get("sheet")
             .and_then(Value::as_array)
             .and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
-        Params {
+        let p = Params {
             sheet: sheet.unwrap_or((2800.0, 2070.0)),
             kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
             trim: a.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
+        };
+        if !p.is_valid() {
+            return Err(t(
+                "the sheet must have a positive size and the kerf and trim cannot be negative",
+            ));
         }
+        Ok(p)
     }
 }
 
