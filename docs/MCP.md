@@ -13,7 +13,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `command` | Run any design command with JSON parameters. |
 | `parts` | Parts list with the stable part key, material, cut size and thickness. |
 | `smeta` | Material and hardware estimate. |
-| `cut` | Nest parts on sheets; returns sheets and waste. |
+| `cut` | Nest parts on sheets; returns sheets and waste. `engine` picks `optimizer` (default) or `greedy`. |
 | `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. |
 | `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. |
 | `render_front` | Front PNG (bounding-box preview). |
@@ -140,7 +140,7 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_parts` | Parts of every instance, wall, floor, ceiling, baseboard and run part in project coordinates, hidden ones included. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
-| `cut_run` | Nest the consolidated list and save a run. |
+| `cut_run` | Nest the consolidated list and save a run. `engine` picks `optimizer` (default) or `greedy`; the run keeps it. |
 | `cut_history` | Saved runs and the selected one. |
 | `cut_select` | Choose the run to export. |
 | `budget` | Boards (m²), edge banding (m) and hardware (pcs) with prices. |

@@ -21,7 +21,8 @@ crates/dowel        `cabinetcraft-core`
   src/cut.rs         cut workspace: consolidated list, runs and history
   src/budget.rs      estimate workspace: boards, edges, hardware, prices
   src/partlib.rs     part library index (SQLite, rebuildable)
-  src/nest.rs        sheet cutting
+  src/nest.rs        sheet cutting: parts, sheets, layouts and the engine choice
+  src/nest_opt.rs    nesting with the vendored guillotine optimizer
   src/report.rs      reports and documents
   src/drawing.rs     drawings
   src/drawing_doc.rs drawing document (.cabdraw): sheets, views, dimensions, SVG
@@ -32,11 +33,28 @@ crates/dowel        `cabinetcraft-core`
   src/mesh.rs        contour extrusion and triangulation
   src/library.rs     .fr3d hardware models
 crates/script        BAZIS-Script runtime (Boa)
+vendor/cutopt/guillotine  vendored cutting optimizer (Rust port of PackingSolver)
+vendor/packingsolver  reference instances its own test suite reads
 apps/gui             egui/wgpu desktop app
 apps/cli             command-line adapter
 apps/mcp             MCP server (stdio)
 apps/console         Windows console helper
 ```
+
+## Cutting engine
+
+`nest.rs` holds the part, sheet and layout types and a greedy guillotine heuristic. `nest_opt.rs`
+nests the same parts with the vendored `guillotine` optimizer, a Rust port of the PackingSolver
+rectangleguillotine module that lives in `vendor/cutopt/guillotine` and is synced from the
+CutOptimazing repository — everything under `vendor/` is copied, not edited.
+
+The optimizer is the default engine; the greedy heuristic stays selectable (`Engine::Greedy`) for a
+quick look. Parts that do not fit the trimmed sheet are reported in `Layout::too_big` before the
+instance is built, because the engine rejects an unplaceable part as a whole, and `nest_with` falls
+back to the greedy engine when the optimizer cannot place every part. The optimizer runs in the
+deterministic mode without a wall-clock limit, so the same project always gives the same layout
+(rule 3); the effort is bounded by the tree-search queue size. A run records the engine it asked
+for and every board records the engine that produced its layout.
 
 ## Part library index
 
@@ -53,7 +71,7 @@ config dir (materials.json, edges.json)
 .cabprt / .dcraft          part document -> Project
 .cabprj                    project document -> Assembly (instances, walls, floors, groups, cut, prices)
     -> design::build -> Vec<Part>          per instance, overrides applied, transformed
-    -> cut::consolidated -> nest::nest     cut workspace
+    -> cut::consolidated -> nest_opt::nest_with   cut workspace (optimizer or greedy)
     -> budget::build                       budget workspace
     -> parts / smeta / drawings / export
     -> GUI viewport, CLI output, MCP response

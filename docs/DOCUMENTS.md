@@ -149,7 +149,7 @@ A project stores:
 - `ceiling`: an optional ceiling slab;
 - `run_parts`: countertops and plinths generated over groups;
 - `groups`: explicit groups of instances (runs);
-- `cut`: optimisation runs and the selected one;
+- `cut`: optimisation runs and the selected one, each with the engine that nested it;
 - `prices`: estimate overrides.
 
 Ids are unique across instances, walls, floors and groups. The format tag is `cabinetcraft-project/1`; a file

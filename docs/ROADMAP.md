@@ -75,6 +75,8 @@ instance, per-instance overrides and no edits to the source part. See `docs/DOCU
 - [x] Budget rows for boards (m²), edge banding (m) and hardware (pcs), with price overrides.
 - [x] Cut and budget tabs in the project window; MCP `cut_*` and `budget` tools.
 - [x] CLI cut and budget commands.
+- [x] Nesting engine per run: the vendored guillotine optimizer by default, the greedy heuristic on
+      request; every board of a run records the engine that produced its layout.
 
 **Exit criterion:** the selected run exports its layout and the estimate matches the project materials.
 
