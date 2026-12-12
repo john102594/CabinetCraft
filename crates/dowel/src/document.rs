@@ -842,9 +842,65 @@ fn edges_text(p: &Panel) -> &'static str {
     }
 }
 
+/// A line of the cut list: a group header (`None`) or a panel index.
+type CutLine = (usize, Option<usize>);
+
+/// First and last row of a cut list page: the title block fills the bottom-right corner, so the rows
+/// stop above it.
+const CUT_TOP: f32 = 44.0;
+const CUT_BOTTOM: f32 = 146.0;
+const CUT_ROW: f32 = 4.6;
+const CUT_GROUP: f32 = 7.0;
+
+/// Height of a cut list line, mm.
+fn cut_line_height(line: &CutLine) -> f32 {
+    if line.1.is_none() { CUT_GROUP } else { CUT_ROW }
+}
+
+/// Rows of the cut list in order: a group header before each group, then its panels.
+fn cut_list_lines(job: &Job) -> Vec<CutLine> {
+    let mut lines = Vec::new();
+    for (g, _) in GROUPS.iter().enumerate() {
+        let idx: Vec<usize> = (0..job.panels.len())
+            .filter(|&i| group_of(&job.panels[i].name) == g)
+            .collect();
+        if idx.is_empty() {
+            continue;
+        }
+        lines.push((g, None));
+        lines.extend(idx.into_iter().map(|i| (g, Some(i))));
+    }
+    lines
+}
+
+/// Splits the rows into pages that end above the title block; a group that runs over a page break
+/// repeats its header on the next page.
+fn cut_list_pages(lines: &[CutLine]) -> Vec<Vec<CutLine>> {
+    let mut pages: Vec<Vec<CutLine>> = Vec::new();
+    let mut page: Vec<CutLine> = Vec::new();
+    let mut y = CUT_TOP;
+    for &line in lines {
+        if !page.is_empty() && y + cut_line_height(&line) > CUT_BOTTOM {
+            pages.push(page);
+            page = Vec::new();
+            y = CUT_TOP;
+            if let (g, Some(_)) = line {
+                page.push((g, None));
+                y += CUT_GROUP;
+            }
+        }
+        page.push(line);
+        y += cut_line_height(&line);
+    }
+    if !page.is_empty() {
+        pages.push(page);
+    }
+    pages
+}
+
 /// The cut list: every board with its final size, edge banding and observation, grouped like the
-/// illustrated despiece.
-fn cut_list(job: &Job, number: usize, total: usize) -> String {
+/// illustrated despiece. It takes as many sheets as it needs.
+fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last: bool) -> String {
     let mut body = String::new();
     let cols = [14.0f32, 22.0, 88.0, 112.0, 136.0, 154.0, 194.0, 232.0];
     let heads = [
@@ -863,60 +919,59 @@ fn cut_list(job: &Job, number: usize, total: usize) -> String {
     body.push_str(
         r##"<line x1="14" y1="38" x2="283" y2="38" stroke="#000000" stroke-width="0.3"/>"##,
     );
-    let mut y = 44.0f32;
-    for (g, group) in GROUPS.iter().enumerate() {
-        let idx: Vec<usize> = (0..job.panels.len())
-            .filter(|&i| group_of(&job.panels[i].name) == g)
-            .collect();
-        if idx.is_empty() {
-            continue;
-        }
-        body.push_str(&format!(
-            r##"<rect x="14" y="{:.1}" width="269" height="5.2" fill="#dddddd"/>"##,
-            y - 3.6
-        ));
-        body.push_str(&text(16.0, y, 2.6, group, false, 0));
-        y += 7.0;
-        for i in idx {
-            let p = &job.panels[i];
-            let (l, w) = p.cut_size();
-            let row = [
-                job.number(i).to_string(),
-                p.name.clone(),
-                cm(l),
-                cm(w),
-                cm(p.thickness),
-                edges_text(p).to_string(),
-                crate::panel::material_name(&p.material).to_string(),
-                p.designation.clone(),
-            ];
-            for (k, value) in row.iter().enumerate() {
-                body.push_str(&text(
-                    cols[k] + 1.0,
-                    y,
-                    2.5,
-                    value,
-                    false,
-                    if k == 6 { 90 } else { 0 },
+    let mut y = CUT_TOP;
+    for &(g, part) in lines {
+        match part {
+            None => {
+                body.push_str(&format!(
+                    r##"<rect x="14" y="{:.1}" width="269" height="5.2" fill="#dddddd"/>"##,
+                    y - 3.6
                 ));
+                body.push_str(&text(16.0, y, 2.6, GROUPS[g], false, 0));
+                y += CUT_GROUP;
             }
-            y += 4.6;
+            Some(i) => {
+                let p = &job.panels[i];
+                let (l, w) = p.cut_size();
+                let row = [
+                    job.number(i).to_string(),
+                    p.name.clone(),
+                    cm(l),
+                    cm(w),
+                    cm(p.thickness),
+                    edges_text(p).to_string(),
+                    crate::panel::material_name(&p.material).to_string(),
+                    p.designation.clone(),
+                ];
+                for (k, value) in row.iter().enumerate() {
+                    body.push_str(&text(
+                        cols[k] + 1.0,
+                        y,
+                        2.5,
+                        value,
+                        false,
+                        if k == 6 { 90 } else { 0 },
+                    ));
+                }
+                y += CUT_ROW;
+            }
         }
-        y += 1.4;
     }
-    body.push_str(&format!(
-        r##"<line x1="14" y1="{:.1}" x2="283" y2="{:.1}" stroke="#000000" stroke-width="0.3"/>"##,
-        y - 2.4,
-        y - 2.4
-    ));
-    body.push_str(&text(
-        14.0,
-        y + 2.0,
-        2.6,
-        &format!("Total: {} piezas", job.panels.len()),
-        false,
-        0,
-    ));
+    if last {
+        body.push_str(&format!(
+            r##"<line x1="14" y1="{:.1}" x2="283" y2="{:.1}" stroke="#000000" stroke-width="0.3"/>"##,
+            y - 2.4,
+            y - 2.4
+        ));
+        body.push_str(&text(
+            14.0,
+            y + 2.0,
+            2.6,
+            &format!("Total: {} piezas", job.panels.len()),
+            false,
+            0,
+        ));
+    }
     finish(
         Sheet::new(job, "Lista de cortes", "-", number, total),
         &body,
@@ -1013,7 +1068,16 @@ pub fn pdf(job: &Job, options: &Options) -> Result<Vec<u8>, String> {
         )
     });
     let cards = job::cards(job, &cuts);
-    let sheets = if options.pages.sheets { 4 } else { 0 };
+    let cut_pages = if options.pages.sheets {
+        cut_list_pages(&cut_list_lines(job))
+    } else {
+        Vec::new()
+    };
+    let sheets = if options.pages.sheets {
+        3 + cut_pages.len()
+    } else {
+        0
+    };
     let total = usize::from(options.pages.cover)
         + usize::from(options.pages.renders)
         + sheets
@@ -1038,7 +1102,16 @@ pub fn pdf(job: &Job, options: &Options) -> Result<Vec<u8>, String> {
         pages.push(front_sheet(job, number, total));
         pages.push(section_sheet(job, number + 1, total));
         pages.push(despiece(job, number + 2, total));
-        pages.push(cut_list(job, number + 3, total));
+        let last = cut_pages.len();
+        for (k, lines) in cut_pages.iter().enumerate() {
+            pages.push(cut_list_page(
+                job,
+                lines,
+                number + 3 + k,
+                total,
+                k + 1 == last,
+            ));
+        }
     }
     pages.extend(cards);
     crate::pdf::from_svg_pages(&pages)
@@ -1078,6 +1151,26 @@ mod tests {
         assert_eq!(group_of("Cajón sup. tras. izq."), 3);
         assert!(is_priority("Cajón sup. lat. izq."));
         assert!(!is_priority("Piso"));
+    }
+
+    #[test]
+    fn the_cut_list_breaks_above_the_title_block() {
+        let lines: Vec<CutLine> = (0..60).map(|i| (0, Some(i))).collect();
+        let pages = cut_list_pages(&lines);
+        assert!(pages.len() >= 2, "sixty rows need more than one sheet");
+        for page in &pages {
+            let h: f32 = page.iter().map(cut_line_height).sum();
+            assert!(
+                CUT_TOP + h <= CUT_BOTTOM + 1e-6,
+                "a page runs into the title block: {} rows",
+                page.len()
+            );
+        }
+        assert_eq!(
+            pages[1][0],
+            (0, None),
+            "a group cut by the page break repeats its header"
+        );
     }
 
     #[test]
