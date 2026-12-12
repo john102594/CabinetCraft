@@ -620,12 +620,23 @@ impl Assembly {
 
     /// Nests the current list and records the run in the history.
     pub fn cut_run(&mut self, name: &str, params: crate::nest::Params) -> Result<u32, String> {
+        self.cut_run_with(crate::nest::Engine::default(), name, params)
+    }
+
+    /// Nests the current list with `engine` and records the run in the history.
+    pub fn cut_run_with(
+        &mut self,
+        engine: crate::nest::Engine,
+        name: &str,
+        params: crate::nest::Params,
+    ) -> Result<u32, String> {
         let groups = self.cut_groups()?;
         if groups.is_empty() {
             return Err("the project has no parts to cut".into());
         }
         let sheets = crate::cut::sheet_map(&self.materials()?, params);
-        Ok(crate::cut::run(
+        Ok(crate::cut::run_with(
+            engine,
             &mut self.cut,
             &groups,
             params,
@@ -2114,7 +2125,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("Cut run");
-            let id = p.cut_run(name, params)?;
+            let id = p.cut_run_with(crate::cut::engine_arg(args)?, name, params)?;
             let run = p.cut.get(id).ok_or("the run disappeared")?;
             Ok(run.summary())
         }
@@ -2617,7 +2628,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("cut.plan", "— consolidated cut list"),
     (
         "cut.run",
-        "{name?, sheet?: [length, width], kerf?, trim?} → run summary",
+        "{name?, engine?: \"optimizer\" | \"greedy\", sheet?: [length, width], kerf?, trim?} → run summary",
     ),
     ("cut.history", "— runs and the selected one"),
     ("cut.select", "{id}"),

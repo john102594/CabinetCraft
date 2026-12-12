@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::design::{self, Part, Project};
-use crate::nest::{self, Item, Layout, Params};
+use crate::nest::{Engine, Item, Layout, Params};
 use crate::panel::{self, Panel, Side, material_name};
 use crate::report::{self, Card, Label};
 
@@ -223,10 +223,17 @@ pub struct MaterialCut {
     pub material: String,
     pub params: Params,
     pub layout: Layout,
+    /// Engine that produced the layout.
+    pub engine: Engine,
 }
 
 /// Nesting separately per material and thickness. `params` — parameters for a material.
 pub fn cut(job: &Job, params: impl Fn(&str) -> Params) -> Vec<MaterialCut> {
+    cut_with(Engine::default(), job, params)
+}
+
+/// Nesting separately per material and thickness with `engine`.
+pub fn cut_with(engine: Engine, job: &Job, params: impl Fn(&str) -> Params) -> Vec<MaterialCut> {
     let mut groups: BTreeMap<(String, i64), Vec<usize>> = BTreeMap::new();
     for (i, p) in job.panels.iter().enumerate() {
         groups
@@ -251,11 +258,12 @@ pub fn cut(job: &Job, params: impl Fn(&str) -> Params) -> Vec<MaterialCut> {
                 })
                 .collect();
             let params = params(&material);
-            let layout = nest::nest(&items, &params);
+            let nested = crate::nest_opt::nest_with(engine, &items, &params);
             MaterialCut {
                 material,
                 params,
-                layout,
+                layout: nested.layout,
+                engine: nested.engine,
             }
         })
         .collect()

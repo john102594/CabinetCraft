@@ -350,7 +350,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "cut.run",
-        "{name?, sheet?: [length, width], kerf?, trim?} → run summary; the run is kept in the project",
+        "{name?, engine?: \"optimizer\" | \"greedy\", sheet?: [length, width], kerf?, trim?} → run summary; the run is kept in the project",
     ),
     ("cut.history", "the kept cut runs and the selected one"),
     ("cut.select", "{id} — choose the run to export"),
@@ -983,7 +983,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let params = cut_params(p);
             let name = p.get("name").and_then(Value::as_str).unwrap_or("Cut run");
             let sheets = crate::cut::sheet_map(&pr.materials, params);
-            let id = crate::cut::run(&mut pr.cut, &groups, params, &sheets, name);
+            let engine = crate::cut::engine_arg(p)?;
+            let id = crate::cut::run_with(engine, &mut pr.cut, &groups, params, &sheets, name);
             let run = pr.cut.get(id).ok_or("the run disappeared")?;
             return Ok(run.summary());
         }

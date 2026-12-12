@@ -12,7 +12,7 @@
 
 use guillotine::{InstanceBuilder, Objective, OptimizationMode, OptimizeParameters, TrimType};
 
-use crate::nest::{Item, Layout, Params, Placed, Rect, Sheet};
+use crate::nest::{Engine, Item, Layout, Params, Placed, Rect, Sheet, nest};
 
 /// Size of the tree-search queue in the deterministic mode — the effort knob of the optimizer.
 ///
@@ -185,6 +185,32 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     Ok(layout)
 }
 
+/// A layout together with the engine that produced it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Nested {
+    pub layout: Layout,
+    pub engine: Engine,
+}
+
+/// Nests `items` with `engine`.
+///
+/// The optimizer falls back to the greedy engine when it cannot place every part, so no part is
+/// ever lost; [`Nested::engine`] then reports which engine produced the layout.
+pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
+    if engine == Engine::Optimizer
+        && let Ok(layout) = optimize(items, p)
+    {
+        return Nested {
+            layout,
+            engine: Engine::Optimizer,
+        };
+    }
+    Nested {
+        layout: nest(items, p),
+        engine: Engine::Greedy,
+    }
+}
+
 /// Millimetres, rounded up — a part or a kerf never gets less room than it needs.
 fn up(v: f64) -> i64 {
     let r = v.round();
@@ -323,6 +349,18 @@ mod tests {
     fn no_parts_is_an_empty_layout() {
         let lay = optimize(&[], &P).unwrap();
         assert!(lay.sheets.is_empty() && lay.too_big.is_empty());
+    }
+
+    #[test]
+    fn the_engine_choice_is_honoured() {
+        let items = wardrobe();
+        let greedy = nest_with(Engine::Greedy, &items, &P);
+        assert_eq!(greedy.engine, Engine::Greedy);
+        assert_eq!(greedy.layout, nest(&items, &P));
+
+        let best = nest_with(Engine::Optimizer, &items, &P);
+        assert_eq!(best.engine, Engine::Optimizer);
+        check(&items, &best.layout, &P);
     }
 
     #[test]

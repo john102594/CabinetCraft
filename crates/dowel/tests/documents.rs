@@ -475,3 +475,22 @@ fn library_indexes_searches_and_metadata() {
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].name, "Base 600");
 }
+
+#[test]
+fn cut_run_takes_the_engine() {
+    let scratch = Scratch::new("cut-engine");
+    let file = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+    let mut a = Assembly::new("Kitchen", "");
+    a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+
+    let fast = assembly::execute(
+        &mut a,
+        "cut.run",
+        &json!({"name": "fast", "engine": "greedy"}),
+    )
+    .unwrap();
+    assert_eq!(fast["engine"], json!("greedy"));
+    let best = assembly::execute(&mut a, "cut.run", &json!({"name": "best"})).unwrap();
+    assert_eq!(best["engine"], json!("optimizer"));
+    assert!(assembly::execute(&mut a, "cut.run", &json!({"engine": "nope"})).is_err());
+}

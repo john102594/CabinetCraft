@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::design::Part;
-use crate::nest::{self, Layout, Params};
+use crate::nest::{self, Engine, Layout, Params};
 use crate::panel::material_name;
 
 /// One repeated cut size in the consolidated list.
@@ -101,6 +101,9 @@ pub struct BoardRun {
     pub params: Params,
     pub groups: Vec<Group>,
     pub layout: Layout,
+    /// Engine that produced the layout.
+    #[serde(default)]
+    pub engine: Engine,
 }
 
 impl BoardRun {
@@ -159,6 +162,9 @@ pub struct Run {
     pub name: String,
     /// Default settings recorded for the history; each board stores its own.
     pub params: Params,
+    /// Engine asked for; each board records the one that actually produced its layout.
+    #[serde(default)]
+    pub engine: Engine,
     #[serde(default)]
     pub boards: Vec<BoardRun>,
 }
@@ -167,6 +173,18 @@ impl Run {
     /// Nests every material on its own sheets. The map overrides the sheet size, kerf and trim
     /// per material; materials missing from the map use the default.
     pub fn create(
+        groups: &[Group],
+        default: Params,
+        sheets: &BTreeMap<String, Params>,
+        name: &str,
+    ) -> Self {
+        Self::create_with(Engine::default(), groups, default, sheets, name)
+    }
+
+    /// Nests every material on its own sheets with `engine`. The map overrides the sheet size,
+    /// kerf and trim per material; materials missing from the map use the default.
+    pub fn create_with(
+        engine: Engine,
         groups: &[Group],
         default: Params,
         sheets: &BTreeMap<String, Params>,
@@ -186,6 +204,7 @@ impl Run {
                         params: sheets.get(&g.material).copied().unwrap_or(default),
                         groups: Vec::new(),
                         layout: Layout::default(),
+                        engine,
                     });
                     boards.len() - 1
                 }
@@ -216,12 +235,15 @@ impl Run {
                     });
                 }
             }
-            board.layout = nest::nest(&items, &board.params);
+            let nested = crate::nest_opt::nest_with(engine, &items, &board.params);
+            board.layout = nested.layout;
+            board.engine = nested.engine;
         }
         Run {
             id: 0,
             name: name.into(),
             params: default,
+            engine,
             boards,
         }
     }
@@ -266,6 +288,7 @@ impl Run {
             "sheet_area": self.sheet_area(),
             "too_big": self.too_big().into_iter().map(|(n, (l, w), m)| serde_json::json!({"name": n, "length": l, "width": w, "material": m})).collect::<Vec<_>>(),
             "params": self.params,
+            "engine": self.engine,
             "boards": self.boards.iter().map(|b| serde_json::json!({
                 "material": b.material,
                 "thickness": b.thickness,
@@ -274,6 +297,7 @@ impl Run {
                 "part_area": b.part_area(),
                 "sheet_area": b.sheet_area(),
                 "params": b.params,
+                "engine": b.engine,
             })).collect::<Vec<_>>(),
         })
     }
@@ -333,7 +357,7 @@ impl History {
     /// Re-nests every kept run against a new list (after parts changed), keeping the settings.
     pub fn refresh(&mut self, groups: &[Group], sheets: &BTreeMap<String, Params>) {
         for run in &mut self.runs {
-            let fresh = Run::create(groups, run.params, sheets, &run.name);
+            let fresh = Run::create_with(run.engine, groups, run.params, sheets, &run.name);
             run.boards = fresh.boards;
         }
     }
@@ -347,5 +371,108 @@ pub fn run(
     sheets: &BTreeMap<String, Params>,
     name: &str,
 ) -> u32 {
-    history.add(Run::create(groups, params, sheets, name))
+    run_with(Engine::default(), history, groups, params, sheets, name)
+}
+
+/// Runs a new optimisation with `engine` and records it in the document history.
+pub fn run_with(
+    engine: Engine,
+    history: &mut History,
+    groups: &[Group],
+    params: Params,
+    sheets: &BTreeMap<String, Params>,
+    name: &str,
+) -> u32 {
+    history.add(Run::create_with(engine, groups, params, sheets, name))
+}
+
+/// Reads the `engine` argument of a cut command: `"optimizer"` or `"greedy"`.
+pub fn engine_arg(v: &serde_json::Value) -> Result<Engine, String> {
+    match v.get("engine").and_then(serde_json::Value::as_str) {
+        None => Ok(Engine::default()),
+        Some("optimizer") => Ok(Engine::Optimizer),
+        Some("greedy") => Ok(Engine::Greedy),
+        Some(other) => Err(format!(
+            "unknown cut engine '{other}': use \"optimizer\" or \"greedy\""
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const P: Params = Params {
+        sheet: (2800.0, 2070.0),
+        kerf: 4.0,
+        trim: 10.0,
+    };
+
+    fn group(name: &str, length: f64, width: f64, grain: bool, qty: usize) -> Group {
+        Group {
+            id: 0,
+            name: name.into(),
+            material: "Board".into(),
+            thickness: 18.0,
+            length,
+            width,
+            grain,
+            qty,
+        }
+    }
+
+    #[test]
+    fn a_run_records_the_engine_it_used() {
+        let groups = vec![group("Side", 1868.0, 513.0, true, 4)];
+        let sheets = BTreeMap::new();
+        let greedy = Run::create_with(Engine::Greedy, &groups, P, &sheets, "fast");
+        assert_eq!(greedy.engine, Engine::Greedy);
+        assert!(greedy.boards.iter().all(|b| b.engine == Engine::Greedy));
+
+        let best = Run::create_with(Engine::Optimizer, &groups, P, &sheets, "best");
+        assert_eq!(best.engine, Engine::Optimizer);
+        assert!(best.boards.iter().all(|b| b.engine == Engine::Optimizer));
+        assert!(best.sheets() <= greedy.sheets());
+    }
+
+    #[test]
+    fn refresh_keeps_the_engine_of_every_run() {
+        let groups = vec![group("Side", 1868.0, 513.0, true, 4)];
+        let sheets = BTreeMap::new();
+        let mut history = History::default();
+        run_with(Engine::Greedy, &mut history, &groups, P, &sheets, "fast");
+        run_with(Engine::Optimizer, &mut history, &groups, P, &sheets, "best");
+        history.refresh(&groups, &sheets);
+        assert_eq!(history.runs[0].engine, Engine::Greedy);
+        assert_eq!(history.runs[1].engine, Engine::Optimizer);
+        assert!(
+            history.runs[0]
+                .boards
+                .iter()
+                .all(|b| b.engine == Engine::Greedy)
+        );
+        assert!(
+            history.runs[1]
+                .boards
+                .iter()
+                .all(|b| b.engine == Engine::Optimizer)
+        );
+    }
+
+    #[test]
+    fn the_engine_argument_is_read_and_rejected() {
+        assert_eq!(
+            engine_arg(&serde_json::json!({})).unwrap(),
+            Engine::Optimizer
+        );
+        assert_eq!(
+            engine_arg(&serde_json::json!({"engine": "greedy"})).unwrap(),
+            Engine::Greedy
+        );
+        assert_eq!(
+            engine_arg(&serde_json::json!({"engine": "optimizer"})).unwrap(),
+            Engine::Optimizer
+        );
+        assert!(engine_arg(&serde_json::json!({"engine": "nope"})).is_err());
+    }
 }

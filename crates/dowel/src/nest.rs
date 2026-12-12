@@ -12,6 +12,17 @@ pub struct Params {
     pub trim: f64,
 }
 
+/// Which engine nests the parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Engine {
+    /// Greedy guillotine heuristic: instant, good enough for a quick look.
+    Greedy,
+    /// The guillotine optimizer: fewer sheets, takes a moment.
+    #[default]
+    Optimizer,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Item {
     /// Part index on the caller's side.
