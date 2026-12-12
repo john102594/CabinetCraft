@@ -1,0 +1,61 @@
+{
+  "theme": "kitchen melamine carcasses + visible fronts",
+  "materials": [
+    {
+      "name": "MELAMINA_BLANCA",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 3,
+      "sentido_veta": "vertical",
+      "item_rows": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    }
+  ],
+  "solver_flags": {
+    "stages": 3,
+    "cut_type": "non-exact",
+    "first_stage_orientation": "horizontal",
+    "tree_search": 1,
+    "time_limit_s": 15
+  },
+  "grain_policy": "ORIENTED=1 (rows 7-9) = door/drawer fronts, visible faces with vertical fiber; carcass rows rotate freely.",
+  "generated_items_rows": 10,
+  "generated_total_pieces": 70,
+  "generated_grained_pieces": 24,
+  "generated_grained_pct": 34.3,
+  "grained_rows": [
+    {
+      "row_id": 7,
+      "width_mm": 597,
+      "height_mm": 900,
+      "copies": 8,
+      "why": "GRAINED door front 900 — visible, fiber vertical"
+    },
+    {
+      "row_id": 8,
+      "width_mm": 597,
+      "height_mm": 600,
+      "copies": 10,
+      "why": "GRAINED drawer/front 600 — visible, fiber vertical"
+    },
+    {
+      "row_id": 9,
+      "width_mm": 597,
+      "height_mm": 450,
+      "copies": 6,
+      "why": "GRAINED small front 450 — visible, fiber vertical"
+    }
+  ]
+}

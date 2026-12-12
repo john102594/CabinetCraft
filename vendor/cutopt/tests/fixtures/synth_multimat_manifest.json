@@ -1,0 +1,73 @@
+{
+  "theme": "multi-run job: 2 materials, fresh sheets each (no inventory)",
+  "materials": [
+    {
+      "name": "MELAMINA",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 3,
+      "sentido_veta": "vertical",
+      "bins_row": 0,
+      "item_rows": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "name": "MDF_CRUDO",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 4,
+      "sentido_veta": "vertical",
+      "bins_row": 1,
+      "item_rows": [
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "solver_flags": {
+    "stages": 3,
+    "cut_type": "non-exact",
+    "first_stage_orientation": "horizontal",
+    "tree_search": 1,
+    "time_limit_s": 15
+  },
+  "grain_policy": "ORIENTED=1 rows 3 (MELAMINA front), 7-8 (MDF doors): visible faces with vertical fiber. Runner solves each material subset independently on fresh sheets.",
+  "generated_items_rows": 9,
+  "generated_total_pieces": 56,
+  "generated_grained_pieces": 18,
+  "generated_grained_pct": 32.1,
+  "grained_rows": [
+    {
+      "row_id": 3,
+      "width_mm": 597,
+      "height_mm": 800,
+      "copies": 8,
+      "why": "MELAMINA GRAINED front — fiber vertical"
+    },
+    {
+      "row_id": 7,
+      "width_mm": 800,
+      "height_mm": 600,
+      "copies": 6,
+      "why": "MDF_CRUDO GRAINED door — fiber vertical"
+    },
+    {
+      "row_id": 8,
+      "width_mm": 800,
+      "height_mm": 500,
+      "copies": 4,
+      "why": "MDF_CRUDO GRAINED front — fiber vertical"
+    }
+  ]
+}

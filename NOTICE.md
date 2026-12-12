@@ -12,3 +12,7 @@
   - `apps/gui/build.rs` — icon in the `.exe`; the `.dmg` step in `.github/workflows/release.yml` — modelled on `packaging/macos/package.sh`.
 - **Fluent Emoji** (github.com/microsoft/fluentui-emoji) — MIT, Copyright (c) Microsoft Corporation.
   - `apps/gui/assets/icons/part.png` (Package), `project.png` (Houses), `drawing.png` (Triangular ruler) and `render.png` (Camera with flash); the full license is in `apps/gui/assets/icons/LICENSE`.
+- **PackingSolver / guillotine** (github.com/fontanf/packingsolver, ported to Rust in github.com/john102594/CutGuillotineOptimazing) — MIT, Copyright (c) 2020 Florian Fontan.
+  - `vendor/cutopt/guillotine/` — the cutting optimizer engine (`guillotine`), a Rust port of the PackingSolver rectangleguillotine module, vendored from the CutOptimazing workspace; the full license is in `vendor/cutopt/guillotine/LICENSE`.
+  - `vendor/cutopt/tests/fixtures/` — the engine's own CSV/JSON fixtures.
+  - `vendor/packingsolver/data/rectangleguillotine/tests/` and `vendor/packingsolver/data/rectangle/tests/` — reference instances from the PackingSolver repository, used by the engine's parity tests.

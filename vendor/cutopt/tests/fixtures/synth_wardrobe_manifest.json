@@ -1,0 +1,68 @@
+{
+  "theme": "wardrobe MDF, tall sliding doors grained",
+  "materials": [
+    {
+      "name": "MDF_CRUDO",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 3,
+      "sentido_veta": "vertical",
+      "item_rows": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9
+      ]
+    }
+  ],
+  "solver_flags": {
+    "stages": 3,
+    "cut_type": "non-exact",
+    "first_stage_orientation": "horizontal",
+    "tree_search": 1,
+    "time_limit_s": 15
+  },
+  "grain_policy": "ORIENTED=1 (rows 6-9) = sliding/hinged doors and end panels, visible faces with vertical fiber.",
+  "generated_items_rows": 10,
+  "generated_total_pieces": 60,
+  "generated_grained_pieces": 18,
+  "generated_grained_pct": 30.0,
+  "grained_rows": [
+    {
+      "row_id": 6,
+      "width_mm": 800,
+      "height_mm": 2300,
+      "copies": 4,
+      "why": "GRAINED sliding door 800 — visible, fiber vertical"
+    },
+    {
+      "row_id": 7,
+      "width_mm": 600,
+      "height_mm": 2300,
+      "copies": 4,
+      "why": "GRAINED sliding door 600 — visible, fiber vertical"
+    },
+    {
+      "row_id": 8,
+      "width_mm": 600,
+      "height_mm": 2200,
+      "copies": 4,
+      "why": "GRAINED end panel — visible, fiber vertical"
+    },
+    {
+      "row_id": 9,
+      "width_mm": 500,
+      "height_mm": 2000,
+      "copies": 6,
+      "why": "GRAINED hinged door 500 — visible, fiber vertical"
+    }
+  ]
+}

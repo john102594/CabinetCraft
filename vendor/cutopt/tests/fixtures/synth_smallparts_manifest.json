@@ -1,0 +1,60 @@
+{
+  "theme": "glass/small-parts style: many small pieces, offcut-heavy",
+  "materials": [
+    {
+      "name": "MDF_LACADO",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 4,
+      "sentido_veta": "vertical",
+      "item_rows": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "solver_flags": {
+    "stages": 3,
+    "cut_type": "non-exact",
+    "first_stage_orientation": "horizontal",
+    "tree_search": 1,
+    "time_limit_s": 15
+  },
+  "grain_policy": "ORIENTED=1 (rows 6-8) = visible small fronts with vertical fiber; row 5 (1150x900 backs) fragments sheets and yields many small waste strips.",
+  "generated_items_rows": 9,
+  "generated_total_pieces": 80,
+  "generated_grained_pieces": 24,
+  "generated_grained_pct": 30.0,
+  "grained_rows": [
+    {
+      "row_id": 6,
+      "width_mm": 600,
+      "height_mm": 450,
+      "copies": 8,
+      "why": "GRAINED visible front 600 — fiber vertical"
+    },
+    {
+      "row_id": 7,
+      "width_mm": 500,
+      "height_mm": 400,
+      "copies": 8,
+      "why": "GRAINED visible front 500 — fiber vertical"
+    },
+    {
+      "row_id": 8,
+      "width_mm": 400,
+      "height_mm": 350,
+      "copies": 8,
+      "why": "GRAINED visible front 400 — fiber vertical"
+    }
+  ]
+}

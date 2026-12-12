@@ -1,0 +1,43 @@
+# Optimizador de corte: motor guillotine de CutOptimazing integrado en CabinetCraft
+
+Objetivo: el motor Rust de optimización de corte (`guillotine`, port de `packingsolver`) pasa a ser el motor de corte de CabinetCraft dentro de la misma app: el código vive en este repo, compila con el workspace y alimenta la misma cadena que hoy usa el nesting voraz (GUI, CLI, MCP, documento PDF y presupuesto).
+Rama: `feat/cut-optimizer`. Entrega: commits por unidad de trabajo; push y PR los decide el usuario. Runner: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all`.
+
+## Specs
+
+**S1 — El motor de CutOptimazing es el optimizador de corte de CabinetCraft, en la misma app.**
+Cita del usuario: «quiero implementar el optimizador de corte en la app que tengo en la carpeta CutOptimazing en este mismo pc es un fork de app que tenia en cpp y migre a rust ya esta lista entonces quiero que sea el motor de optimizacion de corte de cabinetcraft pero que quede integrado en la misma app no que sea una app aparte».
+Aceptación: una corrida de corte del proyecto usa el motor `guillotine` y su resultado llega a la GUI, al CLI, al MCP, al documento PDF y al presupuesto, sin una app ni un binario aparte.
+
+**S2 — Todo el código del motor vive en este repo y compila con CabinetCraft.**
+Cita del usuario: «En resumen si quiero que todo el código esté en este reporte ese código es mio asi que la idea es integrarlo acá como un modulo puede ser pero que quede todo al buildear cabinet».
+Aceptación: `cargo build --workspace`, `cargo test --workspace` y `cargo clippy --workspace --all-targets -- -D warnings` pasan con el crate del motor dentro del workspace; el crate conserva su `LICENSE` MIT y `NOTICE.md` lo atribuye.
+
+**S3 — Supuesto: reproducibilidad.**
+`docs/ARCHITECTURE.md:9` exige que el nesting sea reproducible. El motor corre en modo determinista y cada corrida guarda motor y parámetros.
+Aceptación: dos corridas con los mismos grupos y parámetros dan el mismo layout.
+
+**S4 — Supuesto: ninguna pieza se pierde.**
+Una pieza que no entra en la placa útil sigue apareciendo en `Layout::too_big`; si el motor falla o deja piezas sin colocar, la corrida cae al motor voraz actual y lo informa.
+Aceptación: los tests de `nest.rs` que hoy verifican `too_big`, veta y kerf siguen pasando con el motor nuevo.
+
+**S5 — Supuesto: el motor voraz actual queda disponible.**
+`nest::nest` sigue existiendo como motor «rápido» seleccionable; no se borra.
+Aceptación: `cut.run` acepta el motor como parámetro y la corrida lo recuerda.
+
+## Tasks
+
+| ID | Spec | Qué | Ruta | Estado | Evidencia |
+|---|---|---|---|---|---|
+| T1 | S2 | Vendorizar `guillotine` en `crates/guillotine` (sin los JSON de debug), atribución en NOTICE.md, workspace verde | inline | pendiente | |
+| T2 | S1,S3,S4 | Adaptador en el core: `nest::Item`/`Params` → `InstanceBuilder` → `optimize` → `nest::Layout`, con tests | inline | pendiente | |
+| T3 | S1,S5 | Selección de motor y persistencia en `cut::Run`/`BoardRun` y `job::cut`; `cut.run` con `engine` | inline | pendiente | |
+| T4 | S1 | Exponer el motor en GUI, CLI y MCP | inline | pendiente | |
+| T5 | S1-S5 | Docs (MCP.md, DOCUMENTS.md, BACKLOG, ROADMAP), tests de punta a punta y cierre | inline | pendiente | |
+
+## Log
+
+L1 (2026-12-12): «Quiero que me ayudes con una feature quiro implementar el optimizador de corte en la app que tengo en la carpeta CutOptimazing en este mismo pc es un fork de app que tenia en cpp y migre a rust ya esta lista entonces quiero que sea el motor de optimizacion de corte de cabinetcraft pero que quede integrado en la misma app no que sea una app aparte»
+L2 (2026-12-12): «En resumen si quiero que todo el código esté en este reporte ese código es mio asi que la idea es integrarlo acá como un modulo puede ser pero que quede todo al buildear cabinet» — el motor se vendoriza dentro del repo, no como dependencia externa.
+L3 (2026-12-12): mapas de `CutOptimazing/rust/guillotine` y del pipeline de corte de CabinetCraft. El motor es lib+bin, MIT, 0 `unsafe`, sin FFI salvo el feature opcional `lp` (HiGHS). `nest::nest` se llama solo en `cut.rs:219` y `job.rs:254`: el resto de la app cuelga de ahí.
+L4 (2026-12-12): medido en el repo del motor con la toolchain local (cargo 1.99.0): `cargo clippy --workspace --all-targets` con 0 warnings, `cargo fmt --all --check` limpio y `cargo test --workspace` verde en 162 s. Los tres `search.json_guide_*.json` (141M/220M/249M) están en `.gitignore` y no se copian.

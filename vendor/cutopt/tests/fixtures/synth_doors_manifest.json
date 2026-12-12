@@ -1,0 +1,67 @@
+{
+  "theme": "doors with horizontal grain + free frames",
+  "materials": [
+    {
+      "name": "MELAMINA_ROBLE",
+      "sheet_mm": [
+        2440,
+        1220
+      ],
+      "kerf_mm": 4,
+      "sentido_veta": "horizontal",
+      "item_rows": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8
+      ]
+    }
+  ],
+  "solver_flags": {
+    "stages": 3,
+    "cut_type": "non-exact",
+    "first_stage_orientation": "horizontal",
+    "tree_search": 1,
+    "time_limit_s": 15
+  },
+  "grain_policy": "ORIENTED=1 (rows 5-8) = door leaves with horizontal fiber. CSV dims are FINAL solver dims (post pre-swap); do not swap again.",
+  "generated_items_rows": 9,
+  "generated_total_pieces": 58,
+  "generated_grained_pieces": 22,
+  "generated_grained_pct": 37.9,
+  "grained_rows": [
+    {
+      "row_id": 5,
+      "width_mm": 900,
+      "height_mm": 600,
+      "copies": 6,
+      "why": "GRAINED door 900x600 — fiber horizontal (CSV dims are final/post-swap)"
+    },
+    {
+      "row_id": 6,
+      "width_mm": 800,
+      "height_mm": 600,
+      "copies": 6,
+      "why": "GRAINED door 800x600 — fiber horizontal"
+    },
+    {
+      "row_id": 7,
+      "width_mm": 700,
+      "height_mm": 500,
+      "copies": 6,
+      "why": "GRAINED door 700x500 — fiber horizontal"
+    },
+    {
+      "row_id": 8,
+      "width_mm": 1000,
+      "height_mm": 650,
+      "copies": 4,
+      "why": "GRAINED tall door — fiber horizontal"
+    }
+  ]
+}

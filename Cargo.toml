@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*"]
+members = ["crates/*", "apps/*", "vendor/cutopt/guillotine"]
 
 [workspace.package]
 version = "0.10.12"
@@ -10,6 +10,7 @@ rust-version = "1.95"
 
 [workspace.dependencies]
 cabinetcraft-core = { path = "crates/dowel" }
+guillotine = { path = "vendor/cutopt/guillotine" }
 flate2 = "1.1"
 encoding_rs = "0.8.35"
 serde = { version = "1", features = ["derive"] }

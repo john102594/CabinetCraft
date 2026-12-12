@@ -1,0 +1,23 @@
+[package]
+name = "guillotine"
+version = "0.1.0"
+edition = "2021"
+description = "Rust port of the PackingSolver rectangleguillotine module"
+license = "MIT"
+repository = "https://github.com/john102594/CutOptimazing"
+readme = "README.md"
+rust-version = "1.82"
+keywords = ["packing", "cutting", "guillotine", "optimization"]
+categories = ["algorithms", "science"]
+
+[features]
+default = []
+lp = ["dep:highs"]
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+highs = { version = "2", optional = true }

@@ -1,0 +1,16 @@
+66.50;12.00;1;MELA_BL;0;Techo;0;0;0.00;0;0;0.00;;;;1
+223.00;12.00;2;MELA_BL;0;Lateral Derecho, Lateral Izquierdo;0;0;0.00;0;0;0.00;;;;
+63.50;8.00;1;MELA_BL;0;Estante Fijo [1];0;0;0.00;0;0;0.00;;;;1
+221.50;8.00;2;MELA_BL;0;División Vertical [1], División Vertical [2];0;0;0.00;0;0;0.00;;;;
+76.00;12.00;1;MELA_BL;0;Techo;0;0;0.00;0;0;0.00;;;;1
+224.50;12.00;2;MELA_BL;0;Lateral Derecho, Lateral Izquierdo;0;0;0.00;0;0;0.00;;;;
+73.00;8.00;1;MELA_BL;0;Estante Fijo [1];0;0;0.00;0;0;0.00;;;;1
+223.00;8.00;2;MELA_BL;0;División Vertical [1], División Vertical [2];0;0;0.00;0;0;0.00;;;;
+86.00;11.50;1;MELA_BL;0;Techo;0;0;0.00;0;0;0.00;;;;1
+224.50;11.50;2;MELA_BL;0;Lateral Derecho, Lateral Izquierdo;0;0;0.00;0;0;0.00;;;;
+83.00;7.50;1;MELA_BL;0;Estante Fijo [1];0;0;0.00;0;0;0.00;;;;1
+223.00;7.50;2;MELA_BL;0;División Vertical [1], División Vertical [2];0;0;0.00;0;0;0.00;;;;
+66.00;12.00;1;MELA_BL;0;Techo;0;0;0.00;0;0;0.00;;;;1
+224.00;12.00;2;MELA_BL;0;Lateral Derecho, Lateral Izquierdo;0;0;0.00;0;0;0.00;;;;
+63.00;8.00;1;MELA_BL;0;Estante Fijo [1];0;0;0.00;0;0;0.00;;;;1
+222.50;8.00;2;MELA_BL;0;División Vertical [1], División Vertical [2];0;0;0.00;0;0;0.00;;;;
