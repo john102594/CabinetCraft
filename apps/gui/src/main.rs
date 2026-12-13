@@ -5035,6 +5035,39 @@ impl App {
                 Color32::BLACK,
             );
         }
+        // Guillotine cuts in cutting order: a dashed black saw line with its number at the start.
+        for c in &sheet.cuts {
+            let (p1, p2) = (to(c.x1, c.y1), to(c.x2, c.y2));
+            painter.add(egui::Shape::dashed_line(
+                &[p1, p2],
+                Stroke::new(1.4, Color32::BLACK),
+                5.0,
+                3.0,
+            ));
+            let t = if (c.x2 - c.x1).abs() < 0.01 {
+                0.5
+            } else {
+                (10.0 / (p2 - p1).length()).clamp(0.0, 0.5)
+            };
+            let at = p1
+                + (p2 - p1) * t
+                + if (c.x2 - c.x1).abs() < 0.01 {
+                    Vec2::new(8.0, 0.0)
+                } else {
+                    Vec2::new(0.0, -8.0)
+                };
+            if (p2 - p1).length() < 18.0 {
+                continue;
+            }
+            painter.circle_filled(at, 6.5, Color32::WHITE);
+            painter.text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                c.order.to_string(),
+                egui::FontId::proportional(10.0),
+                Color32::from_rgb(200, 40, 30),
+            );
+        }
     }
 
     /// "Manufacturing methods": the global library of construction rules, edited here and copied into projects

@@ -1622,6 +1622,30 @@ impl State {
                             egui::StrokeKind::Inside,
                         );
                     }
+                    // Guillotine cuts in cutting order: a dashed black line with its number.
+                    for c in &sheet.cuts {
+                        let (a, b) = (at(c.x1, c.y1), at(c.x2, c.y2));
+                        p.add(egui::Shape::dashed_line(
+                            &[a, b],
+                            Stroke::new(1.0, Color32::BLACK),
+                            4.0,
+                            2.5,
+                        ));
+                        let t = if (c.x2 - c.x1).abs() < 0.01 {
+                            0.5
+                        } else {
+                            (8.0 / (b - a).length()).clamp(0.0, 0.5)
+                        };
+                        let n = a + (b - a) * t;
+                        p.circle_filled(n, 5.0, Color32::WHITE);
+                        p.text(
+                            n,
+                            Align2::CENTER_CENTER,
+                            c.order.to_string(),
+                            FontId::proportional(9.0),
+                            Color32::from_rgb(200, 40, 30),
+                        );
+                    }
                     p.text(
                         resp.rect.left_top() + Vec2::new(4.0, 4.0),
                         Align2::LEFT_TOP,

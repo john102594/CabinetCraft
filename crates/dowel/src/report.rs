@@ -412,6 +412,40 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
             text(&mut s, x + w - fs, y + h / 2.0, fs, true, &cm(lh));
         }
     }
+    // Guillotine cuts in cutting order: a black saw line with its number at the start, over the
+    // parts. The part outline is red, so the cuts are black to stay readable.
+    for c in &sheet.cuts {
+        let (x1, y1, x2, y2) = (tx(c.x1), ty(c.y1), tx(c.x2), ty(c.y2));
+        let _ = write!(
+            s,
+            r##"<line x1="{x1:.2}" y1="{y1:.2}" x2="{x2:.2}" y2="{y2:.2}" stroke="#000" stroke-width="0.45" stroke-dasharray="1.6 0.7"/>"##
+        );
+        // The badge goes where there is room for it: at the start of a horizontal cut, clear of
+        // the part labels; in the middle of a vertical one. Short cuts keep the line only.
+        let (dx, dy) = (x2 - x1, y2 - y1);
+        let len = dx.abs().max(dy.abs());
+        if len < 10.0 {
+            continue;
+        }
+        let t = if dx.abs() < 0.01 {
+            0.5
+        } else {
+            (3.0 / len).clamp(0.0, 0.5)
+        };
+        let (nx, ny) = (x1 + dx * t, y1 + dy * t);
+        let (nx, ny) = if dx.abs() < 0.01 {
+            (nx + 1.8, ny)
+        } else {
+            (nx, ny - 1.8)
+        };
+        let _ = write!(
+            s,
+            r##"<rect x="{:.2}" y="{:.2}" width="3.4" height="3.4" fill="#fff" stroke="#e74c3c" stroke-width="0.2"/><text x="{nx:.2}" y="{ny:.2}" font-size="2.5" font-weight="bold" fill="#e74c3c" text-anchor="middle" dominant-baseline="middle">{}</text>"##,
+            nx - 1.7,
+            ny - 1.7,
+            c.order
+        );
+    }
     s.push_str("</svg>\n");
     s
 }

@@ -15,7 +15,7 @@ use guillotine::{
     OptimizeParameters, TrimType,
 };
 
-use crate::nest::{Engine, Item, Layout, Params, Placed, Rect, Sheet, nest};
+use crate::nest::{Cut, Engine, Item, Layout, Params, Placed, Rect, Sheet, nest};
 
 /// Wall-clock budget, in seconds.
 ///
@@ -158,6 +158,7 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     for bin in solution.bins() {
         let mut parts = Vec::new();
         let mut free = Vec::new();
+        let cuts = cuts_of(bin);
         for node in &bin.nodes {
             if node.f == -1 {
                 continue; // The sheet itself.
@@ -210,6 +211,7 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
             layout.sheets.push(Sheet {
                 parts: parts.clone(),
                 free: free.clone(),
+                cuts: cuts.clone(),
             });
         }
     }
@@ -228,6 +230,61 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
 pub struct Nested {
     pub layout: Layout,
     pub engine: Engine,
+}
+
+/// Guillotine cuts of a solved bin, in cutting order.
+///
+/// A cut node (`item_type_id == -2`) is a strip or a block whose children are laid along one
+/// axis: every boundary between two consecutive children is one cut, drawn in the middle of the
+/// kerf that separates them. The walk is depth first — a region is cut before the strips it
+/// produces — so the order is the order a shop follows at the saw.
+fn cuts_of(bin: &guillotine::SolutionBin) -> Vec<Cut> {
+    let mut out: Vec<Cut> = Vec::new();
+    let mut stack = vec![0usize];
+    while let Some(i) = stack.pop() {
+        let Some(node) = bin.nodes.get(i) else {
+            continue;
+        };
+        if node.item_type_id == -2 && node.children.len() >= 2 {
+            let kids: Vec<&guillotine::SolutionNode> = node
+                .children
+                .iter()
+                .filter_map(|&c| bin.nodes.get(c as usize))
+                .collect();
+            for pair in kids.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                if a.l == b.l && a.r == b.r {
+                    // Stacked children: a horizontal cut between them.
+                    let y = (a.t + b.b) as f64 / 2.0;
+                    out.push(Cut {
+                        x1: a.l as f64,
+                        y1: y,
+                        x2: a.r as f64,
+                        y2: y,
+                        order: 0,
+                    });
+                } else if a.b == b.b && a.t == b.t {
+                    // Side-by-side children: a vertical cut between them.
+                    let x = (a.r + b.l) as f64 / 2.0;
+                    out.push(Cut {
+                        x1: x,
+                        y1: a.b as f64,
+                        x2: x,
+                        y2: a.t as f64,
+                        order: 0,
+                    });
+                }
+            }
+        }
+        // Depth first, children in order: push them reversed for the stack.
+        for &c in node.children.iter().rev() {
+            stack.push(c as usize);
+        }
+    }
+    for (i, cut) in out.iter_mut().enumerate() {
+        cut.order = i as u32 + 1;
+    }
+    out
 }
 
 /// Nests `items` with `engine`.
@@ -335,6 +392,19 @@ mod tests {
                         && f.y + f.h <= p.sheet.1 - p.trim + 1e-9
                 );
             }
+            // Cuts are drawn inside the usable area, one axis each, numbered 1..N in order.
+            for (i, c) in s.cuts.iter().enumerate() {
+                assert_eq!(c.order, i as u32 + 1);
+                assert!(
+                    c.x1 == c.x2 || c.y1 == c.y2,
+                    "a cut is horizontal or vertical"
+                );
+                assert!(c.x1.min(c.x2) >= p.trim - 1e-9 && c.y1.min(c.y2) >= p.trim - 1e-9);
+                assert!(
+                    c.x1.max(c.x2) <= p.sheet.0 - p.trim + 1e-9
+                        && c.y1.max(c.y2) <= p.sheet.1 - p.trim + 1e-9
+                );
+            }
         }
     }
 
@@ -369,6 +439,8 @@ mod tests {
             lay.sheets.len() <= nest(&items, &P).sheets.len(),
             "the optimizer is worse than the greedy engine"
         );
+        // The cut sequence is what the shop follows at the saw.
+        assert!(lay.sheets.iter().all(|s| !s.cuts.is_empty()));
     }
 
     #[test]

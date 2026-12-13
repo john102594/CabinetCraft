@@ -68,6 +68,20 @@ pub struct Sheet {
     pub parts: Vec<Placed>,
     /// Free remainders after nesting (non-overlapping): offcuts and waste.
     pub free: Vec<Rect>,
+    /// Guillotine cuts of the optimizer's tree, in cutting order; empty for the greedy engine.
+    #[serde(default)]
+    pub cuts: Vec<Cut>,
+}
+
+/// One guillotine cut segment on a sheet, in cutting order.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Cut {
+    pub x1: f64,
+    pub y1: f64,
+    pub x2: f64,
+    pub y2: f64,
+    /// 1-based position in the cut sequence of the sheet.
+    pub order: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]

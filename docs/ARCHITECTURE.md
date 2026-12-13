@@ -63,7 +63,9 @@ built, because the engine rejects an unplaceable part as a whole. The engine's a
 working until the wall clock runs out, so the deterministic mode is used with a fixed tree-search
 queue: it stops when the work is done, and the ten-second cap is only a safety valve for
 pathological instances. A run records the engine it asked for and every board records the engine
-that produced its layout.
+that produced its layout. The cut tree of the solution is kept as `Sheet::cuts`: each guillotine
+cut with its position and 1-based place in the cutting order, drawn as a numbered dashed line on
+the cutting maps (PDF, HTML and both windows).
 
 ## Part library index
 
