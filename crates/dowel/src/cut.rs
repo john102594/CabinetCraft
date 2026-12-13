@@ -461,14 +461,10 @@ mod tests {
         assert!(greedy.boards.iter().all(|b| b.engine == Engine::Greedy));
 
         let best = Run::create_with(Engine::Optimizer, &groups, P, &sheets, "best");
-        // The run remembers what was asked; each board records the layout that was kept, which
-        // is the greedy one when the optimizer only ties.
+        // The run remembers what was asked and every board records the optimizer, which is the
+        // method; the greedy engine only appears when the optimizer cannot place every part.
         assert_eq!(best.engine, Engine::Optimizer);
-        assert!(
-            best.boards
-                .iter()
-                .all(|b| matches!(b.engine, Engine::Optimizer | Engine::Greedy))
-        );
+        assert!(best.boards.iter().all(|b| b.engine == Engine::Optimizer));
         assert!(best.sheets() <= greedy.sheets());
     }
 
@@ -492,7 +488,7 @@ mod tests {
             history.runs[1]
                 .boards
                 .iter()
-                .all(|b| matches!(b.engine, Engine::Optimizer | Engine::Greedy))
+                .all(|b| b.engine == Engine::Optimizer)
         );
     }
 

@@ -10,24 +10,32 @@
 //! the kerf round up, the sheet and its trim round down, which never gives a part more room
 //! than it really has.
 
-use guillotine::{InstanceBuilder, Objective, OptimizationMode, OptimizeParameters, TrimType};
+use guillotine::{
+    CutOrientation, CutType, InstanceBuilder, LeftoverRules, Objective, OptimizationMode,
+    OptimizeParameters, TrimType,
+};
 
 use crate::nest::{Engine, Item, Layout, Params, Placed, Rect, Sheet, nest};
 
-/// Size of the tree-search queue in the deterministic mode — the effort knob of the optimizer.
+/// Wall-clock budget, in seconds.
 ///
-/// Small on purpose: the cut view refreshes while the model is edited, and a kitchen-sized job
-/// already ties or beats the greedy layout at this size. [`nest_with`] keeps whichever layout is
-/// better, so a bigger queue buys nothing but seconds.
+/// The deterministic mode finishes as soon as its queue is exhausted; this cap only stops the
+/// pathological instance that would otherwise keep a core busy for minutes. It is not the effort
+/// knob — the queue size is.
+pub const TIME_LIMIT: f64 = 10.0;
+
+/// Tree-search queue: the effort knob. The engine default is 2048; see the note in `optimize`.
 pub const QUEUE_SIZE: i64 = 64;
 
-/// Wall-clock safety valve, in seconds.
+/// Reusable-leftover rules of the shop: a long strip and a square panel are worth keeping.
 ///
-/// The engine is deterministic while the search finishes inside this budget, which is the
-/// normal case; on a pathological instance it stops with the best layout so far instead of
-/// keeping a core busy for minutes. It only applies to the optimizer: the greedy engine is
-/// instant.
-pub const TIME_LIMIT: f64 = 2.0;
+/// The same rules the manual CutOptimazing runs pass with `--leftover-rules`.
+pub const LEFTOVER_RULES: &str = r#"{
+  "rules": [
+    {"name": "tira larga", "min_width": 70, "min_length": 1000, "value_per_m2": 1.0},
+    {"name": "cuadro", "min_width": 250, "min_length": 250, "value_per_m2": 0.8}
+  ]
+}"#;
 
 /// Nests `items` on sheets of `p` with the optimizer.
 ///
@@ -77,7 +85,17 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     }
 
     let mut builder = InstanceBuilder::new();
-    builder.set_objective(Objective::BinPacking);
+    // The same setup as the manual CutOptimazing runs: pack on the fewest sheets, then value the
+    // offcuts by depth with the shop's reusable-leftover rules.
+    builder.set_objective(Objective::BinPackingWithLeftovers);
+    builder.set_leftover_value_type(guillotine::LeftoverValueType::Depth);
+    match LeftoverRules::from_json_str(LEFTOVER_RULES) {
+        Ok(rules) => builder.set_leftover_rules(Some(rules)),
+        Err(e) => return Err(e.to_string()),
+    }
+    builder.set_number_of_stages(3);
+    builder.set_cut_type(CutType::NonExact);
+    builder.set_first_stage_orientation(CutOrientation::Vertical);
     let bin = builder
         .add_bin_type(sheet.0, sheet.1)
         .map_err(|e| e.to_string())?;
@@ -99,7 +117,6 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
         )
         .map_err(|e| e.to_string())?;
     builder.set_cut_thickness(kerf);
-    builder.set_number_of_stages_unlimited();
     for &(_, w, h, oriented) in &kept {
         builder
             .add_item_type(w, h, oriented)
@@ -107,15 +124,17 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     }
     let instance = builder.build().map_err(|e| e.to_string())?;
 
-    // A wall-clock limit would make the result depend on the machine, so the effort is bounded
-    // by the queue size instead. `TIME_LIMIT` is only a safety valve for pathological instances.
+    // Tree search only, like `--algorithm tree-search`: the other algorithms are slower and the
+    // manual runs showed no better sheets. The engine's anytime mode keeps the queue growing
+    // until the wall clock runs out — 30 s of work for a 36-part cabinet — so the deterministic
+    // mode is used with a fixed queue: it stops as soon as the work is done.
     let parameters = OptimizeParameters {
         optimization_mode: OptimizationMode::NotAnytimeDeterministic,
         time_limit: TIME_LIMIT,
         verbosity_level: 0,
         use_tree_search: true,
         use_maximal_spaces: false,
-        use_greedy: true,
+        use_greedy: false,
         use_dp: false,
         use_lp: false,
         use_sequential_strips: false,
@@ -211,25 +230,11 @@ pub struct Nested {
     pub engine: Engine,
 }
 
-/// Fewer sheets, then the largest single offcut, then fewer offcuts — the order the greedy
-/// engine already uses to choose among its own layouts.
-fn rank(layout: &Layout) -> (usize, f64, usize) {
-    let biggest = layout
-        .sheets
-        .iter()
-        .flat_map(|s| &s.free)
-        .map(|r| r.w * r.h)
-        .fold(0.0, f64::max);
-    let pieces = layout.sheets.iter().map(|s| s.free.len()).sum();
-    (layout.sheets.len(), -biggest, pieces)
-}
-
 /// Nests `items` with `engine`.
 ///
-/// The greedy layout is always computed: it is instant and it is the one kept when the optimizer
-/// ties or does not improve it, so the optimizer can never make a job worse than before. When the
-/// optimizer cannot place every part, the greedy layout is used as well. [`Nested::engine`]
-/// reports which engine produced the layout that was kept.
+/// The optimizer is the method; the greedy heuristic is only the fallback when the optimizer
+/// cannot place every part, so a part is never lost. [`Nested::engine`] reports which engine
+/// produced the layout that was kept.
 pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
     // A negative kerf or trim — a bad stored material, a caller that did not validate — would
     // make either engine overlap parts or place them outside the sheet.
@@ -238,18 +243,16 @@ pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
         kerf: p.kerf.max(0.0),
         trim: p.trim.max(0.0),
     };
-    let fast = nest(items, p);
     if engine == Engine::Optimizer
-        && let Ok(best) = optimize(items, p)
-        && rank(&best) < rank(&fast)
+        && let Ok(layout) = optimize(items, p)
     {
         return Nested {
-            layout: best,
+            layout,
             engine: Engine::Optimizer,
         };
     }
     Nested {
-        layout: fast,
+        layout: nest(items, p),
         engine: Engine::Greedy,
     }
 }
@@ -448,9 +451,7 @@ mod tests {
 
         let best = nest_with(Engine::Optimizer, &items, &P);
         check(&items, &best.layout, &P);
-        // The optimizer never makes the job worse than the greedy layout.
-        assert!(rank(&best.layout) <= rank(&greedy.layout));
-        assert!(matches!(best.engine, Engine::Optimizer | Engine::Greedy));
+        assert_eq!(best.engine, Engine::Optimizer);
     }
 
     #[test]

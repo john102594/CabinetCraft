@@ -983,8 +983,11 @@ struct App {
     /// Ctrl is held (this frame): a click adds to the selection.
     ctx_ctrl: bool,
     params: Params,
-    /// The cuts shown are the optimizer's result, not the fast preview.
-    optimized: bool,
+    /// The cut plan was opened and nested; it is nested again only when opened or asked to.
+    cut_open: bool,
+    /// The cut view must be nested again: it is only computed when the cut plan is opened, when
+    /// “Optimise” is pressed or when the maps are exported — never while the model is edited.
+    cuts_stale: bool,
     cuts: Vec<MaterialCut>,
     card: usize,
     show_doors: bool,
@@ -1168,7 +1171,8 @@ impl Default for App {
                 kerf: 5.0,
                 trim: 10.0,
             },
-            optimized: false,
+            cuts_stale: true,
+            cut_open: false,
             cuts: Vec::new(),
             card: 0,
             show_doors: true,
@@ -1305,6 +1309,8 @@ impl App {
                 self.path = Some(path);
                 self.error = None;
                 self.card = 0;
+                self.cuts_stale = true;
+                self.cut_open = false;
                 self.refresh();
             }
             Err(e) => self.error = Some(e),
@@ -1409,30 +1415,29 @@ impl App {
         }
     }
 
-    /// Rebuild parts and the fast cutting layout after a change.
+    /// Rebuild the parts after a change.
     ///
-    /// The cut view is refreshed after every command, so it uses the greedy engine: the tree
-    /// search is far too slow to run while a dimension is being dragged. The optimizer runs
-    /// when the user asks for it (`optimise`) and when the maps are exported.
+    /// The cutting layout is not touched here: the optimizer is too slow to run while a
+    /// dimension is dragged. The cut plan nests again when it is opened (`cut_view`), when
+    /// “Optimise” is pressed and when the maps are exported.
     fn refresh(&mut self) {
         if let Some(s) = &self.session {
             self.job = Job::from_project(s.project.clone());
         }
-        let (job, params) = (&self.job, self.params);
-        self.cuts = job::cut_with(Engine::Greedy, job, |m| job.params(m, params));
-        self.optimized = false;
+        self.cuts_stale = true;
         self.parts = job::parts(&self.job);
         self.revision += 1;
     }
 
-    /// Nests the cut view with the optimizer; the button asks for it explicitly.
+    /// Nests the cut view with the optimizer; it runs when the cut plan is opened and when the
+    /// “Optimise” button is pressed.
     fn optimise(&mut self) {
         if let Some(s) = &self.session {
             self.job = Job::from_project(s.project.clone());
         }
         let (job, params) = (&self.job, self.params);
         self.cuts = job::cut_with(Engine::Optimizer, job, |m| job.params(m, params));
-        self.optimized = true;
+        self.cuts_stale = false;
         self.card = 0;
         self.revision += 1;
     }
@@ -1503,6 +1508,9 @@ impl App {
     /// open project, drawing or render document step aside.
     fn show_pane(&mut self, pane: Pane) {
         if matches!(pane, Pane::Model | Pane::Parts | Pane::Cut) {
+            if pane != Pane::Cut {
+                self.cut_open = false;
+            }
             self.view = pane;
         } else {
             let _ = self.layout.apply(Action::Activate { panel: pane });
@@ -1587,6 +1595,7 @@ impl App {
         self.status = format!("Parts imported: {}", p.panels().len());
         self.session = Some(Session::new(p));
         self.path = None;
+        self.cut_open = false;
         self.refresh();
     }
 
@@ -2271,8 +2280,9 @@ impl App {
         else {
             return;
         };
-        // An export of the maps prints the optimizer's layout, not the fast preview.
-        if matches!(what, "html" | "cards_pdf") && !self.optimized {
+        // An export of the maps prints the optimizer's layout; nest it first when the model
+        // changed since the last run.
+        if matches!(what, "html" | "cards_pdf") && self.cuts_stale {
             self.optimise();
         }
         // The document pictures are rendered before the job is borrowed: the helper needs the saved file.
@@ -4894,6 +4904,12 @@ impl App {
     }
 
     fn cut_view(&mut self, ui: &mut egui::Ui) {
+        // Opening the cut plan nests it; while the plan stays closed, or after editing the model
+        // with the plan open, nothing is computed until “Optimise” is pressed.
+        if !self.cut_open {
+            self.cut_open = true;
+            self.optimise();
+        }
         let before = self.params;
         // In our own project, sheet, kerf and trim belong to each material; the general numbers are only needed
         // for a Bazis model whose materials have no sheet.
@@ -4922,10 +4938,10 @@ impl App {
             if ui.button(crate::i18n::t("Optimise")).clicked() {
                 self.optimise();
             }
-            ui.weak(crate::i18n::t(if self.optimized {
-                "Maps from the optimizer."
+            ui.weak(crate::i18n::t(if self.cuts_stale {
+                "The model changed: press “Optimise” to nest again."
             } else {
-                "Fast maps: press “Optimise” to nest with the optimizer."
+                "Maps from the optimizer."
             }));
         });
         let sheets: Vec<(usize, usize)> = self

@@ -139,8 +139,6 @@ pub struct State {
     groups: Vec<Group>,
     budget: Option<Budget>,
     params: Params,
-    /// Engine used by the next cut run.
-    cut_engine: Engine,
     zoom: f32,
     pan: Vec2,
     room: Option<RoomTool>,
@@ -210,7 +208,6 @@ impl State {
                 kerf: 5.0,
                 trim: 10.0,
             },
-            cut_engine: Engine::default(),
             zoom: 0.12,
             pan: Vec2::ZERO,
             room: None,
@@ -1521,16 +1518,9 @@ impl State {
                     .speed(1.0)
                     .range(0.0..=50.0),
             );
-            ui.label(crate::i18n::t("Engine"));
-            ui.selectable_value(
-                &mut self.cut_engine,
-                Engine::Optimizer,
-                crate::i18n::t("Optimizer"),
-            );
-            ui.selectable_value(&mut self.cut_engine, Engine::Greedy, crate::i18n::t("Fast"));
             if ui.button(crate::i18n::t("Optimise")).clicked() {
                 let name = format!("Run {}", self.doc.cut.runs.len() + 1);
-                match self.doc.cut_run_with(self.cut_engine, &name, self.params) {
+                match self.doc.cut_run_with(Engine::Optimizer, &name, self.params) {
                     Ok(_) => {
                         self.dirty = true;
                         self.error = None;
