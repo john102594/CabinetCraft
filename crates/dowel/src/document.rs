@@ -663,7 +663,7 @@ fn pack(panels: &[usize], job: &Job, scale: f64, mut top: f64) -> (Vec<(usize, f
         let label = format!(
             "{}  {}  {} x {}",
             job.number(i),
-            p.name,
+            crate::i18n::t(&p.name),
             cm(p.size.0),
             cm(p.size.1)
         );
@@ -802,7 +802,7 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
                     255,
                 ));
             }
-            let label = format!("{}  {}", job.number(i), p.name);
+            let label = format!("{}  {}", job.number(i), crate::i18n::t(&p.name));
             body.push_str(&text(x as f32, (y + h + 3.2) as f32, 2.4, &label, false, 0));
             let after = (label.chars().count() as f64 * 1.25) + 1.5;
             body.push_str(&text(
@@ -935,7 +935,7 @@ fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last
                 let (l, w) = p.cut_size();
                 let row = [
                     job.number(i).to_string(),
-                    p.name.clone(),
+                    crate::i18n::t(&p.name),
                     cm(l),
                     cm(w),
                     cm(p.thickness),

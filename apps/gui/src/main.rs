@@ -5044,27 +5044,18 @@ impl App {
                 5.0,
                 3.0,
             ));
-            let t = if (c.x2 - c.x1).abs() < 0.01 {
-                0.5
-            } else {
-                (10.0 / (p2 - p1).length()).clamp(0.0, 0.5)
-            };
-            let at = p1
-                + (p2 - p1) * t
-                + if (c.x2 - c.x1).abs() < 0.01 {
-                    Vec2::new(8.0, 0.0)
-                } else {
-                    Vec2::new(0.0, -8.0)
-                };
-            if (p2 - p1).length() < 18.0 {
+            if (p2 - p1).length() < 14.0 {
                 continue;
             }
-            painter.circle_filled(at, 6.5, Color32::WHITE);
+            // The number sits in a small circle at the centre of the cut.
+            let at = p1 + (p2 - p1) * 0.5;
+            painter.circle_filled(at, 6.0, Color32::WHITE);
+            painter.circle_stroke(at, 6.0, Stroke::new(1.0, Color32::from_rgb(231, 76, 60)));
             painter.text(
                 at,
                 egui::Align2::CENTER_CENTER,
                 c.order.to_string(),
-                egui::FontId::proportional(10.0),
+                egui::FontId::proportional(9.0),
                 Color32::from_rgb(200, 40, 30),
             );
         }

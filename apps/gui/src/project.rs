@@ -1631,18 +1631,17 @@ impl State {
                             4.0,
                             2.5,
                         ));
-                        let t = if (c.x2 - c.x1).abs() < 0.01 {
-                            0.5
-                        } else {
-                            (8.0 / (b - a).length()).clamp(0.0, 0.5)
-                        };
-                        let n = a + (b - a) * t;
+                        if (b - a).length() < 12.0 {
+                            continue;
+                        }
+                        let n = a + (b - a) * 0.5;
                         p.circle_filled(n, 5.0, Color32::WHITE);
+                        p.circle_stroke(n, 5.0, Stroke::new(0.8, Color32::from_rgb(231, 76, 60)));
                         p.text(
                             n,
                             Align2::CENTER_CENTER,
                             c.order.to_string(),
-                            FontId::proportional(9.0),
+                            FontId::proportional(8.0),
                             Color32::from_rgb(200, 40, 30),
                         );
                     }

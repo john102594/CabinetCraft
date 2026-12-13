@@ -253,7 +253,7 @@ Insert	Insertar
 Floor cabinet	Mueble bajo
 Wall cabinet	Mueble alto
 Corner unit	Mueble esquinero
-Countertop	Encimera
+Countertop	Mesada
 Free panel	Panel libre
 Hardware from the library…	Herrajes de la biblioteca…
 Modify	Modificar
@@ -278,7 +278,7 @@ Door gap	Separación de puertas
 Position X, Y, Z	Posición X, Y, Z
 Doors	Puertas
 Door material	Material de la puerta
-Back panel	Panel trasero
+Back panel	Fondo
 Shelves (height from the bottom, mm):	Estantes (altura desde la parte inferior, mm):
 + Shelf	+ Estante
 Parts become separate panels of a block; module parameters stop applying	Las piezas se convierten en paneles separados de un bloque; los parámetros del módulo dejan de aplicarse.
@@ -293,7 +293,7 @@ Contour corner (0, 0) on the back face; thickness runs along the panel Z axis	Es
 Delete panel	Eliminar panel
 Carcass	Cuerpo del mueble
 Door	Puerta
-Drawer front	Frente de cajón
+Drawer front	Frente cajón
 along contour X	a lo largo del contorno X
 along contour Y	a lo largo del contorno Y
 no direction	sin dirección
@@ -375,7 +375,7 @@ Fasteners: select a cabinet or panels (Ctrl for several) and press “Apply to s
 Cabinet	Mueble
 Corner	Esquinero
 Shelf	Estante
-Partition	Separador
+Partition	División
 Drawers	Cajones
 Library	Biblioteca
 Duplicate	Duplicar
@@ -475,7 +475,7 @@ command {} failed	El comando {} falló
 Assembly drawing	Plano de ensamblaje
 Ball-bearing runner {} mm (half a pair)	Guía de bolas {} mm (media pareja)
 Block {}	Bloque {}
-Bottom	Inferior
+Bottom	Piso
 Cabinet {}	Mueble {}
 Confirmat 7x50	Confirmat 7x50
 Corner bottom	Inferior esquinero
@@ -484,23 +484,23 @@ Corner top	Superior esquinero
 Double door	Puerta doble
 Dowel 8x30	Espiga 8x30
 Drawer	Cajón
-Drawer back wall	Pared trasera del cajón
-Drawer bottom	Fondo del cajón
-Drawer front wall	Pared frontal del cajón
-Drawer side	Lateral del cajón
+Drawer back wall	Trasera cajón
+Drawer bottom	Fondo cajón
+Drawer front wall	Frente cajón
+Drawer side	Lateral cajón
 Front {}	Frente {}
 Hinge	Bisagra
 Horizontal {}	Horizontal {}
-Left side	Lateral izquierdo
+Left side	Lateral izq.
 Minifix 15 + dowel 8x30	Minifix 15 + espiga 8x30
 Minifix 15 cam	Excéntrica Minifix 15
 No system TrueType font (Segoe UI / Arial) found for PDF export	No se encontró ninguna fuente TrueType del sistema (Segoe UI / Arial) para la exportación a PDF
-Offcut	Retal
+Offcut	Retazo
 Overlap	Solape
 Overlay hinge with soft close	Bisagra superpuesta con cierre suave
 Pos.	Pos.
 Qty	Cant.
-Right side	Lateral derecho
+Right side	Lateral der.
 Scale	Escala
 Sheet	Plancha
 Shelf support 5	Soporte de estante 5
@@ -693,7 +693,7 @@ yes	sí
 “{}”: hardware is not mirrored — insert the mirrored version from the library	“{}”: los herrajes no están reflejados — inserte la versión reflejada desde la biblioteca
 “{}”: hole ⌀{}×{} in “{}” goes outside the part (entry {}, end {})	“{}”: el agujero ⌀{}×{} en “{}” queda fuera de la pieza (entrada {}, fin {})
 “{}”: {} holes hit no panel	“{}”: {} agujeros no intersectan ningún panel
-Top panel	Panel superior
+Top panel	Techo
 Oversize	Sobredimensionado
 cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models	cabinetcraft — diseño de muebles y despiece de planchas; lee modelos de Bazis-Mebelshchik
   cabinetcraft [file]                                   the window (with a file — open it)	  cabinetcraft [file]                                   la ventana (con un archivo — ábrala)
@@ -982,11 +982,11 @@ Overlay	De sobreponer
 Inset	Encastrada
 Sliding	Corrediza
 two leaves, two tracks, 50 mm overlap	dos hojas, dos rieles, solape de 50 mm
-Sliding door	Puerta corredera
+Sliding door	Puerta corrediza
 Sliding doors	Puertas correderas
 Sliding doors {}	Puertas correderas {}
-Sliding top track	Riel superior de puerta corredera
-Sliding bottom guide	Guía inferior de puerta corredera
+Sliding top track	Riel superior
+Sliding bottom guide	Guía inferior
 Sliding roller	Rodillo de puerta corredera
 Sliding anti-jump	Anti-salto de puerta corredera
 Sliding floor guide	Guía de piso de puerta corredera
@@ -1246,8 +1246,8 @@ Collection	Colección
 Screw 5x50	Tornillo 5x50
 French cleat 1200	Listón francés 1200
 Hanging rail 2000	Riel de suspensión 2000
-Suspension rod	Varilla de suspensión
-Ceiling plate	Placa de techo
+Suspension rod	Barral
+Ceiling plate	Tapa techo
 Adjustable leg	Pata regulable
 Standing	Apoyado en el piso
 Anchored	Anclado
@@ -1330,18 +1330,18 @@ Restored: {}	Restaurado: {}
 Restore failed: {}	Falló la restauración: {}
 Autosave failed: {}	Falló el autoguardado: {}
 The version was saved as “{}”; save the open document first to open it.	La versión se guardó como “{}”; guardá el documento abierto primero para abrirla.
-Door stile	Larguero de puerta
-Door rail	Travesaño de puerta
-Glass panel	Panel de vidrio
+Door stile	Parante
+Door rail	Travesaño
+Glass panel	Vidrio
 Handle	Tirador
-Knob	Pomo
+Knob	Tirador
 Bar handle {} mm	Tirador de barra {} mm
 Door style	Estilo de puerta
 Flat	Lisa
 Gola	Gola
 Glass	Vidrio
 Frame door	Puerta de marco
-Bar handle	Tirador de barra
+Bar handle	Manija
 Handle length	Largo del tirador
 Handle position	Posición del tirador
 At the top	Arriba
@@ -1470,3 +1470,11 @@ Optimizer	Optimizador
 Fast	Rápido
 Maps from the optimizer.	Mapas del optimizador.
 The model changed: press “Optimise” to nest again.	El modelo cambió: pulsa «Optimizar» para anidar de nuevo.
+Base unit	Bajo mesada
+Wardrobe	Placard
+Order No.: {}	Pedido N.º {}
+Material: {}	Material: {}
+Sheet size for cutting {} x {} cm	Plancha a cortar {} x {} cm
+Map {} / {}	Mapa {} / {}
+Sheets: 1	Planchas: 1
+Panels: {}	Piezas: {}

@@ -271,7 +271,8 @@ pub fn label(job: &Job, id: usize) -> Label {
     let has = |sd| p.edges.iter().any(|e| p.side(e) == sd && e.thickness > 0.0);
     Label {
         num: job.number(id),
-        name: p.name.clone(),
+        // The model keeps the part name; the map shows it in the language of the document.
+        name: crate::i18n::t(&p.name),
         size: p.cut_size(),
         edges: [has(Side::L1), has(Side::L2), has(Side::W1), has(Side::W2)],
     }

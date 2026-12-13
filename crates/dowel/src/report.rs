@@ -349,19 +349,9 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
         };
         let fs = (w.min(h) / 4.0).clamp(1.0, 3.5);
         if w.min(h) < 9.0 {
-            // Narrow part: a single "number size" line along the long side.
+            // Small part: the name and the size do not fit, so only its number is printed.
             let fs = (w.min(h) * 0.6).clamp(0.8, 3.0);
-            let size = format!("{}x{}", cm(lw), cm(lh));
-            let room = w.max(h) * 0.9
-                - 0.55 * fs * (l.num.chars().count() + size.chars().count() + 4) as f64;
-            let name = fit(&l.name, room, fs);
-            let body = [l.num.as_str(), &name, &size]
-                .iter()
-                .filter(|t| !t.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join("  ");
-            text(&mut s, x + w / 2.0, y + h / 2.0, fs, h > w, &body);
+            text(&mut s, x + w / 2.0, y + h / 2.0, fs, h > w, &l.num);
         } else {
             let along = h > w * 1.5;
             let (len, across) = if along { (h, w) } else { (w, h) };
@@ -424,25 +414,14 @@ pub fn card_svg(c: &Card, sheet: &Sheet, p: &Params, label: impl Fn(usize) -> La
         // the part labels; in the middle of a vertical one. Short cuts keep the line only.
         let (dx, dy) = (x2 - x1, y2 - y1);
         let len = dx.abs().max(dy.abs());
-        if len < 10.0 {
+        if len < 8.0 {
             continue;
         }
-        let t = if dx.abs() < 0.01 {
-            0.5
-        } else {
-            (3.0 / len).clamp(0.0, 0.5)
-        };
-        let (nx, ny) = (x1 + dx * t, y1 + dy * t);
-        let (nx, ny) = if dx.abs() < 0.01 {
-            (nx + 1.8, ny)
-        } else {
-            (nx, ny - 1.8)
-        };
+        // The number sits in a small circle at the centre of the cut.
+        let (mx, my) = (x1 + dx * 0.5, y1 + dy * 0.5);
         let _ = write!(
             s,
-            r##"<rect x="{:.2}" y="{:.2}" width="3.4" height="3.4" fill="#fff" stroke="#e74c3c" stroke-width="0.2"/><text x="{nx:.2}" y="{ny:.2}" font-size="2.5" font-weight="bold" fill="#e74c3c" text-anchor="middle" dominant-baseline="middle">{}</text>"##,
-            nx - 1.7,
-            ny - 1.7,
+            r##"<circle cx="{mx:.2}" cy="{my:.2}" r="1.6" fill="#fff" stroke="#e74c3c" stroke-width="0.25"/><text x="{mx:.2}" y="{my:.2}" font-size="2.0" font-weight="bold" fill="#e74c3c" text-anchor="middle" dominant-baseline="middle">{}</text>"##,
             c.order
         );
     }
