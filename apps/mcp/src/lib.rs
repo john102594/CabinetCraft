@@ -1098,7 +1098,7 @@ impl Server {
             .and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
         let p = Params {
             sheet: sheet.unwrap_or((2800.0, 2070.0)),
-            kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
+            kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(5.0),
             trim: a.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
         };
         if !p.is_valid() {

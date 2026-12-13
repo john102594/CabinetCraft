@@ -1165,7 +1165,7 @@ impl Default for App {
             ctx_ctrl: false,
             params: Params {
                 sheet: (2800.0, 2070.0),
-                kerf: 4.0,
+                kerf: 5.0,
                 trim: 10.0,
             },
             cut_engine: Engine::default(),

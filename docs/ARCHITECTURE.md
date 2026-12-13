@@ -48,6 +48,11 @@ nests the same parts with the vendored `guillotine` optimizer, a Rust port of th
 rectangleguillotine module that lives in `vendor/cutopt/guillotine` and is synced from the
 CutOptimazing repository — everything under `vendor/` is copied, not edited.
 
+Sheet size, kerf and trim come from the material library when it has the material by name, so
+editing the library updates every document that uses it; otherwise the document's own copy is used,
+which is what keeps an old file cutting the same on another machine. An explicit request (the CLI
+`--sheet`, `--kerf` and `--trim`) wins over both.
+
 The optimizer is the default engine; the greedy heuristic stays selectable (`Engine::Greedy`) for a
 quick look. Parts that do not fit the trimmed sheet are reported in `Layout::too_big` before the
 instance is built, because the engine rejects an unplaceable part as a whole, and `nest_with` falls

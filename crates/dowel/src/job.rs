@@ -103,14 +103,11 @@ impl Job {
         self.material(full).map_or(default, |m| m.sheet)
     }
 
-    /// Material nesting parameters: size, trim and kerf from the project, the rest from `default`.
+    /// Material nesting parameters: the material library wins when it has the material,
+    /// otherwise the project's own copy; `default` fills whatever is left unset.
     pub fn params(&self, full: &str, default: Params) -> Params {
         match self.material(full) {
-            Some(m) => Params {
-                sheet: m.sheet,
-                kerf: m.kerf.unwrap_or(default.kerf),
-                trim: m.trim.unwrap_or(default.trim),
-            },
+            Some(m) => crate::cut::params_for(m, &crate::cut::library_sheets(default), default),
             None => default,
         }
     }

@@ -2152,7 +2152,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 p.cut.runs.first().map_or(
                     crate::nest::Params {
                         sheet: (2800.0, 2070.0),
-                        kerf: 4.0,
+                        kerf: 5.0,
                         trim: 10.0,
                     },
                     |r| r.params,
@@ -2354,7 +2354,7 @@ fn params_arg(v: &Value) -> Result<crate::nest::Params, String> {
     });
     let p = crate::nest::Params {
         sheet: sheet.unwrap_or((2800.0, 2070.0)),
-        kerf: v.get("kerf").and_then(Value::as_f64).unwrap_or(4.0),
+        kerf: v.get("kerf").and_then(Value::as_f64).unwrap_or(5.0),
         trim: v.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
     };
     if !p.is_valid() {

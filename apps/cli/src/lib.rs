@@ -25,7 +25,7 @@ const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting
 
 A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are read) or a .cabprj project:
   cabinetcraft spec    <model> [-o out.csv]             parts list
-  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 4] [--trim 10]
+  cabinetcraft cut     <model> [-o maps.html] [--sheet 2800x2070] [--kerf 5] [--trim 10]
                                                         [--engine optimizer|greedy]
                                                         sheet cutting: maps and “Panels for production” (HTML to print)
   cabinetcraft smeta   <model> [-o smeta.csv] [--coef 1.2]
@@ -543,27 +543,35 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         "cut" => {
-            let (kerf, trim) = (
-                num(args, "--kerf")?.unwrap_or(4.0),
-                num(args, "--trim")?.unwrap_or(10.0),
-            );
-            if kerf < 0.0 || trim < 0.0 {
+            let kerf = num(args, "--kerf")?;
+            let trim = num(args, "--trim")?;
+            if kerf.is_some_and(|k| k < 0.0) || trim.is_some_and(|t| t < 0.0) {
                 return Err(t("--kerf and --trim cannot be negative"));
             }
             let engine = match opt(args, "--engine") {
                 None => Engine::default(),
                 Some(e) => cabinetcraft_core::cut::engine_arg(&serde_json::json!({ "engine": e }))?,
             };
-            let cuts = job::cut_with(engine, &job, |m| Params {
-                sheet: sheet_for(m),
-                ..job.params(
+            // The flags win; otherwise the material library, then the model's own material.
+            let cuts = job::cut_with(engine, &job, |m| {
+                let mut p = job.params(
                     m,
                     Params {
                         sheet: DEFAULT_SHEET,
-                        kerf,
-                        trim,
+                        kerf: 5.0,
+                        trim: 10.0,
                     },
-                )
+                );
+                if let Some((l, w)) = sheet {
+                    p.sheet = (l, w);
+                }
+                if let Some(k) = kerf {
+                    p.kerf = k;
+                }
+                if let Some(t) = trim {
+                    p.trim = t;
+                }
+                p
             });
             for c in &cuts {
                 let n: usize = c.layout.sheets.iter().map(|s| s.parts.len()).sum();

@@ -33,16 +33,14 @@ pub struct Group {
     pub qty: usize,
 }
 
-/// Sheet size, kerf and trim per material, falling back to the default for every field the material leaves unset.
-pub fn sheet_map(
-    materials: &[crate::design::Material],
-    default: Params,
-) -> BTreeMap<String, Params> {
-    materials
-        .iter()
+/// The material library keyed by name: sheet size, kerf and trim of every material on this
+/// machine, with `default` filling the fields a library material leaves unset.
+pub fn library_sheets(default: Params) -> BTreeMap<String, Params> {
+    crate::design::catalog::load_materials()
+        .into_iter()
         .map(|m| {
             (
-                m.name.clone(),
+                m.name,
                 Params {
                     sheet: m.sheet,
                     kerf: m.kerf.unwrap_or(default.kerf),
@@ -50,6 +48,34 @@ pub fn sheet_map(
                 },
             )
         })
+        .collect()
+}
+
+/// Nesting parameters of a material: the material library wins when it has the material, so
+/// editing the library updates every document that uses it; otherwise the document's own copy
+/// is used, which is what keeps an old file cutting the same on another machine.
+pub fn params_for(
+    material: &crate::design::Material,
+    library: &BTreeMap<String, Params>,
+    default: Params,
+) -> Params {
+    library.get(&material.name).copied().unwrap_or(Params {
+        sheet: material.sheet,
+        kerf: material.kerf.unwrap_or(default.kerf),
+        trim: material.trim.unwrap_or(default.trim),
+    })
+}
+
+/// Sheet size, kerf and trim per material, falling back to the default for every field the
+/// material leaves unset. The material library wins over the document's copy.
+pub fn sheet_map(
+    materials: &[crate::design::Material],
+    default: Params,
+) -> BTreeMap<String, Params> {
+    let library = library_sheets(default);
+    materials
+        .iter()
+        .map(|m| (m.name.clone(), params_for(m, &library, default)))
         .collect()
 }
 
@@ -475,6 +501,39 @@ mod tests {
         .unwrap();
         assert_eq!(run.engine, Engine::Greedy);
         assert_eq!(run.boards[0].engine, Engine::Greedy);
+    }
+
+    #[test]
+    fn the_material_library_wins_at_nesting_time() {
+        let m: crate::design::Material = serde_json::from_str(
+            r#"{"name":"Blanco 15","thickness":15.0,"sheet":[2440.0,2150.0],"kerf":4.0,"trim":10.0}"#,
+        )
+        .unwrap();
+        let own = Params {
+            sheet: (2440.0, 2150.0),
+            kerf: 4.0,
+            trim: 10.0,
+        };
+        // Without the material in the library the document's own copy is used.
+        assert_eq!(params_for(&m, &BTreeMap::new(), P), own);
+        // With it in the library, the library wins.
+        let mut library = BTreeMap::new();
+        library.insert(
+            m.name.clone(),
+            Params {
+                sheet: (2150.0, 2440.0),
+                kerf: 5.0,
+                trim: 12.0,
+            },
+        );
+        assert_eq!(
+            params_for(&m, &library, P),
+            Params {
+                sheet: (2150.0, 2440.0),
+                kerf: 5.0,
+                trim: 12.0,
+            }
+        );
     }
 
     #[test]
