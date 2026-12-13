@@ -983,8 +983,8 @@ struct App {
     /// Ctrl is held (this frame): a click adds to the selection.
     ctx_ctrl: bool,
     params: Params,
-    /// Engine that nests the parts of the cut view.
-    cut_engine: Engine,
+    /// The cuts shown are the optimizer's result, not the fast preview.
+    optimized: bool,
     cuts: Vec<MaterialCut>,
     card: usize,
     show_doors: bool,
@@ -1168,7 +1168,7 @@ impl Default for App {
                 kerf: 5.0,
                 trim: 10.0,
             },
-            cut_engine: Engine::default(),
+            optimized: false,
             cuts: Vec::new(),
             card: 0,
             show_doors: true,
@@ -1409,14 +1409,31 @@ impl App {
         }
     }
 
-    /// Rebuild parts and the cutting layout after a change.
+    /// Rebuild parts and the fast cutting layout after a change.
+    ///
+    /// The cut view is refreshed after every command, so it uses the greedy engine: the tree
+    /// search is far too slow to run while a dimension is being dragged. The optimizer runs
+    /// when the user asks for it (`optimise`) and when the maps are exported.
     fn refresh(&mut self) {
         if let Some(s) = &self.session {
             self.job = Job::from_project(s.project.clone());
         }
         let (job, params) = (&self.job, self.params);
-        self.cuts = job::cut_with(self.cut_engine, job, |m| job.params(m, params));
+        self.cuts = job::cut_with(Engine::Greedy, job, |m| job.params(m, params));
+        self.optimized = false;
         self.parts = job::parts(&self.job);
+        self.revision += 1;
+    }
+
+    /// Nests the cut view with the optimizer; the button asks for it explicitly.
+    fn optimise(&mut self) {
+        if let Some(s) = &self.session {
+            self.job = Job::from_project(s.project.clone());
+        }
+        let (job, params) = (&self.job, self.params);
+        self.cuts = job::cut_with(Engine::Optimizer, job, |m| job.params(m, params));
+        self.optimized = true;
+        self.card = 0;
         self.revision += 1;
     }
 
@@ -2254,6 +2271,10 @@ impl App {
         else {
             return;
         };
+        // An export of the maps prints the optimizer's layout, not the fast preview.
+        if matches!(what, "html" | "cards_pdf") && !self.optimized {
+            self.optimise();
+        }
         // The document pictures are rendered before the job is borrowed: the helper needs the saved file.
         let document_renders = if what == "document_pdf" {
             self.document_renders()
@@ -4898,17 +4919,14 @@ impl App {
             self.refresh();
         }
         ui.horizontal(|ui| {
-            crate::editors::field_label(ui, "Engine");
-            let engine = self.cut_engine;
-            ui.selectable_value(
-                &mut self.cut_engine,
-                Engine::Optimizer,
-                crate::i18n::t("Optimizer"),
-            );
-            ui.selectable_value(&mut self.cut_engine, Engine::Greedy, crate::i18n::t("Fast"));
-            if self.cut_engine != engine {
-                self.refresh();
+            if ui.button(crate::i18n::t("Optimise")).clicked() {
+                self.optimise();
             }
+            ui.weak(crate::i18n::t(if self.optimized {
+                "Maps from the optimizer."
+            } else {
+                "Fast maps: press “Optimise” to nest with the optimizer."
+            }));
         });
         let sheets: Vec<(usize, usize)> = self
             .cuts

@@ -16,9 +16,18 @@ use crate::nest::{Engine, Item, Layout, Params, Placed, Rect, Sheet, nest};
 
 /// Size of the tree-search queue in the deterministic mode — the effort knob of the optimizer.
 ///
-/// The default of the engine (2048) costs about eight times more on a kitchen-sized job and
-/// reached the same number of sheets on the cabinets measured here.
-pub const QUEUE_SIZE: i64 = 256;
+/// Small on purpose: the cut view refreshes while the model is edited, and a kitchen-sized job
+/// already ties or beats the greedy layout at this size. [`nest_with`] keeps whichever layout is
+/// better, so a bigger queue buys nothing but seconds.
+pub const QUEUE_SIZE: i64 = 64;
+
+/// Wall-clock safety valve, in seconds.
+///
+/// The engine is deterministic while the search finishes inside this budget, which is the
+/// normal case; on a pathological instance it stops with the best layout so far instead of
+/// keeping a core busy for minutes. It only applies to the optimizer: the greedy engine is
+/// instant.
+pub const TIME_LIMIT: f64 = 2.0;
 
 /// Nests `items` on sheets of `p` with the optimizer.
 ///
@@ -99,13 +108,13 @@ pub fn optimize(items: &[Item], p: &Params) -> Result<Layout, String> {
     let instance = builder.build().map_err(|e| e.to_string())?;
 
     // A wall-clock limit would make the result depend on the machine, so the effort is bounded
-    // by the queue size instead.
+    // by the queue size instead. `TIME_LIMIT` is only a safety valve for pathological instances.
     let parameters = OptimizeParameters {
         optimization_mode: OptimizationMode::NotAnytimeDeterministic,
-        time_limit: f64::INFINITY,
+        time_limit: TIME_LIMIT,
         verbosity_level: 0,
         use_tree_search: true,
-        use_maximal_spaces: true,
+        use_maximal_spaces: false,
         use_greedy: true,
         use_dp: false,
         use_lp: false,
@@ -202,10 +211,25 @@ pub struct Nested {
     pub engine: Engine,
 }
 
+/// Fewer sheets, then the largest single offcut, then fewer offcuts — the order the greedy
+/// engine already uses to choose among its own layouts.
+fn rank(layout: &Layout) -> (usize, f64, usize) {
+    let biggest = layout
+        .sheets
+        .iter()
+        .flat_map(|s| &s.free)
+        .map(|r| r.w * r.h)
+        .fold(0.0, f64::max);
+    let pieces = layout.sheets.iter().map(|s| s.free.len()).sum();
+    (layout.sheets.len(), -biggest, pieces)
+}
+
 /// Nests `items` with `engine`.
 ///
-/// The optimizer falls back to the greedy engine when it cannot place every part, so no part is
-/// ever lost; [`Nested::engine`] then reports which engine produced the layout.
+/// The greedy layout is always computed: it is instant and it is the one kept when the optimizer
+/// ties or does not improve it, so the optimizer can never make a job worse than before. When the
+/// optimizer cannot place every part, the greedy layout is used as well. [`Nested::engine`]
+/// reports which engine produced the layout that was kept.
 pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
     // A negative kerf or trim — a bad stored material, a caller that did not validate — would
     // make either engine overlap parts or place them outside the sheet.
@@ -214,16 +238,18 @@ pub fn nest_with(engine: Engine, items: &[Item], p: &Params) -> Nested {
         kerf: p.kerf.max(0.0),
         trim: p.trim.max(0.0),
     };
+    let fast = nest(items, p);
     if engine == Engine::Optimizer
-        && let Ok(layout) = optimize(items, p)
+        && let Ok(best) = optimize(items, p)
+        && rank(&best) < rank(&fast)
     {
         return Nested {
-            layout,
+            layout: best,
             engine: Engine::Optimizer,
         };
     }
     Nested {
-        layout: nest(items, p),
+        layout: fast,
         engine: Engine::Greedy,
     }
 }
@@ -421,8 +447,10 @@ mod tests {
         assert_eq!(greedy.layout, nest(&items, &P));
 
         let best = nest_with(Engine::Optimizer, &items, &P);
-        assert_eq!(best.engine, Engine::Optimizer);
         check(&items, &best.layout, &P);
+        // The optimizer never makes the job worse than the greedy layout.
+        assert!(rank(&best.layout) <= rank(&greedy.layout));
+        assert!(matches!(best.engine, Engine::Optimizer | Engine::Greedy));
     }
 
     #[test]

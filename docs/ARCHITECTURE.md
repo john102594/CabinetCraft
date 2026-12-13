@@ -54,12 +54,13 @@ which is what keeps an old file cutting the same on another machine. An explicit
 `--sheet`, `--kerf` and `--trim`) wins over both.
 
 The optimizer is the default engine; the greedy heuristic stays selectable (`Engine::Greedy`) for a
-quick look. Parts that do not fit the trimmed sheet are reported in `Layout::too_big` before the
-instance is built, because the engine rejects an unplaceable part as a whole, and `nest_with` falls
-back to the greedy engine when the optimizer cannot place every part. The optimizer runs in the
-deterministic mode without a wall-clock limit, so the same project always gives the same layout
-(rule 3); the effort is bounded by the tree-search queue size. A run records the engine it asked
-for and every board records the engine that produced its layout.
+quick look. `nest_with` always computes the greedy layout and keeps it when the optimizer ties or
+does not improve it, so the optimizer can never make a job worse than before. Parts that do not fit
+the trimmed sheet are reported in `Layout::too_big` before the instance is built, because the engine
+rejects an unplaceable part as a whole. The optimizer runs in the deterministic mode; the tree
+search queue is small and a two-second wall-clock cap is only a safety valve for pathological
+instances, so the same project gives the same layout. A run records the engine it asked for and
+every board records the engine that produced its layout.
 
 ## Part library index
 

@@ -1375,3 +1375,5 @@ Update from source ({})	Обновить из источника ({})
 Engine	Движок
 Optimizer	Оптимизатор
 Fast	Быстрый
+Maps from the optimizer.	Карты от оптимизатора.
+Fast maps: press “Optimise” to nest with the optimizer.	Быстрые карты: нажмите «Оптимизировать», чтобы раскроить оптимизатором.
