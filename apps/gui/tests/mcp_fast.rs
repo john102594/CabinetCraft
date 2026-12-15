@@ -271,6 +271,90 @@ fn catalog_returns_every_library_in_one_call() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `help` lists the command names by scope and returns one command's parameters; the command
+/// tool descriptions stay compact and point to it.
+#[test]
+fn help_lists_commands_and_returns_one_command() {
+    let dir = scratch("help");
+    let config = dir.join("config");
+    library(&config);
+    let mut c = Client::start(&config);
+
+    assert!(c.tools().iter().any(|t| t == "help"));
+    let all = json_text(&c.ok("help", json!({})));
+    let scopes = all["commands"].as_object().unwrap();
+    assert!(
+        scopes["design"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("cabinet.add"))
+    );
+    assert!(
+        scopes["assembly"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("instance.add"))
+    );
+    assert!(
+        scopes["drawing"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("sheet.add"))
+    );
+    assert!(
+        scopes["render"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("camera.set"))
+    );
+
+    let add = json_text(&c.ok("help", json!({"command": "cabinet.add"})));
+    let matches = add["matches"].as_array().unwrap();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0]["scope"], "design");
+    assert!(
+        matches[0]["help"].as_str().unwrap().contains("door_edge"),
+        "{add}"
+    );
+    // A command name that exists in two scopes returns both unless scope picks one.
+    let cut = json_text(&c.ok("help", json!({"command": "cut.run"})));
+    assert!(cut["matches"].as_array().unwrap().len() >= 2, "{cut}");
+    let design_cut = json_text(&c.ok("help", json!({"command": "cut.run", "scope": "design"})));
+    assert_eq!(design_cut["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(design_cut["matches"][0]["scope"], "design");
+    let bad = c.call("help", json!({"command": "nope.nope"}));
+    assert_eq!(bad["isError"], true, "{bad}");
+    let bad_scope = c.call("help", json!({"scope": "nope"}));
+    assert_eq!(bad_scope["isError"], true, "{bad_scope}");
+
+    // The command tools keep a short description and point to help instead of embedding every command.
+    let tools = c.rpc("tools/list", json!({}));
+    let list = tools["result"]["tools"].as_array().unwrap();
+    let desc = |name: &str| {
+        list.iter()
+            .find(|t| t["name"] == name)
+            .and_then(|t| t["description"].as_str())
+            .unwrap()
+            .to_string()
+    };
+    for name in [
+        "command",
+        "assembly_command",
+        "drawing_command",
+        "renderdoc_command",
+    ] {
+        let text = desc(name);
+        assert!(text.contains("help"), "{name} points to help: {text}");
+        assert!(
+            text.len() < 2500,
+            "{name} description is compact: {}",
+            text.len()
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Two requests sent without waiting come back matched by id; two part_build calls on the same
 /// file run one after the other, so both cabinets end up in it.
 #[test]

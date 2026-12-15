@@ -131,7 +131,7 @@ fn handle_line(shared: &Shared, line: &str) -> Option<String> {
             "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "cabinetcraft", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Cabinet furniture design and sheet cutting. Call catalog once at the start for the board materials, edge bandings, hardware, methods, mounts and templates of the libraries. \
+            "instructions": "Cabinet furniture design and sheet cutting. Call catalog once at the start for the board materials, edge bandings, hardware, methods, mounts and templates of the libraries; call help for the command names and their parameters. \
                              First add a material (material.add) and an edge banding (edge.add), \
                              then a cabinet (cabinet.add), shelves and partitions. Check the result with render_front, parts, cut. \
                              A whole room of several parts is a project document: preface files with template_build/part_build and project_build by path, or assembly_new/assembly_open (.cabprj) with assembly_command. \
@@ -200,22 +200,6 @@ fn text(s: impl Into<String>) -> Vec<Value> {
 }
 
 fn tools() -> Value {
-    let commands: String = design::COMMANDS
-        .iter()
-        .map(|(n, h)| format!("\n- {n}: {h}"))
-        .collect();
-    let project_commands: String = assembly::COMMANDS
-        .iter()
-        .map(|(n, h)| format!("\n- {n}: {h}"))
-        .collect();
-    let drawing_commands: String = drawing_doc::COMMANDS
-        .iter()
-        .map(|(n, h)| format!("\n- {n}: {h}"))
-        .collect();
-    let render_commands: String = render_doc::COMMANDS
-        .iter()
-        .map(|(n, h)| format!("\n- {n}: {h}"))
-        .collect();
     json!([
         {"name": "window_connect", "description": "Connect to the open CabinetCraft window: from then on command, run_script and project_save change the project in the window's active tab (the user sees it at once, Ctrl+Z in the window undoes it), and parts, cut, render_*, export read it. project_new/open/import and assembly_new/open are unavailable until window_disconnect.",
          "inputSchema": {"type": "object", "properties": {}}},
@@ -223,6 +207,10 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "catalog", "description": "Every library in ONE read-only call, with no open document needed: board materials (material.library), edge bandings (edge.library), hardware catalogue (hardware.library), manufacturing methods (method.list), mount types (mount.list) and furniture templates (template.list), as {materials, edges, hardware, methods, mounts, templates}. Call it once at the start of a design instead of reading each library separately; it can run in parallel with other file tools.",
          "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "help", "description": "Command reference on demand, read-only and without an open document: without arguments returns the command names by scope (design, assembly, drawing, render); with command returns {matches: [{scope, command, help}]} with the parameters of that command. scope picks one when a command name exists in more than one scope (cut.run, project.get, material.set, ...). Works in parallel with other file tools.",
+         "inputSchema": {"type": "object", "properties": {
+             "command": {"type": "string", "description": "command name, e.g. cabinet.add"},
+             "scope": {"type": "string", "enum": ["design", "assembly", "drawing", "render"]}}}},
         {"name": "project_new", "description": "Create an empty part document (.cabprt): one product with its materials and edge banding. For several parts in a room use assembly_new.",
          "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},
         {"name": "project_open", "description": "Open a part document .cabprt (editable) or a Bazis model .b3d/.fr3d (read-only). A project document .cabprj opens with assembly_open; only one document is open at a time.",
@@ -266,8 +254,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "assembly_save", "description": "Save the project document to .cabprj. Without path — to the file it was opened from.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
-        {"name": "assembly_command", "description": format!(
-            "Run a command on the project document. Sizes in mm. The part file is never changed: an instance keeps an embedded snapshot, and instance.set changes only its overrides. Pass one {{command, params}} or a list in commands (run in order, all or nothing: a failure leaves the document as it was and names the failing command). instance.add accepts the instance.set overrides and next_to {{id, side, gap}} in the same call. Commands:{project_commands}"),
+        {"name": "assembly_command", "description": "Run a command on the project document. Sizes in mm. The part file is never changed: an instance keeps an embedded snapshot, and instance.set changes only its overrides. Pass one {command, params} or a list in commands (run in order, all or nothing: a failure leaves the document as it was and names the failing command). instance.add accepts the instance.set overrides and next_to {id, side, gap} in the same call. Call help {scope: \"assembly\"} for the command names and parameters.",
          "inputSchema": {"type": "object", "properties": {
              "command": {"type": "string"}, "params": {"type": "object"},
              "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}}}}},
@@ -278,9 +265,7 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "assembly_validate", "description": "Check the project document: overlapping instances and parts changed on disk.",
          "inputSchema": {"type": "object", "properties": {}}},
-        {"name": "command", "description": format!(
-            "Run a command on the project. Sizes in mm. Cabinet axes: X right, Y up, Z towards the front. \
-             A change after which the product cannot be built is refused with an explanation. Pass one {{command, params}} or a list in commands (run in order as one undo step; a failure leaves the project as it was and names the failing command). dry_run validates and returns the result without changing the document. Commands:{commands}"),
+        {"name": "command", "description": "Run a command on the project. Sizes in mm. Cabinet axes: X right, Y up, Z towards the front. A change after which the product cannot be built is refused with an explanation. Pass one {command, params} or a list in commands (run in order as one undo step; a failure leaves the project as it was and names the failing command). dry_run validates and returns the result without changing the document. Call help {scope: \"design\"} for the command names and parameters.",
          "inputSchema": {"type": "object", "properties": {
              "command": {"type": "string"}, "params": {"type": "object"},
              "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}},
@@ -353,8 +338,7 @@ fn tools() -> Value {
              "path": {"type": "string"}, "source": {"type": "string", "description": ".cabprt or .cabprj file the views are built from"}, "name": {"type": "string"}}, "required": ["path", "source"]}},
         {"name": "drawing_open", "description": "Read a drawing document (.cabdraw): name, client, source and the number of sheets.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-        {"name": "drawing_command", "description": format!(
-            "Run a command on a drawing document (.cabdraw) and save it when the command changed it. It is a file on disk: the open part or project document is not touched. Commands:{drawing_commands}"),
+        {"name": "drawing_command", "description": "Run a command on a drawing document (.cabdraw) and save it when the command changed it. It is a file on disk: the open part or project document is not touched. Call help {scope: \"drawing\"} for the command names and parameters.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string"}, "command": {"type": "string"}, "params": {"type": "object"}}, "required": ["path", "command"]}},
         {"name": "drawing_export", "description": "SVG of one sheet (the first by default) or, with no sheet and a .html path_out, printable HTML of every sheet. Without path_out the text is returned.",
@@ -367,8 +351,7 @@ fn tools() -> Value {
              "path": {"type": "string"}, "source": {"type": "string", "description": ".cabprt or .cabprj file to render"}, "name": {"type": "string"}}, "required": ["path", "source"]}},
         {"name": "renderdoc_open", "description": "Read a render document (.cabredr) and return its compact settings: camera, size, preset, background, lights and material overrides.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
-        {"name": "renderdoc_command", "description": format!(
-            "Run a command on a render document (.cabredr), check the result and save it when the command changed it. It is a file on disk: the open part or project document is not touched. Commands:{render_commands}"),
+        {"name": "renderdoc_command", "description": "Run a command on a render document (.cabredr), check the result and save it when the command changed it. It is a file on disk: the open part or project document is not touched. Call help {scope: \"render\"} for the command names and parameters.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string"}, "command": {"type": "string"}, "params": {"type": "object"}}, "required": ["path", "command"]}},
         {"name": "renderdoc_settings", "description": "The compact settings of a render document (.cabredr): camera, size, preset, background, lights and material overrides.",
@@ -1820,7 +1803,7 @@ mod tests {
         let saved =
             render_doc::RenderDoc::load(&std::fs::read_to_string(&render).unwrap()).unwrap();
         assert_eq!(saved.width, 1200);
-        // The command list of each document is in its tool description.
+        // The command tools point to help instead of embedding every command in their description.
         let list = tools();
         let description = |name: &str| {
             list.as_array()
@@ -1832,8 +1815,9 @@ mod tests {
                 .unwrap()
                 .to_string()
         };
-        assert!(description("drawing_command").contains("sheet.add"));
-        assert!(description("renderdoc_command").contains("camera.set"));
+        assert!(description("drawing_command").contains("help"));
+        assert!(description("renderdoc_command").contains("help"));
+        assert!(list.as_array().unwrap().iter().any(|t| t["name"] == "help"));
         // The project document is still open: the file tools changed no document state.
         assert!(server.assembly.is_some());
         let _ = std::fs::remove_dir_all(&dir);

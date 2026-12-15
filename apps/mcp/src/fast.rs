@@ -9,8 +9,7 @@ use serde_json::{Value, json};
 
 use cabinetcraft_core::i18n::t;
 use cabinetcraft_core::job::{self, Job};
-use cabinetcraft_core::ops;
-use cabinetcraft_core::write;
+use cabinetcraft_core::{assembly, design, drawing_doc, ops, render_doc, write};
 
 use super::{
     Shared, ToolResult, base64, ensure_parent, json_text, params_arg, render_front, render_iso,
@@ -46,6 +45,7 @@ fn path_only(a: &Value) -> Result<bool, String> {
 pub(super) fn call(shared: &Shared, name: &str, a: &Value) -> Option<ToolResult> {
     match name {
         "catalog" => Some(Ok(json_text(cabinetcraft_core::design::catalog::all()))),
+        "help" => Some(help(a)),
         "template_build" => Some(template_build(shared, a)),
         "part_build" => Some(part_build(shared, a)),
         "project_build" => Some(project_build(shared, a)),
@@ -66,6 +66,53 @@ pub(super) fn call(shared: &Shared, name: &str, a: &Value) -> Option<ToolResult>
         ),
         _ => None,
     }
+}
+
+/// Command reference on demand: without `command` the command names by scope, with `command` its
+/// parameters and help text (`scope` picks one when the name exists in more than one scope).
+fn help(a: &Value) -> ToolResult {
+    let scopes: [(&str, &[(&str, &str)]); 4] = [
+        ("design", design::COMMANDS),
+        ("assembly", assembly::COMMANDS),
+        ("drawing", drawing_doc::COMMANDS),
+        ("render", render_doc::COMMANDS),
+    ];
+    let scope_arg = a.get("scope").and_then(Value::as_str);
+    if let Some(scope) = scope_arg
+        && !scopes.iter().any(|(s, _)| *s == scope)
+    {
+        return Err(t(format!(
+            "unknown scope “{scope}”: use design, assembly, drawing or render"
+        )));
+    }
+    let Some(command) = a.get("command").and_then(Value::as_str) else {
+        let mut out = serde_json::Map::new();
+        for (scope, list) in scopes {
+            if scope_arg.is_some_and(|s| s != scope) {
+                continue;
+            }
+            out.insert(
+                scope.into(),
+                Value::Array(list.iter().map(|(name, _)| json!(name)).collect()),
+            );
+        }
+        return Ok(json_text(json!({ "commands": out })));
+    };
+    let mut matches = Vec::new();
+    for (scope, list) in scopes {
+        if scope_arg.is_some_and(|s| s != scope) {
+            continue;
+        }
+        if let Some((name, help)) = list.iter().find(|(name, _)| *name == command) {
+            matches.push(json!({ "scope": scope, "command": name, "help": help }));
+        }
+    }
+    if matches.is_empty() {
+        return Err(t(format!(
+            "unknown command “{command}”: call help with no arguments for the command names"
+        )));
+    }
+    Ok(json_text(json!({ "matches": matches })))
 }
 
 fn template_build(shared: &Shared, a: &Value) -> ToolResult {
