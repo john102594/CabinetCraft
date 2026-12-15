@@ -9,6 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::{EdgeMaterial, Material};
 
@@ -140,6 +141,20 @@ pub fn remove_edge(name: &str) -> Result<Vec<EdgeMaterial>, String> {
     list.retain(|e| e.name != name);
     save_edges(&list)?;
     Ok(list)
+}
+
+/// Every library in one read-only call: board materials, edge bandings, hardware, methods, mount
+/// types and furniture templates. `catalog` uses it so an agent can read them all at once.
+pub fn all() -> Value {
+    let templates = super::templates::list();
+    json!({
+        "materials": load_materials(),
+        "edges": load_edges(),
+        "hardware": super::hardware_catalog::load(),
+        "methods": super::methods::load(),
+        "mounts": super::mount::list(),
+        "templates": templates.get("templates").cloned().unwrap_or_else(|| json!([])),
+    })
 }
 
 /// The project copy differs from the library entry of the same name (the library has it).

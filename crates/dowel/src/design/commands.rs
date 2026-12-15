@@ -12,6 +12,10 @@ pub struct Session {
 /// Command reference: name → parameter description. Also shown by the CLI and MCP.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("project.get", "the whole project as JSON"),
+    (
+        "catalog",
+        "every library in one read-only call: board materials, edge bandings, hardware, manufacturing methods, mount types and furniture templates",
+    ),
     ("project.rename", "{name}"),
     (
         "guide.add",
@@ -449,6 +453,7 @@ impl Session {
     pub fn execute(&mut self, cmd: &str, p: &Value) -> Result<Value, String> {
         match cmd {
             "project.get" => return serde_json::to_value(&self.project).map_err(|e| e.to_string()),
+            "catalog" => return Ok(super::catalog::all()),
             "check" => {
                 return serde_json::to_value(super::analysis::analyze(&self.project)?)
                     .map_err(|e| e.to_string());

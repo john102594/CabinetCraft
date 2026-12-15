@@ -2529,6 +2529,54 @@ fn library_lock() -> std::sync::MutexGuard<'static, ()> {
     LIBRARY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `catalog` gathers every library in one read-only call: boards, edges, hardware, methods, mounts and templates.
+#[test]
+fn catalog_gathers_every_library_in_one_call() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Catalog"));
+    assert!(
+        COMMANDS.iter().any(|(name, _)| *name == "catalog"),
+        "the command reference lists it"
+    );
+    let before = s.project.clone();
+    let catalog = s.execute("catalog", &json!({})).unwrap();
+    for key in [
+        "materials",
+        "edges",
+        "hardware",
+        "methods",
+        "mounts",
+        "templates",
+    ] {
+        assert!(catalog.get(key).is_some(), "{key} is in the catalog");
+    }
+    assert_eq!(catalog["templates"].as_array().unwrap().len(), 8);
+    assert!(!catalog["mounts"]["types"].as_array().unwrap().is_empty());
+    assert!(!catalog["hardware"].as_array().unwrap().is_empty());
+    // Same content as the individual library reads.
+    assert_eq!(
+        catalog["materials"],
+        s.execute("material.library", &json!({})).unwrap()["materials"]
+    );
+    assert_eq!(
+        catalog["edges"],
+        s.execute("edge.library", &json!({})).unwrap()["edges"]
+    );
+    assert_eq!(
+        catalog["hardware"],
+        s.execute("hardware.library", &json!({})).unwrap()["hardware"]
+    );
+    assert_eq!(
+        catalog["methods"],
+        s.execute("method.list", &json!({})).unwrap()["methods"]
+    );
+    assert_eq!(
+        catalog["mounts"],
+        s.execute("mount.list", &json!({})).unwrap()
+    );
+    assert_eq!(s.project, before, "the catalog never touches the project");
+}
+
 /// Global board library: add, copy into the project, see whether the copy is current, push the project copy back,
 /// remove from the library without touching the project.
 #[test]

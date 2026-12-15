@@ -6,7 +6,8 @@ picker and describe the piece or the kitchen.
 
 ## What it does
 
-1. Reads the material, edge, hardware and method libraries plus `template.list`.
+1. Reads everything once with the `catalog` tool: board materials, edge
+   bandings, hardware, methods, mounts and furniture templates.
 2. Interviews the user in Spanish with one `question` form: type, size, carcass,
    fronts, opening (gola / handle / push), drawers, interior, mount, countertop,
    client. It proposes the shop defaults for everything the customer does not

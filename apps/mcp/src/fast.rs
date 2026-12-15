@@ -45,6 +45,7 @@ fn path_only(a: &Value) -> Result<bool, String> {
 /// The tools that work on a path of their own. `None` — the call belongs to the open document.
 pub(super) fn call(shared: &Shared, name: &str, a: &Value) -> Option<ToolResult> {
     match name {
+        "catalog" => Some(Ok(json_text(cabinetcraft_core::design::catalog::all()))),
         "template_build" => Some(template_build(shared, a)),
         "part_build" => Some(part_build(shared, a)),
         "project_build" => Some(project_build(shared, a)),

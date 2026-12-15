@@ -131,7 +131,8 @@ fn handle_line(shared: &Shared, line: &str) -> Option<String> {
             "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "cabinetcraft", "version": env!("CARGO_PKG_VERSION")},
-            "instructions": "Cabinet furniture design and sheet cutting. First add a material (material.add) and an edge banding (edge.add), \
+            "instructions": "Cabinet furniture design and sheet cutting. Call catalog once at the start for the board materials, edge bandings, hardware, methods, mounts and templates of the libraries. \
+                             First add a material (material.add) and an edge banding (edge.add), \
                              then a cabinet (cabinet.add), shelves and partitions. Check the result with render_front, parts, cut. \
                              A whole room of several parts is a project document: preface files with template_build/part_build and project_build by path, or assembly_new/assembly_open (.cabprj) with assembly_command. \
                              The *_build and scene tools work without an open document and can run in parallel on different files."
@@ -219,6 +220,8 @@ fn tools() -> Value {
         {"name": "window_connect", "description": "Connect to the open CabinetCraft window: from then on command, run_script and project_save change the project in the window's active tab (the user sees it at once, Ctrl+Z in the window undoes it), and parts, cut, render_*, export read it. project_new/open/import and assembly_new/open are unavailable until window_disconnect.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "window_disconnect", "description": "Disconnect from the window and work with your own copy of the project again.",
+         "inputSchema": {"type": "object", "properties": {}}},
+        {"name": "catalog", "description": "Every library in ONE read-only call, with no open document needed: board materials (material.library), edge bandings (edge.library), hardware catalogue (hardware.library), manufacturing methods (method.list), mount types (mount.list) and furniture templates (template.list), as {materials, edges, hardware, methods, mounts, templates}. Call it once at the start of a design instead of reading each library separately; it can run in parallel with other file tools.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "project_new", "description": "Create an empty part document (.cabprt): one product with its materials and edge banding. For several parts in a room use assembly_new.",
          "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}},

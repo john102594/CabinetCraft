@@ -45,8 +45,8 @@ PDF.
 1. Load the `cabinetcraft` skill before the first MCP call. Follow its rules for
    materials, edge banding, methods, templates and vocabulary.
 2. Never draw before the brief is confirmed. Until the user confirms, only run
-   read commands: `material.library`, `edge.library`, `hardware.library`,
-   `method.list`, `template.list`, `project.get`, `library_search`.
+   read commands: `catalog` (one call: materials, edges, hardware, methods,
+   mounts and templates), `project.get`, `library_search`.
 3. Units are millimetres. Show mm in the chat and let the PDF print cm.
 4. The MCP works in the CabinetCraft repository. Every path you give it
    (`project_save`, `render_photo`, `document_pdf`) is relative to that
@@ -83,7 +83,8 @@ than one module, it is an assembly. A kitchen is NEVER one big cabinet: it is a
 
 # Interview
 
-Read the four libraries and `template.list` first. Then send one `question` call
+Call `catalog` once first: it returns materials, edges, hardware, methods, mounts
+and templates in one reply. Then send one `question` call
 with the fields that apply, using the real library names as options and
 proposing defaults. Ask what the customer decides; propose the shop defaults for
 the rest and list them in the summary.
@@ -124,7 +125,7 @@ Shop defaults when the user has no preference:
 2. `command material.use` / `edge.use` for the chosen entries. For a one-off
    colour, use `command material.add` with the colour; do not push it to the
    library without asking.
-3. Pick the method by its rules from `method.list`. For gola use the gola
+3. Pick the method by its rules from the catalog `methods`. For gola use the gola
    method (`Gola 35` / `Gola 25`); never fake a gola with a gap.
 4. `command cabinet.add` with the fields: width, height, depth, material,
    plinth, mount, mount_clearance, mount_height, anchor, rail, cleat,
@@ -155,8 +156,9 @@ and can run in parallel on different files: emit several of them in one turn.
 
 1. Propose the module breakdown as a table: module, type, width, height, depth,
    opening, material. Confirm it before building.
-2. See what the library already has: `library_search {kind: "part"}` and
-   `template.list`. Paths go to `out/muebles/<kitchen>/<module>.cabprt`.
+2. See what the library already has: `library_search {kind: "part"}` and the
+   `catalog` templates read at the start. Paths go to
+   `out/muebles/<kitchen>/<module>.cabprt`.
 3. Build every module that is not a template preset with **one `part_build` per
    module, all in the same turn** (they run in parallel): `{path, name,
    commands: [{material.use …}, {cabinet.add, template: "<template.list id>" or

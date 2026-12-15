@@ -239,6 +239,38 @@ fn file_tools_work_without_an_open_document() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// `catalog` answers with every library in one call, with no open document.
+#[test]
+fn catalog_returns_every_library_in_one_call() {
+    let dir = scratch("catalog");
+    let config = dir.join("config");
+    library(&config);
+    let mut c = Client::start(&config);
+
+    assert!(c.tools().iter().any(|t| t == "catalog"));
+    let text = c.ok("catalog", json!({}));
+    let catalog = json_text(&text);
+    assert_eq!(catalog["materials"][0]["name"], "Test Board");
+    for key in [
+        "materials",
+        "edges",
+        "hardware",
+        "methods",
+        "mounts",
+        "templates",
+    ] {
+        assert!(
+            catalog.get(key).is_some(),
+            "{key} is in the catalog: {text}"
+        );
+    }
+    assert_eq!(catalog["templates"].as_array().unwrap().len(), 8);
+    assert!(!catalog["mounts"]["types"].as_array().unwrap().is_empty());
+    assert!(!catalog["hardware"].as_array().unwrap().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Two requests sent without waiting come back matched by id; two part_build calls on the same
 /// file run one after the other, so both cabinets end up in it.
 #[test]

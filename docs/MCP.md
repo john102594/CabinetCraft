@@ -6,6 +6,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 
 | Tool | Purpose |
 |---|---|
+| `catalog` | Every library in one read-only call, with no open document needed: board materials, edge bandings, hardware catalogue, manufacturing methods, mount types and furniture templates as `{materials, edges, hardware, methods, mounts, templates}`. |
 | `project_new` | Create an empty project. |
 | `project_open` | Open a `.cabprt` part or a BAZIS model; a `.cabprj` opens with `assembly_open`. |
 | `project_import` | Import a BAZIS model as an editable project. |
@@ -46,6 +47,10 @@ Board materials and edge bandings have a machine-global library in the core (`de
 to the manufacturing methods: `materials.json` and `edges.json` in the config directory
 (`~/.config/cabinetcraft`, `%APPDATA%\cabinetcraft`, or `CABINETCRAFT_CONFIG_DIR`). Every project keeps copies of the
 entries it uses, so a project never needs the library to build, and an older `.dcraft` loads unchanged.
+
+The `catalog` tool returns every library — materials, edge bandings, hardware, methods, mounts and templates —
+in one call; the core command `catalog` does the same through the generic `command` tool. Use it once at the
+start of a design instead of reading each library separately.
 
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.
@@ -117,6 +122,7 @@ several independent calls in one turn — one per module of a kitchen, for examp
 | `part_build` | `{path, base?, name?, commands?: [{command, params}], check?}` — build or edit a `.cabprt` by path; a failing command names itself and leaves the file as it was; `check` (yes by default) adds the model warnings | `{path, name, parts, check}` |
 | `project_build` | `{path, name?, client?, items: [...], commands?: [{command, params}]}` — an item is `{path}` (existing part) or `{template, module_path?, material?, rebuild?}` (built into `parts/<name>.cabprt` next to the project when missing), placed with `position` or `next_to: {id, side, gap}`, with `overrides`; `commands` run on the assembly afterwards | `{path, items: [{id, name, path, position}], instances, parts}` |
 | `scene` | `{path}` — a `.cabprj` or `.cabprt` | compact JSON: instances with position, rotation, bounds, source and materials, groups and total bounds, or the part count and materials |
+| `catalog` | `{}` | every library in one call: `{materials, edges, hardware, methods, mounts, templates}`; read-only and stateless, so it runs in parallel with the other tools |
 
 None of these needs an open document, so a kitchen can be built without the `project_new` /
 `assembly_open` / save loop: `template_build` or `part_build` the missing modules in parallel, then
@@ -130,6 +136,7 @@ result. `cabinet.add`, `corner.add` and `countertop.add` accept `template: "<id>
 sink unit, oven tower, island, pantry, sliding wardrobe) as
 `{templates: [{id, name, part_kind, width, corner_width_z, height, depth, plinth, door_type, door_leaves, doors, drawers, mount, command}]}`.
 It is read-only and creates no undo entry; the caller supplies `material` when it builds the part.
+`catalog` carries the same list in its `templates` field next to the other libraries.
 
 ## Planned high-level tools
 
