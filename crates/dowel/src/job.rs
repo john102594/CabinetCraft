@@ -10,6 +10,7 @@ use crate::panel::{self, Panel, Side, material_name};
 use crate::report::{self, Card, Label};
 
 /// Opened model.
+#[derive(Clone)]
 pub struct Job {
     /// Order name (from the file name).
     pub name: String,

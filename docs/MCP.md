@@ -18,10 +18,17 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. |
 | `render_front` | Front PNG (bounding-box preview). |
 | `render_iso` | Isometric PNG (bounding-box preview). |
+| `render_photo` | Photorealistic PNG from the native render helper: closed or open doors and drawers. Reads the saved document, so save first. |
 | `run_script` | Run a BAZIS-Script on the project. |
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
 The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.).
+
+The shared document tools work with either document open. With a `.cabprj` open, `document_pdf`,
+`render_photo`, `render_front` and `render_iso` convert the room to its part project the same way
+`Job::open` does for the CLI, so the PDF and the pictures show every placed part. `cut_run`,
+`cut_history`, `cut_select` and `budget` already run on the project document; `assembly_parts` lists
+the parts with their owner.
 
 Part joints use the stable part keys returned by `parts`: `joint.set {part, over}` makes one part run
 outside the other at their joint and resizes both, `joint.clear {part, other}` returns to the method rule,

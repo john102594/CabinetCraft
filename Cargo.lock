@@ -844,6 +844,7 @@ version = "0.10.12"
 dependencies = [
  "cabinetcraft-core",
  "image",
+ "serde_json",
  "three-d",
  "winit 0.28.7",
 ]

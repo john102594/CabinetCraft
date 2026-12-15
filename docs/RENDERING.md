@@ -85,6 +85,12 @@ Board names map to a small palette that controls albedo, roughness and metalness
 Names are matched case-insensitively. Unknown names fall back to the warm
 off-white board.
 
+A project material with an explicit `color` uses that RGB as its albedo; the
+name palette is only the fallback when the material does not name one. This is
+how a one-off colour (or a new library entry) reaches the picture. Roughness
+still follows the name (`brillante`/`gloss`/`lacado`, `satin`/`seda`), because the
+renderer does not read the material's gloss percentage yet.
+
 ### Textures
 
 A project material may point at an image through `texture` and define the tile
@@ -202,6 +208,11 @@ without changing the project format.
 ```
 render { project, preset, camera, width, height, samples, output_dir }
 ```
+
+`render_photo` is the current MCP tool for the native helper: it takes a path,
+`open`, `view`, `width`, `height` and `supersample`, writes the PNG and returns
+it. It works on a `.cabprt` or a `.cabprj` (the room is converted to its part
+project) and reads the saved file, so the document must be saved first.
 
 The MCP tool returns structured output:
 

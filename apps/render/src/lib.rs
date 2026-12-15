@@ -579,7 +579,7 @@ struct Surface {
 
 /// Palette plus project texture for a material name.
 fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
-    let look = material_look(name);
+    let mut look = material_look(name);
     let Some(material) = find_material(project, name) else {
         return Surface {
             look,
@@ -587,6 +587,11 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
             tile: DEFAULT_TEXTURE_TILE,
         };
     };
+    // The library and the project carry the board's real colour; the name palette
+    // is only the fallback for materials that do not name one.
+    if let Some([r, g, b]) = material.color {
+        look.albedo = Srgba::new(r, g, b, 255);
+    }
     let tile = texture_tile(material.texture_size);
     let Some(reference) = material.texture.as_deref() else {
         return Surface {
@@ -2033,6 +2038,26 @@ mod tests {
         );
         assert!(white.roughness >= 0.45, "matte white stays diffuse");
         assert_eq!(white.metallic, 0.0);
+    }
+
+    #[test]
+    fn project_color_overrides_the_name_palette() {
+        let mut session = design::Session::new(Project::new("Color"));
+        session
+            .execute(
+                "material.add",
+                &serde_json::json!({
+                    "name": "Verde taller",
+                    "thickness": 18.0,
+                    "color": [30, 120, 60],
+                }),
+            )
+            .unwrap();
+        let green = surface(&session.project, Path::new("."), "Verde taller").look;
+        assert_eq!(green.albedo, Srgba::new(30, 120, 60, 255));
+        // A material that does not name a colour keeps the palette guess.
+        let white = surface(&session.project, Path::new("."), "Blanco 15").look;
+        assert!(white.albedo.r.min(white.albedo.g).min(white.albedo.b) > 200);
     }
 
     #[test]

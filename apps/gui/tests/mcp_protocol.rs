@@ -46,7 +46,11 @@ fn design_a_cabinet_over_mcp() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"command") && names.contains(&"render_front"));
+    assert!(
+        names.contains(&"command")
+            && names.contains(&"render_front")
+            && names.contains(&"render_photo")
+    );
 
     let cmd = |rpc: &mut dyn FnMut(&str, Value) -> Value, c: &str, p: Value| {
         let r = call(rpc, "command", json!({"command": c, "params": p}));
@@ -110,6 +114,66 @@ fn design_a_cabinet_over_mcp() {
             .unwrap()
             .contains("Chipboard 16")
     );
+
+    // The photoreal helper reads the saved file: without a save it is a clear error,
+    // not a crash or a guess.
+    let photo_path = std::env::temp_dir().join("cabinetcraft-mcp-photo.png");
+    let photo = call(
+        &mut rpc,
+        "render_photo",
+        json!({"path": photo_path.display().to_string()}),
+    );
+    assert_eq!(photo["isError"], true, "{photo}");
+    assert!(
+        photo["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("save the document first"),
+        "{photo}"
+    );
+
+    // A kitchen is a project document of independent parts. The document tools
+    // (and the PDF) must see the whole room while the .cabprj is open.
+    let dir = std::env::temp_dir().join(format!("cabinetcraft-mcp-{}", std::process::id()));
+    let part_path = dir.join("part.cabprt");
+    let prj_path = dir.join("kitchen.cabprj");
+    let pdf_path = dir.join("kitchen.pdf");
+    let saved = call(
+        &mut rpc,
+        "project_save",
+        json!({"path": part_path.display().to_string()}),
+    );
+    assert!(saved.get("isError").is_none(), "{saved}");
+    let asm = call(
+        &mut rpc,
+        "assembly_new",
+        json!({"name": "Test kitchen", "client": "Test"}),
+    );
+    assert!(asm.get("isError").is_none(), "{asm}");
+    let placed = call(
+        &mut rpc,
+        "assembly_command",
+        json!({
+            "command": "instance.add",
+            "params": {"path": part_path.display().to_string(), "position": [0, 0, 0]},
+        }),
+    );
+    assert!(placed.get("isError").is_none(), "{placed}");
+    let saved = call(
+        &mut rpc,
+        "assembly_save",
+        json!({"path": prj_path.display().to_string()}),
+    );
+    assert!(saved.get("isError").is_none(), "{saved}");
+    let pdf = call(
+        &mut rpc,
+        "document_pdf",
+        json!({"path": pdf_path.display().to_string(), "pages": "planos"}),
+    );
+    assert!(pdf.get("isError").is_none(), "{pdf}");
+    let bytes = std::fs::read(&pdf_path).expect("the PDF was written");
+    assert!(bytes.starts_with(b"%PDF"), "a real PDF");
+    let _ = std::fs::remove_dir_all(&dir);
 
     drop(stdin);
     child.wait().unwrap();

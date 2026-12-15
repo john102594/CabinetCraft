@@ -105,6 +105,7 @@ Resolve conflicts, run the checks above and keep the CabinetCraft-specific modul
 - `docs/SLIDING_DOORS.md` — sliding-door geometry, rules and commands.
 - `docs/RENDERING.md` — render backends, Blender sidecar and materials.
 - `docs/MCP.md` — current and planned MCP tools.
+- `docs/AGENTS.md` — the OpenCode furniture-design agent (`disenador-muebles`).
 - `docs/BACKLOG.md` — feature backlog with priorities.
 - `docs/FORK.md` — upstream sync, branches and release notes.
 - `docs/decisions/` — architecture decision records.

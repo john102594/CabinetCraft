@@ -163,6 +163,14 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (900 by default)"},
              "doors": {"type": "boolean", "description": "draw doors and fronts (yes by default)"}}}},
+        {"name": "render_photo", "description": "A photorealistic PNG of the open document, rendered by the native helper: closed or open doors and drawers. The document must be saved. Writes the picture and returns it.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the PNG"},
+             "open": {"type": "boolean", "description": "open doors and drawers (closed by default)"},
+             "view": {"type": "string", "enum": ["three_quarter", "front"], "description": "camera preset (three_quarter by default)"},
+             "width": {"type": "integer", "description": "picture width, pixels (1600 by default)"},
+             "height": {"type": "integer", "description": "picture height, pixels (1000 by default)"},
+             "supersample": {"type": "integer", "description": "supersampling factor (helper default by default)"}}, "required": ["path"]}},
         {"name": "run_script", "description": "Run a Bazis script (BAZIS-Script, JavaScript) on the open project: Model, AddFrontPanel/AddHorizPanel/AddVertPanel, objects3d, panelOperations, fs (only in the script's folder). Changes are checked and applied as one undo step; on an error the model is unchanged.",
          "inputSchema": {"type": "object", "properties": {
              "source": {"type": "string", "description": "the script text"},
@@ -253,6 +261,21 @@ impl Server {
         if let Some(s) = &self.session {
             self.job = Job::from_project(s.project.clone());
         }
+    }
+
+    /// The job of the open document. A project document is converted to its part
+    /// project the same way `Job::open` does for the CLI, so the shared read tools
+    /// (parts, cut, document, renders) see the whole room and not the last part.
+    fn current_job(&self) -> Result<Job, String> {
+        if let Some(asm) = &self.assembly {
+            let name = if asm.name.is_empty() {
+                "Project".to_string()
+            } else {
+                asm.name.clone()
+            };
+            return Ok(Job::from_project(asm.to_part_project(&name)?));
+        }
+        Ok(self.job.clone())
     }
 
     /// Working with a window: commands and saving go there, reads come from its copy of the project.
@@ -465,6 +488,7 @@ impl Server {
                 };
                 // A stable id lets a project document follow this part across saves and moves.
                 s.project.ensure_uid();
+                ensure_parent(&path)?;
                 cabinetcraft_core::write(&path, s.project.save())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.path = Some(path.clone());
@@ -483,18 +507,19 @@ impl Server {
                 }))
             }
             "parts" => {
+                let job = self.current_job()?;
                 let mut t = String::from(
                     "No. | name | material | length × width × thickness | edge banding L1/L2/W1/W2\n",
                 );
-                for (i, p) in self.job.panels.iter().enumerate() {
+                for (i, p) in job.panels.iter().enumerate() {
                     let (l, w) = p.cut_size();
-                    let e = job::label(&self.job, i)
+                    let e = job::label(&job, i)
                         .edges
                         .map(|b| if b { "+" } else { "-" })
                         .join("");
                     t += &format!(
                         "{} | {} | {} | {:.1} × {:.1} × {} | {}\n",
-                        self.job.number(i),
+                        job.number(i),
                         p.name,
                         panel::material_name(&p.material),
                         l,
@@ -506,7 +531,8 @@ impl Server {
                 Ok(text(t))
             }
             "smeta" => {
-                let rows = self.job.estimate(1.2);
+                let job = self.current_job()?;
+                let rows = job.estimate(1.2);
                 let mut out: String = rows
                     .iter()
                     .map(|r| {
@@ -538,7 +564,8 @@ impl Server {
             "cut" => {
                 let p = self.params(a)?;
                 let engine = cabinetcraft_core::cut::engine_arg(a)?;
-                let cuts = job::cut_with(engine, &self.job, |m| self.job.params(m, p));
+                let job = self.current_job()?;
+                let cuts = job::cut_with(engine, &job, |m| job.params(m, p));
                 let mut t = String::new();
                 for c in &cuts {
                     let usage: Vec<String> = c
@@ -559,8 +586,8 @@ impl Server {
                     for &id in &c.layout.too_big {
                         t += &format!(
                             "  does not fit: No. {} “{}”\n",
-                            self.job.number(id),
-                            self.job.panels[id].name
+                            job.number(id),
+                            job.panels[id].name
                         );
                     }
                 }
@@ -600,21 +627,23 @@ impl Server {
                     pages,
                     renders,
                 };
-                let data = cabinetcraft_core::document::pdf(&self.job, &options)?;
+                let job = self.current_job()?;
+                let data = cabinetcraft_core::document::pdf(&job, &options)?;
+                ensure_parent(&path)?;
                 cabinetcraft_core::write(&path, data)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(text(t(format!("Document: {}", path.display()))))
             }
             "export" => {
                 let path = PathBuf::from(str_arg("path")?);
-                let job = &self.job;
+                let job = self.current_job()?;
                 let p = self.params(a)?;
                 let bytes =
                     match str_arg("kind")? {
                         "cards_html" => {
                             let engine = cabinetcraft_core::cut::engine_arg(a)?;
-                            let cuts = job::cut_with(engine, job, |m| job.params(m, p));
-                            job::document(job, &cuts).into_bytes()
+                            let cuts = job::cut_with(engine, &job, |m| job.params(m, p));
+                            job::document(&job, &cuts).into_bytes()
                         }
                         "raskroy_xml" => {
                             cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| {
@@ -629,7 +658,7 @@ impl Server {
                             .into_bytes(),
                         "drawings_html" => cabinetcraft_core::report::document_html(
                             &job.name,
-                            &cabinetcraft_core::drawing::drawings(&job::parts(job)?, &job.name),
+                            &cabinetcraft_core::drawing::drawings(&job::parts(&job)?, &job.name),
                             "",
                         )
                         .into_bytes(),
@@ -639,7 +668,7 @@ impl Server {
                         "obj" => {
                             cabinetcraft_core::obj::save(
                                 &path,
-                                &job::parts(job)?,
+                                &job::parts(&job)?,
                                 job.project.as_ref(),
                                 &job.name,
                             )?;
@@ -647,6 +676,7 @@ impl Server {
                         }
                         k => return Err(t(format!("unknown document kind “{k}”"))),
                     };
+                ensure_parent(&path)?;
                 cabinetcraft_core::write(&path, bytes)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 Ok(text(t(format!("Saved: {}", path.display()))))
@@ -695,7 +725,8 @@ impl Server {
                 }
             }
             "render_front" => {
-                let parts = job::parts(&self.job)?;
+                let job = self.current_job()?;
+                let parts = job::parts(&job)?;
                 let width = a
                     .get("width")
                     .and_then(Value::as_u64)
@@ -708,7 +739,8 @@ impl Server {
                 ])
             }
             "render_iso" => {
-                let parts = job::parts(&self.job)?;
+                let job = self.current_job()?;
+                let parts = job::parts(&job)?;
                 let width = a
                     .get("width")
                     .and_then(Value::as_u64)
@@ -718,6 +750,58 @@ impl Server {
                 let png = render_iso(&parts, width, doors)?;
                 Ok(vec![
                     json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+                ])
+            }
+            "render_photo" => {
+                let out = PathBuf::from(str_arg("path")?);
+                let source = self
+                    .path
+                    .as_ref()
+                    .or(self.assembly_path.as_ref())
+                    .ok_or_else(|| t("save the document first: the render reads the file on disk"))?
+                    .clone();
+                let width = a
+                    .get("width")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1600)
+                    .clamp(320, 4000) as u32;
+                let height = a
+                    .get("height")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1000)
+                    .clamp(200, 4000) as u32;
+                let open = a.get("open").and_then(Value::as_bool).unwrap_or(false);
+                let view = a
+                    .get("view")
+                    .and_then(Value::as_str)
+                    .unwrap_or("three_quarter");
+                let mut options = cabinetcraft_cli::render::RenderOptions {
+                    width,
+                    height,
+                    ..Default::default()
+                };
+                match view {
+                    "" | "three_quarter" => {}
+                    "front" => options.front = true,
+                    other => {
+                        return Err(t(format!("unknown view “{other}”: three_quarter or front")));
+                    }
+                }
+                if let Some(ss) = a.get("supersample").and_then(Value::as_u64) {
+                    options.supersample = Some(ss.clamp(1, 8) as u32);
+                }
+                if open {
+                    options.open_doors = 1.0;
+                    options.open_drawers = 1.0;
+                }
+                if let Some(dir) = out.parent() {
+                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                }
+                cabinetcraft_cli::render::run_source(&source, &out, &options)?;
+                let png = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+                Ok(vec![
+                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+                    json!({"type": "text", "text": t(format!("Render: {}", out.display()))}),
                 ])
             }
             "assembly_new" => {
@@ -762,6 +846,7 @@ impl Server {
                         path.display()
                     )));
                 }
+                ensure_parent(&path)?;
                 cabinetcraft_core::write(&path, asm.save())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.assembly_path = Some(path.clone());
@@ -1136,7 +1221,17 @@ fn is_document_tool(name: &str) -> bool {
 
 /// Tools that serve whichever document is open: a part or a project document.
 fn is_shared_tool(name: &str) -> bool {
-    matches!(name, "cut_history" | "cut_run" | "cut_select" | "budget")
+    matches!(
+        name,
+        "cut_history"
+            | "cut_run"
+            | "cut_select"
+            | "budget"
+            | "document_pdf"
+            | "render_photo"
+            | "render_front"
+            | "render_iso"
+    )
 }
 
 fn is_project_document(path: &std::path::Path) -> bool {
@@ -1147,6 +1242,17 @@ fn is_project_document(path: &std::path::Path) -> bool {
 /// The error of an assembly tool without an open project document.
 fn no_project_document() -> String {
     t("no project document (.cabprj) is open: assembly_new or assembly_open first")
+}
+
+/// Creates the folder a tool is about to write into, so `out/muebles/<slug>/` works
+/// on the first save.
+fn ensure_parent(path: &std::path::Path) -> Result<(), String> {
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    Ok(())
 }
 
 /// A document path with `ext` added when it has no extension of its own.
