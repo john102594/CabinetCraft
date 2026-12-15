@@ -1,0 +1,52 @@
+# OpenCode agents
+
+The shop's design agent lives in `.opencode/agents/disenador-muebles.md`. OpenCode
+discovers it from the repository root; select `disenador-muebles` in the agent
+picker and describe the piece or the kitchen.
+
+## What it does
+
+1. Reads the material, edge, hardware and method libraries plus `template.list`.
+2. Interviews the user in Spanish with one `question` form: type, size, carcass,
+   fronts, opening (gola / handle / push), drawers, interior, mount, countertop,
+   client. It proposes the shop defaults for everything the customer does not
+   decide.
+3. Repeats the brief and waits for an explicit confirmation before any write.
+4. Builds with the CabinetCraft MCP, runs `check` until it is empty, shows two
+   pictures (closed and open) and iterates.
+5. Writes the PDF only after the user approves the design.
+
+## Two modes
+
+- **Pieza**: one `.cabprt` built with `project_new`.
+- **Cocina / ambiente**: a `.cabprj` built with `assembly_new`. Every module is a
+  separate `.cabprt` created from a `template.list` preset and placed with
+  `assembly_command instance.add`. `instance.sync` is the link after a module
+  changes; the kitchen is never one big cabinet.
+
+Outputs go under `out/muebles/<slug>/`: the part files, the project document, the
+closed and open PNGs and the PDF. `out/` is ignored by git. The MCP server runs
+in the CabinetCraft repository (`cwd` in its OpenCode entry), so these are the
+paths the agent hands to the tools.
+
+## Permissions
+
+The agent only has the CabinetCraft MCP tools, the `cabinetcraft` skill and the
+question tool. It cannot run shell commands, edit files, use Code Mode, run
+scripts, connect to the window or launch subagents. Destructive MCP commands are
+blocked by the prompt and need explicit confirmation from the user.
+
+## Photoreal pictures
+
+`render_photo` runs the native `cabinetcraft-render` helper, so the process that
+runs the MCP server needs a display. Under OpenCode, give the `cabinetcraft` MCP
+entry the session's `WAYLAND_DISPLAY` (or `DISPLAY`) and `XDG_RUNTIME_DIR`; the
+repository's docs describe the helper in `docs/RENDERING.md`. If the helper is
+unavailable, the agent falls back to the schematic `render_iso` pictures and says
+so.
+
+## Resuming a design
+
+Open the part with `project_open` or the kitchen with `assembly_open`, then ask
+for the change. The agent keeps using the same files; it does not rebuild them
+from scratch.

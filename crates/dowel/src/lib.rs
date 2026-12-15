@@ -21,6 +21,7 @@ pub mod mesh;
 pub mod nest;
 pub mod nest_opt;
 pub mod obj;
+pub mod ops;
 pub mod panel;
 pub mod partlib;
 pub mod pdf;
