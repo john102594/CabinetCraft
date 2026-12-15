@@ -2769,6 +2769,46 @@ fn doors_and_drawers_open() {
     assert!(clashes(&parts, &motions(&parts, &[])).is_empty());
 }
 
+/// A framed or glazed door leaf is several boards on the same plane: they swing together about the
+/// leaf's outer hinge edge.
+#[test]
+fn framed_door_parts_swing_together() {
+    use super::motion::{Motion, clashes, motions};
+    let mut s = Session::new(Project::new("Frame door"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Chipboard 16", "thickness": 16}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 720, "depth": 500, "material": "Chipboard 16",
+                "plinth": 0, "doors": 1, "style": "glass"}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let doors: Vec<usize> = (0..parts.len())
+        .filter(|&i| parts[i].kind == Kind::Door)
+        .collect();
+    assert_eq!(doors.len(), 5, "two stiles, two rails and the glass panel");
+    let m = motions(&parts, &[]);
+    let first = m[doors[0]];
+    assert!(matches!(first, Some(Motion::Swing { .. })), "{first:?}");
+    for &i in &doors {
+        assert_eq!(m[i], first, "the whole leaf swings together");
+    }
+    if let Some(Motion::Swing { x, .. }) = first {
+        assert!(
+            (x - 2.0).abs() < 1e-6,
+            "pivot at the leaf's outer edge: {x}"
+        );
+    }
+    assert!(
+        clashes(&parts, &m).is_empty(),
+        "parts of the same leaf never clash"
+    );
+}
+
 /// Guide lines: added (the same place twice is one line), moved, removed, saved in the file as "x"/"y"/"z", undone.
 #[test]
 fn guide_lines() {

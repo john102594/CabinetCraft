@@ -29,78 +29,133 @@ pub fn motions(parts: &[Part], hinges: &[[f64; 3]]) -> Vec<Option<Motion>> {
     let front_facing = |p: &Part| {
         p.size[2] <= p.size[0].min(p.size[1]) && (p.size[2] - p.panel.thickness).abs() < EPS
     };
-    for (i, p) in parts.iter().enumerate().filter(|(_, p)| front_facing(p)) {
-        match p.kind {
-            Kind::Door => {
-                let (x0, x1) = (p.origin[0], hi(p, 0));
-                // Hinge models at each edge of the door (a neighbour's hinges sit just past the other edge: counted apart).
-                let at_edge = |x: f64| {
-                    hinges
-                        .iter()
-                        .filter(|h| {
-                            (h[0] - x).abs() < 40.0
-                                && h[1] >= p.origin[1] - EPS
-                                && h[1] <= hi(p, 1) + EPS
-                        })
-                        .count()
-                };
-                let (on_left, on_right) = (at_edge(x0 + 20.0), at_edge(x1 - 20.0));
-                // A neighbouring leaf in the same plane, edge to edge (a double door): hinges go on the far side.
-                let leaf = |left: bool| {
-                    parts.iter().any(|q| {
-                        q.kind == Kind::Door
-                            && (q.origin[2] - p.origin[2]).abs() < EPS
-                            && q.origin[1] < hi(p, 1)
-                            && hi(q, 1) > p.origin[1]
-                            && if left {
-                                (hi(q, 0) - x0).abs() < 10.0
-                            } else {
-                                (q.origin[0] - x1).abs() < 10.0
-                            }
-                    })
-                };
-                // The edge with more hinge models; otherwise the right edge only for the right leaf of a pair, else the left.
-                let left = if on_left != on_right {
-                    on_left > on_right
-                } else {
-                    !(leaf(true) && !leaf(false))
-                };
-                // About the front edge: the door never goes behind its own front plane (an inset door or one flush
-                // with the sides would otherwise swing into them).
-                out[i] = Some(Motion::Swing {
-                    x: if left { x0 } else { x1 },
-                    z: hi(p, 2),
-                    side: if left { -1.0 } else { 1.0 },
-                });
-            }
-            Kind::Drawer => {
-                let inside = |q: &Part| {
-                    // Only its own cabinet or block: a shelf of another unit behind the front stays put.
-                    q.owner == p.owner
-                        && q.kind != Kind::Door
-                        && q.kind != Kind::Drawer
-                        && q.origin[0] >= p.origin[0] - EPS
-                        && hi(q, 0) <= hi(p, 0) + EPS
-                        && q.origin[1] >= p.origin[1] - EPS
-                        && hi(q, 1) <= hi(p, 1) + EPS
-                        && hi(q, 2) <= p.origin[2] + EPS
-                };
-                let group: Vec<usize> = parts
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, q)| inside(q))
-                    .map(|(j, _)| j)
-                    .collect();
-                let depth = group
-                    .iter()
-                    .map(|&j| p.origin[2] - parts[j].origin[2])
-                    .fold(0.0, f64::max);
-                let d = DRAWER_OUT * if depth > 0.0 { depth } else { 300.0 };
-                for j in std::iter::once(i).chain(group) {
-                    out[j] = Some(Motion::Slide { d });
+    // A framed or glazed leaf is several boards on the same front plane: the stiles, the rails and
+    // the glass panel touch each other and swing together about the same hinge edge.
+    let doors: Vec<usize> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == Kind::Door && front_facing(p))
+        .map(|(i, _)| i)
+        .collect();
+    let mut group_of = vec![usize::MAX; parts.len()];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for &start in &doors {
+        if group_of[start] != usize::MAX {
+            continue;
+        }
+        let group = groups.len();
+        group_of[start] = group;
+        let mut stack = vec![start];
+        let mut members = Vec::new();
+        while let Some(a) = stack.pop() {
+            members.push(a);
+            let pa = &parts[a];
+            for &b in &doors {
+                if group_of[b] != usize::MAX {
+                    continue;
+                }
+                let pb = &parts[b];
+                let touch = pb.owner == pa.owner
+                    && pb.origin[0] <= hi(pa, 0) + 0.25
+                    && pa.origin[0] <= hi(pb, 0) + 0.25
+                    && pb.origin[1] <= hi(pa, 1) + 0.25
+                    && pa.origin[1] <= hi(pb, 1) + 0.25
+                    && pb.origin[2] <= hi(pa, 2) + EPS
+                    && pa.origin[2] <= hi(pb, 2) + EPS;
+                if touch {
+                    group_of[b] = group;
+                    stack.push(b);
                 }
             }
-            _ => {}
+        }
+        groups.push(members);
+    }
+    let boxes: Vec<([f64; 3], [f64; 3])> = groups
+        .iter()
+        .map(|members| {
+            let mut lo = [f64::MAX; 3];
+            let mut upper = [f64::MIN; 3];
+            for &i in members {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(parts[i].origin[k]);
+                    upper[k] = upper[k].max(hi(&parts[i], k));
+                }
+            }
+            (lo, upper)
+        })
+        .collect();
+    for (g, members) in groups.iter().enumerate() {
+        let (lo, hi) = boxes[g];
+        let (x0, x1, y0, y1) = (lo[0], hi[0], lo[1], hi[1]);
+        let owner = parts[members[0]].owner;
+        // Hinge models at each edge of the door (a neighbour's hinges sit just past the other edge: counted apart).
+        let at_edge = |x: f64| {
+            hinges
+                .iter()
+                .filter(|h| (h[0] - x).abs() < 40.0 && h[1] >= y0 - EPS && h[1] <= y1 + EPS)
+                .count()
+        };
+        let (on_left, on_right) = (at_edge(x0 + 20.0), at_edge(x1 - 20.0));
+        // A neighbouring leaf in the same plane, edge to edge (a double door): hinges go on the far side.
+        let leaf = |left: bool| {
+            boxes.iter().enumerate().any(|(other, &(olo, ohi))| {
+                other != g
+                    && parts[groups[other][0]].owner == owner
+                    && (olo[2] - lo[2]).abs() < EPS
+                    && olo[1] < y1
+                    && ohi[1] > y0
+                    && if left {
+                        (ohi[0] - x0).abs() < 10.0
+                    } else {
+                        (olo[0] - x1).abs() < 10.0
+                    }
+            })
+        };
+        // The edge with more hinge models; otherwise the right edge only for the right leaf of a pair, else the left.
+        let left = if on_left != on_right {
+            on_left > on_right
+        } else {
+            !(leaf(true) && !leaf(false))
+        };
+        // About the front edge: the door never goes behind its own front plane (an inset door or one flush
+        // with the sides would otherwise swing into them).
+        let motion = Motion::Swing {
+            x: if left { x0 } else { x1 },
+            z: hi[2],
+            side: if left { -1.0 } else { 1.0 },
+        };
+        for &i in members {
+            out[i] = Some(motion);
+        }
+    }
+    for (i, p) in parts.iter().enumerate().filter(|(_, p)| front_facing(p)) {
+        if p.kind != Kind::Drawer {
+            continue;
+        }
+        let inside = |q: &Part| {
+            // Only its own cabinet or block: a shelf of another unit behind the front stays put.
+            q.owner == p.owner
+                && q.kind != Kind::Door
+                && q.kind != Kind::Drawer
+                && q.origin[0] >= p.origin[0] - EPS
+                && hi(q, 0) <= hi(p, 0) + EPS
+                && q.origin[1] >= p.origin[1] - EPS
+                && hi(q, 1) <= hi(p, 1) + EPS
+                && hi(q, 2) <= p.origin[2] + EPS
+        };
+        let group: Vec<usize> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, q)| inside(q))
+            .map(|(j, _)| j)
+            .collect();
+        let depth = group
+            .iter()
+            .map(|&j| p.origin[2] - parts[j].origin[2])
+            .fold(0.0, f64::max);
+        let d = DRAWER_OUT * if depth > 0.0 { depth } else { 300.0 };
+        for j in std::iter::once(i).chain(group) {
+            out[j] = Some(Motion::Slide { d });
         }
     }
     out
@@ -176,8 +231,8 @@ pub fn clashes(parts: &[Part], motions: &[Option<Motion>]) -> Vec<usize> {
             .collect();
         for i in (0..parts.len()).filter(|&i| motions[i].is_some()) {
             for j in (0..parts.len()).filter(|&j| j != i) {
-                // Parts moving together (a drawer and its box) never hit each other.
-                if motions[i] == motions[j] && matches!(motions[i], Some(Motion::Slide { .. })) {
+                // Parts moving together (a drawer and its box, the boards of a framed leaf) never hit each other.
+                if motions[i].is_some() && motions[i] == motions[j] {
                     continue;
                 }
                 if overlap(&now[i], &now[j]) && !overlap(&closed[i], &closed[j]) {
