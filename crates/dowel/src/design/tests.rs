@@ -362,6 +362,193 @@ fn corner_module() {
     assert!(s.project.corners.is_empty());
 }
 
+/// The corner unit follows the manufacturing method and the front options: open carcass with rear rails on
+/// both wings, gola profile on both wings (doors cut at the top) or handles instead, and style.
+#[test]
+fn corner_follows_the_method_open_carcass_and_gola() {
+    let mut s = wardrobe();
+    s.project.methods.push(Method {
+        name: "Gola 25 abierto".into(),
+        gola: Some(Gola {
+            strip: 70.0,
+            lip: 10.0,
+            setback: 30.0,
+            gap: 25.0,
+        }),
+        carcass: CarcassRule {
+            top: false,
+            back: false,
+            rear_rail: 70.0,
+        },
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "corner.add",
+            &json!({
+                "width_x": 900, "width_z": 900, "height": 880, "depth": 560,
+                "material": "Chipboard White 16", "edge": "PVC 0.4 white",
+                "plinth": 80, "back": "HDF 3", "doors": true,
+                "door_material": "Chipboard White 16", "gola": true,
+                "method": "Gola 25 abierto", "position": [3000, 0, 0]
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c = s.project.corners.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.method.as_deref(), Some("Gola 25 abierto"));
+    assert!(c.gola);
+    assert!(
+        s.project
+            .methods
+            .iter()
+            .any(|m| m.name == "Gola 25 abierto"),
+        "the method is copied into the project"
+    );
+    let parts: Vec<Part> = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.owner == id)
+        .collect();
+    assert!(
+        parts.iter().all(|p| p.panel.name != "Corner top"),
+        "no top panel in an open carcass"
+    );
+    assert!(
+        parts.iter().all(|p| p.kind != Kind::Back),
+        "no back panels in an open carcass"
+    );
+    let rails: Vec<&Part> = parts
+        .iter()
+        .filter(|p| p.panel.name == "Back rail")
+        .collect();
+    assert_eq!(rails.len(), 4, "two rear rails on each wing");
+    let doors: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Door).collect();
+    assert_eq!(doors.len(), 2);
+    for door in &doors {
+        assert!(
+            (door.origin[1] + door.size[1] - 820.0).abs() < 1e-9,
+            "door cut for the gola: {:?} {:?}",
+            door.origin,
+            door.size
+        );
+    }
+    let gola: Vec<&Part> = parts.iter().filter(|p| p.panel.name == "Gola").collect();
+    assert_eq!(gola.len(), 4, "profile strips on both wings");
+    let handle_kind = crate::i18n::t("Handle");
+    assert!(
+        crate::design::furniture(&s.project)
+            .iter()
+            .all(|(f, _)| f.kind != handle_kind),
+        "the gola replaces the handles"
+    );
+    // Without the gola the doors take the full height and the bar handles appear on both doors.
+    s.execute(
+        "corner.set",
+        &json!({"id": id, "gola": false, "handle": "bar", "handle_length": 200}),
+    )
+    .unwrap();
+    let parts: Vec<Part> = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.owner == id)
+        .collect();
+    assert!(parts.iter().all(|p| p.panel.name != "Gola"));
+    let doors: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Door).collect();
+    for door in &doors {
+        assert!(
+            (door.origin[1] + door.size[1] - 878.0).abs() < 1e-9,
+            "plain door to the top gap: {:?} {:?}",
+            door.origin,
+            door.size
+        );
+    }
+    let handles = crate::design::furniture(&s.project)
+        .into_iter()
+        .filter(|(f, _)| f.kind == handle_kind)
+        .count();
+    assert_eq!(handles, 2, "a handle on each door");
+    // A method missing from the project is refused, like on a cabinet.
+    assert!(
+        s.execute("corner.set", &json!({"id": id, "method": "Nope"}))
+            .is_err()
+    );
+}
+
+/// A cabinet can give its door leaves their own edge banding; without it they keep the cabinet edge.
+#[test]
+fn door_edge_overrides_the_cabinet_edge_on_door_leaves() {
+    let mut s = door_type_session();
+    s.execute(
+        "edge.add",
+        &json!({"name": "Canto cuerpo", "thickness": 0.4, "width": 19}),
+    )
+    .unwrap();
+    s.execute(
+        "edge.add",
+        &json!({"name": "Canto puerta", "thickness": 2, "width": 23}),
+    )
+    .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 720, "depth": 560, "material": "Board 18",
+                "edge": "Canto cuerpo", "door_edge": "Canto puerta", "doors": 2
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let side = by_name(&parts, "Left side")[0];
+    assert!(
+        side.panel
+            .edges
+            .iter()
+            .all(|e| e.material.contains("Canto cuerpo")),
+        "the carcass keeps the cabinet edge: {:?}",
+        side.panel.edges
+    );
+    let door = parts
+        .iter()
+        .find(|p| p.owner == id && p.kind == Kind::Door)
+        .unwrap();
+    assert!(
+        !door.panel.edges.is_empty()
+            && door
+                .panel
+                .edges
+                .iter()
+                .all(|e| e.material.contains("Canto puerta") && e.thickness == 2.0),
+        "the door leaf uses door_edge: {:?}",
+        door.panel.edges
+    );
+    // The 2 mm banding trims the door blank on all four sides: 716 × 297 finished → 712 × 293 cut.
+    let (length, width) = door.panel.cut_size();
+    assert!(
+        (length - (716.0 - 4.0)).abs() < 1e-9 && (width - (297.0 - 4.0)).abs() < 1e-9,
+        "cut size {length}×{width}"
+    );
+    // Clearing door_edge falls back to the cabinet edge banding.
+    s.execute("cabinet.set", &json!({"id": id, "door_edge": null}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let door = parts
+        .iter()
+        .find(|p| p.owner == id && p.kind == Kind::Door)
+        .unwrap();
+    assert!(
+        door.panel
+            .edges
+            .iter()
+            .all(|e| e.material.contains("Canto cuerpo")),
+        "{:?}",
+        door.panel.edges
+    );
+}
+
 /// Every generator part has an exact position: axes exactly 0/±1, the bounding box from the position matches
 /// the given one, thickness points across the part plane.
 #[test]
@@ -2161,6 +2348,183 @@ fn door_methods_set_mount_and_overhangs() {
         (e.origin[2] - (500.0 - 16.0)).abs() < 1e-9,
         "z {}",
         e.origin[2]
+    );
+}
+
+/// An open carcass comes from the manufacturing method: no top panel, no back panel, a rear rail top and
+/// bottom, and the gola profile at the top edge (plus a default carcass for old methods).
+#[test]
+fn carcass_rules_in_the_method_build_open_bases() {
+    let mut s = Session::new(Project::new("Open carcass"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Board 18", "thickness": 18}),
+    )
+    .unwrap();
+    s.execute("edge.add", &json!({"name": "PVC 0.4", "thickness": 0.4}))
+        .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25 abierto".into(),
+        gola: Some(Gola {
+            strip: 70.0,
+            lip: 10.0,
+            setback: 30.0,
+            gap: 25.0,
+        }),
+        carcass: CarcassRule {
+            top: false,
+            back: false,
+            rear_rail: 70.0,
+        },
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 880, "depth": 560, "material": "Board 18",
+                "edge": "PVC 0.4", "plinth": 80, "back": "Board 18", "doors": 2,
+                "door_material": "Board 18", "gola": true, "method": "Gola 25 abierto"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    assert!(
+        by_name(&parts, "Top panel").is_empty(),
+        "the method builds without a top panel"
+    );
+    assert!(
+        by_name(&parts, "Back panel").is_empty(),
+        "the method builds without a back panel even with a back material"
+    );
+    let side = by_name(&parts, "Left side")[0];
+    assert!(
+        (side.size[1] - 880.0).abs() < 1e-9,
+        "sides run full height: {:?}",
+        side.size
+    );
+    let rails = by_name(&parts, "Back rail");
+    assert_eq!(rails.len(), 2, "top and bottom rear rails");
+    let top = rails
+        .iter()
+        .find(|p| (p.origin[1] - 810.0).abs() < 1e-9)
+        .expect("top rail at h - 70");
+    let bottom = rails
+        .iter()
+        .find(|p| p.origin[1].abs() < 1e-9)
+        .expect("bottom rail from the floor");
+    for rail in [top, bottom] {
+        assert!(
+            (rail.size[0] - 564.0).abs() < 1e-9
+                && (rail.size[1] - 70.0).abs() < 1e-9
+                && (rail.size[2] - 18.0).abs() < 1e-9,
+            "rail between the sides at the back: {:?}",
+            rail.size
+        );
+    }
+    // The gola profile sits at the top edge of the 880 mm cabinet.
+    let gola_floor = parts
+        .iter()
+        .find(|p| p.owner == id && p.panel.name == "Gola" && (p.size[1] - 18.0).abs() < 1e-9)
+        .unwrap();
+    assert!(
+        (gola_floor.origin[1] - 792.0).abs() < 1e-9,
+        "horizontal gola strip under the lip: {:?}",
+        gola_floor.origin
+    );
+    let gola_back = parts
+        .iter()
+        .find(|p| p.owner == id && p.panel.name == "Gola" && (p.size[1] - 70.0).abs() < 1e-9)
+        .unwrap();
+    assert!(
+        (gola_back.origin[1] + gola_back.size[1] - 880.0).abs() < 1e-9,
+        "vertical gola strip reaches the top: {:?}",
+        gola_back.origin
+    );
+    // The door is cut at the gola: top = h - strip + lip.
+    let door = parts
+        .iter()
+        .find(|p| p.owner == id && p.kind == Kind::Door)
+        .unwrap();
+    assert!(
+        (door.origin[1] + door.size[1] - 820.0).abs() < 1e-9,
+        "door top {:?} {:?}",
+        door.origin,
+        door.size
+    );
+    // A method stored before the carcass rule keeps the closed carcass (top and back, no rails).
+    let old: Method = serde_json::from_value(json!({
+        "name": "Viejo", "gola": {"gap": 25.0}
+    }))
+    .unwrap();
+    assert_eq!(old.carcass, CarcassRule::default());
+    assert!(old.carcass.top && old.carcass.back && old.carcass.rear_rail == 0.0);
+    // A negative rear rail is refused by method.add.
+    let _library = library_lock();
+    let err = s
+        .execute(
+            "method.add",
+            &json!({"name": "Bad rail", "carcass": {"rear_rail": -5}}),
+        )
+        .unwrap_err();
+    assert!(err.contains("rear_rail"), "{err}");
+}
+
+/// The open carcass method also builds the three-drawer base: no top or back, rear rails and the gola
+/// profile between the drawer fronts.
+#[test]
+fn carcass_rules_work_with_drawers() {
+    let mut s = Session::new(Project::new("Open drawers"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Board 18", "thickness": 18}),
+    )
+    .unwrap();
+    s.execute("edge.add", &json!({"name": "PVC 0.4", "thickness": 0.4}))
+        .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25 abierto".into(),
+        gola: Some(Gola {
+            strip: 70.0,
+            lip: 10.0,
+            setback: 30.0,
+            gap: 25.0,
+        }),
+        carcass: CarcassRule {
+            top: false,
+            back: false,
+            rear_rail: 70.0,
+        },
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 390, "height": 880, "depth": 560, "material": "Board 18",
+                "edge": "PVC 0.4", "plinth": 80, "back": "Board 18",
+                "drawers": [0, 0, 0], "gola": true, "method": "Gola 25 abierto"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    assert!(by_name(&parts, "Top panel").is_empty());
+    assert!(by_name(&parts, "Back panel").is_empty());
+    assert_eq!(by_name(&parts, "Back rail").len(), 2);
+    let fronts = parts
+        .iter()
+        .filter(|p| p.owner == id && p.kind == Kind::Drawer && p.panel.name == "Drawer front")
+        .count();
+    assert_eq!(fronts, 3, "three drawer fronts");
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.owner == id && p.panel.name == "Gola" && (p.size[1] - 70.0).abs() < 1e-9),
+        "the top gola strip reaches the open top"
     );
 }
 

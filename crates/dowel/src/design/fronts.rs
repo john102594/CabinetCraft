@@ -652,6 +652,29 @@ impl HandlePosition {
     }
 }
 
+/// Applies the front fields of a command: a gola style or handle kind turns the profile on, and asking for the
+/// profile off resets the style to flat and a gola handle to none (other handles stay).
+fn apply_front_fields(gola: &mut bool, style: &mut DoorStyle, handle: &mut HandleKind, p: &Value) {
+    match p.get("handle").and_then(Value::as_str) {
+        Some("gola") => *gola = true,
+        // A bar or a knob replaces the handleless profile; `none` keeps whatever the profile says.
+        Some("bar" | "knob") => *gola = false,
+        _ => {}
+    }
+    if p.get("style").and_then(Value::as_str) == Some("gola") {
+        *gola = true;
+    }
+    if *gola {
+        return;
+    }
+    if *style == DoorStyle::Gola {
+        *style = DoorStyle::Flat;
+    }
+    if *handle == HandleKind::Gola {
+        *handle = HandleKind::None;
+    }
+}
+
 impl super::Cabinet {
     /// The door style in effect: the gola flag of an old cabinet means the handleless style.
     pub fn door_style(&self) -> DoorStyle {
@@ -670,27 +693,33 @@ impl super::Cabinet {
         }
     }
 
-    /// Applies the front fields of a command: a gola style or handle kind turns the profile on, and asking for the
-    /// profile off resets the style to flat and a gola handle to none (other handles stay).
+    /// Applies the front fields of a command (see [`apply_front_fields`]).
     pub fn apply_fronts(&mut self, p: &Value) {
-        match p.get("handle").and_then(Value::as_str) {
-            Some("gola") => self.gola = true,
-            // A bar or a knob replaces the handleless profile; `none` keeps whatever the profile says.
-            Some("bar" | "knob") => self.gola = false,
-            _ => {}
+        apply_front_fields(&mut self.gola, &mut self.style, &mut self.handle, p);
+    }
+}
+
+impl super::Corner {
+    /// The door style in effect, like a cabinet.
+    pub fn door_style(&self) -> DoorStyle {
+        match self.style {
+            DoorStyle::Flat if self.gola => DoorStyle::Gola,
+            style => style,
         }
-        if p.get("style").and_then(Value::as_str) == Some("gola") {
-            self.gola = true;
-        }
+    }
+
+    /// The handle in effect: a gola profile replaces the handles.
+    pub fn handle_kind(&self) -> HandleKind {
         if self.gola {
-            return;
+            HandleKind::Gola
+        } else {
+            self.handle
         }
-        if self.style == DoorStyle::Gola {
-            self.style = DoorStyle::Flat;
-        }
-        if self.handle == HandleKind::Gola {
-            self.handle = HandleKind::None;
-        }
+    }
+
+    /// Applies the front fields of a command, like a cabinet.
+    pub fn apply_fronts(&mut self, p: &Value) {
+        apply_front_fields(&mut self.gola, &mut self.style, &mut self.handle, p);
     }
 }
 
@@ -794,6 +823,8 @@ pub(super) fn layout(
     let go = c
         .gola
         .then(|| method.and_then(|m| m.gola).unwrap_or_default());
+    // An open carcass has no top panel to fit the profile under.
+    let top_thickness = method.map_or(t, |m| if m.carcass.top { t } else { 0.0 });
     let dg = go.map_or(g, |go| go.gap);
     let dm = match &c.door_material {
         Some(n) => p.material(n)?,
@@ -829,7 +860,7 @@ pub(super) fn layout(
         // unless the cabinet asks for the profile between the fronts only.
         let top_gola = c.gola_top && shelf_above.is_none() && go.is_some();
         let limit = if top_gola {
-            h - t - go.map_or(0.0, |go| go.strip) + go.map_or(0.0, |go| go.lip)
+            h - top_thickness - go.map_or(0.0, |go| go.strip) + go.map_or(0.0, |go| go.lip)
         } else {
             top
         };
@@ -952,7 +983,7 @@ pub(super) fn layout(
     };
     // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
     let top = match go {
-        Some(go) => h - t - go.strip + go.lip,
+        Some(go) => h - top_thickness - go.strip + go.lip,
         None => h - ey - g + rule.top,
     };
     let mut leaves = Vec::new();
@@ -1393,6 +1424,107 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
             false,
         );
     }
+    out
+}
+
+/// 3D hardware of the handles on a corner unit: one handle on each of its two doors, on the wing faces.
+pub(super) fn corner_handles(p: &Project, c: &super::Corner) -> Vec<(Furniture, Frame)> {
+    let kind = c.handle_kind();
+    if !c.doors || !matches!(kind, HandleKind::Bar | HandleKind::Knob) {
+        return Vec::new();
+    }
+    let model = match &c.handle_hardware {
+        Some(name) => p.hardware_entry(name).unwrap_or_default(),
+        None => super::hardware_catalog::builtin()
+            .into_iter()
+            .find(|h| {
+                h.name
+                    == if kind == HandleKind::Knob {
+                        "Knob"
+                    } else {
+                        "Bar handle"
+                    }
+            })
+            .unwrap_or_default(),
+    };
+    let Ok(m) = p.material(&c.material) else {
+        return Vec::new();
+    };
+    let dm = match &c.door_material {
+        Some(n) => match p.material(n) {
+            Ok(dm) => dm.thickness,
+            Err(_) => return Vec::new(),
+        },
+        None => m.thickness,
+    };
+    let t = m.thickness;
+    let g = c.door_gap;
+    let method = c
+        .method
+        .as_ref()
+        .and_then(|name| p.methods.iter().find(|m| &m.name == name));
+    let carcass = method.map(|m| m.carcass).unwrap_or_default();
+    let top_thickness = if carcass.top { t } else { 0.0 };
+    let go = c
+        .gola
+        .then(|| method.and_then(|m| m.gola).unwrap_or_default());
+    let rule = method.map_or(
+        super::DoorRule {
+            bottom: 0.0,
+            ..Default::default()
+        },
+        |m| m.doors,
+    );
+    let bottom = c.plinth + g - rule.bottom;
+    let top = match go {
+        Some(go) => c.height - top_thickness - go.strip + go.lip,
+        None => c.height - g + rule.top,
+    };
+    let dh = top - bottom;
+    let (dwx, dwz) = (
+        c.width_x - c.depth - dm - 2.0 * g,
+        c.width_z - c.depth - 2.0 * g,
+    );
+    if !(dwx > 0.0 && dwz > 0.0 && dh > 0.0) {
+        return Vec::new();
+    }
+    let clearance = if kind == HandleKind::Bar {
+        c.handle_length / 2.0 + 10.0
+    } else {
+        20.0
+    };
+    let y = if bottom + clearance > top - clearance {
+        bottom + dh / 2.0
+    } else {
+        match c.handle_position {
+            HandlePosition::Top => top - clearance,
+            HandlePosition::Middle => bottom + dh / 2.0,
+            HandlePosition::Bottom => bottom + clearance,
+        }
+    };
+    let o = c.position;
+    let mut out = Vec::new();
+    // X wing: the door face is z = depth + door thickness, the handle near the inner corner edge.
+    let (f, mut frame) = handle(kind, c.id, [0.0, 0.0, 0.0], c.handle_length, true, &model);
+    frame.origin = [
+        o[0] + c.depth + dm + g + HANDLE_EDGE,
+        o[1] + y,
+        o[2] + c.depth + dm,
+    ];
+    out.push((f, frame));
+    // Z wing: the door face is x = depth + door thickness; the frame turns local +Z to world +X.
+    let (f, _) = handle(kind, c.id, [0.0, 0.0, 0.0], c.handle_length, true, &model);
+    let frame = Frame {
+        origin: [
+            o[0] + c.depth + dm,
+            o[1] + y,
+            o[2] + c.depth + g + HANDLE_EDGE,
+        ],
+        x: [0.0, 0.0, -1.0],
+        y: [0.0, 1.0, 0.0],
+        z: [1.0, 0.0, 0.0],
+    };
+    out.push((f, frame));
     out
 }
 

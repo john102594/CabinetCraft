@@ -5123,6 +5123,13 @@ impl App {
                             }
                         });
                     }
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut m.carcass.top, t("Top panel"));
+                        ui.checkbox(&mut m.carcass.back, t("Back panel"));
+                        let name = ui.label(t("Rear rail, mm"));
+                        ui.add(egui::DragValue::new(&mut m.carcass.rear_rail).range(0.0..=300.0).speed(1.0))
+                            .labelled_by(name.id);
+                    });
                     if ui.button(t("Delete method")).clicked() {
                         remove = Some(i);
                     }

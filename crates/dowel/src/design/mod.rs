@@ -31,7 +31,7 @@ pub mod templates;
 pub use commands::{COMMANDS, Session};
 pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use hardware_catalog::{Hardware, Kind as HardwareKind};
-pub use methods::{DoorRule, DrawerRule, Gola, Method, Mount, Priority};
+pub use methods::{CarcassRule, DoorRule, DrawerRule, Gola, Method, Mount, Priority};
 pub use mount::{Anchor, Cleat, MountKind};
 pub use sliding::SlidingSystem;
 
@@ -244,6 +244,9 @@ pub struct Cabinet {
     /// Edge banding for front edges and doors (name from `edges`).
     #[serde(default)]
     pub edge: Option<String>,
+    /// Door edge banding; none — the cabinet edge banding is used on the door leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub door_edge: Option<String>,
     /// Plinth height, mm; 0 — no plinth.
     #[serde(default)]
     pub plinth: f64,
@@ -489,6 +492,30 @@ pub struct Corner {
     pub door_material: Option<String>,
     #[serde(default = "default_gap")]
     pub door_gap: f64,
+    /// Manufacturing method used by this unit (a name from the project's `methods`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// Gola profile instead of handles.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gola: bool,
+    /// Door style: flat (default), the handleless gola profile, a frame or a glass panel in a frame.
+    #[serde(default, skip_serializing_if = "DoorStyle::is_flat")]
+    pub style: DoorStyle,
+    /// Handle on the doors; none by default.
+    #[serde(default, skip_serializing_if = "HandleKind::is_none")]
+    pub handle: HandleKind,
+    /// Bar handle length, mm.
+    #[serde(
+        default = "default_handle_length",
+        skip_serializing_if = "is_default_handle_length"
+    )]
+    pub handle_length: f64,
+    /// Where the handle sits on a door.
+    #[serde(default, skip_serializing_if = "HandlePosition::is_top")]
+    pub handle_position: HandlePosition,
+    /// Handle model from the project or the catalogue; none — the handle kind's built-in model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle_hardware: Option<String>,
 }
 
 /// Free part: a board with an arbitrary contour — this is how parts from Bazis models get into the project.
@@ -1892,6 +1919,7 @@ pub fn furniture(p: &Project) -> Vec<(Furniture, Frame)> {
     // The mount against the wall or ceiling and the handles on the fronts.
     out.extend(p.cabinets.iter().flat_map(mount::views));
     out.extend(p.cabinets.iter().flat_map(|c| fronts::handles(p, c)));
+    out.extend(p.corners.iter().flat_map(|c| fronts::corner_handles(p, c)));
     out.extend(p.cabinets.iter().flat_map(|c| fronts::fittings(p, c)));
     out.extend(sliding::models(p));
     out
@@ -2138,6 +2166,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         None => None,
     };
     let priority = method.map_or(Priority::Sides, |m| m.priority);
+    let carcass = method.map(|m| m.carcass).unwrap_or_default();
+    let top_thickness = if carcass.top { t } else { 0.0 };
     if c.doors > 0 {
         p.cabinet_hardware(c, HardwareKind::Hinge)?;
     }
@@ -2151,7 +2181,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     // Door gap; the wider gap between drawer fronts that a gola profile needs is applied by the layout.
     let g = c.door_gap;
     let inner_w = w - 2.0 * t;
-    let inner_h = h - c.plinth - 2.0 * t;
+    let inner_h = h - c.plinth - t - top_thickness;
     if !(t > 0.0 && d > 0.0 && inner_w > 0.0 && inner_h > 0.0 && c.plinth >= 0.0) {
         return Err(format!(
             "size {w}×{h}×{d} with {t} mm boards and a {} mm plinth leaves no inner space",
@@ -2183,7 +2213,12 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         |name: &str, length: f64| rect(name, m, length, d, Texture::Horizontal, &[TOP], edge);
 
     // A back panel in grooves: where the grooves are and where the inner space (shelves, partitions, drawers) begins.
-    let back_material = c.back.as_ref().map(|n| p.material(n)).transpose()?;
+    // The method decides whether the carcass has a back panel at all.
+    let back_material = if carcass.back {
+        c.back.as_ref().map(|n| p.material(n)).transpose()?
+    } else {
+        None
+    };
     let groove = match (c.back_groove, back_material) {
         (Some(g), Some(bm)) => {
             let width = g.width.unwrap_or(bm.thickness + BackGroove::PLAY);
@@ -2245,7 +2280,12 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         p.priority_over(&format!("{}:{a}", c.id), &format!("{}:{b}", c.id))
             .unwrap_or(priority == Priority::TopBottom)
     };
-    let (top_left, top_right) = (joint("top", "left-side"), joint("top", "right-side"));
+    // Without a top panel the sides run to the top; the bottom rule still applies.
+    let (top_left, top_right) = if carcass.top {
+        (joint("top", "left-side"), joint("top", "right-side"))
+    } else {
+        (false, false)
+    };
     let (bottom_left, bottom_right) = (joint("bottom", "left-side"), joint("bottom", "right-side"));
     // The top and the bottom cover the sides they win over; each side stops at the panel above and below.
     let bottom = (
@@ -2289,13 +2329,44 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         [bottom.0, c.plinth, 0.0],
         [bottom.1 - bottom.0, t, d],
     )?;
-    add(
-        Kind::Body,
-        "top",
-        grooved(horizontal("Top panel", top.1 - top.0), false, false),
-        [top.0, h - t, 0.0],
-        [top.1 - top.0, t, d],
-    )?;
+    if carcass.top {
+        add(
+            Kind::Body,
+            "top",
+            grooved(horizontal("Top panel", top.1 - top.0), false, false),
+            [top.0, h - t, 0.0],
+            [top.1 - top.0, t, d],
+        )?;
+    }
+    // Structural strips at the back, top and bottom, between the sides (open carcass).
+    if carcass.rear_rail > 0.0 {
+        let rail = carcass.rear_rail;
+        let bottom_y = if !c.legs && c.plinth >= rail {
+            0.0
+        } else {
+            c.plinth + t
+        };
+        if bottom_y + rail > h - rail + 1e-9 {
+            return Err(format!(
+                "rear rails of {rail:.0} mm do not fit a {h:.0} mm cabinet"
+            ));
+        }
+        let rail_panel = |len: f64| rect("Back rail", m, len, rail, Texture::Horizontal, &[], None);
+        add(
+            Kind::Body,
+            "back-rail-top",
+            rail_panel(inner_w),
+            [t, h - rail, 0.0],
+            [inner_w, rail, t],
+        )?;
+        add(
+            Kind::Body,
+            "back-rail-bottom",
+            rail_panel(inner_w),
+            [t, bottom_y, 0.0],
+            [inner_w, rail, t],
+        )?;
+    }
     // Partitions and shelves stop at a grooved back panel.
     let inner_d = d - back_z;
     let vertical =
@@ -2574,6 +2645,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         return Err(error);
     }
     if !fronts.leaves.is_empty() {
+        // A door edge banding of its own, or the cabinet edge banding.
+        let door_edge = match &c.door_edge {
+            Some(_) => p.edge(&c.door_edge)?,
+            None => edge,
+        };
         // Each leaf in the cabinet's door style: one flat panel, or the stiles and rails of a frame.
         for leaf in &fronts.leaves {
             let parts = fronts::leaf_parts(c.door_style(), leaf, dm.thickness)?;
@@ -2586,7 +2662,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
                     part.size[1],
                     part.texture,
                     part.edges,
-                    edge,
+                    door_edge,
                 );
                 let role = if many {
                     format!("door:{}:{k}", leaf.index)
@@ -2599,7 +2675,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         // The two strips of the profile: a horizontal floor and the vertical back of the recess, both between the
         // sides and under the top panel.
         if let Some(go) = fronts.gola {
-            let ceiling = h - t;
+            let ceiling = h - top_thickness;
             let floor = ceiling - go.strip;
             add(
                 Kind::Body,
@@ -2648,9 +2724,17 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
     let m = p.material(&c.material)?;
     let edge = p.edge(&c.edge)?;
     let t = m.thickness;
+    let method = match &c.method {
+        Some(name) => Some(p.methods.iter().find(|m| &m.name == name).ok_or_else(|| {
+            format!("method “{name}” is not in the project: use method.use first")
+        })?),
+        None => None,
+    };
+    let carcass = method.map(|m| m.carcass).unwrap_or_default();
+    let top_thickness = if carcass.top { t } else { 0.0 };
     let (h, d, g) = (c.height, c.depth, c.door_gap);
     let (ax, bz) = (c.width_x - t, c.width_z - t);
-    let inner_h = h - c.plinth - 2.0 * t;
+    let inner_h = h - c.plinth - t - top_thickness;
     if !(ax >= d + 100.0 && bz >= d + 100.0 && inner_h > 0.0 && c.plinth >= 0.0) {
         return Err(format!(
             "the wings {}×{} must be at least 100 mm more than depth {d} plus the board; inner height {inner_h} mm",
@@ -2708,13 +2792,56 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         [0.0, c.plinth, 0.0],
         [ax, t, bz],
     )?;
-    add(
-        Kind::Body,
-        "top",
-        l_shape("Corner top"),
-        [0.0, h - t, 0.0],
-        [ax, t, bz],
-    )?;
+    if carcass.top {
+        add(
+            Kind::Body,
+            "top",
+            l_shape("Corner top"),
+            [0.0, h - t, 0.0],
+            [ax, t, bz],
+        )?;
+    }
+    // Structural strips at the back of both wings (open carcass).
+    if carcass.rear_rail > 0.0 {
+        let rail = carcass.rear_rail;
+        let bottom_y = if c.plinth >= rail { 0.0 } else { c.plinth + t };
+        if bottom_y + rail > h - rail + 1e-9 {
+            return Err(format!(
+                "rear rails of {rail:.0} mm do not fit a {h:.0} mm corner unit"
+            ));
+        }
+        if ax <= t || bz <= t {
+            return Err("the wings are too short for the rear rails".into());
+        }
+        add(
+            Kind::Body,
+            "back-rail-x-top",
+            rect("Back rail", m, ax - t, rail, Texture::Horizontal, &[], None),
+            [t, h - rail, 0.0],
+            [ax - t, rail, t],
+        )?;
+        add(
+            Kind::Body,
+            "back-rail-x-bottom",
+            rect("Back rail", m, ax - t, rail, Texture::Horizontal, &[], None),
+            [t, bottom_y, 0.0],
+            [ax - t, rail, t],
+        )?;
+        add(
+            Kind::Body,
+            "back-rail-z-top",
+            rect("Back rail", m, bz - t, rail, Texture::Vertical, &[], None),
+            [0.0, h - rail, t],
+            [t, rail, bz - t],
+        )?;
+        add(
+            Kind::Body,
+            "back-rail-z-bottom",
+            rect("Back rail", m, bz - t, rail, Texture::Vertical, &[], None),
+            [0.0, bottom_y, t],
+            [t, rail, bz - t],
+        )?;
+    }
     let sids = element_ids(&c.shelf_ids, c.shelves.len());
     for (si, &sh) in c.shelves.iter().enumerate() {
         if sh < 0.0 || sh + t > inner_h {
@@ -2762,7 +2889,9 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
             [t, c.plinth, bz - d],
         )?;
     }
-    if let Some(name) = &c.back {
+    if carcass.back
+        && let Some(name) = &c.back
+    {
         let bm = p.material(name)?;
         let bh = h - c.plinth;
         add(
@@ -2785,7 +2914,22 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
             Some(n) => p.material(n)?,
             None => m,
         };
-        let dh = h - c.plinth - 2.0 * g;
+        let rule = method.map_or(
+            DoorRule {
+                bottom: 0.0,
+                ..Default::default()
+            },
+            |m| m.doors,
+        );
+        let go = c
+            .gola
+            .then(|| method.and_then(|m| m.gola).unwrap_or_default());
+        let bottom = c.plinth + g - rule.bottom;
+        let top = match go {
+            Some(go) => h - top_thickness - go.strip + go.lip,
+            None => h - g + rule.top,
+        };
+        let dh = top - bottom;
         // The X-wing door starts past the Z-wing door so they don't collide in the inner corner.
         let (dwx, dwz) = (
             c.width_x - d - dm.thickness - 2.0 * g,
@@ -2794,31 +2938,171 @@ fn corner(p: &Project, c: &Corner, out: &mut Vec<Part>) -> Result<(), String> {
         if !(dwx > 0.0 && dwz > 0.0 && dh > 0.0) {
             return Err("the doors do not fit".into());
         }
-        let door = |w| {
+        let style = c.door_style();
+        // X wing: the flat leaf or the stiles and rails in the chosen style.
+        let x0 = d + dm.thickness + g;
+        let leaf = fronts::Front {
+            index: 0,
+            kind: fronts::FrontKind::Door,
+            x: x0,
+            y: bottom,
+            w: dwx,
+            h: dh,
+            z: d,
+        };
+        let parts = fronts::leaf_parts(style, &leaf, dm.thickness)?;
+        let many = parts.len() > 1;
+        for (k, part) in parts.into_iter().enumerate() {
+            let role = if many {
+                format!("door-x:{k}")
+            } else {
+                "door-x".into()
+            };
+            add(
+                Kind::Door,
+                &role,
+                rect(
+                    part.name,
+                    dm,
+                    part.size[0],
+                    part.size[1],
+                    part.texture,
+                    part.edges,
+                    edge,
+                ),
+                part.origin,
+                part.size,
+            )?;
+        }
+        // Z wing: the same leaf turned to the other wing (width runs along Z, thickness along X).
+        let z0 = d + g;
+        let z_door = |w: f64, h: f64| {
             rect(
                 "Door",
                 dm,
                 w,
-                dh,
+                h,
                 Texture::Vertical,
                 &[BOTTOM, LEFT, TOP, RIGHT],
                 edge,
             )
         };
-        add(
-            Kind::Door,
-            "door-x",
-            door(dwx),
-            [d + dm.thickness + g, c.plinth + g, d],
-            [dwx, dh, dm.thickness],
-        )?;
-        add(
-            Kind::Door,
-            "door-z",
-            door(dwz),
-            [d, c.plinth + g, d + g],
-            [dm.thickness, dh, dwz],
-        )?;
+        match style {
+            DoorStyle::Flat | DoorStyle::Gola => {
+                add(
+                    Kind::Door,
+                    "door-z",
+                    z_door(dwz, dh),
+                    [d, bottom, z0],
+                    [dm.thickness, dh, dwz],
+                )?;
+            }
+            DoorStyle::Frame | DoorStyle::Glass => {
+                let f = fronts::FRAME_WIDTH;
+                if !(dwz > 2.0 * f + 100.0 && dh > 2.0 * f + 100.0) {
+                    return Err(format!(
+                        "a {dwz:.0}×{dh:.0} mm door is too small for a {f:.0} mm frame: at least {:.0}×{:.0} mm is needed",
+                        2.0 * f + 100.0,
+                        2.0 * f + 100.0
+                    ));
+                }
+                let mut zparts = vec![
+                    fronts::LeafPart {
+                        name: "Door stile",
+                        origin: [d, bottom, z0],
+                        size: [dm.thickness, dh, f],
+                        texture: Texture::Vertical,
+                        edges: &[BOTTOM, LEFT, TOP],
+                    },
+                    fronts::LeafPart {
+                        name: "Door stile",
+                        origin: [d, bottom, z0 + dwz - f],
+                        size: [dm.thickness, dh, f],
+                        texture: Texture::Vertical,
+                        edges: &[BOTTOM, TOP, RIGHT],
+                    },
+                    fronts::LeafPart {
+                        name: "Door rail",
+                        origin: [d, bottom, z0 + f],
+                        size: [dm.thickness, f, dwz - 2.0 * f],
+                        texture: Texture::Horizontal,
+                        edges: &[BOTTOM],
+                    },
+                    fronts::LeafPart {
+                        name: "Door rail",
+                        origin: [d, bottom + dh - f, z0 + f],
+                        size: [dm.thickness, f, dwz - 2.0 * f],
+                        texture: Texture::Horizontal,
+                        edges: &[TOP],
+                    },
+                ];
+                if style == DoorStyle::Glass {
+                    zparts.push(fronts::LeafPart {
+                        name: "Glass panel",
+                        origin: [d, bottom + f, z0 + f],
+                        size: [dm.thickness, dh - 2.0 * f, dwz - 2.0 * f],
+                        texture: Texture::Default,
+                        edges: &[],
+                    });
+                }
+                for (k, part) in zparts.into_iter().enumerate() {
+                    add(
+                        Kind::Door,
+                        &format!("door-z:{k}"),
+                        rect(
+                            part.name,
+                            dm,
+                            part.size[2],
+                            part.size[1],
+                            part.texture,
+                            part.edges,
+                            edge,
+                        ),
+                        part.origin,
+                        part.size,
+                    )?;
+                }
+            }
+        }
+        // The gola profile on both wings: a horizontal floor and a vertical back inside the opening.
+        if let Some(go) = go {
+            let ceiling = h - top_thickness;
+            let floor = ceiling - go.strip;
+            let len_x = ax - d;
+            if len_x > 0.0 {
+                add(
+                    Kind::Body,
+                    "gola-x-floor",
+                    rect("Gola", m, len_x, go.strip, Texture::Horizontal, &[], edge),
+                    [d, floor - t, d - go.strip],
+                    [len_x, t, go.strip],
+                )?;
+                add(
+                    Kind::Body,
+                    "gola-x-back",
+                    rect("Gola", m, len_x, go.strip, Texture::Vertical, &[], edge),
+                    [d, floor, d - go.setback - t],
+                    [len_x, go.strip, t],
+                )?;
+            }
+            let len_z = bz - d;
+            if len_z > 0.0 {
+                add(
+                    Kind::Body,
+                    "gola-z-floor",
+                    rect("Gola", m, go.strip, len_z, Texture::Horizontal, &[], edge),
+                    [d - go.strip, floor - t, d],
+                    [go.strip, t, len_z],
+                )?;
+                add(
+                    Kind::Body,
+                    "gola-z-back",
+                    rect("Gola", m, len_z, go.strip, Texture::Vertical, &[], edge),
+                    [d - go.setback - t, floor, d],
+                    [t, go.strip, len_z],
+                )?;
+            }
+        }
     }
     Ok(())
 }

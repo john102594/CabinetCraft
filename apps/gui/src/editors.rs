@@ -931,6 +931,7 @@ pub fn cabinet_editor_at(
             ),
             ("back", "Back panel", c.back.clone(), false),
             ("edge", "Edge banding", c.edge.clone(), true),
+            ("door_edge", "Door edge banding", c.door_edge.clone(), true),
         ] {
             caption(ui, label);
             let picked = if banding {

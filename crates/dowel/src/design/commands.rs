@@ -117,7 +117,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "method.add",
-        "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null} — add or replace a method in the global library",
+        "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null, carcass?: {top?: true|false, back?: true|false, rear_rail?: mm}} — add or replace a method in the global library",
     ),
     ("method.set", "same as method.add"),
     (
@@ -163,7 +163,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "cabinet.add",
-        "template?: <template.list id> — the preset fills its fields and the rest overrides it; {width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_spaces?: [{section?: 0, bottom?: 0 — the space's floor above the bottom panel, like a shelf, heights: [front heights bottom up; 0 — auto]}] — one stack per space, a space runs from the floor or a shelf to the next shelf of its section or the top panel (replaces drawers), gola_top?: false — the profile between the fronts only, no strip above the top drawer, drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
+        "template?: <template.list id> — the preset fills its fields and the rest overrides it; {width, height, depth, material, name?, edge?, door_edge?: edge banding for the door leaves only, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_spaces?: [{section?: 0, bottom?: 0 — the space's floor above the bottom panel, like a shelf, heights: [front heights bottom up; 0 — auto]}] — one stack per space, a space runs from the floor or a shelf to the next shelf of its section or the top panel (replaces drawers), gola_top?: false — the profile between the fronts only, no strip above the top drawer, drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
     ),
     (
         "cabinet.set",
@@ -222,7 +222,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("countertop.remove", "{id}"),
     (
         "corner.add",
-        "{width_x, width_z, height, depth, material, edge?, plinth?, back?, shelves?: [heights], doors?: true, door_material?, door_gap?, position?: [x,y,z] of the back corner, name?} → {id}. An L-shaped corner unit: wings along X and Z from the room corner",
+        "{width_x, width_z, height, depth, material, edge?, plinth?, back?, shelves?: [heights], doors?: true, door_material?, door_gap?, method?, style?: flat|gola|glass|frame, handle?: none|bar|knob|gola, handle_length?, handle_position?: top|middle|bottom, handle_hardware?, position?: [x,y,z] of the back corner, name?} → {id}. An L-shaped corner unit: wings along X and Z from the room corner",
     ),
     ("corner.set", "{id, ...fields}"),
     ("corner.remove", "{id}"),
@@ -931,6 +931,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             {
                 return Err("gola: strip > 0, lip, setback and gap ≥ 0".into());
             }
+            if !(m.carcass.rear_rail.is_finite() && m.carcass.rear_rail >= 0.0) {
+                return Err("carcass: rear_rail must be zero or more, mm".into());
+            }
             let list = methods::upsert(m.clone())?;
             return Ok(json!({ "method": m, "revision": m.revision(), "methods": list }));
         }
@@ -1360,7 +1363,26 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "corner.add" | "corner.set" | "corner.remove" => {
             let id = pr.next_id();
-            return item(&mut pr.corners, id, cmd, p, "Corner unit");
+            let out = item(&mut pr.corners, id, cmd, p, "Corner unit")?;
+            if cmd != "corner.remove" {
+                let cid = if cmd == "corner.add" {
+                    out.get("id").and_then(Value::as_u64).unwrap_or(0) as u32
+                } else {
+                    idx(p, "id")? as u32
+                };
+                let (method, hardware) = {
+                    let c = pr
+                        .corners
+                        .iter_mut()
+                        .find(|c| c.id == cid)
+                        .ok_or_else(|| format!("Corner unit: no number {cid}"))?;
+                    c.apply_fronts(p);
+                    (c.method.clone(), c.handle_hardware.clone())
+                };
+                ensure_method(pr, method.as_deref())?;
+                ensure_hardware(pr, None, None, hardware.as_deref())?;
+            }
+            return Ok(out);
         }
         "panel.add" => return panel_add(pr, p),
         "panel.fill" => return panel_fill(pr, p),

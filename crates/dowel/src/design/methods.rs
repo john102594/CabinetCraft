@@ -101,6 +101,28 @@ impl Default for Gola {
     }
 }
 
+/// Carcass construction rules, mm: top panel, back panel and the structural strip at the back.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default)]
+pub struct CarcassRule {
+    /// Top panel over the cabinet; false — open top (a countertop or marble closes it).
+    pub top: bool,
+    /// Back panel; false — open back, no panel even if the cabinet names a back material.
+    pub back: bool,
+    /// Height of the structural strip at the back, top and bottom, mm; 0 — none.
+    pub rear_rail: f64,
+}
+
+impl Default for CarcassRule {
+    fn default() -> Self {
+        CarcassRule {
+            top: true,
+            back: true,
+            rear_rail: 0.0,
+        }
+    }
+}
+
 /// A named manufacturing method.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
@@ -112,6 +134,8 @@ pub struct Method {
     pub drawers: DrawerRule,
     /// Some — the fronts are handleless with this profile.
     pub gola: Option<Gola>,
+    /// How the carcass is built: top panel, back panel and rear rails.
+    pub carcass: CarcassRule,
 }
 
 impl Method {
