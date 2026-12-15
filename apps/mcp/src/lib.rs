@@ -1,8 +1,12 @@
 //! CabinetCraft MCP server: JSON-RPC 2.0 over stdio, one message per line.
 //! An AI agent designs furniture with the same commands as the window and the CLI (`Session::execute`).
 
+// The tool list is one large `json!` literal.
+#![recursion_limit = "256"]
+
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, mpsc};
 
 use cabinetcraft_core::assembly::{self, Assembly};
 use cabinetcraft_core::design::{self, Kind, Project, Session};
@@ -15,31 +19,149 @@ use cabinetcraft_core::partlib;
 use cabinetcraft_core::render_doc;
 use serde_json::{Value, json};
 
+mod fast;
+
 const PROTOCOL: &str = "2025-06-18";
 
 /// Serve MCP over stdin/stdout until the client goes away.
+///
+/// A small pool of workers handles the requests. The tools that work on a path of their own —
+/// `template_build`, `part_build`, `project_build`, `scene`, and render, PDF and export with
+/// `source` — run together; the tools of the open document take the server one at a time, and
+/// two writes to the same file wait for each other. JSON-RPC matches replies by `id`, so they
+/// may come back in any order.
 pub fn serve() {
-    let mut server = Server::default();
+    let shared = Arc::new(Shared {
+        server: Mutex::new(Server::default()),
+        paths: PathLocks::default(),
+        out: Mutex::new(std::io::stdout()),
+    });
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2)
+        .clamp(2, 8);
+    let mut senders = Vec::with_capacity(workers);
+    let mut handles = Vec::with_capacity(workers);
+    for _ in 0..workers {
+        let (tx, rx) = mpsc::channel::<String>();
+        let shared = Arc::clone(&shared);
+        handles.push(std::thread::spawn(move || {
+            for line in rx {
+                let Some(reply) = handle_line(&shared, &line) else {
+                    continue;
+                };
+                let mut out = shared.out.lock().unwrap_or_else(|e| e.into_inner());
+                // Write error — the client is gone, stop this worker.
+                if writeln!(out, "{reply}").and_then(|_| out.flush()).is_err() {
+                    break;
+                }
+            }
+        }));
+        senders.push(tx);
+    }
     let stdin = std::io::stdin();
-    let mut out = std::io::stdout().lock();
-    for line in stdin.lock().lines() {
+    for (i, line) in stdin.lock().lines().enumerate() {
         let Ok(line) = line else { break };
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => server.handle(&msg),
-            Err(e) => Some(
-                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}}),
-            ),
-        };
-        if let Some(r) = reply {
-            // Write error — the client is gone, exit.
-            if writeln!(out, "{r}").and_then(|_| out.flush()).is_err() {
-                break;
-            }
-        }
+        let _ = senders[i % senders.len()].send(line);
     }
+    drop(senders);
+    for handle in handles {
+        let _ = handle.join();
+    }
+}
+
+/// State shared by the workers.
+struct Shared {
+    /// The server of the open document: one request at a time.
+    server: Mutex<Server>,
+    /// One lock per file path for the path-addressed tools.
+    paths: PathLocks,
+    out: Mutex<std::io::Stdout>,
+}
+
+/// Per-path locks: two calls writing the same file wait for each other; different files go on.
+#[derive(Default)]
+struct PathLocks {
+    locks: Mutex<std::collections::HashMap<PathBuf, Arc<Mutex<()>>>>,
+}
+
+impl PathLocks {
+    /// The lock of `path`, created on first use. Relative paths are resolved against the
+    /// current directory and the parent folder is canonicalized, so `a/../b` and `b` meet.
+    fn lock(&self, path: &std::path::Path) -> Arc<Mutex<()>> {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir()
+                .map(|d| d.join(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        };
+        let key = match (abs.parent(), abs.file_name()) {
+            (Some(parent), Some(name)) => match std::fs::canonicalize(parent) {
+                Ok(dir) => dir.join(name),
+                Err(_) => abs.clone(),
+            },
+            _ => abs.clone(),
+        };
+        let mut locks = self.locks.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::clone(locks.entry(key).or_default())
+    }
+}
+
+/// One request line in, one reply line out (or none for a notification).
+fn handle_line(shared: &Shared, line: &str) -> Option<String> {
+    let msg: Value = match serde_json::from_str(line) {
+        Ok(msg) => msg,
+        Err(e) => {
+            return Some(
+                json!({"jsonrpc": "2.0", "id": null, "error": {"code": -32700, "message": e.to_string()}})
+                    .to_string(),
+            );
+        }
+    };
+    // Notifications (no id) need no response.
+    let id = msg.get("id")?.clone();
+    let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
+    let params = msg.get("params").cloned().unwrap_or(json!({}));
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "cabinetcraft", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": "Cabinet furniture design and sheet cutting. First add a material (material.add) and an edge banding (edge.add), \
+                             then a cabinet (cabinet.add), shelves and partitions. Check the result with render_front, parts, cut. \
+                             A whole room of several parts is a project document: preface files with template_build/part_build and project_build by path, or assembly_new/assembly_open (.cabprj) with assembly_command. \
+                             The *_build and scene tools work without an open document and can run in parallel on different files."
+        })),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or(json!({}));
+            Ok(match call_tool(shared, name, &args) {
+                Ok(content) => json!({"content": content}),
+                // Messages from the project come in English; translated here if Russian is on.
+                Err(e) => json!({"content": text(t(&e)), "isError": true}),
+            })
+        }
+        _ => Err(json!({"code": -32601, "message": format!("unknown method {method}")})),
+    };
+    Some(match result {
+        Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}).to_string(),
+        Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}).to_string(),
+    })
+}
+
+/// Runs a tool: the path-addressed ones by themselves, the rest on the open document.
+fn call_tool(shared: &Shared, name: &str, args: &Value) -> ToolResult {
+    if let Some(r) = fast::call(shared, name, args) {
+        return r;
+    }
+    let mut server = shared.server.lock().unwrap_or_else(|e| e.into_inner());
+    server.call(name, args)
 }
 
 struct Server {
@@ -106,6 +228,35 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "project_save", "description": "Save the part document to .cabprt. Without path — to the file it was opened from.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
+        {"name": "template_build", "description": "Create a part file (.cabprt) by path from a template.list preset (template: the preset id) or by copying a library part (template: the path of a .cabprt). Works without an open document and can run in parallel with other file tools. overrides are merged over the preset's add parameters (width, height, depth, doors, drawers, door_material, edge, ...). Returns {path, name, parts}.",
+         "inputSchema": {"type": "object", "properties": {
+             "template": {"type": "string", "description": "a template.list id or the path of a .cabprt to copy"},
+             "path": {"type": "string", "description": "where to write the .cabprt"},
+             "material": {"type": "string", "description": "board material from the material library"},
+             "overrides": {"type": "object", "description": "fields that override the preset"}}, "required": ["template", "path"]}},
+        {"name": "part_build", "description": "Build or edit a part file (.cabprt) by path: open it (or start from base, or a new document named name), run commands in order and save it atomically. A failing command names itself and leaves the file as it was. check adds the model warnings to the summary. Works without an open document and can run in parallel with other file tools.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "the .cabprt to build or edit"},
+             "base": {"type": "string", "description": "a .cabprt to start from when path does not exist"},
+             "name": {"type": "string", "description": "name of a new document"},
+             "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}, "description": "commands in order: material.add, cabinet.add (accepts template), shelf.add, ..."},
+             "check": {"type": "boolean", "description": "add the model warnings to the summary (yes by default)"}}, "required": ["path"]}},
+        {"name": "project_build", "description": "Build or update a project document (.cabprj) by path from a list of modules in one call: each item is an existing part (path) or a template preset (template; its .cabprt is created at module_path, default parts/<name>.cabprt next to the project, unless the file exists), placed with position or next_to {id, side, gap}, with per-instance overrides. After the items, commands run on the assembly (group.add, run.countertop, run.plinth, wall.add, ...). Saved once at the end; a failure leaves the file as it was. Works without an open document and can run in parallel with other file tools.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "the .cabprj to build or update"},
+             "name": {"type": "string", "description": "name of a new project"},
+             "client": {"type": "string"},
+             "items": {"type": "array", "items": {"type": "object", "properties": {
+                 "path": {"type": "string", "description": "an existing .cabprt to place"},
+                 "template": {"type": "string", "description": "a template.list preset to build and place"},
+                 "module_path": {"type": "string", "description": "where the preset's .cabprt goes"},
+                 "name": {"type": "string"}, "material": {"type": "string"},
+                 "position": {"type": "array", "items": {"type": "number"}},
+                 "next_to": {"type": "object", "properties": {"id": {"type": "integer"}, "side": {"type": "string", "enum": ["left", "right", "back", "front"]}, "gap": {"type": "number"}}},
+                 "overrides": {"type": "object"}, "rebuild": {"type": "boolean"}}}},
+             "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}}}, "required": ["path"]}},
+        {"name": "scene", "description": "Compact scene of a document on disk: a project (.cabprj) with every instance (position, rotation, bounds, source, materials), groups and total bounds, or a part (.cabprt) with its part count and materials. Works without an open document.",
+         "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}},
         {"name": "assembly_new", "description": "Create a project document (.cabprj): several placed parts, the room (walls, floors), the cut workspace and the estimate. Parts are placed as frozen snapshots of their .cabprt files with assembly_command instance.add. The open part document is closed.",
          "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "client": {"type": "string"}}, "required": ["name"]}},
         {"name": "assembly_open", "description": "Open a project document (.cabprj): parts placed in the room, walls, floors, cut runs and the estimate. The open part document is closed.",
@@ -113,22 +264,27 @@ fn tools() -> Value {
         {"name": "assembly_save", "description": "Save the project document to .cabprj. Without path — to the file it was opened from.",
          "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
         {"name": "assembly_command", "description": format!(
-            "Run a command on the project document. Sizes in mm. The part file is never changed: an instance keeps an embedded snapshot, and instance.set changes only its overrides. Commands:{project_commands}"),
+            "Run a command on the project document. Sizes in mm. The part file is never changed: an instance keeps an embedded snapshot, and instance.set changes only its overrides. Pass one {{command, params}} or a list in commands (run in order, all or nothing: a failure leaves the document as it was and names the failing command). instance.add accepts the instance.set overrides and next_to {{id, side, gap}} in the same call. Commands:{project_commands}"),
          "inputSchema": {"type": "object", "properties": {
-             "command": {"type": "string"}, "params": {"type": "object"}}, "required": ["command"]}},
-        {"name": "assembly_parts", "description": "The parts of the project document: No., name, material, cut length×width×thickness, owner (instance, wall or floor).",
-         "inputSchema": {"type": "object", "properties": {}}},
+             "command": {"type": "string"}, "params": {"type": "object"},
+             "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}}}}},
+        {"name": "assembly_parts", "description": "The parts of the project document: No., name, material, cut length×width×thickness, owner (instance, wall or floor). summary returns only the counts and the parts per material.",
+         "inputSchema": {"type": "object", "properties": {
+             "summary": {"type": "boolean", "description": "counts and parts per material only"}}}},
         {"name": "assembly_status", "description": "Every placed part against its source .cabprt: snapshot (no file), current, changed on disk, missing or invalid.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "assembly_validate", "description": "Check the project document: overlapping instances and parts changed on disk.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "command", "description": format!(
             "Run a command on the project. Sizes in mm. Cabinet axes: X right, Y up, Z towards the front. \
-             A change after which the product cannot be built is refused with an explanation. Commands:{commands}"),
+             A change after which the product cannot be built is refused with an explanation. Pass one {{command, params}} or a list in commands (run in order as one undo step; a failure leaves the project as it was and names the failing command). dry_run validates and returns the result without changing the document. Commands:{commands}"),
          "inputSchema": {"type": "object", "properties": {
-             "command": {"type": "string"}, "params": {"type": "object"}}, "required": ["command"]}},
-        {"name": "parts", "description": "The parts list: No., name, material, cut length×width×thickness, edge banding.",
-         "inputSchema": {"type": "object", "properties": {}}},
+             "command": {"type": "string"}, "params": {"type": "object"},
+             "commands": {"type": "array", "items": {"type": "object", "properties": {"command": {"type": "string"}, "params": {"type": "object"}}}},
+             "dry_run": {"type": "boolean", "description": "validate without changing the project"}}}},
+        {"name": "parts", "description": "The parts list: No., name, material, cut length×width×thickness, edge banding. summary returns only the counts and the parts per material.",
+         "inputSchema": {"type": "object", "properties": {
+             "summary": {"type": "boolean", "description": "counts and parts per material only"}}}},
         {"name": "smeta", "description": "Material usage: boards (m²), edge banding (m) and hardware from Bazis models (pcs), like the Bazis estimate.",
          "inputSchema": {"type": "object", "properties": {}}},
         {"name": "budget", "description": "Estimate of the open document (a part or a project document): boards (m²), edge banding (m), hardware (pcs) and cutting (sheets) with prices, and the totals.",
@@ -153,19 +309,26 @@ fn tools() -> Value {
              "path": {"type": "string", "description": "where to write the PDF"},
              "client": {"type": "string", "description": "printed on the cover"},
              "pages": {"type": "string", "description": "comma separated: portada, renders, planos; the cutting maps are always printed (all by default)"},
-             "renders": {"type": "array", "items": {"type": "string"}, "description": "closed and open PNG pictures for the views sheet"}}, "required": ["path"]}},
+             "renders": {"type": "array", "items": {"type": "string"}, "description": "closed and open PNG pictures for the views sheet"},
+             "source": {"type": "string", "description": ".cabprt or .cabprj to print instead of the open document; needs no open document"}}, "required": ["path"]}},
         {"name": "export", "description": "Save a document: cards_html (cutting maps and “Panels for production”), raskroy_xml (a BAZIS-Raskroy project), spec_csv, smeta_csv, b3d (a Bazis-Mebelshchik model from your project), drawings_html (assembly and part drawings with holes), obj (a 3D model for visualisation, with a .mtl next to it).",
          "inputSchema": {"type": "object", "properties": {
              "kind": {"type": "string", "enum": ["cards_html", "raskroy_xml", "spec_csv", "smeta_csv", "b3d", "drawings_html", "obj"]},
              "path": {"type": "string"},
-             "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine of the cutting maps in cards_html (default: optimizer)"}}, "required": ["kind", "path"]}},
-        {"name": "render_iso", "description": "A 3D picture (PNG, axonometric from front-right-top) of the project or a Bazis model.",
+             "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine of the cutting maps in cards_html (default: optimizer)"},
+             "source": {"type": "string", "description": ".cabprt or .cabprj to export instead of the open document; needs no open document"}}, "required": ["kind", "path"]}},
+        {"name": "render_iso", "description": "A 3D picture (PNG, axonometric from front-right-top) of the project or a Bazis model. source reads a .cabprt/.cabprj by path with no open document; path writes the PNG there; return \"path\" answers with the file path only.",
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (900 by default)"},
-             "doors": {"type": "boolean", "description": "draw doors and fronts (yes by default)"}}}},
-        {"name": "render_photo", "description": "A photorealistic PNG of the open document, rendered by the native helper: closed or open doors and drawers. The document must be saved. Writes the picture and returns it.",
+             "doors": {"type": "boolean", "description": "draw doors and fronts (yes by default)"},
+             "source": {"type": "string", "description": ".cabprt or .cabprj to draw instead of the open document"},
+             "path": {"type": "string", "description": "where to write the PNG"},
+             "return": {"type": "string", "enum": ["image", "path"], "description": "image inline (default) or the path only"}}}},
+        {"name": "render_photo", "description": "A photorealistic PNG of the open document, rendered by the native helper: closed or open doors and drawers. The document must be saved. Writes the picture and returns it; return \"path\" answers with the path only, source renders a saved .cabprt/.cabprj by path with no open document.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string", "description": "where to write the PNG"},
+             "source": {"type": "string", "description": "a saved .cabprt or .cabprj to render instead of the open document"},
+             "return": {"type": "string", "enum": ["image", "path"], "description": "image inline (default) or the path only"},
              "open": {"type": "boolean", "description": "open doors and drawers (closed by default)"},
              "view": {"type": "string", "enum": ["three_quarter", "front"], "description": "camera preset (three_quarter by default)"},
              "width": {"type": "integer", "description": "picture width, pixels (1600 by default)"},
@@ -175,10 +338,13 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
              "source": {"type": "string", "description": "the script text"},
              "path": {"type": "string", "description": "or a path to a .js file; its folder is the sandbox for the script's files"}}}},
-        {"name": "render_front", "description": "A front view picture (PNG) of the project or a Bazis model: carcass beige, doors light blue and translucent, back panel grey.",
+        {"name": "render_front", "description": "A front view picture (PNG) of the project or a Bazis model: carcass beige, doors light blue and translucent, back panel grey. source reads a .cabprt/.cabprj by path with no open document; path writes the PNG there; return \"path\" answers with the file path only.",
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (800 by default)"},
-             "doors": {"type": "boolean", "description": "draw doors (yes by default)"}}}},
+             "doors": {"type": "boolean", "description": "draw doors (yes by default)"},
+             "source": {"type": "string", "description": ".cabprt or .cabprj to draw instead of the open document"},
+             "path": {"type": "string", "description": "where to write the PNG"},
+             "return": {"type": "string", "enum": ["image", "path"], "description": "image inline (default) or the path only"}}}},
         {"name": "drawing_new", "description": "Create a drawing document (.cabdraw): sheets with orthographic views of a part or project, dimensions, notes and a title block. The .cabdraw extension is added when the path has none. It is a file on disk: the open part or project document is not touched.",
          "inputSchema": {"type": "object", "properties": {
              "path": {"type": "string"}, "source": {"type": "string", "description": ".cabprt or .cabprj file the views are built from"}, "name": {"type": "string"}}, "required": ["path", "source"]}},
@@ -223,40 +389,6 @@ fn tools() -> Value {
 }
 
 impl Server {
-    fn handle(&mut self, msg: &Value) -> Option<Value> {
-        let id = msg.get("id").cloned();
-        let method = msg.get("method").and_then(Value::as_str).unwrap_or("");
-        let params = msg.get("params").cloned().unwrap_or(json!({}));
-        // Notifications (no id) need no response.
-        let id = id?;
-        let result = match method {
-            "initialize" => Ok(json!({
-                "protocolVersion": params.get("protocolVersion").and_then(Value::as_str).unwrap_or(PROTOCOL),
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "cabinetcraft", "version": env!("CARGO_PKG_VERSION")},
-                "instructions": "Cabinet furniture design and sheet cutting. First add a material (material.add) and an edge banding (edge.add), \
-                                 then a cabinet (cabinet.add), shelves and partitions. Check the result with render_front, parts, cut. \
-                                 A whole room of several parts is a project document: assembly_new/assembly_open (.cabprj) with assembly_command."
-            })),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({"tools": tools()})),
-            "tools/call" => {
-                let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-                let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                Ok(match self.call(name, &args) {
-                    Ok(content) => json!({"content": content}),
-                    // Messages from the project come in English; translated here if Russian is on.
-                    Err(e) => json!({"content": text(t(&e)), "isError": true}),
-                })
-            }
-            _ => Err(json!({"code": -32601, "message": format!("unknown method {method}")})),
-        };
-        Some(match result {
-            Ok(r) => json!({"jsonrpc": "2.0", "id": id, "result": r}),
-            Err(e) => json!({"jsonrpc": "2.0", "id": id, "error": e}),
-        })
-    }
-
     fn refresh(&mut self) {
         if let Some(s) = &self.session {
             self.job = Job::from_project(s.project.clone());
@@ -498,7 +630,38 @@ impl Server {
                 let s = self.session.as_mut().ok_or_else(|| {
                     t("a Bazis model is open — it is read-only; create a project with project_new")
                 })?;
-                let out = s.execute(str_arg("command")?, a.get("params").unwrap_or(&json!({})))?;
+                let dry = a.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+                if let Some(list) = a.get("commands").and_then(Value::as_array) {
+                    // A batch runs on a copy and is committed as one undo step: a failure at
+                    // any command leaves the project as it was and names that command.
+                    let mut tmp = Session::new(s.project.clone());
+                    let mut results = Vec::with_capacity(list.len());
+                    for (i, c) in list.iter().enumerate() {
+                        let cmd = c.get("command").and_then(Value::as_str).ok_or_else(|| {
+                            t(format!("command {}: “command” is required", i + 1))
+                        })?;
+                        let params = c.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let out = if dry {
+                            tmp.preview(cmd, &params)
+                        } else {
+                            tmp.execute(cmd, &params)
+                        }
+                        .map_err(|e| format!("{cmd}: {e}"))?;
+                        results.push(json!({"command": cmd, "result": out}));
+                    }
+                    if !dry {
+                        s.apply_project(tmp.project)?;
+                        self.refresh();
+                    }
+                    return Ok(json_text(json!({"results": results})));
+                }
+                let cmd = str_arg("command")?;
+                let params = a.get("params").cloned().unwrap_or_else(|| json!({}));
+                let out = if dry {
+                    s.preview(cmd, &params)?
+                } else {
+                    s.execute(cmd, &params)?
+                };
                 self.refresh();
                 Ok(text(if out.is_null() {
                     "ok".into()
@@ -508,6 +671,21 @@ impl Server {
             }
             "parts" => {
                 let job = self.current_job()?;
+                if a.get("summary").and_then(Value::as_bool).unwrap_or(false) {
+                    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+                    for p in &job.panels {
+                        *counts
+                            .entry(panel::material_name(&p.material).to_string())
+                            .or_default() += 1;
+                    }
+                    let materials: Vec<Value> = counts
+                        .into_iter()
+                        .map(|(material, parts)| json!({"material": material, "parts": parts}))
+                        .collect();
+                    return Ok(json_text(
+                        json!({"parts": job.panels.len(), "materials": materials}),
+                    ));
+                }
                 let mut t = String::from(
                     "No. | name | material | length × width × thickness | edge banding L1/L2/W1/W2\n",
                 );
@@ -594,92 +772,13 @@ impl Server {
                 Ok(text(if t.is_empty() { "No parts.".into() } else { t }))
             }
             "document_pdf" => {
-                let path = PathBuf::from(str_arg("path")?);
-                let client = a
-                    .get("client")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let pages = match a.get("pages").and_then(Value::as_str) {
-                    Some(list) => cabinetcraft_core::document::Pages::parse(list)?,
-                    None => cabinetcraft_core::document::Pages::default(),
-                };
-                let mut renders: Vec<PathBuf> = a
-                    .get("renders")
-                    .and_then(Value::as_array)
-                    .map(|list| {
-                        list.iter()
-                            .filter_map(|v| v.as_str())
-                            .map(PathBuf::from)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                // Without pictures, render the two views from the open file: the document is
-                // the same the CLI writes (cover, views, plans, maps).
-                if pages.renders
-                    && renders.len() < 2
-                    && let Some(source) = self.path.as_ref().or(self.assembly_path.as_ref())
-                {
-                    renders = cabinetcraft_cli::document_renders(&source.to_string_lossy());
-                }
-                let options = cabinetcraft_core::document::Options {
-                    client,
-                    pages,
-                    renders,
-                };
                 let job = self.current_job()?;
-                let data = cabinetcraft_core::document::pdf(&job, &options)?;
-                ensure_parent(&path)?;
-                cabinetcraft_core::write(&path, data)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok(text(t(format!("Document: {}", path.display()))))
+                let source = self.path.clone().or_else(|| self.assembly_path.clone());
+                fast::document_pdf(a, &job, source.as_deref())
             }
             "export" => {
-                let path = PathBuf::from(str_arg("path")?);
                 let job = self.current_job()?;
-                let p = self.params(a)?;
-                let bytes =
-                    match str_arg("kind")? {
-                        "cards_html" => {
-                            let engine = cabinetcraft_core::cut::engine_arg(a)?;
-                            let cuts = job::cut_with(engine, &job, |m| job.params(m, p));
-                            job::document(&job, &cuts).into_bytes()
-                        }
-                        "raskroy_xml" => {
-                            cabinetcraft_core::raskroy::project_xml(&job.name, &job.panels, |m| {
-                                job.sheet(m, p.sheet)
-                            })
-                        }
-                        "spec_csv" => {
-                            cabinetcraft_core::report::spec_csv(&panel::spec(&job.panels))
-                                .into_bytes()
-                        }
-                        "smeta_csv" => cabinetcraft_core::report::materials_csv(&job.estimate(1.2))
-                            .into_bytes(),
-                        "drawings_html" => cabinetcraft_core::report::document_html(
-                            &job.name,
-                            &cabinetcraft_core::drawing::drawings(&job::parts(&job)?, &job.name),
-                            "",
-                        )
-                        .into_bytes(),
-                        "b3d" => cabinetcraft_core::export::b3d(job.project.as_ref().ok_or_else(
-                            || t("b3d is written from your own project: open or import one"),
-                        )?)?,
-                        "obj" => {
-                            cabinetcraft_core::obj::save(
-                                &path,
-                                &job::parts(&job)?,
-                                job.project.as_ref(),
-                                &job.name,
-                            )?;
-                            return Ok(text(t(format!("Saved: {}", path.display()))));
-                        }
-                        k => return Err(t(format!("unknown document kind “{k}”"))),
-                    };
-                ensure_parent(&path)?;
-                cabinetcraft_core::write(&path, bytes)
-                    .map_err(|e| format!("{}: {e}", path.display()))?;
-                Ok(text(t(format!("Saved: {}", path.display()))))
+                fast::export(a, &job)
             }
             "run_script" => {
                 let s = self
@@ -726,83 +825,21 @@ impl Server {
             }
             "render_front" => {
                 let job = self.current_job()?;
-                let parts = job::parts(&job)?;
-                let width = a
-                    .get("width")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(800)
-                    .clamp(100, 4000) as u32;
-                let doors = a.get("doors").and_then(Value::as_bool).unwrap_or(true);
-                let png = render_front(&parts, width, doors)?;
-                Ok(vec![
-                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
-                ])
+                fast::render_view_job("render_front", a, &job)
             }
             "render_iso" => {
                 let job = self.current_job()?;
-                let parts = job::parts(&job)?;
-                let width = a
-                    .get("width")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(900)
-                    .clamp(100, 4000) as u32;
-                let doors = a.get("doors").and_then(Value::as_bool).unwrap_or(true);
-                let png = render_iso(&parts, width, doors)?;
-                Ok(vec![
-                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
-                ])
+                fast::render_view_job("render_iso", a, &job)
             }
             "render_photo" => {
-                let out = PathBuf::from(str_arg("path")?);
                 let source = self
                     .path
-                    .as_ref()
-                    .or(self.assembly_path.as_ref())
-                    .ok_or_else(|| t("save the document first: the render reads the file on disk"))?
-                    .clone();
-                let width = a
-                    .get("width")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1600)
-                    .clamp(320, 4000) as u32;
-                let height = a
-                    .get("height")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(1000)
-                    .clamp(200, 4000) as u32;
-                let open = a.get("open").and_then(Value::as_bool).unwrap_or(false);
-                let view = a
-                    .get("view")
-                    .and_then(Value::as_str)
-                    .unwrap_or("three_quarter");
-                let mut options = cabinetcraft_cli::render::RenderOptions {
-                    width,
-                    height,
-                    ..Default::default()
-                };
-                match view {
-                    "" | "three_quarter" => {}
-                    "front" => options.front = true,
-                    other => {
-                        return Err(t(format!("unknown view “{other}”: three_quarter or front")));
-                    }
-                }
-                if let Some(ss) = a.get("supersample").and_then(Value::as_u64) {
-                    options.supersample = Some(ss.clamp(1, 8) as u32);
-                }
-                if open {
-                    options.open_doors = 1.0;
-                    options.open_drawers = 1.0;
-                }
-                if let Some(dir) = out.parent() {
-                    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                }
-                cabinetcraft_cli::render::run_source(&source, &out, &options)?;
-                let png = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-                Ok(vec![
-                    json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
-                    json!({"type": "text", "text": t(format!("Render: {}", out.display()))}),
-                ])
+                    .clone()
+                    .or_else(|| self.assembly_path.clone())
+                    .ok_or_else(|| {
+                        t("save the document first: the render reads the file on disk")
+                    })?;
+                fast::render_photo(a, &source)
             }
             "assembly_new" => {
                 if self.live.is_some() {
@@ -854,6 +891,23 @@ impl Server {
             }
             "assembly_command" => {
                 let asm = self.assembly.as_mut().ok_or_else(no_project_document)?;
+                if let Some(list) = a.get("commands").and_then(Value::as_array) {
+                    // All or nothing: the batch runs on a copy and a failure leaves the open
+                    // assembly as it was.
+                    let mut next = asm.clone();
+                    let mut results = Vec::with_capacity(list.len());
+                    for (i, c) in list.iter().enumerate() {
+                        let cmd = c.get("command").and_then(Value::as_str).ok_or_else(|| {
+                            t(format!("command {}: “command” is required", i + 1))
+                        })?;
+                        let params = c.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let out = assembly::execute(&mut next, cmd, &params)
+                            .map_err(|e| format!("{cmd}: {e}"))?;
+                        results.push(json!({"command": cmd, "result": out}));
+                    }
+                    *asm = next;
+                    return Ok(json_text(json!({"results": results})));
+                }
                 let out = assembly::execute(
                     asm,
                     str_arg("command")?,
@@ -864,6 +918,23 @@ impl Server {
             "assembly_parts" => {
                 let asm = self.assembly.as_ref().ok_or_else(no_project_document)?;
                 let parts = asm.parts()?;
+                if a.get("summary").and_then(Value::as_bool).unwrap_or(false) {
+                    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+                    for p in &parts {
+                        *counts
+                            .entry(panel::material_name(&p.panel.material).to_string())
+                            .or_default() += 1;
+                    }
+                    let materials: Vec<Value> = counts
+                        .into_iter()
+                        .map(|(material, parts)| json!({"material": material, "parts": parts}))
+                        .collect();
+                    return Ok(json_text(json!({
+                        "parts": parts.len(),
+                        "instances": asm.instances.len(),
+                        "materials": materials,
+                    })));
+                }
                 let mut s =
                     String::from("No. | name | material | length × width × thickness | owner\n");
                 for (i, p) in parts.iter().enumerate() {
@@ -1177,22 +1248,27 @@ impl Server {
     }
 
     fn params(&self, a: &Value) -> Result<Params, String> {
-        let sheet = a
-            .get("sheet")
-            .and_then(Value::as_array)
-            .and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
-        let p = Params {
-            sheet: sheet.unwrap_or((2800.0, 2070.0)),
-            kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(5.0),
-            trim: a.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
-        };
-        if !p.is_valid() {
-            return Err(t(
-                "the sheet must have a positive size and the kerf and trim cannot be negative",
-            ));
-        }
-        Ok(p)
+        params_arg(a)
     }
+}
+
+/// Nesting parameters from the tool arguments: `sheet`, `kerf` and `trim`.
+fn params_arg(a: &Value) -> Result<Params, String> {
+    let sheet = a
+        .get("sheet")
+        .and_then(Value::as_array)
+        .and_then(|v| Some((v.first()?.as_f64()?, v.get(1)?.as_f64()?)));
+    let p = Params {
+        sheet: sheet.unwrap_or((2800.0, 2070.0)),
+        kerf: a.get("kerf").and_then(Value::as_f64).unwrap_or(5.0),
+        trim: a.get("trim").and_then(Value::as_f64).unwrap_or(10.0),
+    };
+    if !p.is_valid() {
+        return Err(t(
+            "the sheet must have a positive size and the kerf and trim cannot be negative",
+        ));
+    }
+    Ok(p)
 }
 
 /// Tools that read or change the project document (`.cabprj`).
