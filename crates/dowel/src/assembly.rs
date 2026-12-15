@@ -1376,7 +1376,42 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 pos,
                 rot,
             )?;
-            Ok(json!({"id": id}))
+            // Overrides of `instance.set` in the same call, and placement against another
+            // instance with `next_to: {id, side, gap}`: a module is placed in one command.
+            let has_overrides = [
+                "cabinet",
+                "width",
+                "height",
+                "depth",
+                "material",
+                "door_material",
+                "back_material",
+                "edge",
+            ]
+            .iter()
+            .any(|key| args.get(*key).is_some());
+            if has_overrides {
+                let mut set = args.clone();
+                if let Some(o) = set.as_object_mut() {
+                    o.insert("id".into(), json!(id));
+                }
+                execute(p, "instance.set", &set)?;
+            }
+            if let Some(next) = args.get("next_to") {
+                let to = next
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .ok_or("next_to.id is required")?;
+                let side = next.get("side").and_then(Value::as_str).unwrap_or("right");
+                let gap = next.get("gap").and_then(Value::as_f64).unwrap_or(0.0);
+                execute(
+                    p,
+                    "instance.join",
+                    &json!({"id": id, "to": to, "side": side, "gap": gap}),
+                )?;
+            }
+            let position = p.instance(id)?.position;
+            Ok(json!({"id": id, "position": position}))
         }
         "instance.set" => {
             let id = u32_arg(args, "id")?;
@@ -2536,7 +2571,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "instance.add",
-        "{path, name?, position?: [x,y,z], rotation?} — place a .cabprt as a frozen snapshot",
+        "{path, name?, position?: [x,y,z], rotation?, next_to?: {id, side: left|right|back|front, gap?}, overrides: width?, height?, depth?, material?, door_material?, back_material?, edge?} — place a .cabprt as a frozen snapshot, optionally overriding it and placing it against another instance",
     ),
     (
         "instance.set",
@@ -2792,7 +2827,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
+    pub(super) fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "cabinetcraft-project-{name}-{}",
             std::process::id()
@@ -2803,7 +2838,7 @@ mod tests {
     }
 
     /// A valid part file with one 600 mm base cabinet.
-    fn part(dir: &std::path::Path, width: f64) -> std::path::PathBuf {
+    pub(super) fn part(dir: &std::path::Path, width: f64) -> std::path::PathBuf {
         let mut s = crate::design::Session::new(Project::new("Base 600"));
         s.execute(
             "material.add",
@@ -4178,6 +4213,54 @@ mod tests {
                 .iter()
                 .any(|f| f.contains("door") && f.contains("Front cabinet")),
             "{found:?}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod add_tests {
+    use super::tests::*;
+    use super::*;
+    use serde_json::json;
+
+    /// `instance.add` takes the `instance.set` overrides and `next_to` in the same call.
+    #[test]
+    fn instance_add_takes_overrides_and_next_to() {
+        let dir = scratch("add-over");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "");
+        let first = execute(
+            &mut a,
+            "instance.add",
+            &json!({"path": file, "name": "Left"}),
+        )
+        .unwrap();
+        let id1 = first["id"].as_u64().unwrap();
+        assert_eq!(first["position"][0], json!(0.0));
+        let second = execute(
+            &mut a,
+            "instance.add",
+            &json!({
+                "path": file,
+                "name": "Right",
+                "width": 500.0,
+                "next_to": {"id": id1, "side": "right", "gap": 10.0}
+            }),
+        )
+        .unwrap();
+        let id2 = second["id"].as_u64().unwrap();
+        assert_eq!(
+            second["position"][0].as_f64().unwrap(),
+            610.0,
+            "the second instance sits after the first plus the gap"
+        );
+        let i2 = a.instance(id2 as u32).unwrap();
+        assert_eq!(i2.overrides.width, Some(500.0));
+        assert_eq!(
+            i2.resolved().unwrap().cabinets[0].width,
+            500.0,
+            "the override applies to the placed instance only"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -5235,3 +5235,63 @@ fn a_door_added_to_a_cabinet_hangs_from_it() {
         door.origin
     );
 }
+
+/// `cabinet.add` with `template` fills the preset fields and lets the rest override them.
+#[test]
+fn cabinet_add_fills_from_a_template_preset() {
+    let mut s = mount_session();
+    let out = s
+        .execute(
+            "cabinet.add",
+            &json!({"template": "base_drawers", "material": "Mount board 18", "width": 500.0}),
+        )
+        .unwrap();
+    let id = out["id"].as_u64().unwrap() as u32;
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.width, 500.0, "the override wins over the preset width");
+    assert_eq!(c.height, 820.0, "height comes from the preset");
+    assert_eq!(c.depth, 560.0);
+    assert_eq!(c.drawers.len(), 3, "the preset has three drawer fronts");
+    assert_eq!(c.material, "Mount board 18");
+
+    // A preset is only valid for the command that creates it, and unknown ids are refused.
+    assert!(
+        s.execute(
+            "corner.add",
+            &json!({"template": "base_drawers", "material": "Mount board 18"})
+        )
+        .is_err()
+    );
+    assert!(
+        s.execute(
+            "cabinet.add",
+            &json!({"template": "nope", "material": "Mount board 18"})
+        )
+        .is_err()
+    );
+}
+
+/// `preview` runs a command on a copy: same answer, no change to the project or its undo.
+#[test]
+fn preview_validates_without_touching_the_project() {
+    let mut s = mount_session();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Mount board 18"}),
+    )
+    .unwrap();
+    let before = s.project.clone();
+    let undo_before = s.can_undo();
+    let out = s
+        .preview("project.rename", &json!({"name": "Renamed by the dry run"}))
+        .unwrap();
+    let _ = out;
+    assert_eq!(s.project, before, "the project is untouched");
+    assert_eq!(s.can_undo(), undo_before, "no undo step was pushed");
+    let cabinets = s.project.cabinets.len();
+    assert!(
+        s.preview("shelf.add", &json!({"cabinet": 999, "height": 100.0}))
+            .is_err()
+    );
+    assert_eq!(s.project.cabinets.len(), cabinets);
+}

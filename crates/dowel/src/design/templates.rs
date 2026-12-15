@@ -268,6 +268,11 @@ impl Template {
     }
 }
 
+/// A preset by its stable id (`template.list`).
+pub fn by_id(id: &str) -> Option<Template> {
+    all().into_iter().find(|t| t.id == id)
+}
+
 /// `template.list`: every preset as wizard fields plus the add command it turns into.
 pub fn list() -> Value {
     let templates: Vec<Value> = all()

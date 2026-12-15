@@ -8,6 +8,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::assembly::{self, Assembly};
 use crate::design::{self, Project, Session, templates};
 
 fn ensure_parent(path: &Path) -> Result<(), String> {
@@ -177,6 +178,241 @@ pub fn part_build(
     Ok(summary)
 }
 
+/// A file-name-safe slug: lowercase letters, digits and dashes.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.chars() {
+        if ch.is_alphanumeric() {
+            out.extend(ch.to_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "module".to_string()
+    } else {
+        out
+    }
+}
+
+fn position(value: Option<&Value>) -> Option<[f64; 3]> {
+    let a = value?.as_array()?;
+    if a.len() != 3 {
+        return None;
+    }
+    Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+}
+
+fn bounds_json(bounds: Option<crate::assembly::Bounds>) -> Value {
+    match bounds {
+        Some((lo, hi)) => json!({
+            "min": lo,
+            "max": hi,
+            "size": [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]],
+        }),
+        None => Value::Null,
+    }
+}
+
+/// Builds or updates a project document (`.cabprj`) from a list of modules, by path.
+///
+/// Each item of `items`:
+/// - `path`: an existing `.cabprt` to place as a frozen snapshot; or
+/// - `template`: a `template.list` preset, built into a `.cabprt` at `module_path`
+///   (default `<project dir>/parts/<name>.cabprt`) when that file does not exist yet
+///   (`rebuild: true` builds it again), with `material` and `overrides` for `template_build`;
+/// - `name`, `position: [x, y, z]` or `next_to: {id, side, gap}` to place it against an instance
+///   already in the project (same sides as `instance.join`);
+/// - `overrides`: `instance.set` fields applied to the new instance (`width`, `height`,
+///   `depth`, `material`, …).
+///
+/// After the items, `commands` — a list of `{command, params}` — run on the assembly in order
+/// (groups, countertop, plinth, wall, …). The document is saved once at the end; a failure
+/// leaves the file as it was.
+pub fn project_build(path: &Path, spec: &Value) -> Result<Value, String> {
+    if !path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
+    {
+        return Err(format!(
+            "a project document is saved as .{}: {}",
+            design::PROJECT_EXT,
+            path.display()
+        ));
+    }
+    let mut asm = if path.is_file() {
+        Assembly::load(&read(path)?)?
+    } else {
+        let name = spec
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("Project");
+        let client = spec
+            .get("client")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        Assembly::new(name, client)
+    };
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut placed = Vec::new();
+    let items = spec
+        .get("items")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for (i, item) in items.iter().enumerate() {
+        let n = i + 1;
+        let module_path = if let Some(p) = item.get("path").and_then(Value::as_str) {
+            let p = std::path::PathBuf::from(p);
+            if !p.is_file() {
+                return Err(format!("item {n}: no such part file: {}", p.display()));
+            }
+            p
+        } else if let Some(t) = item.get("template").and_then(Value::as_str) {
+            let name = item.get("name").and_then(Value::as_str).unwrap_or(t);
+            let p = match item.get("module_path").and_then(Value::as_str) {
+                Some(p) => std::path::PathBuf::from(p),
+                None => dir.join("parts").join(format!("{}.cabprt", slug(name))),
+            };
+            let rebuild = item
+                .get("rebuild")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if rebuild || !p.is_file() {
+                let material = item.get("material").and_then(Value::as_str);
+                let overrides = item.get("overrides").cloned().unwrap_or_else(|| json!({}));
+                template_build(t, &p, material, &overrides)
+                    .map_err(|e| format!("item {n} ({t}): {e}"))?;
+            }
+            p
+        } else {
+            return Err(format!(
+                "item {n}: give a “path” to a .cabprt or a “template” preset"
+            ));
+        };
+        let name = item.get("name").and_then(Value::as_str);
+        let pos = position(item.get("position")).unwrap_or([0.0; 3]);
+        let id = asm
+            .add(&module_path, name, pos, 0.0)
+            .map_err(|e| format!("item {n}: {e}"))?;
+        if let Some(ov) = item
+            .get("overrides")
+            .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+        {
+            let mut set = ov.clone();
+            if let Some(o) = set.as_object_mut() {
+                o.insert("id".into(), json!(id));
+            }
+            assembly::execute(&mut asm, "instance.set", &set)
+                .map_err(|e| format!("item {n}: {e}"))?;
+        }
+        if let Some(next) = item.get("next_to") {
+            let to = next
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("item {n}: next_to.id is required"))?;
+            let side = next.get("side").and_then(Value::as_str).unwrap_or("right");
+            let gap = next.get("gap").and_then(Value::as_f64).unwrap_or(0.0);
+            assembly::execute(
+                &mut asm,
+                "instance.join",
+                &json!({"id": id, "to": to, "side": side, "gap": gap}),
+            )
+            .map_err(|e| format!("item {n}: {e}"))?;
+        }
+        let instance = asm.instance(id)?;
+        placed.push(json!({
+            "id": id,
+            "name": instance.name,
+            "path": module_path.display().to_string(),
+            "position": instance.position,
+        }));
+    }
+    let commands = spec
+        .get("commands")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    for (i, c) in commands.iter().enumerate() {
+        let cmd = c
+            .get("command")
+            .and_then(Value::as_str)
+            .ok_or_else(|| format!("command {}: “command” is required", i + 1))?;
+        assembly::execute(&mut asm, cmd, c.get("params").unwrap_or(&json!({})))
+            .map_err(|e| format!("{cmd}: {e}"))?;
+    }
+    ensure_parent(path)?;
+    crate::write(path, asm.save()).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(json!({
+        "path": path.display().to_string(),
+        "items": placed,
+        "instances": asm.instances.len(),
+        "parts": asm.parts()?.len(),
+    }))
+}
+
+/// Compact scene of a document: the instances with their bounds and groups of a project, or
+/// the parts and materials of a part document.
+pub fn scene(path: &Path) -> Result<Value, String> {
+    let text = read(path)?;
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
+    {
+        let asm = Assembly::load(&text)?;
+        let mut instances = Vec::new();
+        for i in &asm.instances {
+            instances.push(json!({
+                "id": i.id,
+                "name": i.name,
+                "position": i.position,
+                "rotation": i.rotation,
+                "visible": i.visible,
+                "source": i.source.path,
+                "bounds": bounds_json(i.bounds()?),
+                "materials": i.materials(),
+            }));
+        }
+        let groups: Vec<Value> = asm
+            .groups
+            .iter()
+            .map(|g| json!({"id": g.id, "name": g.name, "members": g.members}))
+            .collect();
+        Ok(json!({
+            "path": path.display().to_string(),
+            "kind": "project",
+            "name": asm.name,
+            "client": asm.client,
+            "units": "mm",
+            "instances": instances,
+            "groups": groups,
+            "bounds": bounds_json(asm.bounds()?),
+            "counts": {
+                "instances": asm.instances.len(),
+                "walls": asm.walls.len(),
+                "floors": asm.floors.len(),
+                "groups": asm.groups.len(),
+            },
+        }))
+    } else {
+        let project = Project::load(&text)?;
+        let parts = design::build(&project)?;
+        Ok(json!({
+            "path": path.display().to_string(),
+            "kind": "part",
+            "name": project.name,
+            "units": "mm",
+            "parts": parts.len(),
+            "cabinets": project.cabinets.len(),
+            "materials": project.materials.iter().map(|m| m.name.clone()).collect::<Vec<_>>(),
+        }))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,6 +571,99 @@ mod tests {
         .unwrap();
         assert_eq!(built["name"], "Copy");
         assert!(base.is_file(), "the base is not touched");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_build_places_templates_in_a_row() {
+        let _g = lock();
+        library_material("Ops Board 5");
+        let dir = scratch("project");
+        let path = dir.join("kitchen.cabprj");
+        let built = project_build(
+            &path,
+            &json!({
+                "name": "Kitchen",
+                "client": "Test",
+                "items": [
+                    {"template": "base_doors", "name": "Bajo puertas", "material": "Ops Board 5",
+                     "overrides": {"width": 600.0}},
+                    {"template": "base_drawers", "name": "Cajonera", "material": "Ops Board 5",
+                     "next_to": {"id": 1, "side": "right", "gap": 0.0}}
+                ],
+                "commands": [
+                    {"command": "group.add", "params": {"name": "Bajos", "members": [1, 2]}}
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(built["instances"], 2);
+        let items = built["items"].as_array().unwrap();
+        assert_eq!(items[0]["id"], 1);
+        assert_eq!(items[1]["id"], 2);
+        // The second module sits right against the first one.
+        let x0 = items[0]["position"][0].as_f64().unwrap();
+        let x1 = items[1]["position"][0].as_f64().unwrap();
+        assert!((x0 - 0.0).abs() < 1e-6, "{x0}");
+        assert!(
+            (x1 - 600.0).abs() < 1e-6,
+            "the drawer base starts after the 600 door base: {x1}"
+        );
+        // Both module files were created next to the project.
+        assert!(dir.join("parts").join("bajo-puertas.cabprt").is_file());
+        assert!(dir.join("parts").join("cajonera.cabprt").is_file());
+
+        let scene = scene(&path).unwrap();
+        assert_eq!(scene["kind"], "project");
+        assert_eq!(scene["instances"].as_array().unwrap().len(), 2);
+        assert_eq!(scene["groups"][0]["name"], "Bajos");
+        let size = scene["instances"][0]["bounds"]["size"].as_array().unwrap();
+        assert!((size[0].as_f64().unwrap() - 600.0).abs() < 1.0);
+
+        // Rebuilding reuses the module files and keeps the ids stable on an existing project.
+        let again = project_build(&path, &json!({"items": [{"path": dir.join("parts").join("bajo-puertas.cabprt").display().to_string()}]})).unwrap();
+        assert_eq!(again["instances"], 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn project_build_failure_leaves_the_file_alone() {
+        let _g = lock();
+        library_material("Ops Board 6");
+        let dir = scratch("project-err");
+        let path = dir.join("kitchen.cabprj");
+        project_build(
+            &path,
+            &json!({"items": [{"template": "base_doors", "name": "One", "material": "Ops Board 6"}]}),
+        )
+        .unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        let err = project_build(
+            &path,
+            &json!({"items": [{"path": dir.join("missing.cabprt").display().to_string()}]}),
+        )
+        .unwrap_err();
+        assert!(err.contains("no such part file"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        assert!(
+            project_build(&dir.join("kitchen.json"), &json!({})).is_err(),
+            "a project is saved as .cabprj only"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scene_of_a_part_lists_its_parts_and_materials() {
+        let _g = lock();
+        library_material("Ops Board 7");
+        let dir = scratch("scene");
+        let path = dir.join("base.cabprt");
+        template_build("base_doors", &path, Some("Ops Board 7"), &json!({})).unwrap();
+        let s = scene(&path).unwrap();
+        assert_eq!(s["kind"], "part");
+        assert_eq!(s["name"], "Base with doors");
+        assert!(s["parts"].as_u64().unwrap() > 0);
+        assert_eq!(s["materials"][0], "Ops Board 7");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -159,7 +159,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "cabinet.add",
-        "{width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_spaces?: [{section?: 0, bottom?: 0 — the space's floor above the bottom panel, like a shelf, heights: [front heights bottom up; 0 — auto]}] — one stack per space, a space runs from the floor or a shelf to the next shelf of its section or the top panel (replaces drawers), gola_top?: false — the profile between the fronts only, no strip above the top drawer, drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
+        "template?: <template.list id> — the preset fills its fields and the rest overrides it; {width, height, depth, material, name?, edge?, plinth?, legs?: true — the plinth on adjustable legs instead of a board (the adjustable_legs mount unless another mount is set), mount?: standing|anchored|french_cleat|hanging_rail|suspended|adjustable_legs|built_in|island, mount_clearance?: gap to the wall or ceiling, mm, mount_height?: fixing height above the bottom, mm; 0 — auto, anchor?: {setback?, count?, diameter?}, rail?: {length?, height?, offset?}, cleat?: {length?, height?, offset?}, back?, back_groove?: {offset?: 16, depth?: 8} — the back panel in grooves, door_type?: none|hinged|sliding, doors?, leaves?: 2|3 — sliding leaves, door_material?, door_gap?, style?: flat|gola|glass|frame — door style, handle?: none|bar|knob|gola — front handle, handle_length?: bar length, mm, handle_position?: top|middle|bottom, drawers?: [front heights, bottom up; 0 — auto], drawer_spaces?: [{section?: 0, bottom?: 0 — the space's floor above the bottom panel, like a shelf, heights: [front heights bottom up; 0 — auto]}] — one stack per space, a space runs from the floor or a shelf to the next shelf of its section or the top panel (replaces drawers), gola_top?: false — the profile between the fronts only, no strip above the top drawer, drawer_depth?, drawer_section?, fronts?: [{index, width?, height?, x?, y?}] — per-front overrides by generated index (drawer fronts bottom up, then doors left to right); width/height mm, x/y shift mm, method?: the manufacturing method, position?: [x,y,z]} → {id, door_type, sliding?}. A wall unit: plinth 0 and a position with height, e.g. [0, 1400, 250]",
     ),
     (
         "cabinet.set",
@@ -493,6 +493,12 @@ impl Session {
         }
         Ok(out)
     }
+
+    /// Runs a command on a copy of the project: the same validation and the same result,
+    /// without touching the project or the undo history (`dry_run`).
+    pub fn preview(&self, cmd: &str, p: &Value) -> Result<Value, String> {
+        Session::new(self.project.clone()).execute(cmd, p)
+    }
 }
 
 /// Nesting settings from a command: sheet (length × width), kerf and trim.
@@ -626,6 +632,41 @@ fn check_edge(e: &EdgeMaterial) -> Result<(), String> {
 }
 
 fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
+    // `cabinet.add`, `corner.add` and `countertop.add` accept `template: "<id>"`: the preset fills
+    // its fields and the rest of the parameters override what the caller changed.
+    let merged;
+    let p = match cmd {
+        "cabinet.add" | "corner.add" | "countertop.add" => {
+            if let Some(id) = p.get("template").and_then(Value::as_str) {
+                let t = templates::by_id(id).ok_or_else(|| {
+                    format!("unknown template “{id}”: use an id from template.list")
+                })?;
+                if t.command() != cmd {
+                    return Err(format!(
+                        "template “{id}” is created with {}, not {cmd}",
+                        t.command()
+                    ));
+                }
+                let material = p
+                    .get("material")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let (_, mut base) = t.add_command(material);
+                if let (Some(obj), Some(extra)) = (base.as_object_mut(), p.as_object()) {
+                    for (key, value) in extra {
+                        if key != "template" {
+                            obj.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+                merged = base;
+                &merged
+            } else {
+                p
+            }
+        }
+        _ => p,
+    };
     match cmd {
         "project.rename" => pr.name = s(p, "name")?.into(),
         "guide.add" => {
