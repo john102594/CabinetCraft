@@ -7,7 +7,8 @@ picker and describe the piece or the kitchen.
 ## What it does
 
 1. Reads everything once with the `catalog` tool: board materials, edge
-   bandings, hardware, methods, mounts and furniture templates.
+   bandings, hardware, methods, mounts and furniture templates. Command
+   parameters are looked up on demand with `help` (`help {command, scope}`).
 2. Interviews the user in Spanish with one `question` form: type, size, carcass,
    fronts, opening (gola / handle / push), drawers, interior, mount, countertop,
    client. It proposes the shop defaults for everything the customer does not

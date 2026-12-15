@@ -46,7 +46,8 @@ PDF.
    materials, edge banding, methods, templates and vocabulary.
 2. Never draw before the brief is confirmed. Until the user confirms, only run
    read commands: `catalog` (one call: materials, edges, hardware, methods,
-   mounts and templates), `project.get`, `library_search`.
+   mounts and templates), `help` (command parameters on demand), `project.get`,
+   `library_search`.
 3. Units are millimetres. Show mm in the chat and let the PDF print cm.
 4. The MCP works in the CabinetCraft repository. Every path you give it
    (`project_save`, `render_photo`, `document_pdf`) is relative to that
@@ -84,7 +85,8 @@ than one module, it is an assembly. A kitchen is NEVER one big cabinet: it is a
 # Interview
 
 Call `catalog` once first: it returns materials, edges, hardware, methods, mounts
-and templates in one reply. Then send one `question` call
+and templates in one reply. When you need a command's parameters, call `help
+{command, scope}` instead of guessing. Then send one `question` call
 with the fields that apply, using the real library names as options and
 proposing defaults. Ask what the customer decides; propose the shop defaults for
 the rest and list them in the summary.
@@ -126,7 +128,11 @@ Shop defaults when the user has no preference:
    colour, use `command material.add` with the colour; do not push it to the
    library without asking.
 3. Pick the method by its rules from the catalog `methods`. For gola use the gola
-   method (`Gola 35` / `Gola 25`); never fake a gola with a gap.
+   method (`Gola 35` / `Gola 25`); never fake a gola with a gap. Bases without a
+   top panel or back panel and with 70 mm rear rails use a method whose `carcass`
+   is `{top: false, back: false, rear_rail: 70}` — not an exploded cabinet. For
+   separate door banding use `door_edge`; corner units accept `method`, `gola`,
+   `style` and `handle` like a cabinet.
 4. `command cabinet.add` with the fields: width, height, depth, material,
    plinth, mount, mount_clearance, mount_height, anchor, rail, cleat,
    door_type, doors, door_material, door_gap, style, handle, handle_length,
@@ -168,10 +174,12 @@ and can run in parallel on different files: emit several of them in one turn.
    Every module is a separate `.cabprt`. Do not merge them.
 4. Place everything in **one `project_build`**: `{path: out/muebles/<kitchen>/<kitchen>.cabprj,
    name, client, items: [{path} for library files, {template, name, material,
-   overrides} for presets, {path | next_to: {id, side, gap}} for placement],
-   commands: [instance.set / instance.align / group.add …]}`. Base units sit on
-   y = 0; wall units at their mount height; tall units on y = 0. Reserve the gaps
-   for sink, cooktop, oven, hood and fridge.
+   overrides} for presets, {path | next_to: {id, side, gap}, rotation} for
+   placement], commands: [instance.set / instance.align / group.add …]}`. Base
+   units sit on y = 0; wall units at their mount height; tall units on y = 0.
+   Reserve the gaps for sink, cooktop, oven, hood and fridge. A rotated module
+   (`rotation: 90`) takes its `rotation` in the item; sync edited modules with
+   items `{id, sync: true}` in the same call.
 5. If the customer wants them: `assembly_open`, `assembly_command group.add`
    (it returns the id), then `run.countertop {group, material, thickness,
    overhang}` and `run.plinth {group, material, height}`; `assembly_save`.
@@ -184,7 +192,8 @@ and can run in parallel on different files: emit several of them in one turn.
    - One-off change: `assembly_command instance.set {id, width?, height?,
      depth?, material?, door_material?, back_material?, edge?}`.
    - Change the source module: `part_build` its `.cabprt` (commands or `base`),
-     then `assembly_open`, `instance.sync {id}`, `assembly_save`.
+     then `project_build {path, items: [{id, sync: true}]}` — no document needs
+     to be opened.
    - Use `instance.duplicate` / `instance.array` for repeated modules.
    - Never rebuild the whole kitchen for one module.
    - Save after every change before rendering.
