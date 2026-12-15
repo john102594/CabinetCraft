@@ -266,6 +266,47 @@ pub fn project_build(path: &Path, spec: &Value) -> Result<Value, String> {
         .unwrap_or(&[]);
     for (i, item) in items.iter().enumerate() {
         let n = i + 1;
+        // `{id, sync: true}` refreshes an existing instance from its source file, then applies the
+        // fields given in the item (name, position, rotation, overrides) in the same call.
+        if item.get("sync").and_then(Value::as_bool).unwrap_or(false) {
+            let id = item
+                .get("id")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| format!("item {n}: sync needs the “id” of the instance"))?
+                as u32;
+            assembly::execute(&mut asm, "instance.sync", &json!({"id": id}))
+                .map_err(|e| format!("item {n}: {e}"))?;
+            let mut set = serde_json::Map::new();
+            set.insert("id".into(), json!(id));
+            for key in ["name", "position", "rotation"] {
+                if let Some(v) = item.get(key) {
+                    set.insert(key.into(), v.clone());
+                }
+            }
+            if let Some(ov) = item
+                .get("overrides")
+                .and_then(Value::as_object)
+                .filter(|o| !o.is_empty())
+            {
+                for (key, v) in ov {
+                    set.insert(key.clone(), v.clone());
+                }
+            }
+            if set.len() > 1 {
+                assembly::execute(&mut asm, "instance.set", &Value::Object(set))
+                    .map_err(|e| format!("item {n}: {e}"))?;
+            }
+            let instance = asm.instance(id).map_err(|e| format!("item {n}: {e}"))?;
+            placed.push(json!({
+                "id": id,
+                "name": instance.name,
+                "path": instance.source.path,
+                "position": instance.position,
+                "rotation": instance.rotation,
+                "synced": true,
+            }));
+            continue;
+        }
         let module_path = if let Some(p) = item.get("path").and_then(Value::as_str) {
             let p = std::path::PathBuf::from(p);
             if !p.is_file() {
@@ -296,8 +337,9 @@ pub fn project_build(path: &Path, spec: &Value) -> Result<Value, String> {
         };
         let name = item.get("name").and_then(Value::as_str);
         let pos = position(item.get("position")).unwrap_or([0.0; 3]);
+        let rotation = item.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
         let id = asm
-            .add(&module_path, name, pos, 0.0)
+            .add(&module_path, name, pos, rotation)
             .map_err(|e| format!("item {n}: {e}"))?;
         if let Some(ov) = item
             .get("overrides")
@@ -330,6 +372,7 @@ pub fn project_build(path: &Path, spec: &Value) -> Result<Value, String> {
             "name": instance.name,
             "path": module_path.display().to_string(),
             "position": instance.position,
+            "rotation": instance.rotation,
         }));
     }
     let commands = spec
@@ -623,6 +666,82 @@ mod tests {
         // Rebuilding reuses the module files and keeps the ids stable on an existing project.
         let again = project_build(&path, &json!({"items": [{"path": dir.join("parts").join("bajo-puertas.cabprt").display().to_string()}]})).unwrap();
         assert_eq!(again["instances"], 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// project_build places an item with rotation and syncs an existing instance from its edited
+    /// source in one stateless call, keeping its overrides.
+    #[test]
+    fn project_build_rotates_items_and_syncs_existing_instances() {
+        let _g = lock();
+        library_material("Ops Board 8");
+        let dir = scratch("project-sync");
+        let path = dir.join("kitchen.cabprj");
+        let module = dir.join("mod.cabprt");
+        template_build("base_doors", &module, Some("Ops Board 8"), &json!({})).unwrap();
+        let built = project_build(
+            &path,
+            &json!({
+                "name": "Room",
+                "items": [{
+                    "path": module.display().to_string(), "name": "Left",
+                    "rotation": 90.0, "overrides": {"width": 500.0}
+                }]
+            }),
+        )
+        .unwrap();
+        assert_eq!(built["items"][0]["rotation"], 90.0);
+        let scene = scene(&path).unwrap();
+        assert_eq!(scene["instances"][0]["rotation"], 90.0);
+        let rotated_width = scene["instances"][0]["bounds"]["size"][2].as_f64().unwrap();
+        assert!(
+            (rotated_width - 500.0).abs() < 1.0,
+            "the 500 mm width runs along Z after the 90° turn: {rotated_width}"
+        );
+        // Edit the module on disk: add a shelf.
+        part_build(
+            &module,
+            None,
+            None,
+            &[("shelf.add".into(), json!({"cabinet": 1, "height": 300.0}))],
+            true,
+        )
+        .unwrap();
+        let before = Assembly::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            before.instance(1).unwrap().snapshot.cabinets[0]
+                .shelves
+                .is_empty()
+        );
+        // Sync the instance in one call: snapshot refreshed, overrides kept, rotation and position set.
+        let synced = project_build(
+            &path,
+            &json!({
+                "items": [{
+                    "id": 1, "sync": true, "rotation": 180.0,
+                    "position": [0.0, 0.0, 100.0]
+                }]
+            }),
+        )
+        .unwrap();
+        assert_eq!(synced["instances"], 1);
+        assert_eq!(synced["items"][0]["synced"], true);
+        assert_eq!(synced["items"][0]["rotation"], 180.0);
+        let after = Assembly::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let inst = after.instance(1).unwrap();
+        assert_eq!(
+            inst.snapshot.cabinets[0].shelves.len(),
+            1,
+            "the snapshot comes from the edited module file"
+        );
+        assert_eq!(inst.overrides.width, Some(500.0), "overrides kept");
+        assert_eq!(inst.rotation, 180.0);
+        assert_eq!(inst.position, [0.0, 0.0, 100.0]);
+        // Sync without an id or with an unknown id is refused and leaves the file as it was.
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert!(project_build(&path, &json!({"items": [{"sync": true}]})).is_err());
+        assert!(project_build(&path, &json!({"items": [{"id": 99, "sync": true}]})).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
