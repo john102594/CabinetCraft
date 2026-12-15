@@ -31,16 +31,19 @@ Aceptación: las respuestas nuevas no superan unas pocas líneas; `summary` devu
 
 | ID | Spec | Qué | Ruta | Estado | Evidencia |
 |---|---|---|---|---|---|
-| T1 | S1 | Núcleo: `ops::template_build` y `ops::part_build` con escritura atómica y tests | inline | pendiente | |
-| T2 | S1 | Núcleo: `ops::project_build` y `ops::scene` con tests | inline | pendiente | |
-| T3 | S4 | Comandos: `template` en los add, overrides+`next_to` en `instance.add`, `Session::preview` para `dry_run` | inline | pendiente | |
-| T4 | S2,S3 | MCP: server concurrente (reader + workers), routing stateless, `source`/`return` en render y PDF | inline | pendiente | |
-| T5 | S1,S2,S4,S5 | MCP: tools nuevas, batch y `dry_run`, `summary`, schemas y descripciones | inline | pendiente | |
-| T6 | S2,S4,S5 | Tests del protocolo MCP: concurrencia, rutas, batch, scene, PDF/render por ruta | inline | pendiente | |
-| T7 | S7 | docs/MCP.md, agente y skill | inline | pendiente | |
+| T1 | S1 | Núcleo: `ops::template_build` y `ops::part_build` con escritura atómica y tests | inline | hecho | 8499f3c — 4 tests de ops |
+| T2 | S1 | Núcleo: `ops::project_build` y `ops::scene` con tests | inline | hecho | `ops::project_build`/`scene` con next_to, overrides, comandos batch y archivo intacto al fallar (7 tests de ops) |
+| T3 | S4 | Comandos: `template` en los add, overrides+`next_to` en `instance.add`, `Session::preview` para `dry_run` | inline | hecho | ef52804 — tests en design/tests.rs y assembly.rs |
+| T4 | S2,S3 | MCP: server concurrente (reader + workers), routing stateless, `source`/`return` en render y PDF | inline | hecho | b6e6957 — `serve` con pool, `PathLocks`, `fast.rs` |
+| T5 | S1,S2,S4,S5 | MCP: tools nuevas, batch y `dry_run`, `summary`, schemas y descripciones | inline | hecho | b6e6957 — schemas en `tools()` |
+| T6 | S2,S4,S5 | Tests del protocolo MCP: concurrencia, rutas, batch, scene, PDF/render por ruta | inline | hecho | 9818201 — `apps/gui/tests/mcp_fast.rs`, 3 tests por stdio |
+| T7 | S7 | docs/MCP.md, agente y skill | inline | hecho | docs/MCP.md, docs/AGENTS.md, `.opencode/agents/disenador-muebles.md`, skill `cabinetcraft` |
 | T8 | S1-S7 | Verificación final: fmt, clippy, tests del workspace, prueba real de cocina | inline | pendiente | |
 
 ## Log
 
 L1 (2026-12-14): «Dale procede en una nueva rama valida que los cambios apliquen para todas las toll la de crar pieza, proyecto, render y la de generar pdf».
 L2 (2026-12-14): rama `feat/mcp-fast` desde `feat/cut-optimizer` (2186669). Antes de empezar se commitearon dos cambios que estaban sin commitear en el árbol (`637f823` render_photo + tools compartidas sobre el proyecto; `bd75102` el agente `disenador-muebles`).
+L3 (2026-12-15): T1–T3 hechos en el core: `crates/dowel/src/ops.rs` con `template_build`, `part_build`, `project_build` y `scene`; `templates::by_id`; `cabinet.add`/`corner.add`/`countertop.add` con `template`; `instance.add` con overrides y `next_to`; `Session::preview`. Tests del core: 240 de lib + integración en verde.
+L4 (2026-12-15): T4–T6 hechos: `serve()` con reader + pool de workers (`handle_line`, `call_tool`), `Shared { server: Mutex<Server>, paths: PathLocks, out }`; `fast.rs` con las tools por ruta y el render/PDF/export compartidos; batch atómico en `command` y `assembly_command`; `dry_run`; `summary` en `parts`/`assembly_parts`; `render_*` con `source`/`path`/`return`. Tests nuevos por stdio en `apps/gui/tests/mcp_fast.rs` (sin documento abierto, dos `template_build` en paralelo, dos `part_build` al mismo archivo serializados, batch + dry_run + summary).
+L5 (2026-12-15): T7 hecho: docs/MCP.md, docs/AGENTS.md, agente `disenador-muebles` (receta de cocina con tools por ruta en paralelo y `project_build`) y skill `cabinetcraft`.

@@ -10,15 +10,15 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `project_open` | Open a `.cabprt` part or a BAZIS model; a `.cabprj` opens with `assembly_open`. |
 | `project_import` | Import a BAZIS model as an editable project. |
 | `project_save` | Save the part to `.cabprt`. |
-| `command` | Run any design command with JSON parameters. |
-| `parts` | Parts list with the stable part key, material, cut size and thickness. |
+| `command` | Run any design command with JSON parameters. Accepts `commands: [{command, params}]` (a batch run as one undo step, all or nothing) and `dry_run: true` (validate without changing the project). |
+| `parts` | Parts list with the stable part key, material, cut size and thickness. `summary: true` returns the counts and the parts per material only. |
 | `smeta` | Material and hardware estimate. |
 | `cut` | Nest parts on sheets; returns sheets and waste. `engine` picks `optimizer` (default) or `greedy`. |
-| `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. |
-| `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. |
-| `render_front` | Front PNG (bounding-box preview). |
-| `render_iso` | Isometric PNG (bounding-box preview). |
-| `render_photo` | Photorealistic PNG from the native render helper: closed or open doors and drawers. Reads the saved document, so save first. |
+| `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. `source` reads a `.cabprt`/`.cabprj` by path instead of the open document. |
+| `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. `source` prints a `.cabprt`/`.cabprj` by path instead of the open document. |
+| `render_front` | Front PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |
+| `render_iso` | Isometric PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |
+| `render_photo` | Photorealistic PNG from the native render helper: closed or open doors and drawers. Reads the saved document, so save first. `source` renders a saved file by path; `return: "path"` answers with the path only. |
 | `run_script` | Run a BAZIS-Script on the project. |
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
@@ -103,6 +103,27 @@ a part document has no room; pass `false` when the place has neither. The mounti
 `Screw 5x50`, `French cleat 1200`, `Hanging rail 2000`, `Suspension rod`, `Ceiling plate`, `Adjustable leg`) is
 counted by `design::hardware`, so it reaches `smeta`, `budget.get` and the project BOM.
 
+## File tools and the concurrent server
+
+The server handles requests with a small pool of workers. The tools of the open document
+(`project_*`, `command`, `parts`, `assembly_*`, `cut*`, `budget`, …) take the server one at a time;
+the tools that work on a path of their own run together and write under a per-file lock. Replies
+are matched by JSON-RPC `id` and may come back in another order. The model can therefore send
+several independent calls in one turn — one per module of a kitchen, for example.
+
+| Tool | Input | Output |
+|---|---|---|
+| `template_build` | `{template, path, material?, overrides?}` — `template` is a `template.list` id or the path of a `.cabprt` to copy; `overrides` are merged over the preset's add parameters (`width`, `height`, `depth`, `doors`, `drawers`, `door_material`, `edge`, …) | `{path, name, parts}` of the `.cabprt` it wrote |
+| `part_build` | `{path, base?, name?, commands?: [{command, params}], check?}` — build or edit a `.cabprt` by path; a failing command names itself and leaves the file as it was; `check` (yes by default) adds the model warnings | `{path, name, parts, check}` |
+| `project_build` | `{path, name?, client?, items: [...], commands?: [{command, params}]}` — an item is `{path}` (existing part) or `{template, module_path?, material?, rebuild?}` (built into `parts/<name>.cabprt` next to the project when missing), placed with `position` or `next_to: {id, side, gap}`, with `overrides`; `commands` run on the assembly afterwards | `{path, items: [{id, name, path, position}], instances, parts}` |
+| `scene` | `{path}` — a `.cabprj` or `.cabprt` | compact JSON: instances with position, rotation, bounds, source and materials, groups and total bounds, or the part count and materials |
+
+None of these needs an open document, so a kitchen can be built without the `project_new` /
+`assembly_open` / save loop: `template_build` or `part_build` the missing modules in parallel, then
+one `project_build` with the modules of the library and the new ones, and `scene` to check the
+result. `cabinet.add`, `corner.add` and `countertop.add` accept `template: "<id>"`, and
+`instance.add` takes the `instance.set` overrides and `next_to` in the same call.
+
 ## Furniture templates
 
 `template.list` returns the eight wizard presets (high cabinet, base with drawers, base with doors,
@@ -143,8 +164,8 @@ time: with a project document open, the part tools are off and the `assembly_*` 
 | `assembly_new` | Create an empty project document (name, client). |
 | `assembly_open` | Open a `.cabprj`. |
 | `assembly_save` | Save the open project document. |
-| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.separate`, `instance.array`, `wall.add`, `ceiling.add`, `run.countertop`, `group.add`, `cut.run`, …), mirroring the core command list. |
-| `assembly_parts` | Parts of every instance, wall, floor, ceiling, baseboard and run part in project coordinates, hidden ones included. |
+| `assembly_command` | Run a project command with JSON parameters (`instance.add`, `instance.align`, `instance.separate`, `instance.array`, `wall.add`, `ceiling.add`, `run.countertop`, `group.add`, `cut.run`, …), mirroring the core command list. Accepts `commands: [{command, params}]` (a batch, all or nothing). |
+| `assembly_parts` | Parts of every instance, wall, floor, ceiling, baseboard and run part in project coordinates, hidden ones included. `summary: true` returns the counts and the parts per material only. |
 | `assembly_status` | Source state per instance: `current`, `changed`, `missing`, `invalid`, `snapshot`. |
 | `assembly_validate` | Axis-aligned overlaps, changed sources and counts. |
 | `cut_run` | Nest the consolidated list and save a run. `engine` picks `optimizer` (default) or `greedy`; the run keeps it. |

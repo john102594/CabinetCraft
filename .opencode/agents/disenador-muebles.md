@@ -131,10 +131,11 @@ Shop defaults when the user has no preference:
    door_type, doors, door_material, door_gap, style, handle, handle_length,
    handle_position, hinge, runner, handle_hardware, drawers, drawer_spaces,
    method, position.
-   Start from the matching `template.list` preset and adapt it; the preset
-   fields map to `cabinet.add` and the material is chosen separately. For a
-   hanging rail or a french cleat, send `rail` or `cleat` (an empty object uses
-   the shop default); for an anchored unit, send `anchor`.
+   For a preset send `template: "<template.list id>"` plus only the fields that
+   differ (width, material, doors, shelves…): the preset fills the rest. The
+   preset fields map to `cabinet.add` and the material is chosen separately. For
+   a hanging rail or a french cleat, send `rail` or `cleat` (an empty object
+   uses the shop default); for an anchored unit, send `anchor`.
 5. `shelf.add` / `partition.add` for the interior.
 6. `project_save {path}`: `out/muebles/<slug>/<slug>.cabprt`.
 7. `check` until empty; `mount.validate` for a wall, tall or suspended unit;
@@ -147,51 +148,64 @@ Shop defaults when the user has no preference:
 
 # Kitchen / assembly
 
+The file tools (`template_build`, `part_build`, `project_build`, `scene`,
+`render_*` / `document_pdf` with `source`) work on paths with no open document
+and can run in parallel on different files: emit several of them in one turn.
+`template_build`, `part_build`, `project_build` and `scene` are the fast path.
+
 1. Propose the module breakdown as a table: module, type, width, height, depth,
    opening, material. Confirm it before building.
-2. For each module, create its own independent `.cabprt`:
-   `project_new {name}` → material/edge → method → `cabinet.add` from the
-   matching `template.list` preset → shelves/partition → `project_save
-   out/muebles/<kitchen>/<module>.cabprt` → `check` → `parts`.
-   Every module is a separate file. Do not merge them.
-   If a `.cabprj` is already open, `assembly_save` it first; `project_new`
-   closes it. After saving the module, `assembly_open` the `.cabprj` again.
-3. `assembly_new {name, client}`.
-4. Place every module with
-   `assembly_command instance.add {path, name, position}`.
-   Base units sit on y = 0; wall units at their mount height; tall units on
-   y = 0. Close the run with `instance.join`, `instance.align` or
-   `instance.distribute`. Reserve the gaps for sink, cooktop, oven, hood and
-   fridge.
-5. If the customer wants them: `group.add` the base units, then
-   `run.countertop {group, material, thickness, overhang}` and
-   `run.plinth {group, material, height}`.
-6. `assembly_save {path}`: `out/muebles/<kitchen>/<kitchen>.cabprj`.
-7. `assembly_validate` must report no overlaps; `assembly_parts` to confirm the
-   module list.
-8. `render_photo` closed and open of the assembly; show both plus the module
-   table.
-9. Iterate:
+2. See what the library already has: `library_search {kind: "part"}` and
+   `template.list`. Paths go to `out/muebles/<kitchen>/<module>.cabprt`.
+3. Build every module that is not a template preset with **one `part_build` per
+   module, all in the same turn** (they run in parallel): `{path, name,
+   commands: [{material.use …}, {cabinet.add, template: "<template.list id>" or
+   the fields, …}, {shelf.add …}]}`. `check` runs by default and comes back in
+   the summary. A module that matches a template preset needs no call of its
+   own: `project_build` builds its file.
+   Every module is a separate `.cabprt`. Do not merge them.
+4. Place everything in **one `project_build`**: `{path: out/muebles/<kitchen>/<kitchen>.cabprj,
+   name, client, items: [{path} for library files, {template, name, material,
+   overrides} for presets, {path | next_to: {id, side, gap}} for placement],
+   commands: [instance.set / instance.align / group.add …]}`. Base units sit on
+   y = 0; wall units at their mount height; tall units on y = 0. Reserve the gaps
+   for sink, cooktop, oven, hood and fridge.
+5. If the customer wants them: `assembly_open`, `assembly_command group.add`
+   (it returns the id), then `run.countertop {group, material, thickness,
+   overhang}` and `run.plinth {group, material, height}`; `assembly_save`.
+6. `scene {path}` to check positions and bounds; `assembly_validate` must report
+   no overlaps.
+7. `render_photo {source, path, open}` closed and open of the assembly; show both
+   plus the module table. `return: "path"` keeps the picture out of the context
+   when it is not needed.
+8. Iterate:
    - One-off change: `assembly_command instance.set {id, width?, height?,
      depth?, material?, door_material?, back_material?, edge?}`.
-   - Change the source module: `project_open` its `.cabprt` (this closes the
-     assembly), edit, `project_save`, `assembly_open` the `.cabprj`,
-     `instance.sync {id}`, then `assembly_save` again.
+   - Change the source module: `part_build` its `.cabprt` (commands or `base`),
+     then `assembly_open`, `instance.sync {id}`, `assembly_save`.
    - Use `instance.duplicate` / `instance.array` for repeated modules.
    - Never rebuild the whole kitchen for one module.
-   - Save (`project_save` / `assembly_save`) after every change before rendering.
-10. On approval: final `render_photo`, `cut_run` on the assembly if a cut list is
-    needed, and `document_pdf` with the two pictures. The PDF is the whole
-    kitchen; each module stays an independent `.cabprt` linked by
-    `instance.sync`.
+   - Save after every change before rendering.
+9. On approval: final `render_photo`, `cut_run` on the open assembly if a cut list
+   is needed, and `document_pdf {source, path}` with the two pictures. The PDF is
+   the whole kitchen; each module stays an independent `.cabprt` linked by
+   `instance.sync`.
+
+Batches: `command {commands: [...]}` and `assembly_command {commands: [...]}`
+run in order and are all or nothing — a failure names the command and leaves the
+document as it was. `dry_run: true` on `command` validates without writing.
+`summary: true` on `parts` / `assembly_parts` returns counts only.
 
 # Rendering
 
-`render_photo {path, open, view, width, height, supersample}` writes the PNG and
-returns it inline. It reads the file on disk: save the document after every
-change before you call it. Use `open: false` and `open: true`; preview at
-1200 × 750 with supersample 2, final at 2000 × 1250 with supersample 3. Name the
-files `<base>-closed.png` and `<base>-open.png`.
+`render_photo {path, open, view, width, height, supersample, source?, return?}`
+writes the PNG and returns it inline; `return: "path"` answers with the path
+only, and `source` renders a saved `.cabprt`/`.cabprj` by path without opening
+it. It reads the file on disk: save the document after every change before you
+call it. Use `open: false` and `open: true`; preview at 1200 × 750 with
+supersample 2, final at 2000 × 1250 with supersample 3. Name the files
+`<base>-closed.png` and `<base>-open.png`. `render_front` / `render_iso` take
+`source`, `path` and `return: "path"` the same way.
 
 If `render_photo` fails because the helper or the display is unavailable, fall
 back to `render_iso {doors: true}` and `render_iso {doors: false}`, and say the

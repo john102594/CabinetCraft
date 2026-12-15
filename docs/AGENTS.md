@@ -19,10 +19,11 @@ picker and describe the piece or the kitchen.
 ## Two modes
 
 - **Pieza**: one `.cabprt` built with `project_new`.
-- **Cocina / ambiente**: a `.cabprj` built with `assembly_new`. Every module is a
-  separate `.cabprt` created from a `template.list` preset and placed with
-  `assembly_command instance.add`. `instance.sync` is the link after a module
-  changes; the kitchen is never one big cabinet.
+- **Cocina / ambiente**: a `.cabprj` built with `project_build` (or `assembly_new`).
+  Every module is a separate `.cabprt`: the file tools `template_build` /
+  `part_build` build the missing modules by path (in parallel, no open document
+  needed) and `project_build` places them all in one call. `instance.sync` is the
+  link after a module changes; the kitchen is never one big cabinet.
 
 Outputs go under `out/muebles/<slug>/`: the part files, the project document, the
 closed and open PNGs and the PDF. `out/` is ignored by git. The MCP server runs
