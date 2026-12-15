@@ -386,7 +386,8 @@ Ids are unique across sheets, views and dimensions of one drawing (`Drawing::nex
 
 `cabinetcraft document` writes the printable document of a model as one PDF: the cover with the client,
 the two views on one sheet (the closed model and its fronts open), the cutting maps (always), the
-illustrated despiece and the cut list. `--client` names the client; `--pages portada,renders,planos` leaves sheets out; `--renders
+illustrated despiece and the cut list (rows grouped by equal dimensions, material, edge banding and
+observation, with a `Cant.` quantity column). `--client` names the client; `--pages portada,renders,planos` leaves sheets out; `--renders
 cerrado.png,abierto.png` gives the pictures when the render helper is not available. Every page is an SVG
 whose root declares its sheet size, so the writer lays A4, A3 and every other size out as declared.
 

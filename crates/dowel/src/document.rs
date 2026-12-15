@@ -842,8 +842,19 @@ fn edges_text(p: &Panel) -> &'static str {
     }
 }
 
-/// A line of the cut list: a group header (`None`) or a panel index.
-type CutLine = (usize, Option<usize>);
+/// One row of the cut list: identical panels grouped by size, material, edge banding and observation.
+#[derive(Clone, Debug, PartialEq)]
+struct CutRow {
+    /// First panel of the group: its size, material, edge banding and observation describe the row.
+    panel: usize,
+    /// How many panels share the row.
+    qty: usize,
+    /// Distinct piece names in the group, in order of appearance.
+    names: Vec<String>,
+}
+
+/// A line of the cut list: a group header (`None`) or a grouped row.
+type CutLine = (usize, Option<CutRow>);
 
 /// First and last row of a cut list page: the title block fills the bottom-right corner, so the rows
 /// stop above it.
@@ -857,18 +868,72 @@ fn cut_line_height(line: &CutLine) -> f32 {
     if line.1.is_none() { CUT_GROUP } else { CUT_ROW }
 }
 
-/// Rows of the cut list in order: a group header before each group, then its panels.
+/// The piece names of a grouped row, joined and shortened to fit the column.
+fn cut_row_name(row: &CutRow) -> String {
+    let mut text = row
+        .names
+        .iter()
+        .map(crate::i18n::t)
+        .collect::<Vec<_>>()
+        .join(" / ");
+    if text.chars().count() > 48 {
+        text = text.chars().take(47).collect::<String>() + "…";
+    }
+    text
+}
+
+/// Rows of the cut list in order: a group header before each group, then its size groups sorted by
+/// material and size (largest first). Equal dimensions, material, edge banding and observation share
+/// one row with their quantity.
 fn cut_list_lines(job: &Job) -> Vec<CutLine> {
     let mut lines = Vec::new();
     for (g, _) in GROUPS.iter().enumerate() {
-        let idx: Vec<usize> = (0..job.panels.len())
-            .filter(|&i| group_of(&job.panels[i].name) == g)
-            .collect();
-        if idx.is_empty() {
+        let mut rows: Vec<CutRow> = Vec::new();
+        let mut keys: Vec<String> = Vec::new();
+        for i in (0..job.panels.len()).filter(|&i| group_of(&job.panels[i].name) == g) {
+            let p = &job.panels[i];
+            let (l, w) = p.cut_size();
+            let key = format!(
+                "{}|{:.6}|{:.6}|{:.6}|{}|{}|{}",
+                crate::panel::material_name(&p.material),
+                l,
+                w,
+                p.thickness,
+                edges_text(p),
+                p.designation,
+                p.grain()
+            );
+            if let Some(pos) = keys.iter().position(|k| k == &key) {
+                rows[pos].qty += 1;
+                if !rows[pos].names.contains(&p.name) {
+                    rows[pos].names.push(p.name.clone());
+                }
+            } else {
+                keys.push(key);
+                rows.push(CutRow {
+                    panel: i,
+                    qty: 1,
+                    names: vec![p.name.clone()],
+                });
+            }
+        }
+        if rows.is_empty() {
             continue;
         }
+        rows.sort_by(|a, b| {
+            let pa = &job.panels[a.panel];
+            let pb = &job.panels[b.panel];
+            let (la, wa) = pa.cut_size();
+            let (lb, wb) = pb.cut_size();
+            crate::panel::material_name(&pa.material)
+                .cmp(crate::panel::material_name(&pb.material))
+                .then(lb.total_cmp(&la))
+                .then(wb.total_cmp(&wa))
+                .then(pb.thickness.total_cmp(&pa.thickness))
+                .then_with(|| cut_row_name(a).cmp(&cut_row_name(b)))
+        });
         lines.push((g, None));
-        lines.extend(idx.into_iter().map(|i| (g, Some(i))));
+        lines.extend(rows.into_iter().map(|row| (g, Some(row))));
     }
     lines
 }
@@ -879,18 +944,18 @@ fn cut_list_pages(lines: &[CutLine]) -> Vec<Vec<CutLine>> {
     let mut pages: Vec<Vec<CutLine>> = Vec::new();
     let mut page: Vec<CutLine> = Vec::new();
     let mut y = CUT_TOP;
-    for &line in lines {
-        if !page.is_empty() && y + cut_line_height(&line) > CUT_BOTTOM {
+    for line in lines {
+        if !page.is_empty() && y + cut_line_height(line) > CUT_BOTTOM {
             pages.push(page);
             page = Vec::new();
             y = CUT_TOP;
             if let (g, Some(_)) = line {
-                page.push((g, None));
+                page.push((*g, None));
                 y += CUT_GROUP;
             }
         }
-        page.push(line);
-        y += cut_line_height(&line);
+        page.push(line.clone());
+        y += cut_line_height(line);
     }
     if !page.is_empty() {
         pages.push(page);
@@ -898,13 +963,13 @@ fn cut_list_pages(lines: &[CutLine]) -> Vec<Vec<CutLine>> {
     pages
 }
 
-/// The cut list: every board with its final size, edge banding and observation, grouped like the
-/// illustrated despiece. It takes as many sheets as it needs.
+/// The cut list: boards grouped by equal dimensions with their quantity, final size, edge banding
+/// and observation, in the sections of the illustrated despiece. It takes as many sheets as it needs.
 fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last: bool) -> String {
     let mut body = String::new();
-    let cols = [14.0f32, 22.0, 88.0, 112.0, 136.0, 154.0, 194.0, 232.0];
+    let cols = [14.0f32, 28.0, 90.0, 114.0, 138.0, 158.0, 196.0, 236.0];
     let heads = [
-        "N°",
+        "Cant.",
         "Pieza",
         "Largo (cm)",
         "Ancho (cm)",
@@ -920,22 +985,22 @@ fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last
         r##"<line x1="14" y1="38" x2="283" y2="38" stroke="#000000" stroke-width="0.3"/>"##,
     );
     let mut y = CUT_TOP;
-    for &(g, part) in lines {
+    for (g, part) in lines {
         match part {
             None => {
                 body.push_str(&format!(
                     r##"<rect x="14" y="{:.1}" width="269" height="5.2" fill="#dddddd"/>"##,
                     y - 3.6
                 ));
-                body.push_str(&text(16.0, y, 2.6, GROUPS[g], false, 0));
+                body.push_str(&text(16.0, y, 2.6, GROUPS[*g], false, 0));
                 y += CUT_GROUP;
             }
-            Some(i) => {
-                let p = &job.panels[i];
+            Some(row) => {
+                let p = &job.panels[row.panel];
                 let (l, w) = p.cut_size();
-                let row = [
-                    job.number(i).to_string(),
-                    crate::i18n::t(&p.name),
+                let values = [
+                    row.qty.to_string(),
+                    cut_row_name(row),
                     cm(l),
                     cm(w),
                     cm(p.thickness),
@@ -943,7 +1008,7 @@ fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last
                     crate::panel::material_name(&p.material).to_string(),
                     p.designation.clone(),
                 ];
-                for (k, value) in row.iter().enumerate() {
+                for (k, value) in values.iter().enumerate() {
                     body.push_str(&text(
                         cols[k] + 1.0,
                         y,
@@ -1155,7 +1220,18 @@ mod tests {
 
     #[test]
     fn the_cut_list_breaks_above_the_title_block() {
-        let lines: Vec<CutLine> = (0..60).map(|i| (0, Some(i))).collect();
+        let lines: Vec<CutLine> = (0..60)
+            .map(|i| {
+                (
+                    0,
+                    Some(CutRow {
+                        panel: i,
+                        qty: 1,
+                        names: vec!["Door".into()],
+                    }),
+                )
+            })
+            .collect();
         let pages = cut_list_pages(&lines);
         assert!(pages.len() >= 2, "sixty rows need more than one sheet");
         for page in &pages {
@@ -1171,6 +1247,44 @@ mod tests {
             (0, None),
             "a group cut by the page break repeats its header"
         );
+    }
+
+    /// The cut list merges equal dimensions (same material, banding and observation) into one row
+    /// with the quantity, and the printed sheet carries the Cant. column.
+    #[test]
+    fn cut_list_groups_equal_dimensions_with_quantity() {
+        let mut s = crate::design::Session::new(crate::design::Project::new("Grouped"));
+        let material = serde_json::json!({"name": "Board 16", "thickness": 16});
+        s.execute("material.add", &material).unwrap();
+        s.execute(
+            "cabinet.add",
+            &serde_json::json!({
+                "width": 600, "height": 720, "depth": 500, "material": "Board 16",
+                "plinth": 0, "doors": 2
+            }),
+        )
+        .unwrap();
+        let job = Job::from_project(s.project);
+        let lines = cut_list_lines(&job);
+        let rows: Vec<&CutRow> = lines.iter().filter_map(|(_, row)| row.as_ref()).collect();
+        assert_eq!(
+            rows.iter().map(|r| r.qty).sum::<usize>(),
+            job.panels.len(),
+            "every panel belongs to exactly one row"
+        );
+        let doors = rows
+            .iter()
+            .find(|r| {
+                let p = &job.panels[r.panel];
+                p.name == "Door"
+                    && (p.size.0 - 297.0).abs() < 1e-6
+                    && (p.size.1 - 716.0).abs() < 1e-6
+            })
+            .expect("a row for the two doors");
+        assert_eq!(doors.qty, 2, "the two equal doors are one row");
+        let sheet = cut_list_page(&job, &lines, 1, 1, true);
+        assert!(sheet.contains("Cant."), "the quantity column header");
+        assert!(sheet.contains(">2<"), "quantity value");
     }
 
     #[test]
