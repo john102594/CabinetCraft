@@ -75,10 +75,11 @@ fn kind_title(k: Kind) -> &'static str {
     }
 }
 
-/// Template parts (cabinet, corner module, countertop) by role; a single group — without subgroups.
+/// Parts owned by a template (cabinet, corner module, countertop) by role — both the generated parts
+/// and the panels, drawers and doors drawn into a cabinet opening; a single group — without subgroups.
 fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
     let mine: Vec<usize> = (0..parts.len())
-        .filter(|&i| parts[i].owner == owner && parts[i].id == 0)
+        .filter(|&i| parts[i].owner == owner)
         .collect();
     let kinds: Vec<Kind> = [
         Kind::Body,
@@ -485,5 +486,104 @@ impl App {
             return HashSet::new();
         };
         self.hidden.iter().filter_map(|s| s.find(parts)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cabinetcraft_core::design::{Session, build};
+    use serde_json::json;
+
+    fn cabinet_session() -> Session {
+        let mut s = Session::new(Project::new("Structure"));
+        s.execute(
+            "material.add",
+            &json!({"name": "Board 16", "thickness": 16}),
+        )
+        .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 720, "depth": 560, "material": "Board 16", "plinth": 0}),
+        )
+        .unwrap();
+        s
+    }
+
+    fn collect(rows: &[Row], parts: &[Part], out: &mut Vec<String>) {
+        for row in rows {
+            match row {
+                Row::Part(i) => out.push(parts[*i].panel.name.clone()),
+                Row::Furniture(id, _) => out.push(format!("furniture {id}")),
+                Row::Group { title, rows, .. } => {
+                    out.push(title.clone());
+                    collect(rows, parts, out);
+                }
+            }
+        }
+    }
+
+    fn tree_names(s: &Session) -> Vec<String> {
+        let parts = build(&s.project).unwrap();
+        let rows = tree(&parts, Some(&s.project));
+        let mut out = Vec::new();
+        collect(&rows, &parts, &mut out);
+        out
+    }
+
+    /// Panels and fronts drawn into a cabinet opening are children of the cabinet in the model structure.
+    #[test]
+    fn structure_lists_panels_and_fronts_added_into_a_cabinet() {
+        let mut s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        s.execute(
+            "panel.fill",
+            &json!({"material": "Board 16", "plane": "horizontal", "at": [300, 400], "gaps": [0, 0, 0, 0], "cabinet": id, "name": "Shelf in opening"}),
+        )
+        .unwrap();
+        let names = tree_names(&s);
+        assert!(
+            names.iter().any(|n| n == "Shelf in opening"),
+            "shelf missing from the tree: {names:?}"
+        );
+
+        let mut s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        s.execute(
+            "panel.fill",
+            &json!({"material": "Board 16", "plane": "vertical", "at": [300, 400], "gaps": [0, 0, 0, 0], "cabinet": id, "name": "Divider in opening"}),
+        )
+        .unwrap();
+        let names = tree_names(&s);
+        assert!(
+            names.iter().any(|n| n == "Divider in opening"),
+            "divider missing from the tree: {names:?}"
+        );
+
+        let mut s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        s.execute(
+            "door.add",
+            &json!({"at": [300, 360], "material": "Board 16", "cabinet": id}),
+        )
+        .unwrap();
+        let names = tree_names(&s);
+        assert!(
+            names.iter().any(|n| n == "Door"),
+            "door missing from the tree: {names:?}"
+        );
+
+        let mut s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        s.execute(
+            "drawers.add",
+            &json!({"at": [300, 300], "material": "Board 16", "heights": [200], "cabinet": id}),
+        )
+        .unwrap();
+        let names = tree_names(&s);
+        assert!(
+            names.iter().any(|n| n == "Drawer front"),
+            "drawer front missing from the tree: {names:?}"
+        );
     }
 }
