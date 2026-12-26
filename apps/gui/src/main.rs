@@ -2631,7 +2631,7 @@ impl eframe::App for App {
         {
             egui::Panel::right("assistant_panel")
                 .resizable(true)
-                .default_size(340.0)
+                .default_size(370.0)
                 .frame(egui::Frame::NONE.fill(theme::current().panel()))
                 .show(ui, |ui| self.assistant.ui(ui, Some(doc), &ctx));
         }

@@ -5,7 +5,9 @@ active document: a part (`.cabprt`, a mueble) or a project (`.cabprj`). Each doc
 conversation history, so switching tabs or reopening a file restores the chat that belongs to it.
 
 The current phase covers connectors, streaming chat, the right-side panel and per-document memory.
-Live editing tools (running design commands from the chat) are planned as the next phase.
+Live editing tools (running design commands from the chat) are planned as the next phase. The in-app
+chat does not yet invoke CabinetCraft MCP tools or skills; for now it receives only the open
+document summary as context.
 
 ## Connectors and tokens
 
@@ -46,10 +48,10 @@ Streaming uses Server-Sent Events for both wire protocols:
 ## Chat panel
 
 - The top bar **AI** button shows or hides the right-side panel.
-- The header shows the connector/model selector, the gear for AI settings and the document memory
-  label.
+- The header shows the connector/model selector (the model list is loaded from the provider and can
+  be refreshed with `↻`), the gear for AI settings and the document memory label.
 - Messages stream live; **Stop** cancels the request (the partial answer, if any, stays in the
-  conversation). `Ctrl+Enter` sends while typing.
+  conversation). `Enter` sends and `Shift+Enter` inserts a new line; the send button is an arrow icon.
 - **New chat** clears only the conversation of the active document after an inline confirmation.
 - The request includes a short summary of the active document (type, name, materials, cabinet or
   instance list and counts) followed by the most recent `HISTORY_LIMIT` (32) non-empty messages.

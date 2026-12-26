@@ -1449,3 +1449,8 @@ Could not load models	Не удалось загрузить модели
 No connectors yet. Add a preset below.	Коннекторов пока нет. Добавьте пресет ниже.
 Pick a preset; its API token field opens on the right.	Выберите пресет; поле токена откроется справа.
 Add connector	Добавить коннектор
+# Chat UI
+No model	Нет модели
+Send (Enter)	Отправить (Enter)
+Enter sends · Shift+Enter new line	Enter — отправить · Shift+Enter — новая строка
+Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Опишите дизайн или задайте вопрос… (Enter — отправить, Shift+Enter — новая строка)

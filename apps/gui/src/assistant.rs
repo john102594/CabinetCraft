@@ -97,6 +97,102 @@ impl Default for State {
     }
 }
 
+fn send_icon_button(ui: &mut egui::Ui, enabled: bool, accent: Color32) -> egui::Response {
+    let enabled = enabled && ui.is_enabled();
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(34.0, 28.0),
+        if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        },
+    );
+    let hovered = enabled && resp.hovered();
+    let fill = if !enabled {
+        ui.visuals().widgets.inactive.bg_fill
+    } else if hovered {
+        accent
+    } else {
+        accent.gamma_multiply(0.85)
+    };
+    ui.painter().rect_filled(rect, 8.0, fill);
+    let color = if enabled {
+        Color32::BLACK
+    } else {
+        ui.visuals().weak_text_color()
+    };
+    let stroke = egui::Stroke::new(1.8, color);
+    let c = rect.center();
+    let s = 7.0;
+    ui.painter()
+        .line_segment([egui::pos2(c.x - s, c.y), egui::pos2(c.x + s, c.y)], stroke);
+    ui.painter().line_segment(
+        [
+            egui::pos2(c.x + s * 0.15, c.y - s * 0.65),
+            egui::pos2(c.x + s, c.y),
+        ],
+        stroke,
+    );
+    ui.painter().line_segment(
+        [
+            egui::pos2(c.x + s * 0.15, c.y + s * 0.65),
+            egui::pos2(c.x + s, c.y),
+        ],
+        stroke,
+    );
+    resp.on_hover_text(crate::i18n::t("Send (Enter)"))
+}
+
+fn chat_bubble(ui: &mut egui::Ui, message: &ChatMessage, accent: Color32) {
+    let t = crate::i18n::t;
+    let is_user = message.role == Role::User;
+    let max_w = (ui.available_width() * 0.90).max(140.0);
+    let draw = |ui: &mut egui::Ui| {
+        let (fill, stroke, label_color) = if is_user {
+            (
+                accent.gamma_multiply(0.20),
+                egui::Stroke::new(1.0, accent.gamma_multiply(0.40)),
+                accent,
+            )
+        } else {
+            (
+                ui.visuals().widgets.inactive.bg_fill,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+                ui.visuals().weak_text_color(),
+            )
+        };
+        ui.set_max_width(max_w);
+        egui::Frame::new()
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(10, 7))
+            .show(ui, |ui| {
+                ui.set_max_width(max_w - 20.0);
+                ui.label(
+                    RichText::new(if is_user { t("You") } else { t("Assistant") })
+                        .small()
+                        .strong()
+                        .color(label_color),
+                );
+                ui.add_space(2.0);
+                if message.content.is_empty() && !is_user {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak(t("Thinking…"));
+                    });
+                } else {
+                    ui.add(egui::Label::new(RichText::new(&message.content).size(13.5)).wrap());
+                }
+            });
+    };
+    if is_user {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::TOP), draw);
+    } else {
+        draw(ui);
+    }
+}
+
 impl State {
     pub(crate) fn open_settings(&mut self) {
         self.settings_open = true;
@@ -383,96 +479,198 @@ impl State {
     /// The right-side chat panel.
     pub(crate) fn ui(&mut self, ui: &mut egui::Ui, doc: Option<&Document>, ctx: &egui::Context) {
         let t = crate::i18n::t;
-        ui.add_space(4.0);
+        let accent = crate::theme::current().accent();
+        let border = crate::theme::current().border();
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(t("AI chat")).strong().size(16.0));
+            ui.label(RichText::new(t("AI chat")).strong().size(17.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .small_button("⚙")
-                    .on_hover_text(t("AI connectors and tokens"))
-                    .clicked()
+                if crate::icons::button(
+                    ui,
+                    crate::icons::Icon::Gear,
+                    22.0,
+                    &t("AI connectors and tokens"),
+                    false,
+                )
+                .clicked()
                 {
                     self.open_settings();
                 }
             });
         });
         if let Some(doc) = doc {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(t("Memory")).small().weak());
-                ui.label(RichText::new(&doc.label).small().strong());
-            });
+            ui.add_space(2.0);
+            egui::Frame::new()
+                .fill(ui.visuals().extreme_bg_color.gamma_multiply(0.55))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(7, 2))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(format!("{} · {}", t("Memory"), doc.label))
+                            .small()
+                            .weak(),
+                    );
+                });
         }
-        let selected_text = self
-            .config
-            .active_connector()
-            .map(|c| {
-                if c.model.is_empty() {
-                    c.name.clone()
-                } else {
-                    format!("{} · {}", c.name, c.model)
-                }
-            })
-            .unwrap_or_else(|| t("No connector").to_string());
+        ui.add_space(6.0);
+        let active = self.config.active_connector().cloned();
         let connectors: Vec<(String, String, String)> = self
             .config
             .connectors
             .iter()
             .map(|c| (c.id.clone(), c.name.clone(), c.model.clone()))
             .collect();
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            ui.label(t("Connector"));
-            egui::ComboBox::from_id_salt("assistant_connector")
-                .selected_text(selected_text)
-                .show_ui(ui, |ui| {
-                    for (id, name, model) in &connectors {
-                        let text = if model.is_empty() {
-                            name.clone()
+        let mut chosen_connector: Option<String> = None;
+        let mut chosen_model: Option<String> = None;
+        let mut refresh_models = false;
+        let mut need_models = false;
+        egui::Frame::group(ui.style())
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let selected_text = active
+                    .as_ref()
+                    .map(|c| {
+                        if c.model.is_empty() {
+                            c.name.clone()
                         } else {
-                            format!("{name} · {model}")
-                        };
-                        if ui
-                            .selectable_label(
-                                self.config.active.as_deref() == Some(id.as_str()),
-                                text,
-                            )
+                            format!("{} · {}", c.name, c.model)
+                        }
+                    })
+                    .unwrap_or_else(|| t("No connector"));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(t("Connector")).small().weak());
+                    egui::ComboBox::from_id_salt("assistant_connector")
+                        .selected_text(selected_text)
+                        .width(ui.available_width().min(250.0))
+                        .show_ui(ui, |ui| {
+                            for (id, name, model) in &connectors {
+                                let text = if model.is_empty() {
+                                    name.clone()
+                                } else {
+                                    format!("{name} · {model}")
+                                };
+                                if ui
+                                    .selectable_label(
+                                        self.config.active.as_deref() == Some(id.as_str()),
+                                        text,
+                                    )
+                                    .clicked()
+                                {
+                                    chosen_connector = Some(id.clone());
+                                }
+                            }
+                        });
+                });
+                if let Some(active) = &active {
+                    let active_id = active.id.clone();
+                    let loaded_models = self
+                        .models
+                        .as_ref()
+                        .filter(|(id, _)| id == &active_id)
+                        .map(|(_, models)| models.clone())
+                        .unwrap_or_default();
+                    let loading = self.models_loading.as_deref() == Some(active_id.as_str());
+                    let error = self
+                        .models_error
+                        .as_ref()
+                        .filter(|(id, _)| id == &active_id)
+                        .map(|(_, error)| error.clone());
+                    need_models = !active.missing_token()
+                        && active.validate().is_ok()
+                        && !loading
+                        && self.models_rx.is_none()
+                        && loaded_models.is_empty()
+                        && error.is_none();
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(t("Model")).small().weak());
+                        if loaded_models.is_empty() {
+                            let current = if active.model.trim().is_empty() {
+                                t("No model")
+                            } else {
+                                active.model.clone()
+                            };
+                            ui.label(RichText::new(current).weak());
+                        } else {
+                            let current = active.model.clone();
+                            egui::ComboBox::from_id_salt("assistant_chat_model")
+                                .selected_text(if current.is_empty() {
+                                    t("Pick a model…")
+                                } else {
+                                    current.clone()
+                                })
+                                .width(ui.available_width().min(250.0))
+                                .show_ui(ui, |ui| {
+                                    for model in &loaded_models {
+                                        if ui.selectable_label(current == *model, model).clicked() {
+                                            chosen_model = Some(model.clone());
+                                        }
+                                    }
+                                });
+                        }
+                        if loading {
+                            ui.spinner();
+                        } else if ui
+                            .small_button("↻")
+                            .on_hover_text(t("Refresh models"))
                             .clicked()
                         {
-                            chosen = Some(id.clone());
+                            refresh_models = true;
                         }
+                    });
+                    if let Some(error) = error {
+                        ui.colored_label(
+                            Color32::from_rgb(230, 100, 100),
+                            format!("{}: {error}", t("Could not load models")),
+                        );
                     }
-                });
-        });
-        if let Some(id) = chosen {
+                    if active.missing_token() {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(
+                                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                                t("Missing API token for this connector"),
+                            );
+                            if ui.small_button(t("Configure AI")).clicked() {
+                                self.settings_selected = Some(active_id.clone());
+                                self.focus_token = true;
+                                self.open_settings();
+                            }
+                        });
+                    }
+                } else {
+                    ui.weak(t("Add a connector in the AI settings to start chatting."));
+                    if ui.button(t("Configure AI")).clicked() {
+                        self.open_settings();
+                    }
+                }
+            });
+        if let Some(id) = chosen_connector {
             self.config.active = Some(id);
             if let Err(e) = self.config.save() {
                 eprintln!("[assistant] {e}");
             }
         }
-        if self.config.connectors.is_empty() {
-            ui.weak(t("Add a connector in the AI settings to start chatting."));
-            if ui.button(t("Configure AI")).clicked() {
-                self.open_settings();
-            }
-        } else if let Some(active) = self.config.active_connector().cloned()
-            && active.missing_token()
+        if let Some(model) = chosen_model
+            && let Some(active) = active.as_ref()
+            && let Some(conn) = self
+                .config
+                .connectors
+                .iter_mut()
+                .find(|c| c.id == active.id)
         {
-            let active_id = active.id.clone();
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(
-                    Color32::from_rgb(0xf5, 0x9e, 0x3b),
-                    t("Missing API token for this connector"),
-                );
-                if ui.small_button(t("Configure AI")).clicked() {
-                    self.settings_selected = Some(active_id.clone());
-                    self.focus_token = true;
-                    self.open_settings();
-                }
-            });
+            conn.model = model;
+            if let Err(e) = self.config.save() {
+                eprintln!("[assistant] {e}");
+            }
         }
-        ui.separator();
+        if (refresh_models || need_models)
+            && let Some(active) = active.as_ref()
+        {
+            self.request_models(active, ctx);
+        }
+        ui.add_space(6.0);
         let streaming = self.stream.is_some();
-        let history_height = (ui.available_height() - 140.0).max(120.0);
+        let history_height = (ui.available_height() - 130.0).max(120.0);
         egui::ScrollArea::vertical()
             .id_salt("assistant_messages")
             .stick_to_bottom(true)
@@ -480,87 +678,91 @@ impl State {
             .max_height(history_height)
             .show(ui, |ui| {
                 if self.conversation.messages.is_empty() {
-                    ui.weak(t(
-                        "Ask for a design idea or a question about this document. The conversation is saved for this document.",
-                    ));
-                }
-                for message in &self.conversation.messages {
-                    let is_user = message.role == Role::User;
-                    let fill = if is_user {
-                        ui.visuals().widgets.inactive.weak_bg_fill
-                    } else {
-                        ui.visuals().widgets.inactive.bg_fill
-                    };
-                    egui::Frame::group(ui.style())
-                        .fill(fill)
-                        .inner_margin(egui::Margin::symmetric(8, 6))
+                    ui.add_space(10.0);
+                    egui::Frame::new()
+                        .fill(ui.visuals().extreme_bg_color.gamma_multiply(0.45))
+                        .corner_radius(10)
+                        .inner_margin(egui::Margin::symmetric(10, 10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             ui.label(
-                                RichText::new(if is_user { t("You") } else { t("Assistant") })
-                                    .small()
-                                    .weak(),
+                                RichText::new(t(
+                                    "Ask for a design idea or a question about this document. The conversation is saved for this document.",
+                                ))
+                                .small()
+                                .weak(),
                             );
-                            if message.content.is_empty() && !is_user {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.weak(t("Thinking…"));
-                                });
-                            } else {
-                                ui.add(egui::Label::new(message.content.as_str()).wrap());
-                            }
                         });
-                    ui.add_space(4.0);
+                }
+                for message in &self.conversation.messages {
+                    chat_bubble(ui, message, accent);
+                    ui.add_space(6.0);
                 }
             });
-        ui.separator();
         if let Some(error) = &self.error {
             ui.colored_label(Color32::from_rgb(230, 100, 100), error);
         }
         if let Some(notice) = &self.notice {
             ui.colored_label(Color32::from_rgb(140, 190, 120), notice);
         }
-        let enter = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
-        if doc.is_none() {
-            ui.weak(t("Open a part or a project to chat about it."));
-        }
-        ui.add(
-            egui::TextEdit::multiline(&mut self.input)
-                .desired_rows(3)
-                .desired_width(f32::INFINITY)
-                .hint_text(t("Ask for a design or a question… (Ctrl+Enter to send)")),
-        );
-        let can_send = !self.input.trim().is_empty() && !streaming && doc.is_some();
-        ui.horizontal(|ui| {
-            if streaming {
-                if ui.button(t("Stop")).clicked() {
-                    self.stop();
+        ui.add_space(4.0);
+        egui::Frame::new()
+            .fill(ui.visuals().extreme_bg_color.gamma_multiply(0.6))
+            .stroke(egui::Stroke::new(1.0, border))
+            .corner_radius(10)
+            .inner_margin(egui::Margin::symmetric(8, 6))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                let enter =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                if doc.is_none() {
+                    ui.weak(t("Open a part or a project to chat about it."));
                 }
-                ui.spinner();
-                ui.weak(t("Responding…"));
-            } else if ui
-                .add_enabled(can_send, egui::Button::new(t("Send")))
-                .clicked()
-                || (enter && can_send)
-            {
-                self.send(doc, ctx);
-            }
-            if !self.conversation.messages.is_empty() && !streaming {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if self.confirm_new {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.input)
+                        .desired_rows(3)
+                        .desired_width(f32::INFINITY)
+                        .frame(egui::Frame::NONE)
+                        .hint_text(t(
+                            "Ask for a design or a question… (Enter to send, Shift+Enter for a new line)",
+                        )),
+                );
+                ui.add_space(2.0);
+                let can_send = !self.input.trim().is_empty() && !streaming && doc.is_some();
+                ui.horizontal(|ui| {
+                    if streaming {
+                        if ui.small_button(t("Stop")).clicked() {
+                            self.stop();
+                        }
+                        ui.spinner();
+                        ui.weak(t("Responding…"));
+                    } else if self.confirm_new {
+                        ui.weak(t("Clear this document's chat?"));
                         if ui.small_button(t("Clear")).clicked() {
                             self.clear_chat();
                         }
                         if ui.small_button(t("Cancel")).clicked() {
                             self.confirm_new = false;
                         }
-                        ui.weak(t("Clear this document's chat?"));
-                    } else if ui.small_button(t("New chat")).clicked() {
-                        self.confirm_new = true;
+                    } else {
+                        if !self.conversation.messages.is_empty()
+                            && ui.small_button(t("New chat")).clicked()
+                        {
+                            self.confirm_new = true;
+                        }
+                        ui.weak(RichText::new(t("Enter sends · Shift+Enter new line")).small());
                     }
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let clicked = send_icon_button(ui, can_send, accent).clicked();
+                            if clicked || (enter && can_send) {
+                                self.send(doc, ctx);
+                            }
+                        },
+                    );
                 });
-            }
-        });
+            });
     }
 
     /// The AI settings window: connectors, tokens, model picker and connection test.

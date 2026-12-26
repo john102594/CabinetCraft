@@ -1550,3 +1550,8 @@ Could not load models	No se pudieron cargar los modelos
 No connectors yet. Add a preset below.	Todavía no hay conectores. Agregá un preset abajo.
 Pick a preset; its API token field opens on the right.	Elegí un preset; el campo del token se abre a la derecha.
 Add connector	Agregar conector
+# Chat UI
+No model	Sin modelo
+Send (Enter)	Enviar (Enter)
+Enter sends · Shift+Enter new line	Enter envía · Shift+Enter nueva línea
+Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Pedí un diseño o hacé una pregunta… (Enter envía, Shift+Enter nueva línea)
