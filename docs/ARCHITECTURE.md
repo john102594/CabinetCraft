@@ -38,6 +38,7 @@ vendor/packingsolver  reference instances its own test suite reads
 apps/gui             egui/wgpu desktop app
 apps/cli             command-line adapter
 apps/mcp             MCP server (stdio)
+crates/assistant     `cabinetcraft-assistant`: AI connectors, streaming chat and per-document conversations (`docs/AI.md`)
 apps/console         Windows console helper
 ```
 

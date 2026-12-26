@@ -1,0 +1,15 @@
+[package]
+name = "cabinetcraft-assistant"
+description = "AI chat connectors and per-document conversation memory for CabinetCraft"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cabinetcraft-core = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ureq = { workspace = true }

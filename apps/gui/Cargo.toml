@@ -16,6 +16,7 @@ cabinetcraft-core = { workspace = true }
 script = { path = "../../crates/script" }
 cabinetcraft-cli = { path = "../cli" }
 cabinetcraft-mcp = { path = "../mcp" }
+cabinetcraft-assistant = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 eframe = "0.36"
@@ -26,7 +27,7 @@ png = "0.17"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 interprocess = "2"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
-ureq = { version = "3.6.0", features = ["rustls"] }
+ureq = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 widestring = "1"

@@ -10,11 +10,13 @@ rust-version = "1.95"
 
 [workspace.dependencies]
 cabinetcraft-core = { path = "crates/dowel" }
+cabinetcraft-assistant = { path = "crates/assistant" }
 guillotine = { path = "vendor/cutopt/guillotine" }
 flate2 = "1.1"
 encoding_rs = "0.8.35"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+ureq = { version = "3.6.0", features = ["rustls"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
