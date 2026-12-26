@@ -4339,73 +4339,147 @@ impl App {
                 }
             });
             let joints = project.carcass_joints(&part.key);
-            if !joints.is_empty() {
+            let has_depth = part.panel.frame.as_ref().is_some_and(|f| {
+                (f.x[2].abs() - 1.0).abs() < 1e-9 || (f.y[2].abs() - 1.0).abs() < 1e-9
+            });
+            if !joints.is_empty() || has_depth {
                 let explicit = joints.iter().any(|r| r.explicit)
                     || project
                         .part_edits
                         .iter()
                         .find(|e| e.key == part.key)
-                        .is_some_and(|e| !e.oversize.is_empty());
-                let dot = if explicit { "● " } else { "" };
-                let summary = if explicit {
-                    crate::i18n::t("Modified")
+                        .is_some_and(|e| !e.oversize.is_empty() || !e.priority_over.is_empty());
+                let title = if explicit {
+                    format!(
+                        "● {} · {}",
+                        crate::i18n::t("Priority and oversize"),
+                        crate::i18n::t("Modified")
+                    )
                 } else {
-                    crate::i18n::t("Method")
+                    crate::i18n::t("Priority and oversize").to_string()
                 };
-                egui::CollapsingHeader::new(
-                    egui::RichText::new(format!(
-                        "{dot}{} · {summary}",
-                        crate::i18n::t("Priority and oversize")
-                    ))
-                    .strong(),
-                )
-                .id_salt("prop_advanced")
-                .default_open(false)
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new(crate::i18n::t("Priority")).strong());
-                    for row in &joints {
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
-                            if row.winner == row.a {
-                                ui.weak(crate::i18n::t("this part wins"));
-                            } else if ui.button(crate::i18n::t("This part wins")).clicked() {
-                                cmds.push(("joint.set", json!({ "part": row.a, "over": row.b })));
-                            }
-                            if row.explicit && ui.small_button(crate::i18n::t("Method")).clicked() {
-                                cmds.push((
-                                    "joint.clear",
-                                    json!({ "part": row.a, "other": row.b }),
-                                ));
-                            }
-                        });
+                let role_label = |r: &str| -> String {
+                    match short(r).as_str() {
+                        "left-side" => crate::i18n::t("Left side"),
+                        "right-side" => crate::i18n::t("Right side"),
+                        "top" => crate::i18n::t("Top panel"),
+                        "bottom" => crate::i18n::t("Bottom"),
+                        "back" => crate::i18n::t("Back panel"),
+                        "front" => crate::i18n::t("Fronts"),
+                        other => other.to_string(),
                     }
-                    ui.separator();
-                    ui.label(egui::RichText::new(crate::i18n::t("Oversize")).strong());
-                    for row in &joints {
-                        let delta = project
-                            .part_edits
-                            .iter()
-                            .find(|e| e.key == row.a)
-                            .and_then(|e| e.oversize.iter().find(|o| o.reference == row.b))
-                            .map_or(0.0, |o| o.delta);
-                        let mut d = delta;
-                        ui.horizontal(|ui| {
-                            ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
-                            let r = ui.add(
-                                egui::DragValue::new(&mut d)
-                                    .speed(0.1)
-                                    .range(-100.0..=100.0)
-                                    .suffix(" mm"),
-                            );
-                            if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta {
-                                cmds.push((
+                };
+                egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                    .id_salt("prop_advanced")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        if !joints.is_empty() {
+                            ui.label(egui::RichText::new(crate::i18n::t("Priority")).strong());
+                            for row in &joints {
+                                let this_wins = row.winner == row.a;
+                                let method_wins = row.default_winner == row.a;
+                                ui.horizontal(|ui| {
+                                    ui.label(format!(
+                                        "{} {}",
+                                        crate::i18n::t("vs"),
+                                        role_label(&row.b)
+                                    ));
+                                    ui.label(crate::i18n::t("Has priority"));
+                                    for (want, text) in [(true, "Yes"), (false, "No")] {
+                                        if ui
+                                            .selectable_label(
+                                                this_wins == want,
+                                                crate::i18n::t(text),
+                                            )
+                                            .clicked()
+                                            && this_wins != want
+                                        {
+                                            if method_wins == want {
+                                                cmds.push((
+                                                    "joint.clear",
+                                                    json!({ "part": row.a, "other": row.b }),
+                                                ));
+                                            } else if want {
+                                                cmds.push((
+                                                    "joint.set",
+                                                    json!({ "part": row.a, "over": row.b }),
+                                                ));
+                                            } else {
+                                                cmds.push((
+                                                    "joint.set",
+                                                    json!({ "part": row.b, "over": row.a }),
+                                                ));
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+                        }
+                        if !joints.is_empty() {
+                            ui.separator();
+                        }
+                        let oversize_delta = |reference: &str| {
+                            project
+                                .part_edits
+                                .iter()
+                                .find(|e| e.key == part.key)
+                                .and_then(|e| e.oversize.iter().find(|o| o.reference == reference))
+                                .map_or(0.0, |o| o.delta)
+                        };
+                        let oversize_row =
+                            |ui: &mut egui::Ui,
+                             label: String,
+                             reference: String,
+                             cmds: &mut Cmds| {
+                                let delta = oversize_delta(&reference);
+                                let mut d = delta;
+                                ui.horizontal(|ui| {
+                                    ui.label(label);
+                                    let r = ui.add(
+                                        egui::DragValue::new(&mut d)
+                                            .speed(0.1)
+                                            .range(-100.0..=100.0)
+                                            .suffix(" mm"),
+                                    );
+                                    if (r.drag_stopped() || (r.changed() && !r.dragged()))
+                                        && d != delta
+                                    {
+                                        cmds.push((
                                     "oversize.set",
-                                    json!({ "part": row.a, "reference": row.b, "delta": d }),
+                                    json!({ "part": part.key, "reference": reference, "delta": d }),
                                 ));
+                                    }
+                                });
+                            };
+                        if has_depth || !joints.is_empty() {
+                            ui.label(egui::RichText::new(crate::i18n::t("Oversize")).strong());
+                            if has_depth {
+                                for (reference, key) in [
+                                    (format!("{}:front", part.owner), "Toward front"),
+                                    (format!("{}:back", part.owner), "Toward back"),
+                                ] {
+                                    oversize_row(
+                                        ui,
+                                        crate::i18n::t(key).to_string(),
+                                        reference,
+                                        &mut cmds,
+                                    );
+                                }
                             }
-                        });
-                    }
-                });
+                            for row in &joints {
+                                let role = short(&row.b);
+                                if role == "front" || role == "back" {
+                                    continue;
+                                }
+                                oversize_row(
+                                    ui,
+                                    format!("{} {}", crate::i18n::t("vs"), role_label(&row.b)),
+                                    row.b.clone(),
+                                    &mut cmds,
+                                );
+                            }
+                        }
+                    });
             }
             let target = delete_cmds(&project, &part);
             ui.horizontal(|ui| {

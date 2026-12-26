@@ -830,6 +830,27 @@ pub(super) fn layout(
         Some(n) => p.material(n)?,
         None => m,
     };
+    // The door rule comes from the method; without one the cabinet keeps its own overhang.
+    let rule = method.map_or(
+        super::DoorRule {
+            bottom: c.door_overhang,
+            ..Default::default()
+        },
+        |m| m.doors,
+    );
+    // Per-panel priority over the front group (Some(true): the panel runs over the fronts, Some(false):
+    // the fronts run over the panel, None: the mount rule as before). Drawer fronts keep their overlay layout
+    // unless a panel is explicitly made to win; inset doors already sit inside the opening by the mount rule.
+    let front_group = format!("{}:front", c.id);
+    let over_front = |role: &str| p.priority_over(&format!("{}:{role}", c.id), &front_group);
+    let top_over = over_front("top");
+    let bottom_over = over_front("bottom");
+    let left_over = over_front("left-side");
+    let right_over = over_front("right-side");
+    let top_wins = top_over.unwrap_or(false);
+    let bottom_wins = bottom_over.unwrap_or(false);
+    let left_wins = left_over.unwrap_or(false);
+    let right_wins = right_over.unwrap_or(false);
     // One stack per space: the space runs from the carcass floor or a shelf up to the next shelf of
     // its section, or to the top panel. Each space brings its own front heights.
     let spaces = c.spaces();
@@ -865,11 +886,14 @@ pub(super) fn layout(
             top
         };
         let floor_start = if sp.bottom.abs() < 1e-9 {
-            c.plinth + dg
+            c.plinth + dg + if bottom_wins { t } else { 0.0 }
         } else {
             floor
         };
         let n = sp.heights.len();
+        // When the top panel runs over the fronts, the fronts stop under its inner face with the door gap.
+        let over_top = top_wins && shelf_above.is_none() && !top_gola;
+        let space_limit = if over_top { h - t } else { limit };
         // Fronts with height 0 ("Auto") share what is left of the space; with doors there is no fixed space for them.
         let heights = if sp.heights.contains(&0.0) {
             if c.doors > 0 {
@@ -878,7 +902,7 @@ pub(super) fn layout(
             let space = match shelf_above {
                 // Under a divider the fronts hang from it: the top reveal is the door gap.
                 Some(cap) => cap - floor - g,
-                None => limit - floor_start - if top_gola { 0.0 } else { g },
+                None => space_limit - floor_start - if top_gola { 0.0 } else { g },
             };
             super::front_heights(&sp.heights, space, dg * (n - 1) as f64)?
         } else {
@@ -893,7 +917,7 @@ pub(super) fn layout(
             None => floor_start,
         };
         let lowest = if sp.bottom.abs() < 1e-9 {
-            c.plinth
+            c.plinth + if bottom_wins { t } else { 0.0 }
         } else {
             floor
         };
@@ -906,9 +930,14 @@ pub(super) fn layout(
             ));
         }
         // A drawer front covers the section up to the middle of adjacent partitions (for end sections — to the cabinet edge).
-        let fx0 = if sp.section == 0 { 0.0 } else { dsx - t / 2.0 };
+        // When a side panel runs over the fronts, the end fronts stop at its inner face.
+        let fx0 = if sp.section == 0 {
+            if left_wins { t } else { 0.0 }
+        } else {
+            dsx - t / 2.0
+        };
         let fx1 = if sp.section + 1 == sections.len() {
-            w
+            if right_wins { w - t } else { w }
         } else {
             dsx + dsw + t / 2.0
         };
@@ -918,7 +947,7 @@ pub(super) fn layout(
         // The lowest front of the cabinet covers the front edge of the bottom panel like a door: it
         // reaches the door gap instead of leaving the carcass band under it. The top of the stack
         // stays where it is (under the divider or the carcass), so only that front grows downwards.
-        let reveal = c.plinth + g;
+        let reveal = c.plinth + g + if bottom_wins { t } else { 0.0 };
         let mut grow = 0.0;
         if sp.bottom.abs() < 1e-9 && start > reveal + 1e-6 {
             grow = start - reveal;
@@ -943,12 +972,28 @@ pub(super) fn layout(
             y += hf + dg;
         }
         let last = drawer_fronts.len() - 1;
-        let last_top = drawer_fronts[last].y + drawer_fronts[last].h;
+        let mut last_top = drawer_fronts[last].y + drawer_fronts[last].h;
         if last_top > limit + 1e-6 {
             return Err(format!(
                 "the drawers of the space at {:.0} mm end at {last_top:.0} mm and the space ends at {limit:.0} mm: lower the fronts or lower the space",
                 sp.bottom
             ));
+        }
+        // The panel runs over the top edge of the front: the top front shrinks under the panel.
+        if over_top {
+            let max_top = h - t - g;
+            if last_top > max_top + 1e-6 {
+                let front = &mut drawer_fronts[last];
+                let new_h = max_top - front.y;
+                if new_h <= 1e-6 {
+                    return Err(format!(
+                        "the top panel priority leaves the drawer front of the space at {:.0} mm with no height",
+                        sp.bottom
+                    ));
+                }
+                front.h = new_h;
+                last_top = max_top;
+            }
         }
         front_top = front_top.max(last_top + dg);
         stacks.push(Stack {
@@ -960,31 +1005,54 @@ pub(super) fn layout(
             last,
         });
     }
-    // The door rule comes from the method; without one the cabinet keeps its own overhang.
-    let rule = method.map_or(
-        super::DoorRule {
-            bottom: c.door_overhang,
-            ..Default::default()
-        },
-        |m| m.doors,
-    );
     let (ex, ey) = match rule.mount {
         super::Mount::Overlay => (0.0, 0.0),
         super::Mount::Half => (t / 2.0, 0.0),
         super::Mount::Inset => (t, t),
     };
-    let left = ex + g - rule.side;
-    let right = w - ex - g + rule.side;
-    // Inset doors sit inside the opening; above drawer fronts they start where the fronts do.
-    let bottom = if rule.mount == super::Mount::Inset && spaces.is_empty() {
-        c.plinth + t + g - rule.bottom
+    // When the front wins over an inset panel it runs out over the panel edge (overlay); with no override
+    // the method mount rule stays exactly as before.
+    let front_ex_win = if rule.mount == super::Mount::Inset {
+        0.0
+    } else {
+        ex
+    };
+    let front_ey_win = if rule.mount == super::Mount::Inset {
+        0.0
+    } else {
+        ey
+    };
+    // A panel that runs over the fronts keeps its edge: the front stops at the inner face plus the gap,
+    // and the method's extra overhang applies only where the front wins.
+    let left = match left_over {
+        Some(true) => t + g,
+        Some(false) => front_ex_win + g - rule.side,
+        None => ex + g - rule.side,
+    };
+    let right = match right_over {
+        Some(true) => w - t - g,
+        Some(false) => w - front_ex_win - g + rule.side,
+        None => w - ex - g + rule.side,
+    };
+    // Above drawer fronts the doors start where the fronts do.
+    let bottom = if spaces.is_empty() {
+        match bottom_over {
+            Some(true) => c.plinth + t + g,
+            Some(false) => c.plinth + g - rule.bottom,
+            None if rule.mount == super::Mount::Inset => c.plinth + t + g - rule.bottom,
+            None => c.plinth + g - rule.bottom,
+        }
     } else {
         front_top - rule.bottom
     };
     // Gola: the doors are cut at the top; the rule's extra top only applies to plain doors.
     let top = match go {
         Some(go) => h - top_thickness - go.strip + go.lip,
-        None => h - ey - g + rule.top,
+        None => match top_over {
+            Some(true) => h - t - g,
+            Some(false) => h - front_ey_win - g + rule.top,
+            None => h - ey - g + rule.top,
+        },
     };
     let mut leaves = Vec::new();
     if c.doors > 0 {
@@ -993,7 +1061,8 @@ pub(super) fn layout(
         if !(dw > 0.0 && dh > 0.0) {
             return Err(format!("{} doors with a {g} mm gap do not fit", c.doors));
         }
-        let z = if rule.mount == super::Mount::Inset {
+        let front_runs_out = [top_over, bottom_over, left_over, right_over].contains(&Some(false));
+        let z = if rule.mount == super::Mount::Inset && !front_runs_out {
             d - dm.thickness
         } else {
             d

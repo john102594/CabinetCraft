@@ -1558,3 +1558,9 @@ Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Pe
 Effort	Esfuerzo
 Default	Predeterminado
 The assistant used too many tool steps and stopped	El asistente usó demasiados pasos de herramientas y se detuvo
+# Priority yes/no and depth oversize
+Has priority	Prioritario
+Yes	Sí
+No	No
+Toward front	Hacia el frente
+Toward back	Hacia atrás

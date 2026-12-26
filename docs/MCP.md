@@ -34,10 +34,15 @@ the parts with their owner.
 
 Part joints use the stable part keys returned by `parts`: `joint.set {part, over}` makes one part run
 outside the other at their joint and resizes both, `joint.clear {part, other}` returns to the method rule,
-and `joint.list {part}` reports the carcass joints of a part with the current winner and whether the choice
-is explicit. Signed oversizes use the same keys: `oversize.set {part, reference, delta}` moves the edge of the
-part that faces the reference by `delta` mm in the part's plane (positive grows, negative shrinks) and
-`oversize.clear {part, reference}` restores it; the reference part is unchanged. Per-part overrides use
+and `joint.list {part}` reports the joints of a part (carcass panels, nailed back panel and front group) with
+the current winner, whether the choice is explicit and the default winner the method gives. The key
+`<cabinet>:front` is the front group: all doors and drawer fronts together (a panel over the fronts extends its
+depth to the door face and shrinks the fronts at that edge; the fronts over the panel leave the overlay).
+Signed oversizes use the same keys: `oversize.set {part, reference, delta}` moves the edge of the part that
+faces the reference by `delta` mm in the part's plane (positive grows, negative shrinks) and
+`oversize.clear {part, reference}` restores it; the reference part is unchanged. The reference
+`<owner>:front` or `<owner>:back` moves the front or back edge of a part along Z without needing a front or
+back part to exist. Per-part overrides use
 `part.set {key, offset?, material?, edges?}` and `part.clear {key}`: `offset` translates the part in mm,
 `material` picks a project board (its thickness reshapes the part across the thickness), and `edges` names
 the banded contour segments with `segments`, `clip` and `allowance`.

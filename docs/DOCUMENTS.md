@@ -128,13 +128,19 @@ load. The `parts` command returns the key of every row.
 
 Per-part edits live in `Project.part_edits`, a list keyed by that same key. Priority overrides
 (`priority_over`) are the first kind: `joint.set` stores who runs outside at a joint and removes the
-opposite relation, `joint.clear` drops it, and build rejects cycles with `priority cycle: …`. Entries for
-parts that no longer exist, and references to them, are pruned after every successful build, so deleting a
-part also deletes its edits. Deleting a tree panel or block also drops the fasteners that used any of its
-panels (`prune_fasteners`), so no orphan fastener survives a delete. Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference,
-delta}` moves the edge of the part that faces the reference by `delta` mm in the part's own plane — positive
-grows, negative shrinks, `0` removes the edit — and `oversize.clear` drops it. The reference part never changes,
-and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
+opposite relation, `joint.clear` drops it, and build rejects cycles with `priority cycle: …`. Joints are the
+carcass sides against top and bottom, any carcass panel against the nailed back panel (`<cabinet>:back`, not
+when the back sits in grooves) and against the virtual front group (`<cabinet>:front`, all doors and drawer
+fronts together). A panel over the fronts extends its depth to the door face and shrinks the fronts at that
+edge; a panel over the back extends backwards and shrinks the back at that edge. Entries for parts that no
+longer exist, and references to them, are pruned after every successful build, so deleting a part also
+deletes its edits; the front group key stays while the cabinet has fronts. Deleting a tree panel or block also
+drops the fasteners that used any of its panels (`prune_fasteners`), so no orphan fastener survives a delete.
+Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference, delta}` moves the edge of
+the part that faces the reference by `delta` mm in the part's own plane — positive grows, negative shrinks,
+`0` removes the edit — and `oversize.clear` drops it. The reference `<owner>:front` or `<owner>:back` of the
+part's own owner moves the front or back edge along Z directly, even when no such part exists. The reference
+part never changes, and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
 translation in mm), `material` (a board from the project, with its thickness) and `edges` (the banded
 contour segments, banding name, trim and allowance). `part.set` merges them and `part.clear` drops every
 override of a part; the build applies offsets, material and banding before drilling.

@@ -5067,23 +5067,219 @@ fn joint_priority_round_trips_and_validates() {
     );
 }
 
-/// joint.list reports the carcass joints of a part and the current winner.
+/// joint.list reports the joints of a part (sides, back and front group) and the current winner.
 #[test]
 fn joint_list_reports_the_carcass_joints() {
     let mut s = wardrobe();
     let id = s.project.cabinets[0].id;
     let top = format!("{id}:top");
     let left = format!("{id}:left-side");
+    let back = format!("{id}:back");
+    let front = format!("{id}:front");
     let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
     let rows = rows.as_array().unwrap();
-    assert_eq!(rows.len(), 2, "the top meets both sides: {rows:?}");
-    assert_eq!(rows[0]["winner"], json!(left), "the sides win by default");
-    assert_eq!(rows[0]["explicit"], json!(false));
+    assert_eq!(
+        rows.len(),
+        4,
+        "the top meets both sides, the back and the fronts: {rows:?}"
+    );
+    let row = |rows: &[serde_json::Value], b: &str| {
+        rows.iter().find(|r| r["b"] == json!(b)).cloned().unwrap()
+    };
+    assert_eq!(
+        row(rows, &left)["winner"],
+        json!(left),
+        "the sides win by default"
+    );
+    assert_eq!(row(rows, &left)["explicit"], json!(false));
+    assert_eq!(row(rows, &left)["default_winner"], json!(left));
+    assert_eq!(
+        row(rows, &back)["winner"],
+        json!(back),
+        "the back wins by default"
+    );
+    assert_eq!(row(rows, &back)["explicit"], json!(false));
+    assert_eq!(row(rows, &back)["default_winner"], json!(back));
+    assert_eq!(
+        row(rows, &front)["winner"],
+        json!(front),
+        "overlay fronts win by default"
+    );
+    assert_eq!(row(rows, &front)["explicit"], json!(false));
+    assert_eq!(row(rows, &front)["default_winner"], json!(front));
     s.execute("joint.set", &json!({"part": top, "over": left}))
         .unwrap();
-    let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
-    assert_eq!(rows.as_array().unwrap()[0]["winner"], json!(top));
-    assert_eq!(rows.as_array().unwrap()[0]["explicit"], json!(true));
+    let after = s.execute("joint.list", &json!({"part": top})).unwrap();
+    let row = row(after.as_array().unwrap(), &left);
+    assert_eq!(row["winner"], json!(top));
+    assert_eq!(row["explicit"], json!(true));
+    assert_eq!(row["default_winner"], json!(left));
+}
+
+/// Making the top panel run over the front group extends its depth to the door fronts and shrinks the doors
+/// under it; reversing the relation restores the exact geometry.
+#[test]
+fn joint_priority_over_front_puts_doors_under_the_top_panel() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    let boxes = |s: &Session| -> std::collections::BTreeMap<String, ([f64; 3], [f64; 3])> {
+        build(&s.project)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.key.clone(), (p.origin, p.size)))
+            .collect()
+    };
+    let before = boxes(&s);
+    let top = key("top");
+    let front = key("front");
+    let door = key("door:0");
+    let (dw, dt) = (s.project.materials[0].thickness, 16.0);
+    assert_eq!(
+        before[&top].1[2], 600.0,
+        "the top is as deep as the carcass"
+    );
+    s.execute("joint.set", &json!({"part": top, "over": front}))
+        .unwrap();
+    let after = boxes(&s);
+    assert_eq!(after[&top].0[2], 0.0, "the top keeps its back edge");
+    assert_eq!(
+        after[&top].1[2],
+        600.0 + dt,
+        "the top runs over the front to the door face"
+    );
+    let door_top = after[&door].0[1] + after[&door].1[1];
+    assert!(
+        (door_top - (2000.0 - dw - 2.0)).abs() < 1e-6,
+        "the door stops under the top panel with the 2 mm gap: {door_top}"
+    );
+    assert_eq!(
+        before[&door].1[1] - after[&door].1[1],
+        dw,
+        "the door loses the top panel thickness"
+    );
+    assert_eq!(
+        after[&door].0[2], before[&door].0[2],
+        "the door stays on the carcass front"
+    );
+    // Marking the front as the priority one restores the overlay geometry exactly.
+    s.execute("joint.set", &json!({"part": front, "over": top}))
+        .unwrap();
+    assert_eq!(
+        boxes(&s),
+        before,
+        "the front over the top is the original overlay"
+    );
+    // Clearing the override brings the method default (front wins in an overlay method).
+    s.execute("joint.clear", &json!({"part": top, "other": front}))
+        .unwrap();
+    assert_eq!(boxes(&s), before);
+}
+
+/// A side or the bottom running over the front group reaches the door face and shrinks the door at that edge.
+#[test]
+fn joint_priority_over_front_works_for_sides_and_bottom() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    let part = |s: &Session, k: &str| {
+        build(&s.project)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.key == k)
+            .expect("the part")
+    };
+    let door = key("door:0");
+    for role in ["left-side", "right-side", "bottom"] {
+        s.execute(
+            "joint.set",
+            &json!({"part": key(role), "over": key("front")}),
+        )
+        .unwrap();
+    }
+    let left = part(&s, &key("left-side"));
+    let right = part(&s, &key("right-side"));
+    let bottom = part(&s, &key("bottom"));
+    assert_eq!(left.size[2], 616.0, "the left side reaches the door face");
+    assert_eq!(right.size[2], 616.0, "the right side reaches the door face");
+    assert_eq!(bottom.size[2], 616.0, "the bottom reaches the door face");
+    let d = part(&s, &door);
+    assert_eq!(
+        d.origin[0],
+        16.0 + 2.0,
+        "the door stops at the left side inner face"
+    );
+    assert_eq!(
+        d.size[0],
+        (800.0 - 16.0 - 2.0 - 18.0 - 2.0) / 2.0,
+        "the two leaves share the opening between the sides"
+    );
+    assert_eq!(
+        d.origin[1],
+        80.0 + 16.0 + 2.0,
+        "the door starts above the bottom panel"
+    );
+}
+
+/// Priority against the back panel: a panel that wins extends backwards and the back shrinks at that edge.
+#[test]
+fn joint_priority_over_back_shrinks_the_back_and_extends_the_panel() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let key = |role: &str| format!("{id}:{role}");
+    let boxes = |s: &Session| -> std::collections::BTreeMap<String, ([f64; 3], [f64; 3])> {
+        build(&s.project)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.key.clone(), (p.origin, p.size)))
+            .collect()
+    };
+    let before = boxes(&s);
+    let top = key("top");
+    let back = key("back");
+    let left = key("left-side");
+    assert_eq!(before[&back].0[2], -3.0);
+    assert_eq!(before[&back].1, [800.0, 1920.0, 3.0]);
+    let rows = s.execute("joint.list", &json!({"part": back})).unwrap();
+    let rows = rows.as_array().unwrap();
+    assert_eq!(
+        rows.len(),
+        4,
+        "the back meets both sides, top and bottom: {rows:?}"
+    );
+    assert!(
+        rows.iter()
+            .all(|r| r["default_winner"] == json!(back) && r["winner"] == json!(back))
+    );
+    s.execute("joint.set", &json!({"part": top, "over": back}))
+        .unwrap();
+    let after = boxes(&s);
+    assert_eq!(after[&top].0[2], -3.0, "the top extends past the back");
+    assert_eq!(
+        after[&top].1[2], 603.0,
+        "top depth grows by the back thickness"
+    );
+    assert_eq!(after[&back].0[1], 80.0);
+    assert_eq!(
+        after[&back].1[1],
+        1920.0 - 16.0,
+        "the back stops under the top"
+    );
+    s.execute("joint.set", &json!({"part": left, "over": back}))
+        .unwrap();
+    let after = boxes(&s);
+    assert_eq!(after[&left].0[2], -3.0);
+    assert_eq!(after[&left].1[2], 603.0);
+    assert_eq!(
+        after[&back].0[0], 16.0,
+        "the back starts at the left side inner face"
+    );
+    assert_eq!(after[&back].1[0], 800.0 - 16.0);
+    s.execute("joint.clear", &json!({"part": top, "other": back}))
+        .unwrap();
+    s.execute("joint.clear", &json!({"part": left, "other": back}))
+        .unwrap();
+    assert_eq!(boxes(&s), before, "clearing restores the exact geometry");
 }
 
 /// A negative oversize shrinks a door on the side facing the referenced part, keeping the opposite edge.
@@ -5239,6 +5435,163 @@ fn oversize_shrinks_a_shelf_against_the_partition() {
     assert!(
         (after.origin[0] - 16.0).abs() < 1e-6,
         "the end at the side stays put"
+    );
+}
+
+/// Oversize toward the front and the back moves the front/back edge along Z, even without reference parts.
+#[test]
+fn oversize_direction_moves_the_front_and_back_edges() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let top = format!("{id}:top");
+    let front = format!("{id}:front");
+    let back = format!("{id}:back");
+    let part = |s: &Session, k: &str| {
+        build(&s.project)
+            .unwrap()
+            .into_iter()
+            .find(|p| p.key == k)
+            .expect("the part")
+    };
+    s.execute(
+        "oversize.set",
+        &json!({"part": top, "reference": front, "delta": 20}),
+    )
+    .unwrap();
+    let p = part(&s, &top);
+    assert_eq!(p.origin[2], 0.0, "the back edge stays");
+    assert_eq!(p.size[2], 620.0, "the front edge grows 20 mm forward");
+    s.execute(
+        "oversize.set",
+        &json!({"part": top, "reference": back, "delta": 20}),
+    )
+    .unwrap();
+    let p = part(&s, &top);
+    assert_eq!(p.origin[2], -20.0, "the back edge grows 20 mm backward");
+    assert_eq!(p.size[2], 640.0, "the front edge keeps its 620 mm");
+    assert_eq!(
+        part(&s, &back).size[2],
+        3.0,
+        "the reference back panel does not change"
+    );
+    s.execute(
+        "oversize.set",
+        &json!({"part": top, "reference": front, "delta": 0}),
+    )
+    .unwrap();
+    let p = part(&s, &top);
+    assert_eq!((p.origin[2], p.size[2]), (-20.0, 620.0));
+    s.execute("oversize.clear", &json!({"part": top, "reference": back}))
+        .unwrap();
+    let p = part(&s, &top);
+    assert_eq!((p.origin[2], p.size[2]), (0.0, 600.0));
+}
+
+/// The depth directions work with no front parts (the reference is the cabinet direction itself) and round-trip.
+#[test]
+fn oversize_direction_works_without_fronts_and_round_trips() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    s.execute("cabinet.set", &json!({"id": id, "doors": 0}))
+        .unwrap();
+    let top = format!("{id}:top");
+    let front = format!("{id}:front");
+    let rows = s.execute("joint.list", &json!({"part": top})).unwrap();
+    assert!(
+        rows.as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["b"] != json!(front)),
+        "no front row without fronts: {rows:?}"
+    );
+    let err = s
+        .execute("joint.set", &json!({"part": top, "over": front}))
+        .unwrap_err();
+    assert!(
+        err.contains("no part"),
+        "no front group without fronts: {err}"
+    );
+    s.execute(
+        "oversize.set",
+        &json!({"part": top, "reference": front, "delta": 15}),
+    )
+    .unwrap();
+    let saved = s.project.save();
+    let loaded = Project::load(&saved).unwrap();
+    let part = build(&loaded)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == top)
+        .unwrap();
+    assert_eq!((part.origin[2], part.size[2]), (0.0, 615.0));
+    assert!(
+        loaded
+            .part_edits
+            .iter()
+            .any(|e| e.oversize.iter().any(|o| o.reference == front)),
+        "the direction reference survives save and load"
+    );
+    // A front panel has no front/back edge: its Z is the thickness.
+    let mut s = wardrobe();
+    let door = format!("{id}:door:0");
+    let err = s
+        .execute(
+            "oversize.set",
+            &json!({"part": door, "reference": front, "delta": 5}),
+        )
+        .unwrap_err();
+    assert!(
+        err.contains("no front or back edge"),
+        "a door cannot be oversized in thickness: {err}"
+    );
+}
+
+/// Top and bottom panels running over the front group trim the drawer fronts and extend the panels' depth.
+#[test]
+fn joint_priority_over_front_works_for_drawers() {
+    let mut s = Session::new(Project::new("Drawers"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Chipboard 16", "thickness": 16}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 820, "depth": 500, "material": "Chipboard 16", "plinth": 100, "drawers": [0, 0, 0]}),
+    )
+    .unwrap();
+    let id = s.project.cabinets[0].id;
+    let front = format!("{id}:front");
+    s.execute(
+        "joint.set",
+        &json!({"part": format!("{id}:top"), "over": front}),
+    )
+    .unwrap();
+    s.execute(
+        "joint.set",
+        &json!({"part": format!("{id}:bottom"), "over": front}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let top = part_by_key(&parts, &format!("{id}:top"));
+    let bottom = part_by_key(&parts, &format!("{id}:bottom"));
+    assert_eq!(top.size[2], 516.0, "the top reaches the drawer front face");
+    assert_eq!(
+        bottom.size[2], 516.0,
+        "the bottom reaches the drawer front face"
+    );
+    let mut fronts: Vec<&Part> = parts.iter().filter(|p| p.kind == Kind::Drawer).collect();
+    fronts.sort_by(|a, b| a.origin[1].total_cmp(&b.origin[1]));
+    assert_eq!(fronts.len(), 3);
+    assert_eq!(
+        fronts[0].origin[1],
+        100.0 + 16.0 + 2.0,
+        "the lowest front starts above the bottom panel"
+    );
+    assert_eq!(
+        fronts[2].origin[1] + fronts[2].size[1],
+        820.0 - 16.0 - 2.0,
+        "the top front stops under the top panel"
     );
 }
 

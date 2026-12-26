@@ -188,19 +188,19 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("partition.remove", "{cabinet, index}"),
     (
         "joint.set",
-        "{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation",
+        "{part, over} — make part run over another at their joint (its cut size grows, the other shrinks); reverses the opposite relation. over or part may be the front group key <cabinet>:front (all doors and drawer fronts); the back panel key <cabinet>:back is its nailed back panel",
     ),
     (
         "joint.clear",
-        "{part, other} — drop an explicit priority between two parts and use the method rule again",
+        "{part, other} — drop an explicit priority between two parts (or a panel and the front group) and use the method rule again",
     ),
     (
         "joint.list",
-        "{part} — the carcass joints of a part: a, b, winner, explicit",
+        "{part} — the joints of a part (carcass panels, back panel and front group): a, b, winner, explicit, default_winner",
     ),
     (
         "oversize.set",
-        "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit",
+        "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit. reference may be a part key or <owner>:front / <owner>:back to move the front or back edge along Z",
     ),
     (
         "oversize.clear",
@@ -1200,7 +1200,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let keys: std::collections::BTreeSet<String> =
                 build(pr)?.into_iter().map(|p| p.key).collect();
             for k in [&part, &over] {
-                if !keys.contains(k) {
+                if !keys.contains(k) && !pr.is_front_group_key(k) {
                     return Err(format!("no part “{k}”"));
                 }
             }
@@ -1249,12 +1249,19 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     "a part cannot take its oversize from itself ({part})"
                 ));
             }
-            let keys: std::collections::BTreeSet<String> =
-                build(pr)?.into_iter().map(|p| p.key).collect();
-            for k in [&part, &reference] {
-                if !keys.contains(k) {
-                    return Err(format!("no part “{k}”"));
+            let built = build(pr)?;
+            let Some(target) = built.iter().find(|p| p.key == part) else {
+                return Err(format!("no part “{part}”"));
+            };
+            let direction_ok = match reference.split_once(':') {
+                Some((owner, role)) => {
+                    (role == "front" || role == "back")
+                        && owner.parse::<u32>().ok() == Some(target.owner)
                 }
+                None => false,
+            };
+            if !built.iter().any(|p| p.key == reference) && !direction_ok {
+                return Err(format!("no part “{reference}”"));
             }
             if delta == 0.0 {
                 if let Some(e) = pr.part_edits.iter_mut().find(|e| e.key == part) {

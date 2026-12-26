@@ -770,13 +770,16 @@ pub struct EdgeSet {
     pub allowance: f64,
 }
 
-/// One carcass joint of a part: the two keys, which one runs outside, and whether the choice is explicit.
+/// One joint of a part: the two keys, which one runs outside, whether the choice is explicit and the winner
+/// the manufacturing method gives when there is no override. The front group key (`<cabinet>:front`) stands for
+/// all doors and drawer fronts of the cabinet.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct JointRow {
     pub a: String,
     pub b: String,
     pub winner: String,
     pub explicit: bool,
+    pub default_winner: String,
 }
 
 /// A signed size change of one part relative to another, in mm: the edge that faces the reference moves,
@@ -1052,7 +1055,25 @@ impl Project {
         }
     }
 
-    /// The carcass joints of a part, if it is a side, top or bottom of a cabinet.
+    /// Whether `key` is the virtual front group key (`<cabinet>:front`) of a cabinet that has fronts.
+    pub(crate) fn is_front_group_key(&self, key: &str) -> bool {
+        let Some((owner, role)) = key.split_once(':') else {
+            return false;
+        };
+        if role != "front" {
+            return false;
+        }
+        let Ok(id) = owner.parse::<u32>() else {
+            return false;
+        };
+        self.cabinets
+            .iter()
+            .any(|c| c.id == id && (c.doors > 0 || !c.spaces().is_empty()))
+    }
+
+    /// The joints of a part in its cabinet: the carcass panels it meets, the back panel (when it is nailed
+    /// on the back, not grooved) and the front group (doors and drawer fronts). Each row carries the current
+    /// winner, whether it is an explicit override and the method default winner.
     pub fn carcass_joints(&self, part: &str) -> Vec<JointRow> {
         let Some((owner, role)) = part.split_once(':') else {
             return Vec::new();
@@ -1063,49 +1084,91 @@ impl Project {
         let Some(c) = self.cabinets.iter().find(|c| c.id == id) else {
             return Vec::new();
         };
-        let priority = c
+        let method = c
             .method
             .as_ref()
-            .and_then(|name| self.methods.iter().find(|m| &m.name == name))
-            .map_or(Priority::Sides, |m| m.priority);
-        let part_is_side = matches!(role, "left-side" | "right-side");
-        let others: &[&str] = if part_is_side {
-            &["top", "bottom"]
-        } else if matches!(role, "top" | "bottom") {
-            &["left-side", "right-side"]
-        } else {
-            &[]
+            .and_then(|name| self.methods.iter().find(|m| &m.name == name));
+        let priority = method.map_or(Priority::Sides, |m| m.priority);
+        let carcass = method.map(|m| m.carcass).unwrap_or_default();
+        let mount = method.map_or(Mount::Overlay, |m| m.doors.mount);
+        let key = |role: &str| format!("{owner}:{role}");
+        let front = key("front");
+        let has_fronts = c.doors > 0 || !c.spaces().is_empty();
+        let overlay_back = carcass.back && c.back.is_some() && c.back_groove.is_none();
+        let mut rows = Vec::new();
+        let mut push = |a: String, b: String, a_default: bool| {
+            let explicit = self.priority_over(&a, &b);
+            let a_wins = explicit.unwrap_or(a_default);
+            rows.push(JointRow {
+                winner: if a_wins { a.clone() } else { b.clone() },
+                default_winner: if a_default { a.clone() } else { b.clone() },
+                a,
+                b,
+                explicit: explicit.is_some(),
+            });
         };
-        others
-            .iter()
-            .map(|&other_role| {
-                let other = format!("{owner}:{other_role}");
-                let explicit = self.priority_over(part, &other);
-                let sides_win = priority == Priority::Sides;
-                let part_wins =
-                    explicit.unwrap_or(if part_is_side { sides_win } else { !sides_win });
-                let winner = if part_wins {
-                    part.to_string()
-                } else {
-                    other.clone()
-                };
-                JointRow {
-                    a: part.to_string(),
-                    b: other,
-                    winner,
-                    explicit: explicit.is_some(),
+        let part_is_side = matches!(role, "left-side" | "right-side");
+        if part_is_side || matches!(role, "top" | "bottom") {
+            let sides_win = priority == Priority::Sides;
+            let part_default = if part_is_side { sides_win } else { !sides_win };
+            if part_is_side {
+                if carcass.top {
+                    push(part.to_string(), key("top"), part_default);
                 }
-            })
-            .collect()
+                push(part.to_string(), key("bottom"), part_default);
+            } else {
+                push(part.to_string(), key("left-side"), part_default);
+                push(part.to_string(), key("right-side"), part_default);
+            }
+            // The back panel covers the carcass edges by default; a panel can be made to run over it.
+            if overlay_back {
+                push(part.to_string(), key("back"), false);
+            }
+            // Overlay fronts cover the panel edges by default; inset doors already sit inside the panels.
+            if has_fronts {
+                push(part.to_string(), front, mount == Mount::Inset);
+            }
+        } else if role == "back" && overlay_back {
+            // The back panel runs over the sides, bottom and top by default.
+            push(part.to_string(), key("left-side"), true);
+            push(part.to_string(), key("right-side"), true);
+            if carcass.top {
+                push(part.to_string(), key("top"), true);
+            }
+            push(part.to_string(), key("bottom"), true);
+        }
+        rows
     }
 
-    /// Drops edits whose part no longer exists, and references to missing parts.
+    /// Drops edits whose part no longer exists, and references to missing parts. The front group key of a
+    /// cabinet with fronts and the cabinet's front/back depth directions (`<owner>:front`, `<owner>:back`)
+    /// stay while the owning cabinet/corner/countertop still has parts.
     pub fn prune_part_edits(&mut self, parts: &[Part]) {
-        let keys: std::collections::BTreeSet<&str> = parts.iter().map(|p| p.key.as_str()).collect();
-        self.part_edits.retain(|e| keys.contains(e.key.as_str()));
+        use std::collections::BTreeSet;
+        let keys: BTreeSet<&str> = parts.iter().map(|p| p.key.as_str()).collect();
+        let front_groups: BTreeSet<String> = self
+            .cabinets
+            .iter()
+            .filter(|c| c.doors > 0 || !c.spaces().is_empty())
+            .map(|c| format!("{}:front", c.id))
+            .collect();
+        let owners: BTreeSet<u32> = parts.iter().map(|p| p.owner).collect();
+        let is_key = |k: &str| keys.contains(k) || front_groups.contains(k);
+        let is_direction = |k: &str| {
+            let Some((owner, role)) = k.split_once(':') else {
+                return false;
+            };
+            (role == "front" || role == "back")
+                && owner
+                    .parse::<u32>()
+                    .ok()
+                    .is_some_and(|id| owners.contains(&id))
+        };
+        self.part_edits.retain(|e| is_key(e.key.as_str()));
         for e in &mut self.part_edits {
-            e.priority_over.retain(|k| keys.contains(k.as_str()));
-            e.oversize.retain(|o| keys.contains(o.reference.as_str()));
+            e.priority_over.retain(|k| is_key(k.as_str()));
+            e.oversize
+                .retain(|o| is_key(&o.reference) || is_direction(&o.reference));
         }
         self.part_edits.retain(|e| !e.is_empty());
     }
@@ -1687,6 +1750,8 @@ fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Resu
 
 /// Applies the signed oversizes: the edge of the part that faces the reference moves by `delta` mm, the
 /// opposite edge stays. An oversize changes the part in its own plane, never across its thickness.
+/// The reference `<owner>:front` or `<owner>:back` of the part's own owner moves the front or back edge
+/// along Z directly, even when the cabinet has no front or back panel.
 fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
     for edit in edits {
         for o in &edit.oversize {
@@ -1696,17 +1761,12 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
             let Some(i) = parts.iter().position(|p| p.key == edit.key) else {
                 continue;
             };
-            let Some(j) = parts.iter().position(|p| p.key == o.reference) else {
-                continue;
-            };
-            if i == j {
+            if o.reference == edit.key {
                 return Err(format!("part “{}” is its own oversize reference", edit.key));
             }
             let (po, ps) = (parts[i].origin, parts[i].size);
-            let (ro, rs) = (parts[j].origin, parts[j].size);
             let center =
                 |o: [f64; 3], s: [f64; 3]| std::array::from_fn::<f64, 3, _>(|k| o[k] + s[k] / 2.0);
-            let (pc, rc) = (center(po, ps), center(ro, rs));
             let frame = parts[i]
                 .panel
                 .frame
@@ -1723,21 +1783,49 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
                     edit.key
                 ));
             }
-            let axis = axes
-                .into_iter()
-                .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
-                .expect("two axes");
-            if (rc[axis] - pc[axis]).abs() < 1e-9 {
-                return Err(format!(
-                    "oversize: “{}” is not beside “{}”",
-                    o.reference, edit.key
-                ));
-            }
+            let direction = match o.reference.split_once(':') {
+                Some((owner, role))
+                    if owner.parse::<u32>().ok() == Some(parts[i].owner)
+                        && (role == "front" || role == "back") =>
+                {
+                    Some(role == "front")
+                }
+                _ => None,
+            };
+            let (axis, ahead) = if let Some(front) = direction {
+                if !axes.contains(&2) {
+                    return Err(format!(
+                        "oversize: “{}” has no front or back edge (it is a front panel)",
+                        edit.key
+                    ));
+                }
+                (2, front)
+            } else {
+                let Some(j) = parts.iter().position(|p| p.key == o.reference) else {
+                    continue;
+                };
+                if i == j {
+                    return Err(format!("part “{}” is its own oversize reference", edit.key));
+                }
+                let (ro, rs) = (parts[j].origin, parts[j].size);
+                let (pc, rc) = (center(po, ps), center(ro, rs));
+                let axis = axes
+                    .into_iter()
+                    .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
+                    .expect("two axes");
+                if (rc[axis] - pc[axis]).abs() < 1e-9 {
+                    return Err(format!(
+                        "oversize: “{}” is not beside “{}”",
+                        o.reference, edit.key
+                    ));
+                }
+                (axis, rc[axis] > pc[axis])
+            };
             let mut origin = po;
             let mut size = ps;
             size[axis] += o.delta;
             // The edge facing the reference moves; the opposite one stays.
-            if rc[axis] < pc[axis] {
+            if !ahead {
                 origin[axis] -= o.delta;
             }
             if size[axis] <= 0.0 {
@@ -2206,11 +2294,13 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         Ok(())
     };
     // Vertical parts: contour X — depth (from the back edge to the front edge), Y — height, grain along the height.
-    let vertical =
-        |name: &str, height: f64| rect(name, m, d, height, Texture::Vertical, &[RIGHT], edge);
+    let vertical = |name: &str, height: f64, depth: f64| {
+        rect(name, m, depth, height, Texture::Vertical, &[RIGHT], edge)
+    };
     // Horizontal: X — length, Y — depth (front edge is the contour top), grain along the length.
-    let horizontal =
-        |name: &str, length: f64| rect(name, m, length, d, Texture::Horizontal, &[TOP], edge);
+    let horizontal = |name: &str, length: f64, depth: f64| {
+        rect(name, m, length, depth, Texture::Horizontal, &[TOP], edge)
+    };
 
     // A back panel in grooves: where the grooves are and where the inner space (shelves, partitions, drawers) begins.
     // The method decides whether the carcass has a back panel at all.
@@ -2268,6 +2358,45 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         panel
     };
 
+    let dm = match &c.door_material {
+        Some(n) => p.material(n)?,
+        None => m,
+    };
+    let door_mount = method.map_or(Mount::Overlay, |m| m.doors.mount);
+    let has_fronts = c.doors > 0 || !c.spaces().is_empty();
+    let front_group = format!("{}:front", c.id);
+    let back_key = format!("{}:back", c.id);
+    let overlay_back = groove.is_none() && back_material.is_some();
+    let back_t = if overlay_back {
+        back_material.map_or(0.0, |bm| bm.thickness)
+    } else {
+        0.0
+    };
+    // A panel over the fronts: overlay fronts cover the panel edges by default; inset doors sit inside.
+    let over_front = |role: &str| {
+        has_fronts
+            && p.priority_over(&format!("{}:{role}", c.id), &front_group)
+                .unwrap_or(door_mount == Mount::Inset)
+    };
+    // A panel over the nailed back panel: the back covers the carcass edges by default.
+    let over_back = |role: &str| {
+        overlay_back
+            && p.priority_over(&format!("{}:{role}", c.id), &back_key)
+                .unwrap_or(false)
+    };
+    // How far a panel that runs over the fronts reaches past the carcass front edge (an inset front is flush).
+    let front_reach = if door_mount == Mount::Inset {
+        0.0
+    } else {
+        dm.thickness
+    };
+    // (depth, back origin Z) of a panel: runs past the fronts and/or back panel when it wins those joints.
+    let depth_for = |role: &str| {
+        let front = if over_front(role) { front_reach } else { 0.0 };
+        let back = if over_back(role) { back_t } else { 0.0 };
+        (d + front + back, if back > 0.0 { -back } else { 0.0 })
+    };
+
     // Sides: the frame puts a vertical part's back face (Z = 0) towards +X — inside for the left one.
     // Priority decides who runs the full height: the sides, or the top and the bottom.
     let (sy, sh) = if c.legs {
@@ -2307,35 +2436,43 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     if left_h <= 1e-6 || right_h <= 1e-6 {
         return Err("the joint priority leaves a side with no height".into());
     }
+    let (left_d, left_z) = depth_for("left-side");
     add(
         Kind::Body,
         "left-side",
-        grooved(vertical("Left side", left_h), true, true),
-        [0.0, left_y, 0.0],
-        [t, left_h, d],
+        grooved(vertical("Left side", left_h, left_d), true, true),
+        [0.0, left_y, left_z],
+        [t, left_h, left_d],
     )?;
+    let (right_d, right_z) = depth_for("right-side");
     add(
         Kind::Body,
         "right-side",
-        grooved(vertical("Right side", right_h), true, false),
-        [w - t, right_y, 0.0],
-        [t, right_h, d],
+        grooved(vertical("Right side", right_h, right_d), true, false),
+        [w - t, right_y, right_z],
+        [t, right_h, right_d],
     )?;
     // Horizontal parts have their back face up — inside for the bottom.
+    let (bottom_d, bottom_z) = depth_for("bottom");
     add(
         Kind::Body,
         "bottom",
-        grooved(horizontal("Bottom", bottom.1 - bottom.0), false, true),
-        [bottom.0, c.plinth, 0.0],
-        [bottom.1 - bottom.0, t, d],
+        grooved(
+            horizontal("Bottom", bottom.1 - bottom.0, bottom_d),
+            false,
+            true,
+        ),
+        [bottom.0, c.plinth, bottom_z],
+        [bottom.1 - bottom.0, t, bottom_d],
     )?;
     if carcass.top {
+        let (top_d, top_z) = depth_for("top");
         add(
             Kind::Body,
             "top",
-            grooved(horizontal("Top panel", top.1 - top.0), false, false),
-            [top.0, h - t, 0.0],
-            [top.1 - top.0, t, d],
+            grooved(horizontal("Top panel", top.1 - top.0, top_d), false, false),
+            [top.0, h - t, top_z],
+            [top.1 - top.0, t, top_d],
         )?;
     }
     // Structural strips at the back, top and bottom, between the sides (open carcass).
@@ -2481,22 +2618,30 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             )?;
         }
         (Some(bm), None) => {
-            let bh = h - c.plinth;
+            // A panel that wins over the back runs over its edge, so the back shrinks to fit between the panels.
+            let x0 = if over_back("left-side") { t } else { 0.0 };
+            let x1 = if over_back("right-side") { w - t } else { w };
+            let y0 = c.plinth + if over_back("bottom") { t } else { 0.0 };
+            let y1 = h - if carcass.top && over_back("top") {
+                t
+            } else {
+                0.0
+            };
+            let (bw, bh) = (x1 - x0, y1 - y0);
+            if bw <= 1e-6 || bh <= 1e-6 {
+                return Err("the joint priority leaves the back panel with no size".into());
+            }
             add(
                 Kind::Back,
                 "back",
-                rect("Back panel", bm, w, bh, Texture::Default, &[], None),
-                [0.0, c.plinth, -bm.thickness],
-                [w, bh, bm.thickness],
+                rect("Back panel", bm, bw, bh, Texture::Default, &[], None),
+                [x0, y0, -bm.thickness],
+                [bw, bh, bm.thickness],
             )?;
         }
         (None, _) => {}
     }
 
-    let dm = match &c.door_material {
-        Some(n) => p.material(n)?,
-        None => m,
-    };
     // Drawers: fronts bottom to top in each space with gap dg, box for ball-bearing drawer runners (13 mm per side).
     let dids = element_ids(&c.drawer_ids, fronts.drawer_fronts.len());
     for (i, &front) in fronts.drawer_fronts.iter().enumerate() {

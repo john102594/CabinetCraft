@@ -1457,3 +1457,9 @@ Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	О
 Effort	Усилие
 Default	По умолчанию
 The assistant used too many tool steps and stopped	Ассистент использовал слишком много шагов инструментов и остановился
+# Priority yes/no and depth oversize
+Has priority	Приоритет
+Yes	Да
+No	Нет
+Toward front	К передней кромке
+Toward back	К задней кромке
