@@ -60,7 +60,7 @@ struct StreamInFlight {
 type ModelListRx = Receiver<Result<Vec<ModelInfo>, String>>;
 
 /// Maximum tool-call rounds for one user message.
-const MAX_TOOL_ROUNDS: usize = 8;
+const MAX_TOOL_ROUNDS: usize = 32;
 
 struct TestInFlight {
     rx: Receiver<Result<String, String>>,
@@ -529,7 +529,7 @@ impl State {
     /// Starts one streamed model round with the current conversation and the CabinetCraft tools.
     fn start_stream(&mut self, connector: Connector, doc: Option<&Document>, ctx: &egui::Context) {
         let mut request = vec![ChatMessage::system(system_prompt(doc))];
-        request.extend(self.conversation.history(HISTORY_LIMIT));
+        request.extend(self.conversation.request_history(HISTORY_LIMIT));
         self.conversation.messages.push(ChatMessage::assistant(""));
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1505,7 +1505,7 @@ fn tool_definitions() -> Vec<ToolDefinition> {
         },
         ToolDefinition {
             name: "command".into(),
-            description: "Run one CabinetCraft design or assembly command on the currently open document (part or project). Sizes in mm. Each call is an undoable step that changes the document in the window. Call help first for the command names and parameters.".into(),
+            description: "Run one CabinetCraft design or assembly command on the currently open document (part or project). Sizes in mm. Each call is an undoable step that changes the document in the window. Call help first for the command names and parameters; batch several command tool calls in one reply for multi-panel work.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1591,7 +1591,7 @@ fn read_skill() -> Result<String, String> {
 
 fn system_prompt(doc: Option<&Document>) -> String {
     let mut prompt = String::from(
-        "You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical.\n\nTools are connected to the document currently open in the window: call parts to read the complete panel list and live document state, help for command names and parameters, catalog for materials/edges/hardware/methods/templates, skill for the CabinetCraft design guide, and command to edit the open document (each call is undoable in the window). Prefer calling tools over guessing from the summary; always call parts when asked about panels, dimensions or completeness. After tool results, continue until the request is resolved. Report exactly what the tools returned and never claim a change you did not make through command.",
+        "You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical.\n\nTools are connected to the document currently open in the window: call parts to read the complete panel list and live document state, help for command names and parameters, catalog for materials/edges/hardware/methods/templates, skill for the CabinetCraft design guide, and command to edit the open document (each call is undoable in the window). Prefer calling tools over guessing from the summary; always call parts when asked about panels, dimensions or completeness. After tool results, continue until the request is resolved. Report exactly what the tools returned and never claim a change you did not make through command.\n\nWork efficiently so a design finishes in few steps: batch independent tool calls in the same reply (for example several panel.add commands or several help lookups together) instead of one per step; do not call project.get (its output is huge) when parts already lists the panels; do not repeat a command that already succeeded or re-check after every single edit. When a tool returns an error, fix the arguments or explain it instead of repeating the same call. Before finishing, call parts once to verify the result and summarize what was created.",
     );
     if let Some(doc) = doc {
         prompt.push_str("\n\nCurrent open document (the conversation belongs to it):\n");

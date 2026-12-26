@@ -49,27 +49,52 @@ impl Conversation {
         self.touch();
     }
 
-    /// Recent non-empty conversation messages for a request, oldest first.
+    /// Recent non-empty conversation messages, oldest first.
     pub fn history(&self, limit: usize) -> Vec<ChatMessage> {
         let mut out: Vec<ChatMessage> = self
             .messages
             .iter()
-            .filter(|m| {
-                m.role != Role::System
-                    && (!m.content.trim().is_empty()
-                        || !m.tool_calls.is_empty()
-                        || m.tool_call_id.is_some())
-            })
+            .filter(|m| sendable(m))
             .cloned()
             .collect();
         if limit > 0 && out.len() > limit {
             out = out.split_off(out.len() - limit);
-            // Never start the history with an orphan tool result whose call was trimmed away.
-            while out.first().is_some_and(|m| m.role == Role::Tool) {
-                out.remove(0);
-            }
+            trim_leading_tool_chain(&mut out);
         }
         out
+    }
+
+    /// History for one request: up to `limit` recent messages before the active turn plus the
+    /// whole active turn (from the last user message on), so a long tool loop never drops the
+    /// user's request or its earlier tool calls.
+    pub fn request_history(&self, limit: usize) -> Vec<ChatMessage> {
+        let all: Vec<ChatMessage> = self
+            .messages
+            .iter()
+            .filter(|m| sendable(m))
+            .cloned()
+            .collect();
+        let turn_start = all.iter().rposition(|m| m.role == Role::User).unwrap_or(0);
+        let cut = if limit > 0 && turn_start > limit {
+            turn_start - limit
+        } else {
+            0
+        };
+        let mut out = all[cut..].to_vec();
+        trim_leading_tool_chain(&mut out);
+        out
+    }
+}
+
+fn sendable(m: &ChatMessage) -> bool {
+    m.role != Role::System
+        && (!m.content.trim().is_empty() || !m.tool_calls.is_empty() || m.tool_call_id.is_some())
+}
+
+/// Drops leading tool results whose call was trimmed away.
+fn trim_leading_tool_chain(out: &mut Vec<ChatMessage>) {
+    while out.first().is_some_and(|m| m.role == Role::Tool) {
+        out.remove(0);
     }
 }
 
@@ -287,6 +312,49 @@ mod tests {
         assert_eq!(trimmed[0].tool_calls.len(), 1);
         let only_result = conversation.history(1);
         assert!(only_result.is_empty(), "orphan tool result is dropped");
+    }
+
+    #[test]
+    fn request_history_keeps_the_whole_active_tool_turn() {
+        let mut conversation = Conversation::new("part:/tmp/x.cabprt");
+        for i in 0..20 {
+            conversation
+                .messages
+                .push(ChatMessage::user(format!("old {i}")));
+            conversation
+                .messages
+                .push(ChatMessage::assistant(format!("reply {i}")));
+        }
+        conversation
+            .messages
+            .push(ChatMessage::user("armá el mueble"));
+        for round in 0..12 {
+            let call = crate::chat::ToolCall {
+                id: format!("call_{round}"),
+                name: "command".into(),
+                arguments: "{}".into(),
+            };
+            conversation
+                .messages
+                .push(ChatMessage::assistant_tool_calls("", vec![call]));
+            conversation.messages.push(ChatMessage::tool_result(
+                format!("call_{round}"),
+                "{\"ok\":true}",
+            ));
+        }
+        let history = conversation.request_history(HISTORY_LIMIT);
+        assert!(history.len() > HISTORY_LIMIT);
+        assert!(
+            history
+                .iter()
+                .any(|m| m.role == Role::User && m.content == "armá el mueble"),
+            "the active user request survives a long tool loop"
+        );
+        assert_eq!(
+            history.last().unwrap().tool_call_id.as_deref(),
+            Some("call_11")
+        );
+        assert_eq!(history.first().unwrap().role, Role::User);
     }
 
     #[test]

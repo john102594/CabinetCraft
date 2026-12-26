@@ -63,8 +63,9 @@ Streaming uses Server-Sent Events for both wire protocols:
 - The request includes the full real panel/part list of the active document (name, position,
   designation, cut size, thickness, material, edges, holes and grooves; for projects every resolved
   part with owner and origin) plus counts, materials and cabinet/instance lists, followed by the most
-  recent `HISTORY_LIMIT` (32) messages including tool calls and tool results (orphan tool results
-  without their call are never sent).
+  most recent `HISTORY_LIMIT` (32) messages before the active turn plus the whole active turn (from
+  the last user message on, including every tool call and tool result), so a long tool loop keeps
+  the user's request; orphan tool results without their call are never sent.
 
 ## Tools and design skill
 
@@ -81,7 +82,7 @@ Anthropic `tools`):
 
 The stream finishes with the tool calls, the GUI executes them on the UI thread, appends the results
 as `tool` / `tool_result` messages and sends the conversation back to the model until it answers
-without tool calls. One user message allows at most 8 tool rounds. Read-only Bazis models can use
+without tool calls. One user message allows at most 32 tool rounds. Read-only Bazis models can use
 `parts`, `help`, `catalog` and `skill`; `command` refuses edits on them and on drawing/render tabs.
 In the conversation UI tool results are hidden and tool-only assistant steps show as a compact
 `🔧 tool` line.
