@@ -256,6 +256,117 @@ impl State {
         Ok(s)
     }
 
+    /// Structured list of resolved parts for the in-app assistant tool.
+    pub(crate) fn parts_json(&self) -> serde_json::Value {
+        let parts: Vec<serde_json::Value> = self
+            .parts
+            .iter()
+            .enumerate()
+            .map(|(idx, part)| {
+                let p = &part.panel;
+                let (length, width) = p.cut_size();
+                let mut edges: Vec<String> = p
+                    .edges
+                    .iter()
+                    .map(|e| cabinetcraft_core::panel::material_name(&e.material).to_string())
+                    .collect();
+                edges.sort();
+                edges.dedup();
+                serde_json::json!({
+                    "no": idx + 1,
+                    "name": p.name,
+                    "pos": p.pos,
+                    "designation": p.designation,
+                    "length": length,
+                    "width": width,
+                    "thickness": p.thickness,
+                    "material": cabinetcraft_core::panel::material_name(&p.material),
+                    "edges": edges,
+                    "owner": part.owner,
+                    "origin": part.origin,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "document": "project",
+            "name": self.doc.name,
+            "client": self.doc.client,
+            "instances": self.doc.instances.len(),
+            "walls": self.doc.walls.len(),
+            "floors": self.doc.floors.len(),
+            "groups": self.doc.groups.len(),
+            "parts": parts,
+        })
+    }
+
+    /// Runs a project command for the in-app assistant, keeping undo and refreshing the preview.
+    pub(crate) fn agent_command(
+        &mut self,
+        cmd: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let before = self.doc.clone();
+        match cabinetcraft_core::assembly::execute(&mut self.doc, cmd, &args) {
+            Ok(value) => {
+                if self.doc != before {
+                    self.push_undo(before);
+                }
+                self.dirty = true;
+                self.error = None;
+                self.refresh();
+                Ok(value)
+            }
+            Err(e) => {
+                self.error = Some(e.clone());
+                Err(e)
+            }
+        }
+    }
+
+    /// Compact text list of the resolved parts, for the in-app assistant context.
+    pub(crate) fn parts_list_summary(&self) -> String {
+        let mut out = String::new();
+        out.push_str(&format!("Resolved parts: {}\n", self.parts.len()));
+        for (idx, part) in self.parts.iter().take(240).enumerate() {
+            let p = &part.panel;
+            let (l, w) = p.cut_size();
+            let mut edges: Vec<String> = p
+                .edges
+                .iter()
+                .map(|e| cabinetcraft_core::panel::material_name(&e.material).to_string())
+                .collect();
+            edges.sort();
+            edges.dedup();
+            let edges = if edges.is_empty() {
+                "none".to_string()
+            } else {
+                edges.join(", ")
+            };
+            out.push_str(&format!(
+                "{}. {} [{}] {}×{}×{} mm | material: {} | edges: {} | owner: {} | pos: [{}, {}, {}] mm\n",
+                idx + 1,
+                p.name,
+                p.pos,
+                l,
+                w,
+                p.thickness,
+                cabinetcraft_core::panel::material_name(&p.material),
+                edges,
+                part.owner,
+                part.origin[0],
+                part.origin[1],
+                part.origin[2],
+            ));
+        }
+        if self.parts.len() > 240 {
+            out.push_str(&format!(
+                "… {} more parts not listed\n",
+                self.parts.len() - 240
+            ));
+        }
+        out
+    }
+
     pub fn save(&mut self) {
         match cabinetcraft_core::write(&self.path, self.doc.save()) {
             Ok(()) => {

@@ -41,6 +41,9 @@ pub struct Connector {
     pub model: String,
     #[serde(default)]
     pub api_key: String,
+    /// Reasoning effort sent with requests (empty = provider default).
+    #[serde(default)]
+    pub effort: String,
     /// Send a stable `x-opencode-session` header with the conversation id (OpenCode Go).
     #[serde(default)]
     pub session_header: bool,
@@ -55,6 +58,7 @@ impl fmt::Debug for Connector {
             .field("base_url", &self.base_url)
             .field("model", &self.model)
             .field("api_key", &if self.api_key.is_empty() { "" } else { "***" })
+            .field("effort", &self.effort)
             .field("session_header", &self.session_header)
             .finish()
     }
@@ -114,6 +118,7 @@ fn preset(
         base_url: base_url.into(),
         model: model.into(),
         api_key: String::new(),
+        effort: String::new(),
         session_header,
     }
 }
@@ -364,6 +369,7 @@ mod tests {
         let mut config = Config::default();
         let mut conn = presets().into_iter().next().unwrap();
         conn.api_key = "sk-test-secret".into();
+        conn.effort = "high".into();
         let id = config.add(conn);
         assert_eq!(config.active.as_deref(), Some(id.as_str()));
         config.save_to(&path).unwrap();
@@ -372,6 +378,7 @@ mod tests {
         let back = Config::load_from(&path).unwrap();
         assert_eq!(back, config);
         assert_eq!(back.active_connector().unwrap().api_key, "sk-test-secret");
+        assert_eq!(back.active_connector().unwrap().effort, "high");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

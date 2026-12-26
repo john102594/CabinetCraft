@@ -54,11 +54,20 @@ impl Conversation {
         let mut out: Vec<ChatMessage> = self
             .messages
             .iter()
-            .filter(|m| m.role != Role::System && !m.content.trim().is_empty())
+            .filter(|m| {
+                m.role != Role::System
+                    && (!m.content.trim().is_empty()
+                        || !m.tool_calls.is_empty()
+                        || m.tool_call_id.is_some())
+            })
             .cloned()
             .collect();
         if limit > 0 && out.len() > limit {
             out = out.split_off(out.len() - limit);
+            // Never start the history with an orphan tool result whose call was trimmed away.
+            while out.first().is_some_and(|m| m.role == Role::Tool) {
+                out.remove(0);
+            }
         }
         out
     }
@@ -249,6 +258,35 @@ mod tests {
             assert_eq!(mode, 0o600);
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn history_keeps_tool_calls_and_results() {
+        let mut conversation = Conversation::new("part:/tmp/a.cabprt");
+        conversation.messages.push(ChatMessage::user("lista"));
+        conversation
+            .messages
+            .push(ChatMessage::assistant_tool_calls(
+                "",
+                vec![crate::chat::ToolCall {
+                    id: "call_1".into(),
+                    name: "parts".into(),
+                    arguments: "{}".into(),
+                }],
+            ));
+        conversation
+            .messages
+            .push(ChatMessage::tool_result("call_1", "{\"panels\":[]}"));
+        let history = conversation.history(HISTORY_LIMIT);
+        assert_eq!(history.len(), 3);
+        assert_eq!(history[1].tool_calls[0].name, "parts");
+        assert_eq!(history[2].tool_call_id.as_deref(), Some("call_1"));
+        let trimmed = conversation.history(2);
+        assert_eq!(trimmed.len(), 2);
+        assert_eq!(trimmed[0].role, Role::Assistant);
+        assert_eq!(trimmed[0].tool_calls.len(), 1);
+        let only_result = conversation.history(1);
+        assert!(only_result.is_empty(), "orphan tool result is dropped");
     }
 
     #[test]

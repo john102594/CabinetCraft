@@ -4,10 +4,10 @@ CabinetCraft includes an in-app AI chat panel on the right side of the window. I
 active document: a part (`.cabprt`, a mueble) or a project (`.cabprj`). Each document keeps its own
 conversation history, so switching tabs or reopening a file restores the chat that belongs to it.
 
-The current phase covers connectors, streaming chat, the right-side panel and per-document memory.
-Live editing tools (running design commands from the chat) are planned as the next phase. The in-app
-chat does not yet invoke CabinetCraft MCP tools or skills; for now it receives only the open
-document summary as context.
+The chat covers connectors, streaming chat, reasoning effort, per-document memory and tool calling
+over the open document. It does not spawn the external MCP server process: the same CabinetCraft
+commands, catalog and skill are wired directly as chat tools that run on the GUI thread in the
+active tab, with undo, document refresh and the window's “*” dirty mark.
 
 ## Connectors and tokens
 
@@ -21,8 +21,13 @@ known providers comes from `cabinetcraft_assistant::config::presets`:
 - Google Gemini (OpenAI-compatible endpoint)
 - OpenRouter, DeepSeek, Groq, Mistral, xAI, Ollama (local) and a custom OpenAI-compatible connector
 
-Every connector stores a name, wire protocol (`openai` compatible or `anthropic`), base URL, model
-and API token. Preset models are editable defaults. The add-connector list is inline in the left column
+Every connector stores a name, wire protocol (`openai` compatible or `anthropic`), base URL, model,
+reasoning effort and API token. Preset models are editable defaults. The `Effort` selector in the chat
+header and in AI settings lists `Default` (empty: provider decides) plus the levels the provider
+advertises for that model (`capabilities.reasoning.effort` from `/models`, falling back to
+`low/medium/high` for OpenAI-compatible connectors and `low/medium/high/xhigh/max` for Anthropic).
+Changing it in the chat saves it to `ai.json` for that connector; switching to a model whose metadata
+lists other levels clears an effort that is no longer offered. The add-connector list is inline in the left column
 (no popup that can grow with the window size); adding a preset selects it, warns while the token is
 missing and focuses the **API token** field. Remote connectors need a token before the chat can send;
 local endpoints (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`) do not. **Load models** (or leaving
@@ -40,21 +45,46 @@ configured for the active connector.
 Streaming uses Server-Sent Events for both wire protocols:
 
 - OpenAI-compatible: `POST {base}/chat/completions` with `stream: true`; deltas come from
-  `choices[0].delta.content` and the stream ends with `data: [DONE]`.
+  `choices[0].delta.content`, tool calls from `choices[0].delta.tool_calls` and the stream ends with
+  `data: [DONE]`. A non-empty effort is sent as `reasoning_effort`.
 - Anthropic: `POST {base}/messages` with `stream: true`, `x-api-key` and
   `anthropic-version: 2023-06-01`; deltas come from `content_block_delta` events with
-  `delta.type = "text_delta"`.
+  `delta.type = "text_delta"`, tool calls from `content_block_start` (`tool_use`) and
+  `input_json_delta` events. A non-empty effort is sent as `output_config: { "effort": "..." }`.
 
 ## Chat panel
 
 - The top bar **AI** button shows or hides the right-side panel.
 - The header shows the connector/model selector (the model list is loaded from the provider and can
-  be refreshed with `↻`), the gear for AI settings and the document memory label.
+  be refreshed with `↻`), the `Effort` selector, the gear for AI settings and the document memory label.
 - Messages stream live; **Stop** cancels the request (the partial answer, if any, stays in the
   conversation). `Enter` sends and `Shift+Enter` inserts a new line; the send button is an arrow icon.
 - **New chat** clears only the conversation of the active document after an inline confirmation.
-- The request includes a short summary of the active document (type, name, materials, cabinet or
-  instance list and counts) followed by the most recent `HISTORY_LIMIT` (32) non-empty messages.
+- The request includes the full real panel/part list of the active document (name, position,
+  designation, cut size, thickness, material, edges, holes and grooves; for projects every resolved
+  part with owner and origin) plus counts, materials and cabinet/instance lists, followed by the most
+  recent `HISTORY_LIMIT` (32) messages including tool calls and tool results (orphan tool results
+  without their call are never sent).
+
+## Tools and design skill
+
+With every chat request the assistant receives five function tools (OpenAI `tools` /
+Anthropic `tools`):
+
+| Tool | What it does |
+| --- | --- |
+| `parts` | Structured list of the built panels/parts of the open document (part or project) |
+| `help` | Command names by scope or the parameters of one command (`command`, `scope`) |
+| `catalog` | Materials, edge bandings, hardware, methods, mounts and templates in one call |
+| `command` | Runs one design/assembly command on the open document with undo and refresh |
+| `skill` | Returns the installed `cabinetcraft` skill file (`~/.config/opencode/skills/cabinetcraft/SKILL.md`, project `.opencode/skills/...` or other standard skill folders) |
+
+The stream finishes with the tool calls, the GUI executes them on the UI thread, appends the results
+as `tool` / `tool_result` messages and sends the conversation back to the model until it answers
+without tool calls. One user message allows at most 8 tool rounds. Read-only Bazis models can use
+`parts`, `help`, `catalog` and `skill`; `command` refuses edits on them and on drawing/render tabs.
+In the conversation UI tool results are hidden and tool-only assistant steps show as a compact
+`🔧 tool` line.
 
 ## Memory per mueble or proyecto
 

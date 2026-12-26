@@ -9,10 +9,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
-use cabinetcraft_assistant::chat::{self, ChatMessage, Role, StreamEvent};
+use cabinetcraft_assistant::chat::{
+    self, ChatMessage, ModelInfo, Role, StreamEvent, ToolCall, ToolDefinition,
+};
 use cabinetcraft_assistant::config::{Config, Connector, Protocol, presets};
 use cabinetcraft_assistant::store::{Conversation, HISTORY_LIMIT, Store};
 use eframe::egui::{self, Color32, RichText};
+use serde_json::{Value, json};
 
 use crate::{App, AuxKind};
 
@@ -24,13 +27,40 @@ pub(crate) struct Document {
     pub context: String,
 }
 
+fn effort_label(value: &str) -> String {
+    let trimmed = value.trim();
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+fn model_efforts(models: &[ModelInfo], model: &str, protocol: Protocol) -> Vec<String> {
+    if let Some(info) = models.iter().find(|m| m.id == model)
+        && !info.efforts.is_empty()
+    {
+        return info.efforts.clone();
+    }
+    match protocol {
+        Protocol::OpenAi => vec!["low", "medium", "high"],
+        Protocol::Anthropic => vec!["low", "medium", "high", "xhigh", "max"],
+    }
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
 struct StreamInFlight {
     rx: Receiver<StreamEvent>,
     cancel: Arc<AtomicBool>,
     streaming: bool,
 }
 
-type ModelListRx = Receiver<Result<Vec<String>, String>>;
+type ModelListRx = Receiver<Result<Vec<ModelInfo>, String>>;
+
+/// Maximum tool-call rounds for one user message.
+const MAX_TOOL_ROUNDS: usize = 8;
 
 struct TestInFlight {
     rx: Receiver<Result<String, String>>,
@@ -55,12 +85,18 @@ pub(crate) struct State {
     confirm_new: bool,
     confirm_remove: Option<String>,
     /// Models loaded for one connector: (connector id, model ids).
-    models: Option<(String, Vec<String>)>,
+    models: Option<(String, Vec<ModelInfo>)>,
     models_rx: Option<(String, ModelListRx)>,
     models_loading: Option<String>,
     models_error: Option<(String, String)>,
     /// Focus the API token field on the next frame (after adding a connector or sending without token).
     focus_token: bool,
+    /// Tool calls received from the current stream, waiting for the stream to finish.
+    pending_tools: Vec<ToolCall>,
+    /// Tool calls ready to be executed on the UI thread.
+    ready_tools: Option<Vec<ToolCall>>,
+    /// Tool rounds used by the current user message.
+    tool_rounds: usize,
 }
 
 impl Default for State {
@@ -93,6 +129,9 @@ impl Default for State {
             models_loading: None,
             models_error: None,
             focus_token: false,
+            pending_tools: Vec::new(),
+            ready_tools: None,
+            tool_rounds: 0,
         }
     }
 }
@@ -218,7 +257,7 @@ impl State {
         let (tx, rx) = channel();
         let ctx_worker = ctx.clone();
         std::thread::spawn(move || {
-            let result = chat::list_models(&conn, &session);
+            let result = chat::list_model_info(&conn, &session);
             let _ = tx.send(result);
             ctx_worker.request_repaint();
         });
@@ -240,15 +279,17 @@ impl State {
         if let Some(stream) = self.stream.take() {
             stream.cancel.store(true, Ordering::Relaxed);
         }
+        self.pending_tools.clear();
+        self.ready_tools = None;
     }
 
     fn cleanup_empty_assistant(&mut self) {
-        if self
-            .conversation
-            .messages
-            .last()
-            .is_some_and(|m| m.role == Role::Assistant && m.content.trim().is_empty())
-        {
+        if self.conversation.messages.last().is_some_and(|m| {
+            m.role == Role::Assistant
+                && m.content.trim().is_empty()
+                && m.tool_calls.is_empty()
+                && m.tool_call_id.is_none()
+        }) {
             self.conversation.messages.pop();
         }
     }
@@ -273,6 +314,9 @@ impl State {
         self.notice = None;
         self.confirm_new = false;
         self.input.clear();
+        self.pending_tools.clear();
+        self.ready_tools = None;
+        self.tool_rounds = 0;
     }
 
     /// Moves the conversation when the part gets a new file path.
@@ -316,6 +360,7 @@ impl State {
             )));
         }
         let mut finished = false;
+        let mut errored = false;
         for event in events {
             match event {
                 StreamEvent::Delta(text) => {
@@ -328,20 +373,41 @@ impl State {
                         last.content.push_str(&text);
                     }
                 }
+                StreamEvent::ToolCalls(calls) => {
+                    self.pending_tools = calls;
+                }
                 StreamEvent::Done => {
                     finished = true;
                 }
                 StreamEvent::Error(error) => {
                     self.error = Some(error);
+                    errored = true;
                     finished = true;
                 }
             }
         }
         if finished {
             self.stream = None;
-            self.cleanup_empty_assistant();
-            self.conversation.touch();
-            self.save_now();
+            if errored {
+                self.pending_tools.clear();
+                self.cleanup_empty_assistant();
+                self.conversation.touch();
+                self.save_now();
+            } else if !self.pending_tools.is_empty() {
+                let calls = std::mem::take(&mut self.pending_tools);
+                if let Some(last) = self.conversation.messages.last_mut()
+                    && last.role == Role::Assistant
+                {
+                    last.tool_calls = calls.clone();
+                }
+                self.ready_tools = Some(calls);
+                self.conversation.touch();
+                self.save_now();
+            } else {
+                self.cleanup_empty_assistant();
+                self.conversation.touch();
+                self.save_now();
+            }
         }
         if self.stream.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -450,10 +516,18 @@ impl State {
         }
         self.error = None;
         self.notice = None;
+        self.pending_tools.clear();
+        self.ready_tools = None;
+        self.tool_rounds = 0;
         self.conversation.messages.push(ChatMessage::user(text));
         self.input.clear();
         self.conversation.touch();
         self.save_now();
+        self.start_stream(connector, doc, ctx);
+    }
+
+    /// Starts one streamed model round with the current conversation and the CabinetCraft tools.
+    fn start_stream(&mut self, connector: Connector, doc: Option<&Document>, ctx: &egui::Context) {
         let mut request = vec![ChatMessage::system(system_prompt(doc))];
         request.extend(self.conversation.history(HISTORY_LIMIT));
         self.conversation.messages.push(ChatMessage::assistant(""));
@@ -462,18 +536,61 @@ impl State {
         let cancel_worker = cancel.clone();
         let ctx_worker = ctx.clone();
         let session_id = self.conversation.session_id.clone();
+        let tools = tool_definitions();
         std::thread::spawn(move || {
             let emit = |event: StreamEvent| {
                 let _ = tx.send(event);
                 ctx_worker.request_repaint();
             };
-            chat::stream_chat(&connector, &request, &session_id, cancel_worker, emit);
+            chat::stream_chat_tools(
+                &connector,
+                &request,
+                &tools,
+                &session_id,
+                cancel_worker,
+                emit,
+            );
         });
         self.stream = Some(StreamInFlight {
             rx,
             cancel,
             streaming: false,
         });
+    }
+
+    /// Returns tool calls that finished streaming and must run on the UI thread.
+    pub(crate) fn take_pending_tools(&mut self) -> Option<Vec<ToolCall>> {
+        self.ready_tools.take()
+    }
+
+    /// Records tool results and asks the model to continue, bounded by `MAX_TOOL_ROUNDS`.
+    pub(crate) fn finish_tools(
+        &mut self,
+        doc: Option<&Document>,
+        ctx: &egui::Context,
+        results: Vec<(String, String)>,
+    ) {
+        for (call_id, content) in results {
+            self.conversation
+                .messages
+                .push(ChatMessage::tool_result(call_id, content));
+        }
+        self.tool_rounds += 1;
+        if self.tool_rounds >= MAX_TOOL_ROUNDS {
+            self.error = Some(crate::i18n::t(
+                "The assistant used too many tool steps and stopped",
+            ));
+            self.conversation.touch();
+            self.save_now();
+            return;
+        }
+        let Some(connector) = self.config.active_connector().cloned() else {
+            self.error = Some(crate::i18n::t("Configure an AI connector first"));
+            return;
+        };
+        self.conversation.touch();
+        self.save_now();
+        self.start_stream(connector, doc, ctx);
     }
 
     /// The right-side chat panel.
@@ -514,14 +631,22 @@ impl State {
         }
         ui.add_space(6.0);
         let active = self.config.active_connector().cloned();
-        let connectors: Vec<(String, String, String)> = self
+        let connectors: Vec<(String, String, String, String)> = self
             .config
             .connectors
             .iter()
-            .map(|c| (c.id.clone(), c.name.clone(), c.model.clone()))
+            .map(|c| {
+                (
+                    c.id.clone(),
+                    c.name.clone(),
+                    c.model.clone(),
+                    c.effort.clone(),
+                )
+            })
             .collect();
         let mut chosen_connector: Option<String> = None;
         let mut chosen_model: Option<String> = None;
+        let mut chosen_effort: Option<String> = None;
         let mut refresh_models = false;
         let mut need_models = false;
         egui::Frame::group(ui.style())
@@ -531,11 +656,14 @@ impl State {
                 let selected_text = active
                     .as_ref()
                     .map(|c| {
-                        if c.model.is_empty() {
-                            c.name.clone()
-                        } else {
-                            format!("{} · {}", c.name, c.model)
+                        let mut text = c.name.clone();
+                        if !c.model.is_empty() {
+                            text.push_str(&format!(" · {}", c.model));
                         }
+                        if !c.effort.trim().is_empty() {
+                            text.push_str(&format!(" · {}", effort_label(&c.effort)));
+                        }
+                        text
                     })
                     .unwrap_or_else(|| t("No connector"));
                 ui.horizontal(|ui| {
@@ -544,12 +672,14 @@ impl State {
                         .selected_text(selected_text)
                         .width(ui.available_width().min(250.0))
                         .show_ui(ui, |ui| {
-                            for (id, name, model) in &connectors {
-                                let text = if model.is_empty() {
-                                    name.clone()
-                                } else {
-                                    format!("{name} · {model}")
-                                };
+                            for (id, name, model, effort) in &connectors {
+                                let mut text = name.clone();
+                                if !model.is_empty() {
+                                    text.push_str(&format!(" · {model}"));
+                                }
+                                if !effort.trim().is_empty() {
+                                    text.push_str(&format!(" · {}", effort_label(effort)));
+                                }
                                 if ui
                                     .selectable_label(
                                         self.config.active.as_deref() == Some(id.as_str()),
@@ -602,8 +732,11 @@ impl State {
                                 .width(ui.available_width().min(250.0))
                                 .show_ui(ui, |ui| {
                                     for model in &loaded_models {
-                                        if ui.selectable_label(current == *model, model).clicked() {
-                                            chosen_model = Some(model.clone());
+                                        if ui
+                                            .selectable_label(current == model.id, &model.id)
+                                            .clicked()
+                                        {
+                                            chosen_model = Some(model.id.clone());
                                         }
                                     }
                                 });
@@ -617,6 +750,37 @@ impl State {
                         {
                             refresh_models = true;
                         }
+                    });
+                    let efforts = model_efforts(&loaded_models, &active.model, active.protocol);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(t("Effort")).small().weak());
+                        let selected_effort = if active.effort.trim().is_empty() {
+                            t("Default")
+                        } else {
+                            effort_label(&active.effort)
+                        };
+                        egui::ComboBox::from_id_salt("assistant_chat_effort")
+                            .selected_text(selected_effort)
+                            .width(ui.available_width().min(250.0))
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(active.effort.trim().is_empty(), t("Default"))
+                                    .clicked()
+                                {
+                                    chosen_effort = Some(String::new());
+                                }
+                                for effort in &efforts {
+                                    if ui
+                                        .selectable_label(
+                                            active.effort == *effort,
+                                            effort_label(effort),
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen_effort = Some(effort.clone());
+                                    }
+                                }
+                            });
                     });
                     if let Some(error) = error {
                         ui.colored_label(
@@ -652,13 +816,38 @@ impl State {
         }
         if let Some(model) = chosen_model
             && let Some(active) = active.as_ref()
+        {
+            let new_efforts = self
+                .models
+                .as_ref()
+                .filter(|(id, _)| id == &active.id)
+                .and_then(|(_, models)| models.iter().find(|m| m.id == model))
+                .map(|m| m.efforts.clone())
+                .unwrap_or_default();
+            if let Some(conn) = self
+                .config
+                .connectors
+                .iter_mut()
+                .find(|c| c.id == active.id)
+            {
+                conn.model = model;
+                if !new_efforts.is_empty() && !new_efforts.contains(&conn.effort) {
+                    conn.effort.clear();
+                }
+                if let Err(e) = self.config.save() {
+                    eprintln!("[assistant] {e}");
+                }
+            }
+        }
+        if let Some(effort) = chosen_effort
+            && let Some(active) = active.as_ref()
             && let Some(conn) = self
                 .config
                 .connectors
                 .iter_mut()
                 .find(|c| c.id == active.id)
         {
-            conn.model = model;
+            conn.effort = effort;
             if let Err(e) = self.config.save() {
                 eprintln!("[assistant] {e}");
             }
@@ -695,6 +884,26 @@ impl State {
                         });
                 }
                 for message in &self.conversation.messages {
+                    if message.role == Role::Tool {
+                        continue;
+                    }
+                    if message.role == Role::Assistant
+                        && message.content.trim().is_empty()
+                        && !message.tool_calls.is_empty()
+                    {
+                        let names: Vec<&str> = message
+                            .tool_calls
+                            .iter()
+                            .map(|call| call.name.as_str())
+                            .collect();
+                        ui.label(
+                            RichText::new(format!("🔧 {}", names.join(" · ")))
+                                .small()
+                                .weak(),
+                        );
+                        ui.add_space(4.0);
+                        continue;
+                    }
                     chat_bubble(ui, message, accent);
                     ui.add_space(6.0);
                 }
@@ -890,6 +1099,11 @@ impl State {
                                 let mut want_models = false;
                                 let mut key_lost = false;
                                 let mut show_key = self.show_key;
+                                let efforts = model_efforts(
+                                    &loaded_models,
+                                    &conn_snapshot.model,
+                                    conn_snapshot.protocol,
+                                );
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&conn_snapshot.name).strong().size(16.0));
                                     if is_active {
@@ -982,6 +1196,41 @@ impl State {
                                                 )
                                                 .changed();
                                             ui.end_row();
+                                            ui.label(t("Effort"));
+                                            egui::ComboBox::from_id_salt((
+                                                "assistant_effort_pick",
+                                                &conn.id,
+                                            ))
+                                            .selected_text(if conn.effort.trim().is_empty() {
+                                                t("Default")
+                                            } else {
+                                                effort_label(&conn.effort)
+                                            })
+                                            .show_ui(ui, |ui| {
+                                                if ui
+                                                    .selectable_label(
+                                                        conn.effort.trim().is_empty(),
+                                                        t("Default"),
+                                                    )
+                                                    .clicked()
+                                                {
+                                                    conn.effort.clear();
+                                                    changed = true;
+                                                }
+                                                for effort in &efforts {
+                                                    if ui
+                                                        .selectable_label(
+                                                            conn.effort == *effort,
+                                                            effort_label(effort),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        conn.effort = effort.clone();
+                                                        changed = true;
+                                                    }
+                                                }
+                                            });
+                                            ui.end_row();
                                             ui.label(t("Models"));
                                             ui.horizontal(|ui| {
                                                 if models_loading {
@@ -1022,19 +1271,29 @@ impl State {
                                                                 for model in &loaded_models {
                                                                     if ui
                                                                         .selectable_label(
-                                                                            current == *model,
-                                                                            model,
+                                                                            current == model.id,
+                                                                            &model.id,
                                                                         )
                                                                         .clicked()
                                                                     {
                                                                         picked =
-                                                                            Some(model.clone());
+                                                                            Some(model.id.clone());
                                                                     }
                                                                 }
                                                             });
                                                     });
                                                     if let Some(model) = picked {
+                                                        let new_efforts = loaded_models
+                                                            .iter()
+                                                            .find(|m| m.id == model)
+                                                            .map(|m| m.efforts.clone())
+                                                            .unwrap_or_default();
                                                         conn.model = model;
+                                                        if !new_efforts.is_empty()
+                                                            && !new_efforts.contains(&conn.effort)
+                                                        {
+                                                            conn.effort.clear();
+                                                        }
                                                         changed = true;
                                                     }
                                                 }
@@ -1221,9 +1480,118 @@ fn canonical(path: &Path) -> String {
         .to_string()
 }
 
+fn tool_definitions() -> Vec<ToolDefinition> {
+    vec![
+        ToolDefinition {
+            name: "parts".into(),
+            description: "List every built panel/part of the currently open document (the live part or project in the window) with cut sizes, thickness, material, edge banding, holes and grooves. Call this before judging dimensions, completeness or panel lists: the open document is the source of truth.".into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        },
+        ToolDefinition {
+            name: "help".into(),
+            description: "Command reference on demand, read-only: without arguments returns the command names by scope (design, assembly, drawing, render); with command returns its help and parameters. Call it before using command.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "command name, e.g. cabinet.add" },
+                    "scope": { "type": "string", "enum": ["design", "assembly", "drawing", "render"] }
+                }
+            }),
+        },
+        ToolDefinition {
+            name: "catalog".into(),
+            description: "Every library in one read-only call: board materials, edge bandings, hardware catalogue, manufacturing methods, mount types and furniture templates.".into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        },
+        ToolDefinition {
+            name: "command".into(),
+            description: "Run one CabinetCraft design or assembly command on the currently open document (part or project). Sizes in mm. Each call is an undoable step that changes the document in the window. Call help first for the command names and parameters.".into(),
+            parameters: json!({
+                "type": "object",
+                "properties": {
+                    "command": { "type": "string", "description": "command name, e.g. cabinet.add, panel.set, shelf.add" },
+                    "params": { "type": "object", "description": "command parameters as JSON" }
+                },
+                "required": ["command"]
+            }),
+        },
+        ToolDefinition {
+            name: "skill".into(),
+            description: "Load the CabinetCraft design skill (workflow, templates, library methods and cut lists) when it is installed on this machine.".into(),
+            parameters: json!({ "type": "object", "properties": {} }),
+        },
+    ]
+}
+
+fn help_tool(args: &Value) -> Result<Value, String> {
+    use cabinetcraft_core::{assembly, design, drawing_doc, render_doc};
+    let scopes: [(&str, &[(&str, &str)]); 4] = [
+        ("design", design::COMMANDS),
+        ("assembly", assembly::COMMANDS),
+        ("drawing", drawing_doc::COMMANDS),
+        ("render", render_doc::COMMANDS),
+    ];
+    let scope_arg = args.get("scope").and_then(Value::as_str);
+    if let Some(scope) = scope_arg
+        && !scopes.iter().any(|(s, _)| *s == scope)
+    {
+        return Err(format!(
+            "unknown scope “{scope}”: use design, assembly, drawing or render"
+        ));
+    }
+    let Some(command) = args.get("command").and_then(Value::as_str) else {
+        let mut out = serde_json::Map::new();
+        for (scope, list) in scopes {
+            if scope_arg.is_some_and(|s| s != scope) {
+                continue;
+            }
+            out.insert(
+                scope.into(),
+                Value::Array(list.iter().map(|(name, _)| json!(name)).collect()),
+            );
+        }
+        return Ok(json!({ "commands": out }));
+    };
+    let mut matches = Vec::new();
+    for (scope, list) in scopes {
+        if scope_arg.is_some_and(|s| s != scope) {
+            continue;
+        }
+        if let Some((name, help)) = list.iter().find(|(name, _)| *name == command) {
+            matches.push(json!({ "scope": scope, "command": name, "help": help }));
+        }
+    }
+    if matches.is_empty() {
+        return Err(format!(
+            "unknown command “{command}”: call help with no arguments for the command names"
+        ));
+    }
+    Ok(json!({ "matches": matches }))
+}
+
+fn read_skill() -> Result<String, String> {
+    let mut candidates = Vec::new();
+    if let Ok(home) = std::env::var("HOME") {
+        let home = std::path::PathBuf::from(home);
+        candidates.push(home.join(".config/opencode/skills/cabinetcraft/SKILL.md"));
+        candidates.push(home.join(".agents/skills/cabinetcraft/SKILL.md"));
+        candidates.push(home.join(".claude/skills/cabinetcraft/SKILL.md"));
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd.join(".opencode/skills/cabinetcraft/SKILL.md"));
+        candidates.push(cwd.join("skills/cabinetcraft/SKILL.md"));
+    }
+    for path in candidates {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            return Ok(text);
+        }
+    }
+    Err("the cabinetcraft skill is not installed on this machine".into())
+}
+
 fn system_prompt(doc: Option<&Document>) -> String {
     let mut prompt = String::from(
-        "You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical. Live editing tools are not connected yet: describe concrete steps or CabinetCraft commands the user can apply; never claim you changed the document.",
+        "You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical.\n\nTools are connected to the document currently open in the window: call parts to read the complete panel list and live document state, help for command names and parameters, catalog for materials/edges/hardware/methods/templates, skill for the CabinetCraft design guide, and command to edit the open document (each call is undoable in the window). Prefer calling tools over guessing from the summary; always call parts when asked about panels, dimensions or completeness. After tool results, continue until the request is resolved. Report exactly what the tools returned and never claim a change you did not make through command.",
     );
     if let Some(doc) = doc {
         prompt.push_str("\n\nCurrent open document (the conversation belongs to it):\n");
@@ -1241,6 +1609,44 @@ fn part_context(app: &App) -> String {
     out.push_str("Document type: CabinetCraft part (.cabprt)\n");
     out.push_str(&format!("Name: {name}\n"));
     out.push_str(&format!("Built panels: {}\n", app.job.panels.len()));
+    out.push_str("Panels (all built parts, mm):\n");
+    if app.job.panels.is_empty() {
+        out.push_str("- (none)\n");
+    }
+    for (idx, panel) in app.job.panels.iter().enumerate() {
+        let (length, width) = panel.cut_size();
+        let mut edges: Vec<String> = panel
+            .edges
+            .iter()
+            .map(|edge| cabinetcraft_core::panel::material_name(&edge.material).to_string())
+            .collect();
+        edges.sort();
+        edges.dedup();
+        let edges = if edges.is_empty() {
+            "none".to_string()
+        } else {
+            edges.join(", ")
+        };
+        let designation = if panel.designation.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" designation: {}", panel.designation.trim())
+        };
+        out.push_str(&format!(
+            "{}. {} [{}]{} | cut {}×{}×{} mm | material: {} | edges: {} | holes: {} | grooves: {}\n",
+            idx + 1,
+            panel.name,
+            panel.pos,
+            designation,
+            length,
+            width,
+            panel.thickness,
+            cabinetcraft_core::panel::material_name(&panel.material),
+            edges,
+            panel.holes.len(),
+            panel.grooves.len(),
+        ));
+    }
     if let Some(project) = project {
         out.push_str(&format!("Cabinets: {}\n", project.cabinets.len()));
         if !project.materials.is_empty() {
@@ -1281,7 +1687,7 @@ fn project_context(state: &crate::project::State) -> String {
         })
         .collect();
     format!(
-        "Document type: CabinetCraft project (.cabprj)\nName: {}\nClient: {}\nInstances: {}\nWalls: {}, Floors: {}, Groups: {}\nInstance list: {}\n",
+        "Document type: CabinetCraft project (.cabprj)\nName: {}\nClient: {}\nInstances: {}\nWalls: {}, Floors: {}, Groups: {}\nInstance list: {}\n{}",
         a.name,
         a.client,
         a.instances.len(),
@@ -1292,11 +1698,138 @@ fn project_context(state: &crate::project::State) -> String {
             "—".to_string()
         } else {
             instances.join("; ")
-        }
+        },
+        state.parts_list_summary()
     )
 }
 
 impl App {
+    /// Executes one tool call from the in-app assistant on the UI thread.
+    pub(crate) fn run_assistant_tool(&mut self, call: &ToolCall) -> Result<Value, String> {
+        let args: Value = if call.arguments.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(&call.arguments)
+                .map_err(|e| format!("invalid tool arguments: {e}"))?
+        };
+        match call.name.as_str() {
+            "parts" => self.assistant_parts_json(),
+            "help" => help_tool(&args),
+            "catalog" => Ok(cabinetcraft_core::design::catalog::all()),
+            "skill" => {
+                read_skill().map(|content| json!({ "skill": "cabinetcraft", "content": content }))
+            }
+            "command" => self.assistant_command(&args),
+            other => Err(format!("unknown tool “{other}”")),
+        }
+    }
+
+    fn assistant_command(&mut self, args: &Value) -> Result<Value, String> {
+        let command = args
+            .get("command")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| "the “command” parameter is required".to_string())?;
+        let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+        if matches!(self.aux_tab, Some(AuxKind::Project)) {
+            let Some(project) = self.project.as_mut() else {
+                return Err("no project is open".into());
+            };
+            return project
+                .agent_command(&command, params)
+                .map(|out| json!({ "ok": true, "result": out }));
+        }
+        if self.aux_tab.is_some() {
+            return Err("the active tab cannot run CabinetCraft commands".into());
+        }
+        if self.session.is_none() {
+            return Err("the open document is a read-only Bazis model; it cannot be edited".into());
+        }
+        match self.exec_ret(&command, params) {
+            Some(result) => Ok(json!({ "ok": true, "result": result })),
+            None => Err(self
+                .error
+                .clone()
+                .unwrap_or_else(|| format!("command {command} failed"))),
+        }
+    }
+
+    fn assistant_parts_json(&self) -> Result<Value, String> {
+        if matches!(self.aux_tab, Some(AuxKind::Project)) {
+            let project = self
+                .project
+                .as_ref()
+                .ok_or_else(|| "no project is open".to_string())?;
+            return Ok(project.parts_json());
+        }
+        if self.aux_tab.is_some() {
+            return Err("the active tab has no panel list".into());
+        }
+        let project = self.session.as_ref().map(|s| &s.project);
+        let name = project
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| self.job.name.clone());
+        let panels: Vec<Value> = self
+            .job
+            .panels
+            .iter()
+            .enumerate()
+            .map(|(idx, panel)| {
+                let (length, width) = panel.cut_size();
+                let mut edges: Vec<String> = panel
+                    .edges
+                    .iter()
+                    .map(|edge| cabinetcraft_core::panel::material_name(&edge.material).to_string())
+                    .collect();
+                edges.sort();
+                edges.dedup();
+                json!({
+                    "no": idx + 1,
+                    "name": panel.name,
+                    "pos": panel.pos,
+                    "designation": panel.designation,
+                    "length": length,
+                    "width": width,
+                    "thickness": panel.thickness,
+                    "material": cabinetcraft_core::panel::material_name(&panel.material),
+                    "edges": edges,
+                    "holes": panel.holes.len(),
+                    "grooves": panel.grooves.len(),
+                })
+            })
+            .collect();
+        let mut out = json!({
+            "document": "part",
+            "name": name,
+            "editable": project.is_some(),
+            "panels": panels,
+        });
+        if let Some(project) = project {
+            out["materials"] = json!(
+                project
+                    .materials
+                    .iter()
+                    .map(|m| json!({ "name": m.name, "thickness": m.thickness }))
+                    .collect::<Vec<_>>()
+            );
+            out["cabinets"] = json!(
+                project
+                    .cabinets
+                    .iter()
+                    .map(|c| json!({
+                        "name": c.name,
+                        "width": c.width,
+                        "height": c.height,
+                        "depth": c.depth,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(out)
+    }
+
     /// The document identity, label and summary the chat panel is bound to.
     pub(crate) fn assistant_doc(&self) -> Option<Document> {
         if let Some(kind) = self.aux_tab {
@@ -1402,5 +1935,53 @@ mod tests {
         state.bind(Some(&doc("part:/tmp/nuevo.cabprt", "nuevo.cabprt")));
         assert_eq!(state.conversation.messages[0].content, "Hola mueble");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn efforts_come_from_metadata_or_protocol_fallback() {
+        let models = vec![ModelInfo {
+            id: "m1".into(),
+            efforts: vec!["low".into(), "max".into()],
+            default_effort: None,
+        }];
+        assert_eq!(
+            model_efforts(&models, "m1", Protocol::OpenAi),
+            vec!["low".to_string(), "max".to_string()]
+        );
+        assert_eq!(
+            model_efforts(&models, "m2", Protocol::OpenAi),
+            vec!["low".to_string(), "medium".to_string(), "high".to_string()]
+        );
+        assert_eq!(
+            model_efforts(&models, "m2", Protocol::Anthropic),
+            vec![
+                "low".to_string(),
+                "medium".to_string(),
+                "high".to_string(),
+                "xhigh".to_string(),
+                "max".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn tool_definitions_cover_the_cabinetcraft_tools() {
+        let names: Vec<String> = tool_definitions().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, vec!["parts", "help", "catalog", "command", "skill"]);
+    }
+
+    #[test]
+    fn help_tool_lists_commands_and_parameters() {
+        let list = help_tool(&json!({})).unwrap();
+        assert!(list["commands"]["design"].as_array().unwrap().len() > 10);
+        let params = help_tool(&json!({"command": "cabinet.add", "scope": "design"})).unwrap();
+        assert_eq!(params["matches"][0]["command"], "cabinet.add");
+        assert!(
+            params["matches"][0]["help"]
+                .as_str()
+                .unwrap()
+                .contains("width")
+        );
+        assert!(help_tool(&json!({"command": "nope.nope"})).is_err());
     }
 }

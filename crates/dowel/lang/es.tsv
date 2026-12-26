@@ -1555,3 +1555,6 @@ No model	Sin modelo
 Send (Enter)	Enviar (Enter)
 Enter sends · Shift+Enter new line	Enter envía · Shift+Enter nueva línea
 Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Pedí un diseño o hacé una pregunta… (Enter envía, Shift+Enter nueva línea)
+Effort	Esfuerzo
+Default	Predeterminado
+The assistant used too many tool steps and stopped	El asistente usó demasiados pasos de herramientas y se detuvo

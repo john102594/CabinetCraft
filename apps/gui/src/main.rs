@@ -2464,6 +2464,25 @@ impl eframe::App for App {
             self.assistant_doc()
         };
         self.assistant.bind(assistant_doc.as_ref());
+        if let Some(calls) = self.assistant.take_pending_tools() {
+            let results: Vec<(String, String)> = calls
+                .iter()
+                .map(|call| {
+                    let content = match self.run_assistant_tool(call) {
+                        Ok(value) => value.to_string(),
+                        Err(error) => serde_json::json!({ "error": error }).to_string(),
+                    };
+                    (call.id.clone(), content)
+                })
+                .collect();
+            let fresh_doc = if self.start {
+                None
+            } else {
+                self.assistant_doc()
+            };
+            self.assistant
+                .finish_tools(fresh_doc.as_ref(), &ctx, results);
+        }
         if self.guiding.is_none() {
             self.guide_place = None;
         }
