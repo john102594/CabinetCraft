@@ -7,7 +7,7 @@ permissions:
     effect: deny
   - action: "execute"
     resource: "*"
-    effect: deny
+    effect: allow
   - action: "question"
     resource: "*"
     effect: allow
