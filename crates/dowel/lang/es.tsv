@@ -1535,3 +1535,18 @@ Inherited	Heredado
 Reset part	Restablecer pieza
 Details	Detalles
 Priority and oversize	Prioridad y sobremedida
+# AI connectors setup
+Missing API token for this connector	Falta el token de API para este conector
+Paste your API token below to activate this connector.	Pegá tu token de API abajo para activar este conector.
+Paste your API key here	Pegá tu API key acá
+Load models	Cargar modelos
+Refresh models	Actualizar modelos
+Loading models…	Cargando modelos…
+Pick a model…	Elegí un modelo…
+Set the base URL first	Primero poné la URL base
+The connector “{}” needs an API token	El conector «{}» necesita un token de API
+The model list request stopped unexpectedly	La carga de modelos se detuvo inesperadamente
+Could not load models	No se pudieron cargar los modelos
+No connectors yet. Add a preset below.	Todavía no hay conectores. Agregá un preset abajo.
+Pick a preset; its API token field opens on the right.	Elegí un preset; el campo del token se abre a la derecha.
+Add connector	Agregar conector

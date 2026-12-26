@@ -1434,3 +1434,18 @@ Inherited	Унаследовано
 Reset part	Сбросить деталь
 Details	Детали
 Priority and oversize	Приоритет и припуск
+# AI connectors setup
+Missing API token for this connector	Отсутствует токен API для этого коннектора
+Paste your API token below to activate this connector.	Вставьте токен API ниже, чтобы активировать этот коннектор.
+Paste your API key here	Вставьте API-ключ здесь
+Load models	Загрузить модели
+Refresh models	Обновить модели
+Loading models…	Загрузка моделей…
+Pick a model…	Выберите модель…
+Set the base URL first	Сначала укажите базовый URL
+The connector “{}” needs an API token	Коннектору «{}» нужен токен API
+The model list request stopped unexpectedly	Запрос списка моделей неожиданно прервался
+Could not load models	Не удалось загрузить модели
+No connectors yet. Add a preset below.	Коннекторов пока нет. Добавьте пресет ниже.
+Pick a preset; its API token field opens on the right.	Выберите пресет; поле токена откроется справа.
+Add connector	Добавить коннектор

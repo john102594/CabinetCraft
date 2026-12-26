@@ -84,6 +84,19 @@ impl Connector {
         }
         Ok(())
     }
+
+    /// True for endpoints on the local machine (Ollama, LM Studio…), where a token is optional.
+    pub fn is_local(&self) -> bool {
+        let base = self.base_url.trim().to_ascii_lowercase();
+        ["://localhost", "://127.0.0.1", "://[::1]", "://0.0.0.0"]
+            .iter()
+            .any(|host| base.contains(host))
+    }
+
+    /// The connector is remote and has no API token configured yet.
+    pub fn missing_token(&self) -> bool {
+        !self.is_local() && self.api_key.trim().is_empty()
+    }
 }
 
 fn preset(
@@ -380,6 +393,20 @@ mod tests {
         config.remove(&second);
         assert_eq!(config.active.as_deref(), Some("openai"));
         assert_eq!(config.connectors.len(), 1);
+    }
+
+    #[test]
+    fn remote_connectors_need_a_token_but_local_ones_do_not() {
+        let mut remote = presets().into_iter().next().unwrap();
+        assert!(remote.missing_token());
+        remote.api_key = "sk-test".into();
+        assert!(!remote.missing_token());
+        let local = Connector {
+            base_url: "http://localhost:11434/v1".into(),
+            ..presets().into_iter().next().unwrap()
+        };
+        assert!(local.is_local());
+        assert!(!local.missing_token());
     }
 
     #[test]

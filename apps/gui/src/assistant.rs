@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
 use cabinetcraft_assistant::chat::{self, ChatMessage, Role, StreamEvent};
-use cabinetcraft_assistant::config::{Config, Protocol, presets};
+use cabinetcraft_assistant::config::{Config, Connector, Protocol, presets};
 use cabinetcraft_assistant::store::{Conversation, HISTORY_LIMIT, Store};
 use eframe::egui::{self, Color32, RichText};
 
@@ -29,6 +29,8 @@ struct StreamInFlight {
     cancel: Arc<AtomicBool>,
     streaming: bool,
 }
+
+type ModelListRx = Receiver<Result<Vec<String>, String>>;
 
 struct TestInFlight {
     rx: Receiver<Result<String, String>>,
@@ -52,6 +54,13 @@ pub(crate) struct State {
     show_key: bool,
     confirm_new: bool,
     confirm_remove: Option<String>,
+    /// Models loaded for one connector: (connector id, model ids).
+    models: Option<(String, Vec<String>)>,
+    models_rx: Option<(String, ModelListRx)>,
+    models_loading: Option<String>,
+    models_error: Option<(String, String)>,
+    /// Focus the API token field on the next frame (after adding a connector or sending without token).
+    focus_token: bool,
 }
 
 impl Default for State {
@@ -79,6 +88,11 @@ impl Default for State {
             show_key: false,
             confirm_new: false,
             confirm_remove: None,
+            models: None,
+            models_rx: None,
+            models_loading: None,
+            models_error: None,
+            focus_token: false,
         }
     }
 }
@@ -89,6 +103,32 @@ impl State {
         if self.settings_selected.is_none() {
             self.settings_selected = self.config.active_connector().map(|c| c.id.clone());
         }
+    }
+
+    /// Loads the model list of a connector in a worker thread.
+    fn request_models(&mut self, connector: &Connector, ctx: &egui::Context) {
+        if self.models_loading.is_some() {
+            return;
+        }
+        if connector.base_url.trim().is_empty() {
+            self.models_error = Some((
+                connector.id.clone(),
+                crate::i18n::t("Set the base URL first"),
+            ));
+            return;
+        }
+        let conn = connector.clone();
+        let session = self.conversation.session_id.clone();
+        let (tx, rx) = channel();
+        let ctx_worker = ctx.clone();
+        std::thread::spawn(move || {
+            let result = chat::list_models(&conn, &session);
+            let _ = tx.send(result);
+            ctx_worker.request_repaint();
+        });
+        self.models_rx = Some((connector.id.clone(), rx));
+        self.models_loading = Some(connector.id.clone());
+        self.models_error = None;
     }
 
     fn save_now(&self) {
@@ -229,6 +269,38 @@ impl State {
             self.test_result = Some((id, result));
             ctx.request_repaint();
         }
+
+        let mut models_result = None;
+        if let Some((id, rx)) = &self.models_rx {
+            match rx.try_recv() {
+                Ok(result) => models_result = Some((id.clone(), result)),
+                Err(TryRecvError::Disconnected) => {
+                    models_result = Some((
+                        id.clone(),
+                        Err(crate::i18n::t(
+                            "The model list request stopped unexpectedly",
+                        )),
+                    ));
+                }
+                Err(TryRecvError::Empty) => {}
+            }
+        }
+        if let Some((id, result)) = models_result {
+            self.models_rx = None;
+            if self.models_loading.as_deref() == Some(id.as_str()) {
+                self.models_loading = None;
+            }
+            match result {
+                Ok(models) => {
+                    self.models = Some((id, models));
+                    self.models_error = None;
+                }
+                Err(error) => {
+                    self.models_error = Some((id, error));
+                }
+            }
+            ctx.request_repaint();
+        }
     }
 
     fn stop(&mut self) {
@@ -265,6 +337,16 @@ impl State {
             self.open_settings();
             return;
         };
+        if connector.missing_token() {
+            self.error = Some(crate::i18n::t(format!(
+                "The connector “{}” needs an API token",
+                connector.name
+            )));
+            self.settings_selected = Some(connector.id.clone());
+            self.focus_token = true;
+            self.open_settings();
+            return;
+        }
         if let Err(e) = connector.validate() {
             self.error = Some(e);
             self.open_settings();
@@ -372,6 +454,21 @@ impl State {
             if ui.button(t("Configure AI")).clicked() {
                 self.open_settings();
             }
+        } else if let Some(active) = self.config.active_connector().cloned()
+            && active.missing_token()
+        {
+            let active_id = active.id.clone();
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(
+                    Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                    t("Missing API token for this connector"),
+                );
+                if ui.small_button(t("Configure AI")).clicked() {
+                    self.settings_selected = Some(active_id.clone());
+                    self.focus_token = true;
+                    self.open_settings();
+                }
+            });
         }
         ui.separator();
         let streaming = self.stream.is_some();
@@ -466,7 +563,7 @@ impl State {
         });
     }
 
-    /// The AI settings window: connectors, tokens and connection test.
+    /// The AI settings window: connectors, tokens, model picker and connection test.
     pub(crate) fn settings_window(&mut self, ctx: &egui::Context) {
         if !self.settings_open {
             return;
@@ -476,244 +573,437 @@ impl State {
         egui::Window::new(t("AI settings"))
             .id(egui::Id::new("assistant_settings"))
             .open(&mut open)
-            .default_size([780.0, 540.0])
+            .default_size([880.0, 620.0])
             .resizable(true)
             .show(ctx, |ui| {
-                ui.weak(t(
-                    "Tokens are stored locally in ~/.config/cabinetcraft/ai.json (owner-only) and never inside project files.",
-                ));
-                ui.separator();
-                let all_presets = presets();
-                let names: Vec<(String, String)> = self
-                    .config
-                    .connectors
-                    .iter()
-                    .map(|c| (c.id.clone(), c.name.clone()))
-                    .collect();
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.set_min_width(210.0);
-                        ui.label(RichText::new(t("Connectors")).strong());
-                        for (id, name) in &names {
-                            let selected = self.settings_selected.as_deref() == Some(id.as_str());
-                            let active = self.config.active.as_deref() == Some(id.as_str());
-                            let label = if active {
-                                format!("● {name}")
-                            } else {
-                                name.clone()
-                            };
-                            if ui.selectable_label(selected, label).clicked() {
-                                self.settings_selected = Some(id.clone());
-                                self.confirm_remove = None;
-                            }
-                        }
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.weak(t(
+                            "Tokens are stored locally in ~/.config/cabinetcraft/ai.json (owner-only) and never inside project files.",
+                        ));
                         ui.separator();
+                        let all_presets = presets();
+                        let selected_id = self.settings_selected.clone();
+                        let names: Vec<(String, String, bool, bool)> = self
+                            .config
+                            .connectors
+                            .iter()
+                            .map(|c| {
+                                (
+                                    c.id.clone(),
+                                    c.name.clone(),
+                                    self.config.active.as_deref() == Some(c.id.as_str()),
+                                    c.missing_token(),
+                                )
+                            })
+                            .collect();
+                        let mut choose: Option<String> = None;
+                        let mut remove_ask: Option<String> = None;
                         let mut add_id: Option<String> = None;
-                        egui::ComboBox::from_id_salt("assistant_add_preset")
-                            .selected_text(t("Add preset…"))
-                            .show_ui(ui, |ui| {
-                                for preset in &all_presets {
-                                    if ui.selectable_label(false, &preset.name).clicked() {
-                                        add_id = Some(preset.id.clone());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_min_width(235.0);
+                                ui.set_max_width(235.0);
+                                ui.label(RichText::new(t("Connectors")).strong());
+                                for (id, name, active, missing) in &names {
+                                    let selected = selected_id.as_deref() == Some(id.as_str());
+                                    let label = if *active {
+                                        format!("● {name}")
+                                    } else if *missing {
+                                        format!("{name} ⚠")
+                                    } else {
+                                        name.clone()
+                                    };
+                                    ui.horizontal(|ui| {
+                                        if ui.selectable_label(selected, label).clicked() {
+                                            choose = Some(id.clone());
+                                        }
+                                        if ui
+                                            .small_button("×")
+                                            .on_hover_text(t("Remove connector"))
+                                            .clicked()
+                                        {
+                                            remove_ask = Some(id.clone());
+                                        }
+                                    });
+                                }
+                                if names.is_empty() {
+                                    ui.weak(t("No connectors yet. Add a preset below."));
+                                }
+                                ui.separator();
+                                egui::CollapsingHeader::new(
+                                    egui::RichText::new(t("Add connector")).strong(),
+                                )
+                                .id_salt("assistant_add_preset")
+                                .default_open(true)
+                                .show(ui, |ui| {
+                                    for preset in &all_presets {
+                                        if ui
+                                            .add_sized(
+                                                [ui.available_width(), 22.0],
+                                                egui::Button::new(&preset.name),
+                                            )
+                                            .clicked()
+                                        {
+                                            add_id = Some(preset.id.clone());
+                                        }
+                                    }
+                                });
+                                ui.weak(t("Pick a preset; its API token field opens on the right."));
+                            });
+                            ui.separator();
+                            ui.vertical(|ui| {
+                                let Some(selected) = self.settings_selected.clone() else {
+                                    ui.weak(t("Pick or add a connector to edit it."));
+                                    return;
+                                };
+                                let Some(index) =
+                                    self.config.connectors.iter().position(|c| c.id == selected)
+                                else {
+                                    return;
+                                };
+                                let connector_id = self.config.connectors[index].id.clone();
+                                let conn_snapshot = self.config.connectors[index].clone();
+                                let is_active =
+                                    self.config.active.as_deref() == Some(connector_id.as_str());
+                                let loaded_models = self
+                                    .models
+                                    .as_ref()
+                                    .filter(|(id, _)| id == &connector_id)
+                                    .map(|(_, models)| models.clone())
+                                    .unwrap_or_default();
+                                let models_loading =
+                                    self.models_loading.as_deref() == Some(connector_id.as_str());
+                                let models_error = self
+                                    .models_error
+                                    .as_ref()
+                                    .filter(|(id, _)| id == &connector_id)
+                                    .map(|(_, error)| error.clone());
+                                let mut changed = false;
+                                let mut make_active = false;
+                                let mut test_clicked = false;
+                                let mut remove_clicked = false;
+                                let mut cancel_remove = false;
+                                let mut want_models = false;
+                                let mut key_lost = false;
+                                let mut show_key = self.show_key;
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&conn_snapshot.name).strong().size(16.0));
+                                    if is_active {
+                                        ui.weak(format!("({})", t("active")));
+                                    }
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button(t("Remove connector")).clicked() {
+                                                remove_ask = Some(connector_id.clone());
+                                            }
+                                            if !is_active
+                                                && ui.button(t("Use for chat")).clicked()
+                                            {
+                                                make_active = true;
+                                            }
+                                        },
+                                    );
+                                });
+                                if self.confirm_remove.as_deref() == Some(connector_id.as_str()) {
+                                    egui::Frame::group(ui.style())
+                                        .inner_margin(egui::Margin::symmetric(8, 6))
+                                        .show(ui, |ui| {
+                                            ui.label(t("Remove this connector?"));
+                                            ui.horizontal(|ui| {
+                                                if ui.button(t("Remove")).clicked() {
+                                                    remove_clicked = true;
+                                                }
+                                                if ui.button(t("Cancel")).clicked() {
+                                                    cancel_remove = true;
+                                                }
+                                            });
+                                        });
+                                }
+                                if conn_snapshot.missing_token() {
+                                    egui::Frame::group(ui.style())
+                                        .inner_margin(egui::Margin::symmetric(8, 6))
+                                        .show(ui, |ui| {
+                                            ui.colored_label(
+                                                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                                                t("Missing API token for this connector"),
+                                            );
+                                            ui.weak(t(
+                                                "Paste your API token below to activate this connector.",
+                                            ));
+                                        });
+                                }
+                                {
+                                    let conn = &mut self.config.connectors[index];
+                                    egui::Grid::new("assistant_connector_form")
+                                        .num_columns(2)
+                                        .spacing([12.0, 6.0])
+                                        .show(ui, |ui| {
+                                            ui.label(t("Name"));
+                                            changed |= ui.text_edit_singleline(&mut conn.name).changed();
+                                            ui.end_row();
+                                            ui.label(t("Protocol"));
+                                            egui::ComboBox::from_id_salt("assistant_protocol")
+                                                .selected_text(conn.protocol.label())
+                                                .show_ui(ui, |ui| {
+                                                    for protocol in
+                                                        [Protocol::OpenAi, Protocol::Anthropic]
+                                                    {
+                                                        if ui
+                                                            .selectable_label(
+                                                                conn.protocol == protocol,
+                                                                protocol.label(),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            conn.protocol = protocol;
+                                                            changed = true;
+                                                        }
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label(t("Base URL"));
+                                            changed |= ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut conn.base_url)
+                                                        .desired_width(430.0),
+                                                )
+                                                .changed();
+                                            ui.end_row();
+                                            ui.label(t("Model"));
+                                            changed |= ui
+                                                .add(
+                                                    egui::TextEdit::singleline(&mut conn.model)
+                                                        .desired_width(300.0),
+                                                )
+                                                .changed();
+                                            ui.end_row();
+                                            ui.label(t("Models"));
+                                            ui.horizontal(|ui| {
+                                                if models_loading {
+                                                    ui.spinner();
+                                                    ui.weak(t("Loading models…"));
+                                                } else {
+                                                    let label = if loaded_models.is_empty() {
+                                                        t("Load models")
+                                                    } else {
+                                                        t("Refresh models")
+                                                    };
+                                                    if ui
+                                                        .add_enabled(
+                                                            !conn.base_url.trim().is_empty(),
+                                                            egui::Button::new(label),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        want_models = true;
+                                                    }
+                                                }
+                                                if !loaded_models.is_empty() {
+                                                    let current = conn.model.clone();
+                                                    let mut picked = None;
+                                                    egui::ComboBox::from_id_salt((
+                                                        "assistant_model_pick",
+                                                        &conn.id,
+                                                    ))
+                                                    .selected_text(if current.is_empty() {
+                                                        t("Pick a model…")
+                                                    } else {
+                                                        current.clone()
+                                                    })
+                                                    .show_ui(ui, |ui| {
+                                                        egui::ScrollArea::vertical()
+                                                            .max_height(240.0)
+                                                            .show(ui, |ui| {
+                                                                for model in &loaded_models {
+                                                                    if ui
+                                                                        .selectable_label(
+                                                                            current == *model,
+                                                                            model,
+                                                                        )
+                                                                        .clicked()
+                                                                    {
+                                                                        picked =
+                                                                            Some(model.clone());
+                                                                    }
+                                                                }
+                                                            });
+                                                    });
+                                                    if let Some(model) = picked {
+                                                        conn.model = model;
+                                                        changed = true;
+                                                    }
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label(t("API token"));
+                                            ui.horizontal(|ui| {
+                                                let key_resp = ui.add(
+                                                    egui::TextEdit::singleline(&mut conn.api_key)
+                                                        .id(egui::Id::new("assistant_api_key"))
+                                                        .password(!show_key)
+                                                        .desired_width(360.0)
+                                                        .hint_text(t("Paste your API key here")),
+                                                );
+                                                changed |= key_resp.changed();
+                                                key_lost = key_resp.lost_focus();
+                                                ui.checkbox(&mut show_key, t("Show"));
+                                            });
+                                            ui.end_row();
+                                            ui.label(t("Session header"));
+                                            changed |= ui
+                                                .checkbox(
+                                                    &mut conn.session_header,
+                                                    t("Send x-opencode-session (OpenCode Go)"),
+                                                )
+                                                .changed();
+                                            ui.end_row();
+                                        });
+                                }
+                                self.show_key = show_key;
+                                if changed
+                                    && let Err(e) = self.config.save()
+                                {
+                                    eprintln!("[assistant] {e}");
+                                }
+                                if make_active {
+                                    self.config.active = Some(connector_id.clone());
+                                    if let Err(e) = self.config.save() {
+                                        eprintln!("[assistant] {e}");
+                                    }
+                                }
+                                if cancel_remove {
+                                    self.confirm_remove = None;
+                                }
+                                if self.focus_token {
+                                    ui.memory_mut(|m| {
+                                        m.request_focus(egui::Id::new("assistant_api_key"))
+                                    });
+                                    self.focus_token = false;
+                                }
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    let testing = self
+                                        .test
+                                        .as_ref()
+                                        .is_some_and(|t| t.connector == connector_id);
+                                    if ui
+                                        .add_enabled(
+                                            !testing,
+                                            egui::Button::new(t("Test connection")),
+                                        )
+                                        .clicked()
+                                    {
+                                        test_clicked = true;
+                                    }
+                                    if testing {
+                                        ui.spinner();
+                                        ui.weak(t("Testing…"));
+                                    }
+                                });
+                                if let Some((id, result)) = &self.test_result
+                                    && *id == connector_id
+                                {
+                                    match result {
+                                        Ok(message) => {
+                                            ui.colored_label(
+                                                Color32::from_rgb(140, 190, 120),
+                                                format!("{}: {message}", t("Connection OK")),
+                                            );
+                                        }
+                                        Err(error) => {
+                                            ui.colored_label(
+                                                Color32::from_rgb(230, 100, 100),
+                                                format!("{}: {error}", t("Connection failed")),
+                                            );
+                                        }
+                                    }
+                                }
+                                if let Some(error) = &models_error {
+                                    ui.colored_label(
+                                        Color32::from_rgb(230, 100, 100),
+                                        format!("{}: {error}", t("Could not load models")),
+                                    );
+                                }
+                                let updated_connector =
+                                    self.config.connectors[index].clone();
+                                if want_models
+                                    || (key_lost
+                                        && !updated_connector.api_key.trim().is_empty()
+                                        && loaded_models.is_empty()
+                                        && !models_loading)
+                                {
+                                    self.request_models(&updated_connector, ctx);
+                                }
+                                if test_clicked {
+                                    let conn = updated_connector.clone();
+                                    let session = self.conversation.session_id.clone();
+                                    let (tx, rx) = channel();
+                                    let ctx_worker = ctx.clone();
+                                    std::thread::spawn(move || {
+                                        let result = chat::test_connection(&conn, &session);
+                                        let _ = tx.send(result);
+                                        ctx_worker.request_repaint();
+                                    });
+                                    self.test = Some(TestInFlight {
+                                        rx,
+                                        connector: connector_id.clone(),
+                                    });
+                                    self.test_result = None;
+                                }
+                                if remove_clicked {
+                                    self.config.remove(&connector_id);
+                                    if let Err(e) = self.config.save() {
+                                        eprintln!("[assistant] {e}");
+                                    }
+                                    self.settings_selected =
+                                        self.config.active_connector().map(|c| c.id.clone());
+                                    self.confirm_remove = None;
+                                    self.test_result = None;
+                                    if self
+                                        .models
+                                        .as_ref()
+                                        .is_some_and(|(id, _)| id == &connector_id)
+                                    {
+                                        self.models = None;
+                                    }
+                                    if self
+                                        .models_error
+                                        .as_ref()
+                                        .is_some_and(|(id, _)| id == &connector_id)
+                                    {
+                                        self.models_error = None;
                                     }
                                 }
                             });
+                        });
+                        if let Some(id) = choose {
+                            self.settings_selected = Some(id);
+                            self.confirm_remove = None;
+                        }
+                        if let Some(id) = remove_ask {
+                            self.settings_selected = Some(id.clone());
+                            self.confirm_remove = Some(id);
+                        }
                         if let Some(id) = add_id
                             && let Some(preset) =
                                 all_presets.iter().find(|p| p.id == id).cloned()
                         {
+                            let needs_key = preset.missing_token();
                             let new_id = self.config.add(preset);
                             if let Err(e) = self.config.save() {
                                 eprintln!("[assistant] {e}");
                             }
                             self.settings_selected = Some(new_id);
+                            self.focus_token = needs_key;
                             self.test_result = None;
                             self.confirm_remove = None;
+                            self.models = None;
+                            self.models_error = None;
                         }
                     });
-                    ui.separator();
-                    ui.vertical(|ui| {
-                        let Some(selected) = self.settings_selected.clone() else {
-                            ui.weak(t("Pick or add a connector to edit it."));
-                            return;
-                        };
-                        let Some(index) = self
-                            .config
-                            .connectors
-                            .iter()
-                            .position(|c| c.id == selected)
-                        else {
-                            return;
-                        };
-                        let connector_id = self.config.connectors[index].id.clone();
-                        let is_active = self.config.active.as_deref() == Some(connector_id.as_str());
-                        let mut changed = false;
-                        let mut make_active = false;
-                        let mut test_clicked = false;
-                        let mut remove_clicked = false;
-                        let mut show_key = self.show_key;
-                        {
-                            let conn = &mut self.config.connectors[index];
-                            ui.horizontal(|ui| {
-                                ui.label(RichText::new(&conn.name).strong().size(16.0));
-                                if is_active {
-                                    ui.weak(format!("({})", t("active")));
-                                } else if ui.small_button(t("Use for chat")).clicked() {
-                                    make_active = true;
-                                }
-                            });
-                            egui::Grid::new("assistant_connector_form")
-                                .num_columns(2)
-                                .spacing([12.0, 6.0])
-                                .show(ui, |ui| {
-                                    ui.label(t("Name"));
-                                    changed |= ui.text_edit_singleline(&mut conn.name).changed();
-                                    ui.end_row();
-                                    ui.label(t("Protocol"));
-                                    egui::ComboBox::from_id_salt("assistant_protocol")
-                                        .selected_text(conn.protocol.label())
-                                        .show_ui(ui, |ui| {
-                                            for protocol in [Protocol::OpenAi, Protocol::Anthropic] {
-                                                if ui
-                                                    .selectable_label(
-                                                        conn.protocol == protocol,
-                                                        protocol.label(),
-                                                    )
-                                                    .clicked()
-                                                {
-                                                    conn.protocol = protocol;
-                                                    changed = true;
-                                                }
-                                            }
-                                        });
-                                    ui.end_row();
-                                    ui.label(t("Base URL"));
-                                    changed |= ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut conn.base_url)
-                                                .desired_width(430.0),
-                                        )
-                                        .changed();
-                                    ui.end_row();
-                                    ui.label(t("Model"));
-                                    changed |= ui
-                                        .add(
-                                            egui::TextEdit::singleline(&mut conn.model)
-                                                .desired_width(430.0),
-                                        )
-                                        .changed();
-                                    ui.end_row();
-                                    ui.label(t("API token"));
-                                    ui.horizontal(|ui| {
-                                        changed |= ui
-                                            .add(
-                                                egui::TextEdit::singleline(&mut conn.api_key)
-                                                    .password(!show_key)
-                                                    .desired_width(360.0),
-                                            )
-                                            .changed();
-                                        ui.checkbox(&mut show_key, t("Show"));
-                                    });
-                                    ui.end_row();
-                                    ui.label(t("Session header"));
-                                    changed |= ui
-                                        .checkbox(
-                                            &mut conn.session_header,
-                                            t("Send x-opencode-session (OpenCode Go)"),
-                                        )
-                                        .changed();
-                                    ui.end_row();
-                                });
-                        }
-                        self.show_key = show_key;
-                        if changed
-                            && let Err(e) = self.config.save()
-                        {
-                            eprintln!("[assistant] {e}");
-                        }
-                        if make_active {
-                            self.config.active = Some(connector_id.clone());
-                            if let Err(e) = self.config.save() {
-                                eprintln!("[assistant] {e}");
-                            }
-                        }
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            let testing = self
-                                .test
-                                .as_ref()
-                                .is_some_and(|t| t.connector == connector_id);
-                            if ui
-                                .add_enabled(!testing, egui::Button::new(t("Test connection")))
-                                .clicked()
-                            {
-                                test_clicked = true;
-                            }
-                            if testing {
-                                ui.spinner();
-                                ui.weak(t("Testing…"));
-                            }
-                        });
-                        if let Some((id, result)) = &self.test_result
-                            && *id == connector_id
-                        {
-                            match result {
-                                Ok(message) => {
-                                    ui.colored_label(
-                                        Color32::from_rgb(140, 190, 120),
-                                        format!("{}: {message}", t("Connection OK")),
-                                    );
-                                }
-                                Err(error) => {
-                                    ui.colored_label(
-                                        Color32::from_rgb(230, 100, 100),
-                                        format!("{}: {error}", t("Connection failed")),
-                                    );
-                                }
-                            }
-                        }
-                        ui.separator();
-                        if self.confirm_remove.as_deref() == Some(connector_id.as_str()) {
-                            ui.horizontal(|ui| {
-                                ui.label(t("Remove this connector?"));
-                                if ui.button(t("Remove")).clicked() {
-                                    remove_clicked = true;
-                                }
-                                if ui.button(t("Cancel")).clicked() {
-                                    self.confirm_remove = None;
-                                }
-                            });
-                        } else if ui.button(t("Remove connector")).clicked() {
-                            self.confirm_remove = Some(connector_id.clone());
-                        }
-                        if test_clicked {
-                            let conn = self.config.connectors[index].clone();
-                            let session = self.conversation.session_id.clone();
-                            let (tx, rx) = channel();
-                            let ctx_worker = ctx.clone();
-                            std::thread::spawn(move || {
-                                let result = chat::test_connection(&conn, &session);
-                                let _ = tx.send(result);
-                                ctx_worker.request_repaint();
-                            });
-                            self.test = Some(TestInFlight {
-                                rx,
-                                connector: connector_id.clone(),
-                            });
-                            self.test_result = None;
-                        }
-                        if remove_clicked {
-                            self.config.remove(&connector_id);
-                            if let Err(e) = self.config.save() {
-                                eprintln!("[assistant] {e}");
-                            }
-                            self.settings_selected =
-                                self.config.connectors.first().map(|c| c.id.clone());
-                            self.confirm_remove = None;
-                            self.test_result = None;
-                        }
-                    });
-                });
             });
         self.settings_open = open;
         if !open {

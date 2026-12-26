@@ -20,8 +20,15 @@ known providers comes from `cabinetcraft_assistant::config::presets`:
 - OpenRouter, DeepSeek, Groq, Mistral, xAI, Ollama (local) and a custom OpenAI-compatible connector
 
 Every connector stores a name, wire protocol (`openai` compatible or `anthropic`), base URL, model
-and API token. Preset models are editable defaults; **Test connection** sends a tiny request to check
-the URL, token and model, and reports the provider error when it fails.
+and API token. Preset models are editable defaults. The add-connector list is inline in the left column
+(no popup that can grow with the window size); adding a preset selects it, warns while the token is
+missing and focuses the **API token** field. Remote connectors need a token before the chat can send;
+local endpoints (`localhost`, `127.0.0.1`, `[::1]`, `0.0.0.0`) do not. **Load models** (or leaving
+the token field) asks the provider's `/models` endpoint and fills a **Models** selector while keeping
+the manual model field; OpenCode Go uses `https://opencode.ai/inference/go/v1/models`.
+**Test connection** sends a tiny request to check the URL, token and model, and reports the provider
+error when it fails. Each connector row has a `×` delete button and the editor has **Remove connector**;
+both ask for confirmation inline.
 
 Configuration is saved to `~/.config/cabinetcraft/ai.json` (on Windows under `%APPDATA%\cabinetcraft`).
 On Unix the file is written with `0600` permissions (owner only). Tokens are never stored inside

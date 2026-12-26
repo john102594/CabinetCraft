@@ -361,6 +361,83 @@ pub fn stream_chat(
     emit(StreamEvent::Done);
 }
 
+/// URL of the provider's model list. OpenCode Go serves its models under the
+/// `/go/v1/models` root even though chat lives under `/go/openai/v1`.
+fn models_endpoint(connector: &Connector) -> String {
+    let base = connector.base_url.trim().trim_end_matches('/');
+    if base.starts_with("https://opencode.ai/inference/go/") {
+        "https://opencode.ai/inference/go/v1/models".into()
+    } else {
+        connector.endpoint("models")
+    }
+}
+
+/// Lists the models the provider offers for this connector (used by the model picker).
+pub fn list_models(connector: &Connector, session_id: &str) -> Result<Vec<String>, String> {
+    let base = connector.base_url.trim();
+    if base.is_empty() {
+        return Err("the connector needs a base URL".into());
+    }
+    if !base.starts_with("http://") && !base.starts_with("https://") {
+        return Err("the base URL must start with http:// or https://".into());
+    }
+    let endpoint = models_endpoint(connector);
+    let mut builder =
+        ureq::http::Request::get(endpoint.as_str()).header("Accept", "application/json");
+    let key = connector.api_key.trim();
+    match connector.protocol {
+        Protocol::OpenAi => {
+            if !key.is_empty() {
+                builder = builder.header("Authorization", format!("Bearer {key}"));
+            }
+        }
+        Protocol::Anthropic => {
+            if !key.is_empty() {
+                builder = builder.header("x-api-key", key);
+            }
+            builder = builder.header("anthropic-version", "2023-06-01");
+        }
+    }
+    if connector.session_header && !session_id.is_empty() {
+        builder = builder.header("x-opencode-session", session_id);
+    }
+    let request = builder.body(()).map_err(|e| format!("request: {e}"))?;
+    let agent = agent(TEST_TIMEOUT);
+    let mut response = agent
+        .run(request)
+        .map_err(|e| format!("{}: {e}", connector.name))?;
+    if !response.status().is_success() {
+        return Err(failure(&mut response));
+    }
+    let text = response
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("reading response: {e}"))?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| format!("invalid response: {e}"))?;
+    let list = value
+        .get("data")
+        .and_then(Value::as_array)
+        .or_else(|| value.get("models").and_then(Value::as_array))
+        .or_else(|| value.as_array());
+    let mut models: Vec<String> = Vec::new();
+    for item in list.into_iter().flatten() {
+        let id = item
+            .as_str()
+            .map(str::to_string)
+            .or_else(|| item.get("id").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| item.get("name").and_then(Value::as_str).map(str::to_string));
+        if let Some(id) = id.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+            && !models.contains(&id)
+        {
+            models.push(id);
+        }
+    }
+    if models.is_empty() {
+        return Err("the provider returned no models".into());
+    }
+    Ok(models)
+}
+
 /// Sends a tiny prompt to check the URL, token and model.
 pub fn test_connection(connector: &Connector, session_id: &str) -> Result<String, String> {
     connector.validate()?;
@@ -540,6 +617,32 @@ mod tests {
         server.join().unwrap();
         assert!(result.contains("OK"));
         assert!(result.contains("pong"));
+    }
+
+    #[test]
+    fn models_endpoint_uses_the_opencode_go_root() {
+        let mut conn = connector("https://opencode.ai/inference/go/openai/v1");
+        conn.model.clear();
+        assert_eq!(
+            models_endpoint(&conn),
+            "https://opencode.ai/inference/go/v1/models"
+        );
+        let openai = connector("https://api.openai.com/v1");
+        assert_eq!(models_endpoint(&openai), "https://api.openai.com/v1/models");
+    }
+
+    #[test]
+    fn list_models_parses_the_provider_list() {
+        let body = r#"{"data":[{"id":"gpt-a"},{"id":"gpt-b"},{"id":"gpt-a"}]}"#;
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let (base, server) = serve_once(response);
+        let conn = connector(&base);
+        let models = list_models(&conn, "ses_test").unwrap();
+        server.join().unwrap();
+        assert_eq!(models, vec!["gpt-a".to_string(), "gpt-b".to_string()]);
     }
 
     #[test]

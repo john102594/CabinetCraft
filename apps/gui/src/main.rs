@@ -146,13 +146,17 @@ fn main() -> eframe::Result {
         app.theme_store.open();
         app.start = false;
     }
+    if args.iter().any(|a| a == "--ai-settings") {
+        app.assistant.open_settings();
+        app.start = false;
+    }
     // A normal launch always lands on the start page with the new-document assistant, never in a
     // blank project. Opening a file or a screenshot flag keeps its own starting point.
     if file.is_none()
         && tab.is_none()
-        && !args
-            .iter()
-            .any(|a| a == "--new" || a == "--settings" || a == "--theme-store")
+        && !args.iter().any(|a| {
+            a == "--new" || a == "--settings" || a == "--theme-store" || a == "--ai-settings"
+        })
     {
         app.start = true;
         app.new_document();
