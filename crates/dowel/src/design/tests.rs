@@ -6013,6 +6013,158 @@ fn a_panel_added_to_a_cabinet_hangs_from_it() {
     );
 }
 
+/// Panels and fronts hung from a cabinet (hand-drawn shelves, doors, drawers) are edited
+/// individually: position, name, edges, contour, removal; no need to explode the cabinet.
+#[test]
+fn a_panel_added_to_a_cabinet_is_edited_as_an_individual_part() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "edge.add",
+        &json!({"name": "PVC", "thickness": 0.4, "width": 19.0}),
+    )
+    .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    let id = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [400.0, 300.0], "position": [1100.0, 400.0, 100.0], "cabinet": 1}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let before = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap()
+        .origin;
+    let fp = s
+        .project
+        .panel(id)
+        .expect("cabinet panel is found by id")
+        .clone();
+    let moved = [
+        fp.frame.origin[0] + 50.0,
+        fp.frame.origin[1] + 20.0,
+        fp.frame.origin[2] + 20.0,
+    ];
+    s.execute(
+        "panel.set",
+        &json!({
+            "id": id,
+            "name": "Estante",
+            "frame": {"origin": moved, "x": fp.frame.x, "y": fp.frame.y, "z": fp.frame.z}
+        }),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.panel.name, "Estante");
+    let delta: Vec<f64> = (0..3).map(|k| p.origin[k] - before[k]).collect();
+    assert!((delta[0] - 50.0).abs() < 1e-6, "x moved: {delta:?}");
+    assert!((delta[1] - 20.0).abs() < 1e-6, "y moved: {delta:?}");
+    assert!((delta[2] - 20.0).abs() < 1e-6, "z moved: {delta:?}");
+
+    let segments: Vec<usize> = (0..p.panel.segs.len()).collect();
+    s.execute(
+        "panel.edge",
+        &json!({"id": id, "segments": segments, "edge": "PVC", "clip": true}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(
+        parts.iter().find(|p| p.id == id).unwrap().panel.edges.len(),
+        4
+    );
+
+    s.execute("panel.resize", &json!({"id": id, "size": [350.0, 250.0]}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|p| p.id == id).unwrap();
+    assert_eq!((p.size[0], p.size[2]), (350.0, 250.0));
+
+    s.execute(
+        "panel.groove",
+        &json!({"id": id, "segment": 0, "width": 5.0, "depth": 5.0, "offset": 10.0}),
+    )
+    .unwrap();
+    assert_eq!(
+        build(&s.project)
+            .unwrap()
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .panel
+            .grooves
+            .len(),
+        1
+    );
+    s.execute("panel.groove_remove", &json!({"id": id, "index": 0}))
+        .unwrap();
+
+    s.execute("panel.remove", &json!({"id": id})).unwrap();
+    assert!(s.project.panel(id).is_none());
+    assert!(build(&s.project).unwrap().iter().all(|p| p.id != id));
+}
+
+#[test]
+fn a_door_added_to_a_cabinet_is_edited_and_removed_as_a_panel() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 0.0, 0.0]}),
+    )
+    .unwrap();
+    let block = s
+        .execute(
+            "door.add",
+            &json!({"at": [1300.0, 400.0], "material": "Board", "cabinet": 1}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    fn panel_in(objects: &[Object], block: u32) -> Option<u32> {
+        for o in objects {
+            match o {
+                Object::Block(b) if b.id == block => {
+                    return b.children.iter().find_map(|c| match c {
+                        Object::Panel(p) => Some(p.id),
+                        _ => None,
+                    });
+                }
+                Object::Block(b) => {
+                    if let Some(id) = panel_in(&b.children, block) {
+                        return Some(id);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    let leaf = panel_in(&s.project.cabinets[0].parts, block).expect("door leaf panel");
+    s.execute("panel.set", &json!({"id": leaf, "name": "Puerta custom"}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    assert!(
+        parts
+            .iter()
+            .any(|p| p.id == leaf && p.panel.name == "Puerta custom")
+    );
+    s.execute("object.remove", &json!({"ids": [leaf]})).unwrap();
+    let parts = build(&s.project).unwrap();
+    assert!(parts.iter().all(|p| p.id != leaf));
+    assert!(s.project.panel(leaf).is_none());
+}
+
 #[test]
 fn a_door_added_to_a_cabinet_hangs_from_it() {
     let mut s = Session::new(Project::new("Kitchen"));

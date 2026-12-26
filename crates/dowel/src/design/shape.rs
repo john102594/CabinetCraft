@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{FreePanel, Object, Project, find_mut};
+use super::{FreePanel, Object, Project, find_object_mut};
 use crate::contour::{self, Seg};
 
 const EPS: f64 = 1e-6;
@@ -260,11 +260,8 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
     }
     let a: Args = serde_json::from_value(p.clone()).map_err(|e| format!("{cmd}: {e}"))?;
     let pr_thickness = super::panels_thickness(pr, a.id)?;
-    let Some(Object::Panel(fp)) = find_mut(&mut pr.objects, a.id) else {
-        return Err(format!(
-            "no panel {}: edit the contour of cabinet parts after “Explode”",
-            a.id
-        ));
+    let Some(Object::Panel(fp)) = find_object_mut(pr, a.id) else {
+        return Err(format!("no panel {}", a.id));
     };
     let mut next = fp.clone();
     match cmd {

@@ -5,7 +5,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Block, FreePanel, Object, Project, find_mut, remove};
+use super::{Block, FreePanel, Object, Project, find_mut, find_object_mut, remove, remove_object};
 use crate::contour::{self, Seg};
 use crate::geom::Frame;
 
@@ -64,7 +64,7 @@ fn shift(pr: &mut Project, id: u32, d: [f64; 3]) -> Result<(), String> {
     } else if let Some(c) = pr.countertops.iter_mut().find(|c| c.id == id) {
         add(&mut c.position);
     } else {
-        match find_mut(&mut pr.objects, id) {
+        match find_object_mut(pr, id) {
             Some(Object::Panel(p)) => add(&mut p.frame.origin),
             Some(Object::Block(b)) => add(&mut b.frame.origin),
             Some(Object::Furniture(f)) => add(&mut f.frame.origin),
@@ -104,7 +104,7 @@ fn tree_frame(pr: &mut Project, id: u32) -> Result<&mut Frame, String> {
             "object {id} is a template: rotate and mirror it after “Explode”"
         ));
     }
-    match find_mut(&mut pr.objects, id) {
+    match find_object_mut(pr, id) {
         Some(Object::Panel(p)) => Ok(&mut p.frame),
         Some(Object::Block(b)) => Ok(&mut b.frame),
         Some(Object::Furniture(f)) => Ok(&mut f.frame),
@@ -284,15 +284,34 @@ fn duplicate(pr: &mut Project, id: u32) -> Result<u32, String> {
         pr.corners.push(super::Corner { id: new, ..c });
     } else if let Some(c) = pr.countertops.iter().find(|c| c.id == id).cloned() {
         pr.countertops.push(super::Countertop { id: new, ..c });
-    } else {
-        let mut o = find_mut(&mut pr.objects, id)
-            .ok_or_else(|| format!("no object {id}"))?
-            .clone();
-        let mut next = new;
-        renumber(&mut o, &mut next);
-        pr.objects.push(o);
+    } else if !duplicate_in(&mut pr.objects, id, new)
+        && !pr
+            .cabinets
+            .iter_mut()
+            .any(|c| duplicate_in(&mut c.parts, id, new))
+    {
+        return Err(format!("no object {id}"));
     }
     Ok(new)
+}
+
+/// Copies the object `id` inside the same list (root tree, block children or cabinet parts).
+fn duplicate_in(list: &mut Vec<Object>, id: u32, new: u32) -> bool {
+    if let Some(i) = list.iter().position(|o| o.id() == id) {
+        let mut o = list[i].clone();
+        let mut next = new;
+        renumber(&mut o, &mut next);
+        list.push(o);
+        return true;
+    }
+    for o in list.iter_mut() {
+        if let Object::Block(b) = o
+            && duplicate_in(&mut b.children, id, new)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn renumber(o: &mut Object, next: &mut u32) {
@@ -331,7 +350,7 @@ fn remove_any(pr: &mut Project, id: u32) -> Result<(), String> {
             pr.countertops.len(),
             pr.sliding.len(),
         )
-        || remove(&mut pr.objects, id).is_some()
+        || remove_object(pr, id).is_some()
     {
         pr.prune_fasteners();
         Ok(())
@@ -365,8 +384,7 @@ pub fn command(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> 
             for &id in &a.ids {
                 tree_frame(pr, id)?;
                 let target = if a.copy { duplicate(pr, id)? } else { id };
-                let o = find_mut(&mut pr.objects, target)
-                    .ok_or_else(|| format!("no object {target}"))?;
+                let o = find_object_mut(pr, target).ok_or_else(|| format!("no object {target}"))?;
                 mirror_object(o, axis, a.at)?;
                 out.push(target);
             }

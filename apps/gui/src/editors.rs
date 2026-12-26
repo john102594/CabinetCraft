@@ -517,6 +517,7 @@ pub fn panel_editor(
     project: &Project,
     fp: &design::FreePanel,
     size: (f64, f64, f64),
+    in_cabinet: bool,
     cmds: &mut Cmds,
 ) {
     let id = fp.id;
@@ -574,9 +575,19 @@ pub fn panel_editor(
         )));
         forget_caption(ui);
         ui.end_row();
-        caption(ui, "Panel origin").on_hover_text(crate::i18n::t(
-            "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis",
-        ));
+        caption(
+            ui,
+            if in_cabinet {
+                "Position in cabinet"
+            } else {
+                "Panel origin"
+            },
+        )
+        .on_hover_text(crate::i18n::t(if in_cabinet {
+            "From the cabinet's bottom-left-back corner, mm"
+        } else {
+            "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"
+        }));
         if let Some(origin) = position_editor(ui, fp.frame.origin) {
             set(
                 "frame",

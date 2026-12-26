@@ -602,11 +602,7 @@ impl Object {
 
 /// Thickness of a tree panel (from its material).
 fn panels_thickness(p: &Project, id: u32) -> Result<f64, String> {
-    let fp = p
-        .panels()
-        .into_iter()
-        .find(|f| f.id == id)
-        .ok_or_else(|| format!("no panel {id}"))?;
+    let fp = p.panel(id).ok_or_else(|| format!("no panel {id}"))?;
     Ok(p.material(&fp.material)?.thickness)
 }
 
@@ -644,6 +640,26 @@ fn remove(objects: &mut Vec<Object>, id: u32) -> Option<Object> {
         Object::Block(b) => remove(&mut b.children, id),
         Object::Panel(_) | Object::Furniture(_) => None,
     })
+}
+
+/// Mutable object anywhere in the project: the root object tree or inside a cabinet's parts.
+pub(crate) fn find_object_mut(p: &mut Project, id: u32) -> Option<&mut Object> {
+    for c in &mut p.cabinets {
+        if let Some(found) = find_mut(&mut c.parts, id) {
+            return Some(found);
+        }
+    }
+    find_mut(&mut p.objects, id)
+}
+
+/// Removes and returns an object from anywhere in the project (root tree or cabinet parts).
+pub(crate) fn remove_object(p: &mut Project, id: u32) -> Option<Object> {
+    for c in &mut p.cabinets {
+        if let Some(found) = remove(&mut c.parts, id) {
+            return Some(found);
+        }
+    }
+    remove(&mut p.objects, id)
 }
 
 fn max_id(objects: &[Object]) -> u32 {
@@ -974,6 +990,26 @@ impl Project {
         let mut out = Vec::new();
         walk_panels(&self.objects, &mut out);
         out
+    }
+
+    /// Free panel with `id` anywhere in the project: the root object tree or inside a cabinet
+    /// (hand-drawn panels, doors and drawers hung from the cabinet).
+    pub fn panel(&self, id: u32) -> Option<&FreePanel> {
+        fn walk(objects: &[Object], id: u32) -> Option<&FreePanel> {
+            for o in objects {
+                match o {
+                    Object::Panel(p) if p.id == id => return Some(p),
+                    Object::Block(b) => {
+                        if let Some(found) = walk(&b.children, id) {
+                            return Some(found);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        walk(&self.objects, id).or_else(|| self.cabinets.iter().find_map(|c| walk(&c.parts, id)))
     }
 
     /// Free id: ids are shared by cabinets, corner units, countertops and tree objects.

@@ -4501,88 +4501,8 @@ impl App {
             });
             ui.separator();
         }
-        if let Some(c) = project.cabinets.iter().find(|c| c.id == part.owner) {
-            let title = format!(
-                "{} “{}” · {}×{}×{} mm",
-                crate::i18n::t("Cabinet"),
-                c.name,
-                num(c.width),
-                num(c.height),
-                num(c.depth)
-            );
-            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                .id_salt("prop_cabinet")
-                .default_open(true)
-                .show(ui, |ui| {
-                    // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
-                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-                    let vars = vec![
-                        (["W", bazis("alias.W")], c.width, "width"),
-                        (["H", bazis("alias.H")], c.height, "height"),
-                        (["D", bazis("alias.D")], c.depth, "depth"),
-                        (["P", bazis("alias.P")], c.plinth, "plinth"),
-                        (["T", bazis("alias.T")], t, "material thickness"),
-                    ];
-                    // A door or drawer front selected in 3D opens its row in the front editor. A frame door
-                    // returns its stiles and rails as separate parts; the centre resolves the whole leaf.
-                    let front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer)
-                        .then(|| {
-                            let at = [
-                                part.origin[0] + part.size[0] / 2.0 - c.position[0],
-                                part.origin[1] + part.size[1] / 2.0 - c.position[1],
-                            ];
-                            design::fronts::front_at(&project, c, at)
-                                .ok()
-                                .flatten()
-                                .map(|f| f.index)
-                        })
-                        .flatten();
-                    expr::with_vars(vars, || {
-                        editors::cabinet_editor_at(ui, &project, c, front, &mut cmds)
-                    });
-                    if ui
-                        .button(crate::i18n::t("Explode into panels"))
-                        .on_hover_text(crate::i18n::t(
-                            "Parts become separate panels of a block; cabinet parameters stop applying",
-                        ))
-                        .clicked()
-                    {
-                        cmds.push(("cabinet.explode", json!({ "id": c.id })));
-                    }
-                });
-        } else if let Some(c) = project.corners.iter().find(|c| c.id == part.owner) {
-            let title = format!(
-                "{} “{}” · {}×{}×{} mm",
-                crate::i18n::t("Corner unit"),
-                c.name,
-                num(c.width_x),
-                num(c.height),
-                num(c.width_z)
-            );
-            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                .id_salt("prop_corner")
-                .default_open(true)
-                .show(ui, |ui| {
-                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-                    let vars = vec![
-                        (["W", bazis("alias.W")], c.width_x, "wing X"),
-                        (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
-                        (["H", bazis("alias.H")], c.height, "height"),
-                        (["D", bazis("alias.D")], c.depth, "depth"),
-                        (["P", bazis("alias.P")], c.plinth, "plinth"),
-                        (["T", bazis("alias.T")], t, "material thickness"),
-                    ];
-                    expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
-                });
-        } else if let Some(c) = project.countertops.iter().find(|c| c.id == part.owner) {
-            let title = format!("{} “{}”", crate::i18n::t("Countertop"), c.name);
-            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-                .id_salt("prop_countertop")
-                .default_open(true)
-                .show(ui, |ui| {
-                    editors::countertop_editor(ui, &project, c, &mut cmds);
-                });
-        } else if let Some(fp) = project.panels().into_iter().find(|f| f.id == part.id) {
+        let nested_panel = part.id != 0 && project.cabinets.iter().any(|c| c.id == part.owner);
+        if let Some(fp) = project.panel(part.id) {
             let panel_title = format!(
                 "{} · {}×{}×{} mm",
                 crate::i18n::t("Panel"),
@@ -4594,7 +4514,9 @@ impl App {
                 .id_salt("prop_panel")
                 .default_open(true)
                 .show(ui, |ui| {
-                    self.fastener_panel(ui, &project, fp.id, &mut cmds);
+                    if !nested_panel {
+                        self.fastener_panel(ui, &project, fp.id, &mut cmds);
+                    }
                     let vars = vec![
                         (["L", bazis("alias.L")], p.size.0, "length"),
                         (["W", bazis("alias.W")], p.size.1, "width"),
@@ -4606,6 +4528,7 @@ impl App {
                             &project,
                             fp,
                             (p.size.0, p.size.1, p.thickness),
+                            nested_panel,
                             &mut cmds,
                         )
                     });
@@ -4819,6 +4742,88 @@ impl App {
                     });
                 }
             });
+        }
+        if let Some(c) = project.cabinets.iter().find(|c| c.id == part.owner) {
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Cabinet"),
+                c.name,
+                num(c.width),
+                num(c.height),
+                num(c.depth)
+            );
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_cabinet")
+                .default_open(part.id == 0)
+                .show(ui, |ui| {
+                    // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
+                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+                    let vars = vec![
+                        (["W", bazis("alias.W")], c.width, "width"),
+                        (["H", bazis("alias.H")], c.height, "height"),
+                        (["D", bazis("alias.D")], c.depth, "depth"),
+                        (["P", bazis("alias.P")], c.plinth, "plinth"),
+                        (["T", bazis("alias.T")], t, "material thickness"),
+                    ];
+                    // A door or drawer front selected in 3D opens its row in the front editor. A frame door
+                    // returns its stiles and rails as separate parts; the centre resolves the whole leaf.
+                    let front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer)
+                        .then(|| {
+                            let at = [
+                                part.origin[0] + part.size[0] / 2.0 - c.position[0],
+                                part.origin[1] + part.size[1] / 2.0 - c.position[1],
+                            ];
+                            design::fronts::front_at(&project, c, at)
+                                .ok()
+                                .flatten()
+                                .map(|f| f.index)
+                        })
+                        .flatten();
+                    expr::with_vars(vars, || {
+                        editors::cabinet_editor_at(ui, &project, c, front, &mut cmds)
+                    });
+                    if ui
+                        .button(crate::i18n::t("Explode into panels"))
+                        .on_hover_text(crate::i18n::t(
+                            "Parts become separate panels of a block; cabinet parameters stop applying",
+                        ))
+                        .clicked()
+                    {
+                        cmds.push(("cabinet.explode", json!({ "id": c.id })));
+                    }
+                });
+        } else if let Some(c) = project.corners.iter().find(|c| c.id == part.owner) {
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Corner unit"),
+                c.name,
+                num(c.width_x),
+                num(c.height),
+                num(c.width_z)
+            );
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_corner")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+                    let vars = vec![
+                        (["W", bazis("alias.W")], c.width_x, "wing X"),
+                        (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
+                        (["H", bazis("alias.H")], c.height, "height"),
+                        (["D", bazis("alias.D")], c.depth, "depth"),
+                        (["P", bazis("alias.P")], c.plinth, "plinth"),
+                        (["T", bazis("alias.T")], t, "material thickness"),
+                    ];
+                    expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
+                });
+        } else if let Some(c) = project.countertops.iter().find(|c| c.id == part.owner) {
+            let title = format!("{} “{}”", crate::i18n::t("Countertop"), c.name);
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_countertop")
+                .default_open(true)
+                .show(ui, |ui| {
+                    editors::countertop_editor(ui, &project, c, &mut cmds);
+                });
         }
         for (cmd, v) in cmds {
             self.exec(cmd, v);

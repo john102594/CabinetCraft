@@ -228,7 +228,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("corner.remove", "{id}"),
     (
         "panel.add",
-        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?, cabinet?} → {id}. With cabinet the panel hangs from that cabinet and its position is measured from the cabinet corner. Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
+        "{material, plane: front|horizontal|vertical, size: [a, b], position?: [x,y,z] min corner of the box, name?, texture?: Horizontal|Vertical|Default, kind?: body|back|door|drawer, block?, cabinet?} → {id}. With cabinet the panel hangs from that cabinet (position is in project coordinates, stored relative to the cabinet corner). Contour size: front — width×height, horizontal — width×depth, vertical — depth×height; thickness comes from the material",
     ),
     (
         "panel.fill",
@@ -1397,7 +1397,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         "panel.groove" => return panel_groove(pr, p),
         "panel.groove_remove" => {
             let (id, index) = (idx(p, "id")? as u32, idx(p, "index")?);
-            let Some(Object::Panel(fp)) = find_mut(&mut pr.objects, id) else {
+            let Some(Object::Panel(fp)) = find_object_mut(pr, id) else {
                 return Err(format!("no panel {id}"));
             };
             if index >= fp.grooves.len() {
@@ -1461,7 +1461,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "panel.set" | "block.set" => {
             let id = idx(p, "id")? as u32;
-            match find_mut(&mut pr.objects, id) {
+            match find_object_mut(pr, id) {
                 Some(Object::Panel(x)) if cmd == "panel.set" => *x = patch(&*x, p, "id")?,
                 Some(Object::Block(x)) if cmd == "block.set" => {
                     let children = std::mem::take(&mut x.children);
@@ -1479,7 +1479,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         "panel.remove" | "block.remove" => {
             let id = idx(p, "id")? as u32;
             let want_block = cmd == "block.remove";
-            match find_mut(&mut pr.objects, id) {
+            match find_object_mut(pr, id) {
                 Some(Object::Block(_)) if want_block => {}
                 Some(Object::Panel(_)) if !want_block => {}
                 _ => {
@@ -1489,7 +1489,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     ));
                 }
             }
-            remove(&mut pr.objects, id);
+            remove_object(pr, id);
             pr.prune_fasteners();
         }
         _ => return Err(format!("unknown command “{cmd}”")),
@@ -1719,13 +1719,9 @@ fn panel_groove(pr: &mut Project, p: &Value) -> Result<Value, String> {
         Some("front") => true,
         Some(f) => return Err(format!("face: “back” or “front”, not “{f}”")),
     };
-    let material = match find_mut(&mut pr.objects, id) {
+    let material = match find_object_mut(pr, id) {
         Some(Object::Panel(fp)) => fp.material.clone(),
-        _ => {
-            return Err(format!(
-                "no panel {id}: cabinet parts get grooves from the cabinet's “back_groove” or after “Explode”"
-            ));
-        }
+        _ => return Err(format!("no panel {id}")),
     };
     let thickness = pr.material(&material)?.thickness;
     if !(width > 0.0 && offset >= 0.0 && depth > 0.0 && depth < thickness) {
@@ -1733,7 +1729,7 @@ fn panel_groove(pr: &mut Project, p: &Value) -> Result<Value, String> {
             "groove: width > 0, offset ≥ 0 and 0 < depth < {thickness} mm are required"
         ));
     }
-    let Some(Object::Panel(fp)) = find_mut(&mut pr.objects, id) else {
+    let Some(Object::Panel(fp)) = find_object_mut(pr, id) else {
         return Err(format!("no panel {id}"));
     };
     let Some(&Seg::Line { a, b }) = fp.segs.get(segment) else {
@@ -1942,9 +1938,9 @@ fn panel_edge(pr: &mut Project, p: &Value) -> Result<Value, String> {
     if !(0.0..=50.0).contains(&allowance) {
         return Err(format!("allowance {allowance} mm outside 0…50"));
     }
-    let Some(Object::Panel(fp)) = find_mut(&mut pr.objects, id) else {
+    let Some(Object::Panel(fp)) = find_object_mut(pr, id) else {
         return Err(format!(
-            "no panel {id}: change cabinet parts' edge banding with the cabinet's “edge” parameter or after “Explode”"
+            "no panel {id}: generated cabinet parts are edited from the cabinet, or after “Explode into panels”"
         ));
     };
     if let Some(&bad) = segments.iter().find(|&&i| i >= fp.segs.len()) {
