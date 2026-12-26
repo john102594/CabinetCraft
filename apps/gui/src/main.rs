@@ -6,6 +6,7 @@
 
 use std::path::PathBuf;
 
+mod assistant;
 mod catalog;
 mod chrome;
 mod connect;
@@ -1066,6 +1067,8 @@ struct App {
     furniture_sel: Option<u32>,
     /// Settings kept between launches (fastener folders, language).
     settings: settings::Settings,
+    /// AI chat panel, connectors and per-document conversation memory.
+    assistant: assistant::State,
     /// Autosaved versions of the open documents (the config folder folder "versions").
     versions: versions::Store,
     /// The "Version history" window is open.
@@ -1232,6 +1235,7 @@ impl Default for App {
             furniture_sel: None,
             meshes: Default::default(),
             settings,
+            assistant: assistant::State::default(),
             textures,
             screenshot: None,
             pending_shot: None,
@@ -1781,6 +1785,7 @@ impl App {
 
     /// Write our project to a file; it becomes the tab's file.
     fn save_to(&mut self, p: PathBuf) -> Result<(), String> {
+        let old_key = self.assistant_part_key();
         let s = self
             .session
             .as_mut()
@@ -1796,6 +1801,8 @@ impl App {
         self.dirty = false;
         chrome::remember(&p);
         self.path = Some(p);
+        let new_key = self.assistant_part_key();
+        self.assistant.rekey_doc(&old_key, &new_key);
         Ok(())
     }
 
@@ -2410,6 +2417,13 @@ impl eframe::App for App {
         self.serve_live();
         let ctx = ui.ctx().clone();
         self.top_bar(ui);
+        self.assistant.poll(&ctx);
+        let assistant_doc = if self.start {
+            None
+        } else {
+            self.assistant_doc()
+        };
+        self.assistant.bind(assistant_doc.as_ref());
         if self.guiding.is_none() {
             self.guide_place = None;
         }
@@ -2568,6 +2582,16 @@ impl eframe::App for App {
                 });
             });
         });
+        if !self.start
+            && self.assistant.open
+            && let Some(doc) = &assistant_doc
+        {
+            egui::Panel::right("assistant_panel")
+                .resizable(true)
+                .default_size(340.0)
+                .frame(egui::Frame::NONE.fill(theme::current().panel()))
+                .show(ui, |ui| self.assistant.ui(ui, Some(doc), &ctx));
+        }
         if self.start {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -2700,6 +2724,7 @@ impl eframe::App for App {
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
+        self.assistant_windows(&ctx);
         if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
             for candidate in &applied.themes {
                 let id = format!("installed:{}", candidate.name);
@@ -2806,6 +2831,9 @@ impl App {
                 }
                 if labeled_if(ui, self.session.is_some(), Icon::Script, "Script", "Run a Bazis script (.js)", false).clicked() {
                     self.pick_script();
+                }
+                if ui.selectable_label(self.assistant.open, crate::i18n::t("AI")).on_hover_text(crate::i18n::t("AI chat: right panel with per-document memory")).clicked() {
+                    self.assistant.open = !self.assistant.open;
                 }
                 ui.separator();
                 // Canvas view: like tabs, but in the icon bar.

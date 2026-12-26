@@ -1377,3 +1377,53 @@ Optimizer	Оптимизатор
 Fast	Быстрый
 Maps from the optimizer.	Карты от оптимизатора.
 The model changed: press “Optimise” to nest again.	Модель изменилась: нажмите «Оптимизировать», чтобы раскроить снова.
+# AI assistant
+AI chat	ИИ-чат
+AI assistant	ИИ-помощник
+AI settings	Настройки ИИ
+AI	ИИ
+AI connectors and tokens	Коннекторы ИИ и токены
+AI chat: right panel with per-document memory	ИИ-чат: правая панель с памятью по документу
+Configure AI connectors…	Настроить коннекторы ИИ…
+Connectors, tokens and the chat panel are configured in the AI settings.	Коннекторы, токены и панель чата настраиваются в настройках ИИ.
+Memory	Память
+Connector	Коннектор
+No connector	Нет коннектора
+Configure AI	Настроить ИИ
+Configure an AI connector first	Сначала настройте коннектор ИИ
+Add a connector in the AI settings to start chatting.	Добавьте коннектор в настройках ИИ, чтобы начать чат.
+Ask for a design idea or a question about this document. The conversation is saved for this document.	Попросите идею дизайна или задайте вопрос об этом документе. История сохраняется для этого документа.
+Ask for a design or a question… (Ctrl+Enter to send)	Опишите дизайн или задайте вопрос… (Ctrl+Enter — отправить)
+You	Вы
+Assistant	Ассистент
+Thinking…	Думаю…
+Responding…	Отвечаю…
+Send	Отправить
+Stop	Остановить
+Stopped	Остановлено
+Chat cleared	Чат очищен
+New chat	Новый чат
+Clear this document's chat?	Очистить чат этого документа?
+Clear	Очистить
+Open a part or a project to chat about it.	Откройте деталь или проект, чтобы обсудить их.
+Tokens are stored locally in ~/.config/cabinetcraft/ai.json (owner-only) and never inside project files.	Токены хранятся локально в ~/.config/cabinetcraft/ai.json (только владелец) и никогда не попадают в файлы проектов.
+Connectors	Коннекторы
+Add preset…	Добавить пресет…
+Pick or add a connector to edit it.	Выберите или добавьте коннектор для редактирования.
+active	активен
+Use for chat	Использовать в чате
+Protocol	Протокол
+Base URL	Базовый URL
+Model	Модель
+API token	Токен API
+Session header	Заголовок сессии
+Send x-opencode-session (OpenCode Go)	Отправлять x-opencode-session (OpenCode Go)
+Test connection	Проверить подключение
+Testing…	Проверка…
+Connection OK	Подключение OK
+Connection failed	Ошибка подключения
+Remove this connector?	Удалить этот коннектор?
+Remove connector	Удалить коннектор
+The connection closed before the response finished	Соединение закрылось до завершения ответа
+The connection test stopped unexpectedly	Проверка подключения неожиданно остановилась
+unsaved	не сохранён

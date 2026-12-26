@@ -1077,6 +1077,12 @@ impl App {
                     }
                 }
             });
+            ui.separator();
+            ui.heading(crate::i18n::t("AI assistant"));
+            if ui.button(crate::i18n::t("Configure AI connectors…")).clicked() {
+                self.assistant.open_settings();
+            }
+            ui.weak(crate::i18n::t("Connectors, tokens and the chat panel are configured in the AI settings."));
             ui.heading(crate::i18n::t("Interface scale"));
             ui.horizontal(|ui| {
                 for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {

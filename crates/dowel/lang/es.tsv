@@ -1478,3 +1478,53 @@ Sheet size for cutting {} x {} cm	Plancha a cortar {} x {} cm
 Map {} / {}	Mapa {} / {}
 Sheets: 1	Planchas: 1
 Panels: {}	Piezas: {}
+# AI assistant
+AI chat	Chat IA
+AI assistant	Asistente de IA
+AI settings	Ajustes de IA
+AI	IA
+AI connectors and tokens	Conectores de IA y tokens
+AI chat: right panel with per-document memory	Chat de IA: panel derecho con memoria por documento
+Configure AI connectors…	Configurar conectores de IA…
+Connectors, tokens and the chat panel are configured in the AI settings.	Los conectores, tokens y el panel de chat se configuran en los ajustes de IA.
+Memory	Memoria
+Connector	Conector
+No connector	Sin conector
+Configure AI	Configurar IA
+Configure an AI connector first	Configurá un conector de IA primero
+Add a connector in the AI settings to start chatting.	Agregá un conector en los ajustes de IA para empezar a chatear.
+Ask for a design idea or a question about this document. The conversation is saved for this document.	Pedí una idea de diseño o hacé una pregunta sobre este documento. La conversación se guarda para este documento.
+Ask for a design or a question… (Ctrl+Enter to send)	Pedí un diseño o hacé una pregunta… (Ctrl+Enter para enviar)
+You	Vos
+Assistant	Asistente
+Thinking…	Pensando…
+Responding…	Respondiendo…
+Send	Enviar
+Stop	Detener
+Stopped	Detenido
+Chat cleared	Chat borrado
+New chat	Nuevo chat
+Clear this document's chat?	¿Borrar el chat de este documento?
+Clear	Borrar
+Open a part or a project to chat about it.	Abrí un mueble o un proyecto para chatear sobre él.
+Tokens are stored locally in ~/.config/cabinetcraft/ai.json (owner-only) and never inside project files.	Los tokens se guardan localmente en ~/.config/cabinetcraft/ai.json (solo el propietario) y nunca dentro de archivos de proyecto.
+Connectors	Conectores
+Add preset…	Agregar preset…
+Pick or add a connector to edit it.	Elegí o agregá un conector para editarlo.
+active	activo
+Use for chat	Usar en el chat
+Protocol	Protocolo
+Base URL	URL base
+Model	Modelo
+API token	Token de API
+Session header	Cabecera de sesión
+Send x-opencode-session (OpenCode Go)	Enviar x-opencode-session (OpenCode Go)
+Test connection	Probar conexión
+Testing…	Probando…
+Connection OK	Conexión OK
+Connection failed	Falló la conexión
+Remove this connector?	¿Eliminar este conector?
+Remove connector	Eliminar conector
+The connection closed before the response finished	La conexión se cerró antes de que terminara la respuesta
+The connection test stopped unexpectedly	La prueba de conexión se detuvo inesperadamente
+unsaved	sin guardar
