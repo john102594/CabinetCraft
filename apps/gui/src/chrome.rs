@@ -375,9 +375,6 @@ impl App {
                 {
                     self.revision += 1;
                 }
-                if ui.button(crate::i18n::t("Guide lines…")).clicked() {
-                    self.show_pane(Pane::Guides);
-                }
                 // A panel pulled out into a window can't always be docked back by dragging.
                 if ui.button(crate::i18n::t("Put the panels back")).clicked() {
                     self.layout = crate::default_layout();
@@ -439,7 +436,6 @@ impl App {
                     {
                         (self.fill, self.guiding) = (None, None);
                         self.modify = Some(m);
-                        self.show_pane(Pane::Tools);
                     }
                 }
                 ui.separator();

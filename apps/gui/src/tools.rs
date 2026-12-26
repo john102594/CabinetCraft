@@ -5,7 +5,7 @@ use cabinetcraft_core::design;
 use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
 
-use crate::icons::{Icon, tool};
+use crate::icons::Icon;
 use crate::{App, DoorType, FillTool, MenuAct, Pane};
 
 /// Tool that modifies the selection: parameters below the palette, Enter applies.
@@ -41,24 +41,22 @@ enum Pick {
     Analyze,
     Script,
     Ruler,
-    Guides,
 }
 
-/// Palette group: a header and icons in a wrapping row.
-fn group(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui)) {
-    // No content indent: three labelled buttons fit in a row.
-    egui::CollapsingHeader::new(egui::RichText::new(crate::i18n::t(title)).strong())
-        .default_open(true)
-        .show_unindented(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                body(ui);
-            });
-        });
+/// Horizontal tool-bar button: compact icon with tooltip and active state.
+fn bar_button(ui: &mut egui::Ui, enabled: bool, icon: Icon, tip: &str, active: bool) -> bool {
+    ui.add_enabled_ui(enabled, |ui| {
+        crate::icons::button(ui, icon, 26.0, tip, active)
+    })
+    .inner
+    .clicked()
 }
 
 impl App {
-    pub(crate) fn tools_panel(&mut self, ui: &mut egui::Ui) {
+    /// Horizontal tool bar under the top tabs: one icon per tool grouped by kind; the active
+    /// tool's parameters appear below the row. The left dock holds the model tree and the
+    /// properties, so the tools stay one click away without a permanent palette column.
+    pub(crate) fn tools_bar(&mut self, ui: &mut egui::Ui) {
         let editable = self.session.is_some();
         // A module needs a material: the project's own or one from the global library, copied in when used.
         let has_material = self.session.as_ref().is_some_and(|s| {
@@ -70,217 +68,219 @@ impl App {
             .targets()
             .iter()
             .any(|&id| self.explode_cmd(id).is_some());
-        if !editable {
-            ui.colored_label(
-                Color32::from_rgb(0xf5, 0x9e, 0x3b),
-                crate::i18n::t(
-                    "The Bazis model is read-only. Press the lock at the top to edit it.",
-                ),
-            );
-        } else if !has_material {
-            ui.colored_label(
-                Color32::from_rgb(0xf5, 0x9e, 0x3b),
-                crate::i18n::t("First add a material in the “Libraries” menu — modules need it."),
-            );
-        }
         let fill = self.fill.as_ref().map(|f| f.plane);
-        let mut pick = None;
         let can_add = editable && has_material;
-        group(ui, "Modules", |ui| {
-            let (icon, kind, tip) = (
-                Icon::PanelFree,
-                "panel",
-                "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's",
-            );
-            if tool(
-                ui,
-                can_add,
-                icon,
-                tip,
-                kind == "panel" && self.drawing.is_some(),
+        let mut pick = None;
+        egui::Panel::top("tools_bar")
+            .frame(
+                egui::Frame::NONE
+                    .fill(crate::theme::current().chrome())
+                    .inner_margin(egui::Margin::symmetric(8, 2)),
             )
-            .clicked()
-            {
-                pick = Some(Pick::Add(kind));
-            }
-        });
-        group(ui, "Panels and fronts into an opening", |ui| {
-            for (icon, plane, tip) in [
-                (
-                    Icon::PanelH,
-                    "horizontal",
-                    "Shelf: click into an opening in the front view",
-                ),
-                (
-                    Icon::PanelV,
-                    "vertical",
-                    "Partition: click into an opening in the front view",
-                ),
-                (
-                    Icon::PanelF,
-                    "front",
-                    "Front panel (back, false panel) into an opening",
-                ),
-                (
-                    Icon::Door,
-                    "door",
-                    "Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling",
-                ),
-                (
-                    Icon::Drawers,
-                    "drawers",
-                    "Drawers into an opening, with runners",
-                ),
-            ] {
-                if tool(ui, can_add, icon, tip, fill == Some(plane)).clicked() {
-                    pick = Some(Pick::Fill(plane));
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(2.0, 2.0);
+                    if !editable {
+                        ui.colored_label(
+                            Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                            crate::i18n::t(
+                                "The Bazis model is read-only. Press the lock at the top to edit it.",
+                            ),
+                        );
+                    } else if !has_material {
+                        ui.colored_label(
+                            Color32::from_rgb(0xf5, 0x9e, 0x3b),
+                            crate::i18n::t(
+                                "First add a material in the “Libraries” menu — modules need it.",
+                            ),
+                        );
+                    }
+                    ui.separator();
+                    // Modules
+                    if bar_button(
+                        ui,
+                        can_add,
+                        Icon::PanelFree,
+                        "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's",
+                        self.drawing.is_some(),
+                    ) {
+                        pick = Some(Pick::Add("panel"));
+                    }
+                    ui.separator();
+                    // Panels and fronts into an opening
+                    for (icon, plane, tip) in [
+                        (
+                            Icon::PanelH,
+                            "horizontal",
+                            "Shelf: click into an opening in the front view",
+                        ),
+                        (
+                            Icon::PanelV,
+                            "vertical",
+                            "Partition: click into an opening in the front view",
+                        ),
+                        (
+                            Icon::PanelF,
+                            "front",
+                            "Front panel (back, false panel) into an opening",
+                        ),
+                        (
+                            Icon::Door,
+                            "door",
+                            "Door into an opening: simple, double, overlay, inset or sliding, with hinges and drilling",
+                        ),
+                        (
+                            Icon::Drawers,
+                            "drawers",
+                            "Drawers into an opening, with runners",
+                        ),
+                    ] {
+                        if bar_button(ui, can_add, icon, tip, fill == Some(plane)) {
+                            pick = Some(Pick::Fill(plane));
+                        }
+                    }
+                    ui.separator();
+                    // Hardware
+                    if bar_button(
+                        ui,
+                        true,
+                        Icon::Furniture,
+                        "Hardware library (.fr3d): baskets, hinges, runners",
+                        false,
+                    ) {
+                        pick = Some(Pick::Library);
+                    }
+                    if bar_button(
+                        ui,
+                        editable,
+                        Icon::Fastener,
+                        "Fasteners: choose a type (confirmat, cam lock, dowel…) and apply to the selected cabinet or panels",
+                        self.fastening,
+                    ) {
+                        pick = Some(Pick::Fasteners);
+                    }
+                    ui.separator();
+                    // Modify selection
+                    for (icon, m, tip) in [
+                        (
+                            Icon::Move,
+                            Modify::Move,
+                            "Move by dX, dY, dZ (or drag in the front view)",
+                        ),
+                        (Icon::Copy, Modify::Copy, "Copy with offset, as an array"),
+                        (
+                            Icon::Rotate,
+                            Modify::Rotate,
+                            "Rotate about an axis through the selection centre",
+                        ),
+                        (Icon::Mirror, Modify::Mirror, "Mirror"),
+                        (Icon::MirrorCopy, Modify::MirrorCopy, "Mirror copy"),
+                    ] {
+                        if bar_button(ui, editable && selected, icon, tip, self.modify == Some(m)) {
+                            pick = Some(Pick::Modify(m));
+                        }
+                    }
+                    if bar_button(
+                        ui,
+                        editable && selected,
+                        Icon::Block,
+                        "Group into block",
+                        false,
+                    ) {
+                        pick = Some(Pick::Menu(MenuAct::Block));
+                    }
+                    if bar_button(
+                        ui,
+                        editable && explodable,
+                        Icon::Explode,
+                        "Explode a cabinet, corner unit, countertop or block into separate panels",
+                        false,
+                    ) {
+                        pick = Some(Pick::Menu(MenuAct::Explode));
+                    }
+                    if bar_button(
+                        ui,
+                        editable && deletable,
+                        Icon::Erase,
+                        "Delete (Del)",
+                        false,
+                    ) {
+                        pick = Some(Pick::Menu(MenuAct::Delete));
+                    }
+                    ui.separator();
+                    // Checks and scripts
+                    if bar_button(
+                        ui,
+                        true,
+                        Icon::Analyze,
+                        "Model analysis: intersections, fasteners off panels, parts larger than the sheet",
+                        false,
+                    ) {
+                        pick = Some(Pick::Analyze);
+                    }
+                    if bar_button(
+                        ui,
+                        editable,
+                        Icon::Script,
+                        "Run a Bazis script (.js)",
+                        false,
+                    ) {
+                        pick = Some(Pick::Script);
+                    }
+                    if bar_button(
+                        ui,
+                        true,
+                        Icon::Ruler,
+                        "Ruler (M): click two points for each measurement — part corners and contour points snap; they stay until you leave (Esc or M)",
+                        self.ruler.is_some(),
+                    ) {
+                        pick = Some(Pick::Ruler);
+                    }
+                });
+                match pick {
+                    Some(Pick::Add("panel")) => self.toggle_draw(),
+                    Some(Pick::Add(kind)) => self.add_object(kind),
+                    Some(Pick::Fill(plane)) => self.toggle_fill(plane),
+                    Some(Pick::Modify(m)) => {
+                        self.fill = None;
+                        self.fastening = false;
+                        self.ruler = None;
+                        self.guiding = None;
+                        self.drawing = None;
+                        self.modify = (self.modify != Some(m)).then_some(m);
+                    }
+                    Some(Pick::Menu(a)) => self.menu_apply(a),
+                    Some(Pick::Library) => self.show_pane(Pane::Library),
+                    Some(Pick::Fasteners) => {
+                        (
+                            self.fill,
+                            self.modify,
+                            self.ruler,
+                            self.guiding,
+                            self.drawing,
+                        ) = (None, None, None, None, None);
+                        self.fastening = !self.fastening;
+                    }
+                    Some(Pick::Analyze) => self.analyze(),
+                    Some(Pick::Script) => self.pick_script(),
+                    Some(Pick::Ruler) => self.toggle_ruler(),
+                    None => {}
                 }
-            }
-        });
-        group(ui, "Hardware", |ui| {
-            if tool(
-                ui,
-                true,
-                Icon::Furniture,
-                "Hardware library (.fr3d): baskets, hinges, runners",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Library);
-            }
-            if tool(ui, editable, Icon::Fastener, "Fasteners: choose a type (confirmat, cam lock, dowel…) and apply to the selected cabinet or panels", self.fastening).clicked() {
-                pick = Some(Pick::Fasteners);
-            }
-        });
-        group(ui, "Modify selection", |ui| {
-            for (icon, m, tip) in [
-                (
-                    Icon::Move,
-                    Modify::Move,
-                    "Move by dX, dY, dZ (or drag in the front view)",
-                ),
-                (Icon::Copy, Modify::Copy, "Copy with offset, as an array"),
-                (
-                    Icon::Rotate,
-                    Modify::Rotate,
-                    "Rotate about an axis through the selection centre",
-                ),
-                (Icon::Mirror, Modify::Mirror, "Mirror"),
-                (Icon::MirrorCopy, Modify::MirrorCopy, "Mirror copy"),
-            ] {
-                if tool(ui, editable && selected, icon, tip, self.modify == Some(m)).clicked() {
-                    pick = Some(Pick::Modify(m));
+                // Parameters of the active tool.
+                if self.drawing.is_some() {
+                    ui.separator();
+                    self.draw_params(ui);
+                } else if self.fill.is_some() || self.modify.is_some() || self.fastening {
+                    ui.separator();
+                    if self.fill.is_some() {
+                        self.fill_params(ui);
+                    } else if self.modify.is_some() {
+                        self.modify_params(ui);
+                    } else {
+                        self.fastener_params(ui);
+                    }
                 }
-            }
-            if tool(
-                ui,
-                editable && selected,
-                Icon::Block,
-                "Group into block",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Menu(MenuAct::Block));
-            }
-            if tool(
-                ui,
-                editable && explodable,
-                Icon::Explode,
-                "Explode a cabinet, corner unit, countertop or block into separate panels",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Menu(MenuAct::Explode));
-            }
-            if tool(
-                ui,
-                editable && deletable,
-                Icon::Erase,
-                "Delete (Del)",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Menu(MenuAct::Delete));
-            }
-        });
-        group(ui, "Checks and scripts", |ui| {
-            if tool(
-                ui,
-                true,
-                Icon::Analyze,
-                "Model analysis: intersections, fasteners off panels, parts larger than the sheet",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Analyze);
-            }
-            if tool(
-                ui,
-                editable,
-                Icon::Script,
-                "Run a Bazis script (.js)",
-                false,
-            )
-            .clicked()
-            {
-                pick = Some(Pick::Script);
-            }
-            if tool(ui, true, Icon::Ruler, "Ruler (M): click two points for each measurement — part corners and contour points snap; they stay until you leave (Esc or M)", self.ruler.is_some()).clicked() {
-                pick = Some(Pick::Ruler);
-            }
-            if tool(ui, editable, Icon::Guides, "Guide line (G): click a part edge in the front view or in 3D from the front, left or top, move the mouse or type the offset (-50 — to the other side), click or Enter places it; drag a line to move it; right click or Esc — cancel. Parts snap to them", self.guiding.is_some()).clicked() {
-                pick = Some(Pick::Guides);
-            }
-        });
-        match pick {
-            Some(Pick::Add("panel")) => self.toggle_draw(),
-            Some(Pick::Add(kind)) => self.add_object(kind),
-            Some(Pick::Fill(plane)) => self.toggle_fill(plane),
-            Some(Pick::Modify(m)) => {
-                self.fill = None;
-                self.fastening = false;
-                self.ruler = None;
-                self.guiding = None;
-                self.drawing = None;
-                self.modify = (self.modify != Some(m)).then_some(m);
-            }
-            Some(Pick::Menu(a)) => self.menu_apply(a),
-            Some(Pick::Library) => self.show_pane(Pane::Library),
-            Some(Pick::Fasteners) => {
-                (
-                    self.fill,
-                    self.modify,
-                    self.ruler,
-                    self.guiding,
-                    self.drawing,
-                ) = (None, None, None, None, None);
-                self.fastening = !self.fastening;
-            }
-            Some(Pick::Analyze) => self.analyze(),
-            Some(Pick::Script) => self.pick_script(),
-            Some(Pick::Ruler) => self.toggle_ruler(),
-            Some(Pick::Guides) => self.toggle_guides(),
-            None => {}
-        }
-        // Parameters of the active tool.
-        if self.drawing.is_some() {
-            ui.separator();
-            self.draw_params(ui);
-        } else if self.fill.is_some() || self.modify.is_some() || self.fastening {
-            ui.separator();
-            if self.fill.is_some() {
-                self.fill_params(ui);
-            } else if self.modify.is_some() {
-                self.modify_params(ui);
-            } else {
-                self.fastener_params(ui);
-            }
-        }
+            });
     }
 
     /// The ruler on or off; the other tools step aside.
@@ -311,7 +311,7 @@ impl App {
         self.guiding = if self.guiding.is_some() || self.session.is_none() {
             None
         } else {
-            Some(crate::GuideTool::default())
+            Some(crate::GuideTool)
         };
         // Placed in 3D looking from the front, left or top: a turned view turns to the front.
         if self.guiding.is_some() {
@@ -339,115 +339,6 @@ impl App {
                 (self.guiding, self.guide_place) = (None, None);
             }
             _ => {}
-        }
-    }
-
-    /// The "Guide lines" panel: a line by number, the list (hide, position, remove), hide, show and remove them all.
-    pub(crate) fn guides_panel(&mut self, ui: &mut egui::Ui) {
-        use crate::i18n::t;
-        let Some(guides) = self.session.as_ref().map(|s| s.project.guides.clone()) else {
-            ui.weak(t("Open or create a project"));
-            return;
-        };
-        let mut form = self.guide_form;
-        ui.horizontal(|ui| {
-            for (axis, name) in ["X", "Y", "Z"].into_iter().enumerate() {
-                ui.radio_value(&mut form.axis, axis, name);
-            }
-            ui.add(
-                egui::DragValue::new(&mut form.at)
-                    .speed(1.0)
-                    .suffix(t(" mm")),
-            );
-            if ui.button(t("Add")).clicked() {
-                self.exec(
-                    "guide.add",
-                    json!({ "axis": (["x", "y", "z"][form.axis]), "at": form.at }),
-                );
-            }
-        });
-        self.guide_form = form;
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(
-                    guides.iter().any(|g| !g.hidden),
-                    egui::Button::new(t("Hide all")),
-                )
-                .clicked()
-            {
-                self.exec("guide.hide_all", json!({}));
-            }
-            if ui
-                .add_enabled(
-                    guides.iter().any(|g| g.hidden),
-                    egui::Button::new(t("Show all")),
-                )
-                .clicked()
-            {
-                self.exec("guide.show_all", json!({}));
-            }
-        });
-        ui.separator();
-        if guides.is_empty() {
-            self.guide_clear_ask = false;
-            ui.weak(t("No guide lines yet: press G and click a part edge"));
-            return;
-        }
-        let mut cmd = None;
-        for (i, g) in guides.iter().enumerate() {
-            ui.horizontal(|ui| {
-                if crate::icons::button(
-                    ui,
-                    if g.hidden {
-                        crate::icons::Icon::EyeOff
-                    } else {
-                        crate::icons::Icon::Eye
-                    },
-                    18.0,
-                    if g.hidden {
-                        "Show"
-                    } else {
-                        "Hide: not drawn, nothing snaps to it"
-                    },
-                    false,
-                )
-                .clicked()
-                {
-                    cmd = Some(("guide.set", json!({ "index": i, "hidden": !g.hidden })));
-                }
-                ui.label(["X", "Y", "Z"][g.axis]);
-                let mut at = g.at;
-                // Applied on release so that a drag is one undo step.
-                let r = crate::expr::add(ui, &mut at, |d| d.speed(1.0).suffix(t(" mm")));
-                if (r.drag_stopped() || (r.changed() && !r.dragged())) && at != g.at {
-                    cmd = Some(("guide.set", json!({ "index": i, "at": at })));
-                }
-                if ui
-                    .small_button("×")
-                    .on_hover_text(t("Remove the guide line"))
-                    .clicked()
-                {
-                    cmd = Some(("guide.remove", json!({ "index": i })));
-                }
-            });
-        }
-        if let Some((c, p)) = cmd {
-            self.exec(c, p);
-        }
-        ui.separator();
-        if self.guide_clear_ask {
-            ui.label(t(format!("Remove all {} guide lines?", guides.len())));
-            ui.horizontal(|ui| {
-                if ui.button(t("Remove all")).clicked() {
-                    self.exec("guide.clear", json!({}));
-                    self.guide_clear_ask = false;
-                }
-                if ui.button(t("Cancel")).clicked() {
-                    self.guide_clear_ask = false;
-                }
-            });
-        } else if ui.button(t("Remove all guide lines")).clicked() {
-            self.guide_clear_ask = true;
         }
     }
 

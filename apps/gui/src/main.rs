@@ -112,7 +112,7 @@ fn main() -> eframe::Result {
         Some("parts") => Pane::Parts,
         Some("cut") => Pane::Cut,
         Some("library") => Pane::Library,
-        Some("project") => Pane::Project,
+        Some("project") => Pane::Properties,
         _ => Pane::Model,
     };
     // Before a file opens: a document tab must not be sent back to the part editor.
@@ -284,36 +284,31 @@ enum DocumentKind {
 
 #[derive(PartialEq, Eq, Hash, Clone, Copy, Debug)]
 enum Pane {
-    Tools,
     Model,
     Parts,
     Cut,
     Structure,
-    Project,
     Properties,
     Library,
-    Guides,
 }
 
 impl Pane {
     fn label(self) -> &'static str {
         match self {
-            Pane::Tools => "Tools",
             Pane::Model => "3D",
             Pane::Parts => "Parts",
             Pane::Cut => "Cutting",
             Pane::Structure => "Model structure",
-            Pane::Project => "Project",
             Pane::Properties => "Properties",
             Pane::Library => "Hardware",
-            Pane::Guides => "Guide lines",
         }
     }
 }
 
-/// Default layout (as in cadcraft): on the left a stack of the "Tools", "Project", "Fasteners" palettes;
-/// in the center Start, 3D and the tabs; on the right "Model structure" stacked above "Properties". Palettes
-/// collapse with a button in the header, and can be dragged by the header elsewhere or out as a window.
+/// Default layout: a parametric editor. The left column is split 50/50 between the model tree above
+/// and the properties below; the center holds the 3D/parts/cutting views; the AI chat is the right
+/// panel (drawn by the window outside the dock). Tools live in the horizontal icon bar above.
+/// Panes collapse with the header button and can be dragged elsewhere or out as a window.
 fn default_layout() -> Layout<Pane> {
     let tabs = |panels: Vec<Pane>| Box::new(Node::Tabs { panels, active: 0 });
     let stack = |entries: Vec<(Pane, bool, Option<f32>)>| {
@@ -331,22 +326,17 @@ fn default_layout() -> Layout<Pane> {
     Layout {
         root: Some(Node::Split {
             axis: SplitAxis::Horizontal,
-            size: SplitSize::FixedFirst(280.0),
-            first: stack(vec![
-                (Pane::Tools, true, Some(600.0)),
-                (Pane::Project, true, Some(260.0)),
-                (Pane::Library, false, None),
-            ]),
-            second: Box::new(Node::Split {
-                axis: SplitAxis::Horizontal,
-                size: SplitSize::FixedSecond(380.0),
-                first: tabs(vec![Pane::Model]),
+            size: SplitSize::FixedFirst(380.0),
+            first: Box::new(Node::Split {
+                axis: SplitAxis::Vertical,
+                size: SplitSize::Ratio(0.5),
+                first: stack(vec![(Pane::Structure, true, None)]),
                 second: stack(vec![
-                    (Pane::Structure, true, Some(300.0)),
-                    (Pane::Guides, false, Some(220.0)),
                     (Pane::Properties, true, None),
+                    (Pane::Library, false, None),
                 ]),
             }),
+            second: tabs(vec![Pane::Model]),
         }),
         floating: Vec::new(),
     }
@@ -1115,9 +1105,6 @@ struct App {
     guide_drag: Option<(usize, f64)>,
     /// The guide line in hand: caught on a part edge, it follows the mouse until a click.
     guide_place: Option<viewport::Placing>,
-    /// The "Guide lines" panel: its "by number" form and whether "Remove all" waits for a confirmation.
-    guide_form: GuideTool,
-    guide_clear_ask: bool,
     /// The panel tool is on, with this material: two clicks in a flat 3D view draw a panel.
     drawing: Option<String>,
     /// The material the panel tool used last.
@@ -1126,12 +1113,9 @@ struct App {
     new_cabinet: Option<tools::NewCabinet>,
 }
 
-/// The guide line tool: a click in the front view places one; the form adds one by number.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct GuideTool {
-    pub axis: usize,
-    pub at: f64,
-}
+/// The guide line tool is active (the line is placed with a click in the view).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GuideTool;
 
 /// The part library folders window: roots being edited and the last result.
 pub(crate) struct LibraryFolders {
@@ -1252,8 +1236,6 @@ impl Default for App {
             guiding: None,
             guide_drag: None,
             guide_place: None,
-            guide_form: GuideTool::default(),
-            guide_clear_ask: false,
             new_cabinet: None,
             drawing: None,
             draw_material: None,
@@ -2529,6 +2511,9 @@ impl eframe::App for App {
             }
         }
         let hover = icons::take_hover(&ctx);
+        if !self.start && self.aux_tab.is_none() {
+            self.tools_bar(ui);
+        }
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 match &self.error {
@@ -2640,7 +2625,6 @@ impl eframe::App for App {
                         |p| i18n::t(p.label()),
                         permissions,
                         |ui, pane| match pane {
-                            Pane::Tools => side(ui, "tools", |ui| self.tools_panel(ui)),
                             // Canvas: the view chosen in the top bar.
                             Pane::Model | Pane::Parts | Pane::Cut => match self.view {
                                 Pane::Parts => {
@@ -2658,7 +2642,6 @@ impl eframe::App for App {
                                 _ => self.iso_view(ui, frame),
                             },
                             Pane::Structure => side(ui, "structure", |ui| self.structure_panel(ui)),
-                            Pane::Project => side(ui, "project", |ui| self.project_panel(ui)),
                             Pane::Properties => side(ui, "props", |ui| self.properties_panel(ui)),
                             Pane::Library => {
                                 egui::Frame::new()
@@ -2666,7 +2649,6 @@ impl eframe::App for App {
                                     .show(ui, |ui| self.library_panel(ui))
                                     .inner
                             }
-                            Pane::Guides => side(ui, "guides", |ui| self.guides_panel(ui)),
                         },
                     );
                     for a in out.actions {
@@ -3963,8 +3945,21 @@ impl App {
             self.furniture_properties(ui, id);
             return;
         }
-        let (Ok(parts), Some(i)) = (&self.parts, self.selected()) else {
-            ui.weak(crate::i18n::t("Select a part by clicking it in 3D, in the front view or in the model structure. Ctrl+click adds to the selection."));
+        let Some(i) = self.selected() else {
+            // Without a selection the properties panel edits the project itself (the former Project pane).
+            ui.separator();
+            if self.session.is_some() {
+                self.project_panel(ui);
+            } else {
+                ui.weak(crate::i18n::t("Select a part by clicking it in 3D, in the front view or in the model structure. Ctrl+click adds to the selection."));
+            }
+            return;
+        };
+        let Ok(parts) = &self.parts else {
+            ui.separator();
+            if self.session.is_some() {
+                self.project_panel(ui);
+            }
             return;
         };
         let part = parts[i].clone();
@@ -5480,5 +5475,49 @@ mod tests {
         let cmds = delete_cmds(&s.project, tree).unwrap();
         assert_eq!(cmds[0].0, "object.remove");
         assert_eq!(cmds[0].1["ids"], json!([pid]));
+    }
+
+    #[test]
+    fn default_layout_puts_tree_and_properties_half_and_half_on_the_left() {
+        use craft_ui::docking::Node;
+        use craft_ui::layout::{SplitAxis, SplitSize};
+
+        fn has(node: &Node<crate::Pane>, pane: crate::Pane) -> bool {
+            match node {
+                Node::Tabs { panels, .. } => panels.contains(&pane),
+                Node::Stack { entries } => entries.iter().any(|e| e.panel == pane),
+                Node::Split { first, second, .. } => has(first, pane) || has(second, pane),
+            }
+        }
+
+        let layout = crate::default_layout();
+        let Some(Node::Split {
+            axis,
+            size,
+            first,
+            second,
+        }) = layout.root.as_ref()
+        else {
+            panic!("the layout starts with a horizontal split");
+        };
+        assert_eq!(*axis, SplitAxis::Horizontal);
+        assert_eq!(*size, SplitSize::FixedFirst(380.0));
+        let Node::Split {
+            axis: left_axis,
+            size: left_size,
+            first: top,
+            second: bottom,
+        } = first.as_ref()
+        else {
+            panic!("the left column is split vertically");
+        };
+        assert_eq!(*left_axis, SplitAxis::Vertical);
+        assert_eq!(*left_size, SplitSize::Ratio(0.5));
+        assert!(has(top, crate::Pane::Structure));
+        assert!(!has(top, crate::Pane::Properties));
+        assert!(has(bottom, crate::Pane::Properties));
+        assert!(has(bottom, crate::Pane::Library));
+        assert!(has(second, crate::Pane::Model));
+        assert!(!has(first, crate::Pane::Model));
     }
 }

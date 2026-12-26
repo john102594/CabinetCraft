@@ -42,6 +42,16 @@ crates/assistant     `cabinetcraft-assistant`: AI connectors, streaming chat and
 apps/console         Windows console helper
 ```
 
+## Desktop layout
+
+The part editor keeps the parametric controls together. The left column is a vertical split at 50 %
+between **Model structure** (the assembly tree) and **Properties**; when nothing is selected the
+Properties pane edits the project itself (name, materials, edge bandings, prices and the rest of the
+former Project pane). The center holds the 3D, parts and cutting views, and the AI chat is the
+right-side panel. The editing tools live in a horizontal icon bar under the document tabs, with
+their parameters below the row when a tool is active. The dedicated Guide lines pane was removed;
+the guide-line tool is still reachable with its `G` shortcut and the core `guide.*` commands.
+
 ## Cutting engine
 
 `nest.rs` holds the part, sheet and layout types and a greedy guillotine heuristic. `nest_opt.rs`
