@@ -51,6 +51,10 @@ former Project pane). The center holds the 3D, parts and cutting views, and the 
 right-side panel. The editing tools live in a horizontal icon bar under the document tabs, with
 their parameters below the row when a tool is active. The dedicated Guide lines pane was removed;
 the guide-line tool is still reachable with its `G` shortcut and the core `guide.*` commands.
+The Properties pane starts with a header (identity, tree path, `Inherited`/`Modified`/`Read-only` chips and a
+reset action for overrides); read-only part data lives in a collapsed `Details` section and the
+editable parameters are grouped in collapsible sections with the current values in their titles
+(`Part`, `Cabinet`/`Corner unit`/`Countertop`/`Panel`, `Edge facing`, `Contour`, `Priority and oversize`).
 
 ## Cutting engine
 

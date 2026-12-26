@@ -803,6 +803,60 @@ fn side(ui: &mut egui::Ui, id: &str, body: impl FnOnce(&mut egui::Ui)) {
         });
 }
 
+/// A state chip in the properties header (modified, inherited, read-only).
+fn property_chip(ui: &mut egui::Ui, text: &str, color: Color32) {
+    egui::Frame::new()
+        .fill(color.gamma_multiply(0.16))
+        .stroke(egui::Stroke::new(1.0, color.gamma_multiply(0.55)))
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(6, 2))
+        .show(ui, |ui| {
+            ui.label(egui::RichText::new(text).small().color(color));
+        });
+}
+
+/// Header of the Properties pane: identity, tree path, state chips and an optional reset action.
+/// Returns true when the reset button was clicked.
+fn property_header(
+    ui: &mut egui::Ui,
+    title: &str,
+    breadcrumb: &str,
+    chips: &[(String, Color32)],
+    reset: Option<&str>,
+) -> bool {
+    let mut reset_clicked = false;
+    let fill = ui.visuals().extreme_bg_color.gamma_multiply(0.55);
+    egui::Frame::group(ui.style())
+        .fill(fill)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(title).strong().size(15.0));
+                    if !breadcrumb.is_empty() {
+                        ui.label(egui::RichText::new(breadcrumb).small().weak());
+                    }
+                });
+                if let Some(label) = reset {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(crate::i18n::t(label)).clicked() {
+                            reset_clicked = true;
+                        }
+                    });
+                }
+            });
+            if !chips.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for (text, color) in chips {
+                        property_chip(ui, text, *color);
+                    }
+                });
+            }
+        });
+    reset_clicked
+}
+
 /// A free name: `base`, or if taken, "base (2)", "base (3)"…
 fn free_name(base: &str, taken: &[&str]) -> String {
     let base = base.trim();
@@ -3939,15 +3993,23 @@ impl App {
             (None, Some(_), _) => crate::i18n::t(format!("Parts selected: {n}")),
             _ => crate::i18n::t("Nothing selected"),
         };
-        editors::value_box(ui, what);
-        ui.add_space(6.0);
+        ui.add_space(4.0);
         if let Some(id) = self.furniture_sel {
+            let title = crate::i18n::t("Hardware");
+            let breadcrumb = format!("{} {id}", crate::i18n::t("Hardware"));
+            property_header(ui, &title, &breadcrumb, &[], None);
+            ui.add_space(6.0);
             self.furniture_properties(ui, id);
             return;
         }
         let Some(i) = self.selected() else {
             // Without a selection the properties panel edits the project itself (the former Project pane).
-            ui.separator();
+            let (title, breadcrumb) = match &self.session {
+                Some(s) => (crate::i18n::t("Project"), s.project.name.clone()),
+                None => (crate::i18n::t("Properties"), what.clone()),
+            };
+            property_header(ui, &title, &breadcrumb, &[], None);
+            ui.add_space(6.0);
             if self.session.is_some() {
                 self.project_panel(ui);
             } else {
@@ -3956,7 +4018,9 @@ impl App {
             return;
         };
         let Ok(parts) = &self.parts else {
-            ui.separator();
+            let title = crate::i18n::t("Properties");
+            property_header(ui, &title, &what, &[], None);
+            ui.add_space(6.0);
             if self.session.is_some() {
                 self.project_panel(ui);
             }
@@ -3965,76 +4029,144 @@ impl App {
         let part = parts[i].clone();
         let p = &part.panel;
         let (l, w) = p.cut_size();
-        editors::props(ui, "part_info", |ui| {
-            editors::caption(ui, "Part");
-            editors::value_box(ui, format!("{} {}", p.pos, p.name).trim().to_string());
-            ui.end_row();
-            editors::caption(ui, "Material");
-            editors::value_box(ui, panel::material_name(&p.material).to_string());
-            ui.end_row();
-            editors::caption(ui, "Cut size");
-            editors::value_box(
-                ui,
-                format!("{} × {} × {} mm", num(l), num(w), num(p.thickness)),
-            );
-            ui.end_row();
-            editors::caption(ui, "Size in project");
-            editors::value_box(
-                ui,
-                format!(
-                    "{} × {} × {} mm",
-                    num(part.size[0]),
-                    num(part.size[1]),
-                    num(part.size[2])
-                ),
-            );
-            ui.end_row();
-            editors::caption(ui, "Bounding box origin");
-            editors::value_box(
-                ui,
-                format!(
-                    "X {} Y {} Z {}",
-                    num(part.origin[0]),
-                    num(part.origin[1]),
-                    num(part.origin[2])
-                ),
-            );
-            ui.end_row();
-            editors::caption(ui, "Edge banding");
-            let edges: Vec<String> = [Side::L1, Side::L2, Side::W1, Side::W2]
-                .iter()
-                .filter_map(|&sd| {
-                    let t = p
-                        .edges
-                        .iter()
-                        .filter(|e| p.side(e) == sd)
-                        .map(|e| e.thickness)
-                        .fold(0.0, f64::max);
-                    (t > 0.0).then(|| format!("{sd:?} {}", num(t)))
-                })
-                .collect();
-            editors::value_box(
-                ui,
-                if edges.is_empty() {
-                    i18n::t("none")
-                } else {
-                    edges.join(", ")
-                },
-            );
-            ui.end_row();
-            editors::caption(ui, "Holes");
-            editors::value_box(ui, p.holes.len().to_string());
-            ui.end_row();
+        let read_only = self.session.is_none();
+        let project_snapshot = self.session.as_ref().map(|s| s.project.clone());
+        let edit = project_snapshot
+            .as_ref()
+            .and_then(|pr| pr.part_edits.iter().find(|e| e.key == part.key).cloned());
+        let modified = edit.as_ref().is_some_and(|e| {
+            e.offset != [0.0; 3]
+                || e.material.is_some()
+                || e.edges.is_some()
+                || !e.oversize.is_empty()
         });
-        ui.separator();
-        let Some(s) = &self.session else {
+        let title = format!("{} {}", p.pos, p.name).trim().to_string();
+        let mut breadcrumb_parts: Vec<String> = Vec::new();
+        if let Some(pr) = &project_snapshot {
+            if !pr.name.is_empty() {
+                breadcrumb_parts.push(pr.name.clone());
+            }
+            if let Some(c) = pr.cabinets.iter().find(|c| c.id == part.owner) {
+                breadcrumb_parts.push(format!("{} “{}”", crate::i18n::t("Cabinet"), c.name));
+            } else if let Some(c) = pr.corners.iter().find(|c| c.id == part.owner) {
+                breadcrumb_parts.push(format!("{} “{}”", crate::i18n::t("Corner unit"), c.name));
+            } else if let Some(c) = pr.countertops.iter().find(|c| c.id == part.owner) {
+                breadcrumb_parts.push(format!("{} “{}”", crate::i18n::t("Countertop"), c.name));
+            } else if pr.panels().iter().any(|f| f.id == part.id) {
+                breadcrumb_parts.push(crate::i18n::t("Panel"));
+            }
+        }
+        breadcrumb_parts.push(title.clone());
+        let mut chips: Vec<(String, Color32)> = Vec::new();
+        if read_only {
+            chips.push((
+                crate::i18n::t("Read-only"),
+                Color32::from_rgb(0xf5, 0x9e, 0x3b),
+            ));
+        } else if modified {
+            chips.push((crate::i18n::t("Modified"), crate::theme::current().accent()));
+        } else if part.id == 0 {
+            chips.push((crate::i18n::t("Inherited"), ui.visuals().weak_text_color()));
+        }
+        if n > 1 {
+            chips.push((
+                crate::i18n::t(format!("Parts selected: {n}")),
+                ui.visuals().weak_text_color(),
+            ));
+        }
+        let mut cmds: Cmds = Vec::new();
+        let reset_label = (modified && !read_only).then(|| crate::i18n::t("Reset part"));
+        if property_header(
+            ui,
+            &title,
+            &breadcrumb_parts.join(" › "),
+            &chips,
+            reset_label.as_deref(),
+        ) {
+            cmds.push(("part.clear", json!({ "key": part.key })));
+        }
+        ui.add_space(4.0);
+        // Read-only details stay available, separated from the editable parameters below.
+        egui::CollapsingHeader::new(
+            egui::RichText::new(crate::i18n::t("Details"))
+                .small()
+                .weak(),
+        )
+        .id_salt("prop_details")
+        .default_open(false)
+        .show(ui, |ui| {
+            editors::props(ui, "part_info", |ui| {
+                editors::caption(ui, "Part");
+                editors::value_box(ui, format!("{} {}", p.pos, p.name).trim().to_string());
+                ui.end_row();
+                editors::caption(ui, "Material");
+                editors::value_box(ui, panel::material_name(&p.material).to_string());
+                ui.end_row();
+                editors::caption(ui, "Cut size");
+                editors::value_box(
+                    ui,
+                    format!("{} × {} × {} mm", num(l), num(w), num(p.thickness)),
+                );
+                ui.end_row();
+                editors::caption(ui, "Size in project");
+                editors::value_box(
+                    ui,
+                    format!(
+                        "{} × {} × {} mm",
+                        num(part.size[0]),
+                        num(part.size[1]),
+                        num(part.size[2])
+                    ),
+                );
+                ui.end_row();
+                editors::caption(ui, "Bounding box origin");
+                editors::value_box(
+                    ui,
+                    format!(
+                        "X {} Y {} Z {}",
+                        num(part.origin[0]),
+                        num(part.origin[1]),
+                        num(part.origin[2])
+                    ),
+                );
+                ui.end_row();
+                editors::caption(ui, "Edge banding");
+                let edges: Vec<String> = [Side::L1, Side::L2, Side::W1, Side::W2]
+                    .iter()
+                    .filter_map(|&sd| {
+                        let t = p
+                            .edges
+                            .iter()
+                            .filter(|e| p.side(e) == sd)
+                            .map(|e| e.thickness)
+                            .fold(0.0, f64::max);
+                        (t > 0.0).then(|| format!("{sd:?} {}", num(t)))
+                    })
+                    .collect();
+                editors::value_box(
+                    ui,
+                    if edges.is_empty() {
+                        i18n::t("none")
+                    } else {
+                        edges.join(", ")
+                    },
+                );
+                ui.end_row();
+                editors::caption(ui, "Holes");
+                editors::value_box(ui, p.holes.len().to_string());
+                ui.end_row();
+            });
+        });
+        ui.add_space(4.0);
+        if read_only {
             ui.weak(crate::i18n::t(
                 "The Bazis model is read-only. “Make editable” is in the top bar.",
             ));
             return;
+        }
+        let Some(project) = project_snapshot else {
+            return;
         };
-        let project = s.project.clone();
-        let mut cmds: Cmds = Vec::new();
         let mut delete_part = false;
         // The selected part comes first: its own overrides, then the cabinet or panel it comes from.
         if part.id == 0 {
@@ -4043,164 +4175,214 @@ impl App {
                 k.split_once(':')
                     .map_or_else(|| k.to_string(), |(_, r)| r.to_string())
             };
-            ui.heading(crate::i18n::t("Part"));
-            let current_offset = edit.map_or([0.0; 3], |e| e.offset);
-            let mut offset = current_offset;
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Offset"));
-                let mut done = false;
-                for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                    ui.label(*axis);
-                    let r = ui.add(
-                        egui::DragValue::new(&mut offset[k])
-                            .speed(1.0)
-                            .range(-5000.0..=5000.0)
-                            .suffix(" mm"),
-                    );
-                    done |= r.drag_stopped() || (r.changed() && !r.dragged());
-                }
-                if done && offset != current_offset {
-                    cmds.push(("part.set", json!({ "key": part.key, "offset": offset })));
-                }
-                if current_offset != [0.0; 3] && ui.small_button(crate::i18n::t("Reset")).clicked()
-                {
-                    cmds.push(("part.set", json!({ "key": part.key, "offset": null })));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Material"));
-                let current = crate::panel::material_name(&part.panel.material);
-                if let Some(pick) = editors::choose_material(
-                    ui,
-                    ("part_material", &part.key),
-                    Some(current),
-                    &project,
-                    true,
-                ) {
-                    if pick.import
-                        && let Some(name) = &pick.name
-                    {
-                        cmds.push(("material.use", json!({ "name": name })));
-                    }
-                    cmds.push((
-                        "part.set",
-                        json!({ "key": part.key, "material": pick.name }),
-                    ));
-                }
-                if edit.and_then(|e| e.material.as_ref()).is_some()
-                    && ui.small_button(crate::i18n::t("Reset")).clicked()
-                {
-                    cmds.push(("part.set", json!({ "key": part.key, "material": null })));
-                }
-            });
-            let (edge, clip, allowance) = &mut self.edging;
-            if edge.is_none() {
-                *edge = part
-                    .panel
-                    .edges
-                    .first()
-                    .map(|e| panel::material_name(&e.material).to_string())
-                    .or_else(|| project.edges.first().map(|e| e.name.clone()));
-            }
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Edge banding"));
-                if let Some(pick) = editors::choose_edge(
-                    ui,
-                    ("part_edge", &part.key),
-                    edge.as_deref(),
-                    &project,
-                    false,
-                ) {
-                    if pick.import
-                        && let Some(name) = &pick.name
-                    {
-                        cmds.push(("edge.use", json!({ "name": name })));
-                    }
-                    *edge = pick.name;
-                }
-                ui.checkbox(clip, crate::i18n::t("Trim"));
-                crate::expr::add(ui, allowance, |d| {
-                    d.range(0.0..=10.0)
-                        .speed(0.1)
-                        .prefix(crate::i18n::t("allowance "))
-                        .suffix(crate::i18n::t(" mm"))
-                });
-            });
-            if part.panel.segs.len() == 4 {
-                let mut banded: Vec<usize> = part.panel.edges.iter().map(|e| e.segment).collect();
-                banded.sort_unstable();
-                banded.dedup();
-                let mut next = banded.clone();
+            let material = crate::panel::material_name(&part.panel.material);
+            let edge_summary = part
+                .panel
+                .edges
+                .first()
+                .map(|e| crate::panel::material_name(&e.material).to_string())
+                .unwrap_or_else(|| crate::i18n::t("none"));
+            let dot = if edit.is_some() { "● " } else { "" };
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!(
+                    "{dot}{} · {material} · {edge_summary}",
+                    crate::i18n::t("Part")
+                ))
+                .strong(),
+            )
+            .id_salt("prop_part")
+            .default_open(true)
+            .show(ui, |ui| {
+                let current_offset = edit.map_or([0.0; 3], |e| e.offset);
+                let mut offset = current_offset;
                 ui.horizontal(|ui| {
-                    for (segment, label) in ["Bottom", "Left", "Top", "Right"].iter().enumerate() {
-                        let mut on = banded.contains(&segment);
-                        if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
-                            if on {
-                                next.push(segment);
-                            } else {
-                                next.retain(|&s| s != segment);
-                            }
-                        }
-                    }
-                });
-                if next != banded
-                    && let Some(name) = edge
-                        .clone()
-                        .or_else(|| project.edges.first().map(|e| e.name.clone()))
-                {
-                    cmds.push(("part.set", json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } })));
-                }
-            }
-            if edit.and_then(|e| e.edges.as_ref()).is_some()
-                && ui
-                    .small_button(crate::i18n::t("Template banding"))
-                    .clicked()
-            {
-                cmds.push(("part.set", json!({ "key": part.key, "edges": null })));
-            }
-            let joints = project.carcass_joints(&part.key);
-            if !joints.is_empty() {
-                ui.separator();
-                ui.heading(crate::i18n::t("Priority"));
-                for row in &joints {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
-                        if row.winner == row.a {
-                            ui.weak(crate::i18n::t("this part wins"));
-                        } else if ui.button(crate::i18n::t("This part wins")).clicked() {
-                            cmds.push(("joint.set", json!({ "part": row.a, "over": row.b })));
-                        }
-                        if row.explicit && ui.small_button(crate::i18n::t("Method")).clicked() {
-                            cmds.push(("joint.clear", json!({ "part": row.a, "other": row.b })));
-                        }
-                    });
-                }
-                ui.separator();
-                ui.heading(crate::i18n::t("Oversize"));
-                for row in &joints {
-                    let delta = project
-                        .part_edits
-                        .iter()
-                        .find(|e| e.key == row.a)
-                        .and_then(|e| e.oversize.iter().find(|o| o.reference == row.b))
-                        .map_or(0.0, |o| o.delta);
-                    let mut d = delta;
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
+                    ui.label(crate::i18n::t("Offset"));
+                    let mut done = false;
+                    for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
+                        ui.label(*axis);
                         let r = ui.add(
-                            egui::DragValue::new(&mut d)
-                                .speed(0.1)
-                                .range(-100.0..=100.0)
+                            egui::DragValue::new(&mut offset[k])
+                                .speed(1.0)
+                                .range(-5000.0..=5000.0)
                                 .suffix(" mm"),
                         );
-                        if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta {
-                            cmds.push((
-                                "oversize.set",
-                                json!({ "part": row.a, "reference": row.b, "delta": d }),
-                            ));
+                        done |= r.drag_stopped() || (r.changed() && !r.dragged());
+                    }
+                    if done && offset != current_offset {
+                        cmds.push(("part.set", json!({ "key": part.key, "offset": offset })));
+                    }
+                    if current_offset != [0.0; 3]
+                        && ui.small_button(crate::i18n::t("Reset")).clicked()
+                    {
+                        cmds.push(("part.set", json!({ "key": part.key, "offset": null })));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Material"));
+                    let current = crate::panel::material_name(&part.panel.material);
+                    if let Some(pick) = editors::choose_material(
+                        ui,
+                        ("part_material", &part.key),
+                        Some(current),
+                        &project,
+                        true,
+                    ) {
+                        if pick.import
+                            && let Some(name) = &pick.name
+                        {
+                            cmds.push(("material.use", json!({ "name": name })));
+                        }
+                        cmds.push((
+                            "part.set",
+                            json!({ "key": part.key, "material": pick.name }),
+                        ));
+                    }
+                    if edit.and_then(|e| e.material.as_ref()).is_some()
+                        && ui.small_button(crate::i18n::t("Reset")).clicked()
+                    {
+                        cmds.push(("part.set", json!({ "key": part.key, "material": null })));
+                    }
+                });
+                let (edge, clip, allowance) = &mut self.edging;
+                if edge.is_none() {
+                    *edge = part
+                        .panel
+                        .edges
+                        .first()
+                        .map(|e| panel::material_name(&e.material).to_string())
+                        .or_else(|| project.edges.first().map(|e| e.name.clone()));
+                }
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Edge banding"));
+                    if let Some(pick) = editors::choose_edge(
+                        ui,
+                        ("part_edge", &part.key),
+                        edge.as_deref(),
+                        &project,
+                        false,
+                    ) {
+                        if pick.import
+                            && let Some(name) = &pick.name
+                        {
+                            cmds.push(("edge.use", json!({ "name": name })));
+                        }
+                        *edge = pick.name;
+                    }
+                    ui.checkbox(clip, crate::i18n::t("Trim"));
+                    crate::expr::add(ui, allowance, |d| {
+                        d.range(0.0..=10.0)
+                            .speed(0.1)
+                            .prefix(crate::i18n::t("allowance "))
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                });
+                if part.panel.segs.len() == 4 {
+                    let mut banded: Vec<usize> =
+                        part.panel.edges.iter().map(|e| e.segment).collect();
+                    banded.sort_unstable();
+                    banded.dedup();
+                    let mut next = banded.clone();
+                    ui.horizontal(|ui| {
+                        for (segment, label) in
+                            ["Bottom", "Left", "Top", "Right"].iter().enumerate()
+                        {
+                            let mut on = banded.contains(&segment);
+                            if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
+                                if on {
+                                    next.push(segment);
+                                } else {
+                                    next.retain(|&s| s != segment);
+                                }
+                            }
                         }
                     });
+                    if next != banded
+                        && let Some(name) = edge
+                            .clone()
+                            .or_else(|| project.edges.first().map(|e| e.name.clone()))
+                    {
+                        cmds.push((
+                            "part.set",
+                            json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } }),
+                        ));
+                    }
                 }
+                if edit.and_then(|e| e.edges.as_ref()).is_some()
+                    && ui
+                        .small_button(crate::i18n::t("Template banding"))
+                        .clicked()
+                {
+                    cmds.push(("part.set", json!({ "key": part.key, "edges": null })));
+                }
+            });
+            let joints = project.carcass_joints(&part.key);
+            if !joints.is_empty() {
+                let explicit = joints.iter().any(|r| r.explicit)
+                    || project
+                        .part_edits
+                        .iter()
+                        .find(|e| e.key == part.key)
+                        .is_some_and(|e| !e.oversize.is_empty());
+                let dot = if explicit { "● " } else { "" };
+                let summary = if explicit {
+                    crate::i18n::t("Modified")
+                } else {
+                    crate::i18n::t("Method")
+                };
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(format!(
+                        "{dot}{} · {summary}",
+                        crate::i18n::t("Priority and oversize")
+                    ))
+                    .strong(),
+                )
+                .id_salt("prop_advanced")
+                .default_open(false)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(crate::i18n::t("Priority")).strong());
+                    for row in &joints {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
+                            if row.winner == row.a {
+                                ui.weak(crate::i18n::t("this part wins"));
+                            } else if ui.button(crate::i18n::t("This part wins")).clicked() {
+                                cmds.push(("joint.set", json!({ "part": row.a, "over": row.b })));
+                            }
+                            if row.explicit && ui.small_button(crate::i18n::t("Method")).clicked() {
+                                cmds.push((
+                                    "joint.clear",
+                                    json!({ "part": row.a, "other": row.b }),
+                                ));
+                            }
+                        });
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new(crate::i18n::t("Oversize")).strong());
+                    for row in &joints {
+                        let delta = project
+                            .part_edits
+                            .iter()
+                            .find(|e| e.key == row.a)
+                            .and_then(|e| e.oversize.iter().find(|o| o.reference == row.b))
+                            .map_or(0.0, |o| o.delta);
+                        let mut d = delta;
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{} {}", crate::i18n::t("vs"), short(&row.b)));
+                            let r = ui.add(
+                                egui::DragValue::new(&mut d)
+                                    .speed(0.1)
+                                    .range(-100.0..=100.0)
+                                    .suffix(" mm"),
+                            );
+                            if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta {
+                                cmds.push((
+                                    "oversize.set",
+                                    json!({ "part": row.a, "reference": row.b, "delta": d }),
+                                ));
+                            }
+                        });
+                    }
+                });
             }
             let target = delete_cmds(&project, &part);
             ui.horizontal(|ui| {
@@ -4223,241 +4405,323 @@ impl App {
             ui.separator();
         }
         if let Some(c) = project.cabinets.iter().find(|c| c.id == part.owner) {
-            ui.heading(crate::i18n::t(format!("Cabinet “{}”", c.name)));
-            // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
-            let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-            let vars = vec![
-                (["W", bazis("alias.W")], c.width, "width"),
-                (["H", bazis("alias.H")], c.height, "height"),
-                (["D", bazis("alias.D")], c.depth, "depth"),
-                (["P", bazis("alias.P")], c.plinth, "plinth"),
-                (["T", bazis("alias.T")], t, "material thickness"),
-            ];
-            // A door or drawer front selected in 3D opens its row in the front editor. A frame door
-            // returns its stiles and rails as separate parts; the centre resolves the whole leaf.
-            let front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer)
-                .then(|| {
-                    let at = [
-                        part.origin[0] + part.size[0] / 2.0 - c.position[0],
-                        part.origin[1] + part.size[1] / 2.0 - c.position[1],
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Cabinet"),
+                c.name,
+                num(c.width),
+                num(c.height),
+                num(c.depth)
+            );
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_cabinet")
+                .default_open(true)
+                .show(ui, |ui| {
+                    // Formulas in cabinet fields: W/2, H-100, D-T… (English letters; their Russian equivalents are aliases).
+                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+                    let vars = vec![
+                        (["W", bazis("alias.W")], c.width, "width"),
+                        (["H", bazis("alias.H")], c.height, "height"),
+                        (["D", bazis("alias.D")], c.depth, "depth"),
+                        (["P", bazis("alias.P")], c.plinth, "plinth"),
+                        (["T", bazis("alias.T")], t, "material thickness"),
                     ];
-                    design::fronts::front_at(&project, c, at)
-                        .ok()
-                        .flatten()
-                        .map(|f| f.index)
-                })
-                .flatten();
-            expr::with_vars(vars, || {
-                editors::cabinet_editor_at(ui, &project, c, front, &mut cmds)
-            });
-            if ui
-                .button(crate::i18n::t("Explode into panels"))
-                .on_hover_text(crate::i18n::t(
-                    "Parts become separate panels of a block; cabinet parameters stop applying",
-                ))
-                .clicked()
-            {
-                cmds.push(("cabinet.explode", json!({ "id": c.id })));
-            }
-        } else if let Some(c) = project.corners.iter().find(|c| c.id == part.owner) {
-            ui.heading(crate::i18n::t(format!("Corner unit “{}”", c.name)));
-            let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
-            let vars = vec![
-                (["W", bazis("alias.W")], c.width_x, "wing X"),
-                (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
-                (["H", bazis("alias.H")], c.height, "height"),
-                (["D", bazis("alias.D")], c.depth, "depth"),
-                (["P", bazis("alias.P")], c.plinth, "plinth"),
-                (["T", bazis("alias.T")], t, "material thickness"),
-            ];
-            expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
-        } else if let Some(c) = project.countertops.iter().find(|c| c.id == part.owner) {
-            ui.heading(crate::i18n::t(format!("Countertop “{}”", c.name)));
-            editors::countertop_editor(ui, &project, c, &mut cmds);
-        } else if let Some(fp) = project.panels().into_iter().find(|f| f.id == part.id) {
-            self.fastener_panel(ui, &project, fp.id, &mut cmds);
-            ui.heading(crate::i18n::t("Panel"));
-            let vars = vec![
-                (["L", bazis("alias.L")], p.size.0, "length"),
-                (["W", bazis("alias.W")], p.size.1, "width"),
-                (["T", bazis("alias.T")], p.thickness, "thickness"),
-            ];
-            expr::with_vars(vars, || {
-                editors::panel_editor(
-                    ui,
-                    &project,
-                    fp,
-                    (p.size.0, p.size.1, p.thickness),
-                    &mut cmds,
-                )
-            });
-            ui.separator();
-            ui.heading(crate::i18n::t("Edge facing"));
-            let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
-            let library_edges = design::catalog::load_edges();
-            if names.is_empty() && library_edges.is_empty() {
-                ui.weak(crate::i18n::t("Add edge banding in the “Project” panel."));
-            }
-            let (edge, clip, allowance) = &mut self.edging;
-            // The choice is kept for the window; a banding of another project (tab) that the library doesn't have is not offered here.
-            if edge
-                .as_ref()
-                .is_none_or(|e| !names.contains(e) && !library_edges.iter().any(|l| &l.name == e))
-            {
-                *edge = names.first().cloned();
-            }
-            ui.horizontal(|ui| {
-                if let Some(p) =
-                    editors::choose_edge(ui, "edging", edge.as_deref(), &project, false)
-                {
-                    // A library banding is copied into the project first: the parts use their own copies.
-                    if p.import
-                        && let Some(name) = &p.name
+                    // A door or drawer front selected in 3D opens its row in the front editor. A frame door
+                    // returns its stiles and rails as separate parts; the centre resolves the whole leaf.
+                    let front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer)
+                        .then(|| {
+                            let at = [
+                                part.origin[0] + part.size[0] / 2.0 - c.position[0],
+                                part.origin[1] + part.size[1] / 2.0 - c.position[1],
+                            ];
+                            design::fronts::front_at(&project, c, at)
+                                .ok()
+                                .flatten()
+                                .map(|f| f.index)
+                        })
+                        .flatten();
+                    expr::with_vars(vars, || {
+                        editors::cabinet_editor_at(ui, &project, c, front, &mut cmds)
+                    });
+                    if ui
+                        .button(crate::i18n::t("Explode into panels"))
+                        .on_hover_text(crate::i18n::t(
+                            "Parts become separate panels of a block; cabinet parameters stop applying",
+                        ))
+                        .clicked()
                     {
-                        cmds.push(("edge.use", json!({ "name": name })));
-                    }
-                    *edge = p.name;
-                }
-                ui.checkbox(clip, crate::i18n::t("Trim"))
-                    .on_hover_text(crate::i18n::t(
-                        "Blank reduced by the banding thickness: the part size is finished size",
-                    ));
-                crate::expr::add(ui, allowance, |d| {
-                    d.range(0.0..=10.0)
-                        .speed(0.1)
-                        .prefix(crate::i18n::t("allowance "))
-                        .suffix(crate::i18n::t(" mm"))
-                });
-            });
-            ui.separator();
-            ui.heading(crate::i18n::t("Contour"));
-            let (tool, size) = &mut self.contour_tool;
-            ui.horizontal(|ui| {
-                for (t, label) in [
-                    (ContourTool::Edge, "Edge banding"),
-                    (ContourTool::Round, "Fillet"),
-                    (ContourTool::Chamfer, "Chamfer"),
-                    (ContourTool::Hole, "Cut-out"),
-                    (ContourTool::Groove, "Groove"),
-                ] {
-                    ui.selectable_value(tool, t, crate::i18n::t(label));
-                }
-                if !matches!(*tool, ContourTool::Edge | ContourTool::Groove) {
-                    let label = match tool {
-                        ContourTool::Round => "R ",
-                        ContourTool::Chamfer => "leg",
-                        _ => "radius",
-                    };
-                    crate::expr::add(ui, size, |d| {
-                        d.range(1.0..=2000.0)
-                            .prefix(label)
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                }
-            });
-            if *tool == ContourTool::Groove {
-                let (width, depth, offset, front) = &mut self.groove;
-                ui.horizontal(|ui| {
-                    crate::expr::add(ui, width, |d| {
-                        d.range(1.0..=50.0)
-                            .prefix(crate::i18n::t("width "))
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                    crate::expr::add(ui, depth, |d| {
-                        d.range(1.0..=50.0)
-                            .prefix(crate::i18n::t("depth "))
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                    crate::expr::add(ui, offset, |d| {
-                        d.range(0.0..=2000.0)
-                            .prefix(crate::i18n::t("from the edge "))
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                    ui.checkbox(front, crate::i18n::t("front face"));
-                });
-            }
-            ui.weak(crate::i18n::t(match tool {
-                ContourTool::Groove => {
-                    "Click a straight edge: the groove runs along it, the whole length."
-                }
-                ContourTool::Edge => "Click an edge to apply or remove the chosen banding.",
-                ContourTool::Round | ContourTool::Chamfer => {
-                    "Click a vertex to fillet or chamfer the corner."
-                }
-                ContourTool::Hole => "Click inside the panel for a round cut-out centred there.",
-            }));
-            if fp.segs.len() == 4 {
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t("Size:"));
-                    let (mut a, mut b) = (p.size.0, p.size.1);
-                    let ra = crate::expr::add(ui, &mut a, |d| {
-                        d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
-                    });
-                    ui.label("×");
-                    let rb = crate::expr::add(ui, &mut b, |d| {
-                        d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
-                    });
-                    let done =
-                        |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
-                    if (done(&ra) || done(&rb)) && (a, b) != p.size {
-                        cmds.push(("panel.resize", json!({ "id": fp.id, "size": [a, b] })));
+                        cmds.push(("cabinet.explode", json!({ "id": c.id })));
                     }
                 });
+        } else if let Some(c) = project.corners.iter().find(|c| c.id == part.owner) {
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Corner unit"),
+                c.name,
+                num(c.width_x),
+                num(c.height),
+                num(c.width_z)
+            );
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_corner")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+                    let vars = vec![
+                        (["W", bazis("alias.W")], c.width_x, "wing X"),
+                        (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
+                        (["H", bazis("alias.H")], c.height, "height"),
+                        (["D", bazis("alias.D")], c.depth, "depth"),
+                        (["P", bazis("alias.P")], c.plinth, "plinth"),
+                        (["T", bazis("alias.T")], t, "material thickness"),
+                    ];
+                    expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
+                });
+        } else if let Some(c) = project.countertops.iter().find(|c| c.id == part.owner) {
+            let title = format!("{} “{}”", crate::i18n::t("Countertop"), c.name);
+            egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                .id_salt("prop_countertop")
+                .default_open(true)
+                .show(ui, |ui| {
+                    editors::countertop_editor(ui, &project, c, &mut cmds);
+                });
+        } else if let Some(fp) = project.panels().into_iter().find(|f| f.id == part.id) {
+            let panel_title = format!(
+                "{} · {}×{}×{} mm",
+                crate::i18n::t("Panel"),
+                num(p.size.0),
+                num(p.size.1),
+                num(p.thickness)
+            );
+            egui::CollapsingHeader::new(egui::RichText::new(panel_title).strong())
+                .id_salt("prop_panel")
+                .default_open(true)
+                .show(ui, |ui| {
+                    self.fastener_panel(ui, &project, fp.id, &mut cmds);
+                    let vars = vec![
+                        (["L", bazis("alias.L")], p.size.0, "length"),
+                        (["W", bazis("alias.W")], p.size.1, "width"),
+                        (["T", bazis("alias.T")], p.thickness, "thickness"),
+                    ];
+                    expr::with_vars(vars, || {
+                        editors::panel_editor(
+                            ui,
+                            &project,
+                            fp,
+                            (p.size.0, p.size.1, p.thickness),
+                            &mut cmds,
+                        )
+                    });
+                });
+            // Keep the edge choice ready for the contour tools even when the edge section is closed.
+            {
+                let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
+                let library_edges = design::catalog::load_edges();
+                let edge = &mut self.edging.0;
+                if edge.as_ref().is_none_or(|e| {
+                    !names.contains(e) && !library_edges.iter().any(|l| &l.name == e)
+                }) {
+                    *edge = names.first().cloned();
+                }
             }
-            let all: Vec<usize> = (0..fp.segs.len()).collect();
-            ui.horizontal(|ui| {
-                if ui.button(crate::i18n::t("All edges")).clicked() {
-                    cmds.push(("panel.edge", json!({ "id": fp.id, "segments": all, "edge": edge, "clip": clip, "allowance": allowance })));
+            let edge_summary = p
+                .edges
+                .first()
+                .map(|e| panel::material_name(&e.material).to_string())
+                .unwrap_or_else(|| crate::i18n::t("none"));
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!(
+                    "{} · {edge_summary}",
+                    crate::i18n::t("Edge facing")
+                ))
+                .strong(),
+            )
+            .id_salt("prop_edge")
+            .default_open(false)
+            .show(ui, |ui| {
+                let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
+                let library_edges = design::catalog::load_edges();
+                if names.is_empty() && library_edges.is_empty() {
+                    ui.weak(crate::i18n::t("Add edge banding in the “Project” panel."));
                 }
-                if ui.button(crate::i18n::t("Remove from all")).clicked() {
-                    cmds.push(("panel.edge", json!({ "id": fp.id, "segments": all, "edge": null })));
-                }
+                let (edge, clip, allowance) = &mut self.edging;
+                ui.horizontal(|ui| {
+                    if let Some(p) =
+                        editors::choose_edge(ui, "edging", edge.as_deref(), &project, false)
+                    {
+                        // A library banding is copied into the project first: the parts use their own copies.
+                        if p.import
+                            && let Some(name) = &p.name
+                        {
+                            cmds.push(("edge.use", json!({ "name": name })));
+                        }
+                        *edge = p.name;
+                    }
+                    ui.checkbox(clip, crate::i18n::t("Trim"))
+                        .on_hover_text(crate::i18n::t(
+                            "Blank reduced by the banding thickness: the part size is finished size",
+                        ));
+                    crate::expr::add(ui, allowance, |d| {
+                        d.range(0.0..=10.0)
+                            .speed(0.1)
+                            .prefix(crate::i18n::t("allowance "))
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                });
             });
-            let (tool, size) = self.contour_tool;
-            if let Some(c) = editors::contour_view(ui, &fp.segs, &fp.edges, 260.0) {
-                match (tool, c.segment, c.vertex) {
-                    (ContourTool::Edge, Some(i), _) => {
-                        let same = fp.edges.iter().any(|e| {
-                            e.segment == i
-                                && edge
-                                    .as_deref()
-                                    .is_some_and(|n| panel::material_name(&e.material) == n)
+            let contour_summary = crate::i18n::t(match self.contour_tool.0 {
+                ContourTool::Edge => "Edge banding",
+                ContourTool::Round => "Fillet",
+                ContourTool::Chamfer => "Chamfer",
+                ContourTool::Hole => "Cut-out",
+                ContourTool::Groove => "Groove",
+            });
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!(
+                    "{} · {contour_summary}",
+                    crate::i18n::t("Contour")
+                ))
+                .strong(),
+            )
+            .id_salt("prop_contour")
+            .default_open(false)
+            .show(ui, |ui| {
+                let (edge, clip, allowance) = &mut self.edging;
+                let (tool, size) = &mut self.contour_tool;
+                ui.horizontal(|ui| {
+                    for (t, label) in [
+                        (ContourTool::Edge, "Edge banding"),
+                        (ContourTool::Round, "Fillet"),
+                        (ContourTool::Chamfer, "Chamfer"),
+                        (ContourTool::Hole, "Cut-out"),
+                        (ContourTool::Groove, "Groove"),
+                    ] {
+                        ui.selectable_value(tool, t, crate::i18n::t(label));
+                    }
+                    if !matches!(*tool, ContourTool::Edge | ContourTool::Groove) {
+                        let label = match tool {
+                            ContourTool::Round => "R ",
+                            ContourTool::Chamfer => "leg",
+                            _ => "radius",
+                        };
+                        crate::expr::add(ui, size, |d| {
+                            d.range(1.0..=2000.0)
+                                .prefix(label)
+                                .suffix(crate::i18n::t(" mm"))
                         });
-                        let edge = if same { None } else { edge.clone() };
-                        cmds.push(("panel.edge", json!({ "id": fp.id, "segments": [i], "edge": edge, "clip": clip, "allowance": allowance })));
-                    }
-                    (ContourTool::Round, _, Some(v)) => cmds.push((
-                        "panel.corner",
-                        json!({ "id": fp.id, "at": v, "radius": size }),
-                    )),
-                    (ContourTool::Chamfer, _, Some(v)) => cmds.push((
-                        "panel.corner",
-                        json!({ "id": fp.id, "at": v, "chamfer": size }),
-                    )),
-                    (ContourTool::Hole, _, _) => cmds.push((
-                        "panel.cutout",
-                        json!({ "id": fp.id, "center": c.point, "radius": size }),
-                    )),
-                    (ContourTool::Groove, Some(i), _) => {
-                        let (width, depth, offset, front) = self.groove;
-                        cmds.push(("panel.groove", json!({ "id": fp.id, "segment": i, "width": width, "depth": depth, "offset": offset, "face": if front { "front" } else { "back" } })));
-                    }
-                    _ => {}
-                }
-            }
-            for (i, g) in fp.grooves.iter().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.label(format!(
-                        "{} {}×{}",
-                        g.name,
-                        num(g.across[1] - g.across[0]),
-                        num(g.z[1] - g.z[0])
-                    ));
-                    if ui.small_button(crate::i18n::t("delete")).clicked() {
-                        cmds.push(("panel.groove_remove", json!({ "id": fp.id, "index": i })));
                     }
                 });
-            }
+                if *tool == ContourTool::Groove {
+                    let (width, depth, offset, front) = &mut self.groove;
+                    ui.horizontal(|ui| {
+                        crate::expr::add(ui, width, |d| {
+                            d.range(1.0..=50.0)
+                                .prefix(crate::i18n::t("width "))
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        crate::expr::add(ui, depth, |d| {
+                            d.range(1.0..=50.0)
+                                .prefix(crate::i18n::t("depth "))
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        crate::expr::add(ui, offset, |d| {
+                            d.range(0.0..=2000.0)
+                                .prefix(crate::i18n::t("from the edge "))
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        ui.checkbox(front, crate::i18n::t("front face"));
+                    });
+                }
+                ui.weak(crate::i18n::t(match tool {
+                    ContourTool::Groove => {
+                        "Click a straight edge: the groove runs along it, the whole length."
+                    }
+                    ContourTool::Edge => "Click an edge to apply or remove the chosen banding.",
+                    ContourTool::Round | ContourTool::Chamfer => {
+                        "Click a vertex to fillet or chamfer the corner."
+                    }
+                    ContourTool::Hole => "Click inside the panel for a round cut-out centred there.",
+                }));
+                if fp.segs.len() == 4 {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("Size:"));
+                        let (mut a, mut b) = (p.size.0, p.size.1);
+                        let ra = crate::expr::add(ui, &mut a, |d| {
+                            d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                        });
+                        ui.label("×");
+                        let rb = crate::expr::add(ui, &mut b, |d| {
+                            d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                        });
+                        let done = |r: &egui::Response| {
+                            r.drag_stopped() || (r.changed() && !r.dragged())
+                        };
+                        if (done(&ra) || done(&rb)) && (a, b) != p.size {
+                            cmds.push((
+                                "panel.resize",
+                                json!({ "id": fp.id, "size": [a, b] }),
+                            ));
+                        }
+                    });
+                }
+                let all: Vec<usize> = (0..fp.segs.len()).collect();
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("All edges")).clicked() {
+                        cmds.push(("panel.edge", json!({ "id": fp.id, "segments": all, "edge": edge, "clip": clip, "allowance": allowance })));
+                    }
+                    if ui.button(crate::i18n::t("Remove from all")).clicked() {
+                        cmds.push((
+                            "panel.edge",
+                            json!({ "id": fp.id, "segments": all, "edge": null }),
+                        ));
+                    }
+                });
+                let (tool, size) = self.contour_tool;
+                if let Some(c) = editors::contour_view(ui, &fp.segs, &fp.edges, 260.0) {
+                    match (tool, c.segment, c.vertex) {
+                        (ContourTool::Edge, Some(i), _) => {
+                            let same = fp.edges.iter().any(|e| {
+                                e.segment == i
+                                    && edge.as_deref().is_some_and(|n| {
+                                        panel::material_name(&e.material) == n
+                                    })
+                            });
+                            let edge = if same { None } else { edge.clone() };
+                            cmds.push(("panel.edge", json!({ "id": fp.id, "segments": [i], "edge": edge, "clip": clip, "allowance": allowance })));
+                        }
+                        (ContourTool::Round, _, Some(v)) => cmds.push((
+                            "panel.corner",
+                            json!({ "id": fp.id, "at": v, "radius": size }),
+                        )),
+                        (ContourTool::Chamfer, _, Some(v)) => cmds.push((
+                            "panel.corner",
+                            json!({ "id": fp.id, "at": v, "chamfer": size }),
+                        )),
+                        (ContourTool::Hole, _, _) => cmds.push((
+                            "panel.cutout",
+                            json!({ "id": fp.id, "center": c.point, "radius": size }),
+                        )),
+                        (ContourTool::Groove, Some(i), _) => {
+                            let (width, depth, offset, front) = self.groove;
+                            cmds.push(("panel.groove", json!({ "id": fp.id, "segment": i, "width": width, "depth": depth, "offset": offset, "face": if front { "front" } else { "back" } })));
+                        }
+                        _ => {}
+                    }
+                }
+                for (i, g) in fp.grooves.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!(
+                            "{} {}×{}",
+                            g.name,
+                            num(g.across[1] - g.across[0]),
+                            num(g.z[1] - g.z[0])
+                        ));
+                        if ui.small_button(crate::i18n::t("delete")).clicked() {
+                            cmds.push(("panel.groove_remove", json!({ "id": fp.id, "index": i })));
+                        }
+                    });
+                }
+            });
         }
         for (cmd, v) in cmds {
             self.exec(cmd, v);

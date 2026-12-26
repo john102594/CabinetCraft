@@ -1427,3 +1427,10 @@ Remove connector	Удалить коннектор
 The connection closed before the response finished	Соединение закрылось до завершения ответа
 The connection test stopped unexpectedly	Проверка подключения неожиданно остановилась
 unsaved	не сохранён
+# Properties panel
+Read-only	Только чтение
+Modified	Изменено
+Inherited	Унаследовано
+Reset part	Сбросить деталь
+Details	Детали
+Priority and oversize	Приоритет и припуск

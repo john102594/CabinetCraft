@@ -1528,3 +1528,10 @@ Remove connector	Eliminar conector
 The connection closed before the response finished	La conexión se cerró antes de que terminara la respuesta
 The connection test stopped unexpectedly	La prueba de conexión se detuvo inesperadamente
 unsaved	sin guardar
+# Properties panel
+Read-only	Solo lectura
+Modified	Modificado
+Inherited	Heredado
+Reset part	Restablecer pieza
+Details	Detalles
+Priority and oversize	Prioridad y sobremedida
