@@ -906,6 +906,146 @@ fn fill_exact_position_uses_cabinet_or_opening_reference() {
     );
 }
 
+/// Several divisions spread evenly in the opening and percentage positions.
+#[test]
+fn fill_distributes_divisions_and_accepts_percent() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 50.0, 0.0]}),
+    )
+    .unwrap();
+    let cid = s.project.cabinets[0].id;
+    let parts = build(&s.project).unwrap();
+    let c = &s.project.cabinets[0];
+    let frame = fill::CabinetFrame {
+        position: c.position,
+        width: c.width,
+        height: c.height,
+    };
+    let at = [1300.0, 400.0];
+    let (low, high) =
+        fill::opening_range(&parts, Plane::Horizontal, at).expect("horizontal opening");
+
+    // Three shelves: four equal clear gaps including the two ends.
+    let fills = fill::plan_fills(
+        &parts,
+        Plane::Horizontal,
+        at,
+        18.0,
+        [0.0; 4],
+        None,
+        3,
+        Some(frame),
+    )
+    .unwrap();
+    assert_eq!(fills.len(), 3);
+    let gap = (high - low - 3.0 * 18.0) / 4.0;
+    for (i, f) in fills.iter().enumerate() {
+        let expected = low + gap + i as f64 * (18.0 + gap);
+        assert!(
+            (f.position[1] - expected).abs() < 1e-6,
+            "shelf {i}: {:?} expected {expected}",
+            f.position
+        );
+    }
+    let ok = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": at, "cabinet": cid, "count": 3}),
+        )
+        .unwrap();
+    let ids: Vec<u32> = ok["ids"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_u64().unwrap() as u32)
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let parts = build(&s.project).unwrap();
+    let mut ys: Vec<f64> = parts
+        .iter()
+        .filter(|p| ids.contains(&p.id))
+        .map(|p| p.origin[1])
+        .collect();
+    ys.sort_by(f64::total_cmp);
+    for (i, y) in ys.iter().enumerate() {
+        let expected = low + gap + i as f64 * (18.0 + gap);
+        assert!(
+            (y - expected).abs() < 1e-6,
+            "built shelf {i}: {y} ≠ {expected}"
+        );
+    }
+
+    // Percentage of the opening: 50% centres the shelf in the clear span.
+    let mut s2 = Session::new(Project::new("Kitchen"));
+    s2.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s2.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 50.0, 0.0]}),
+    )
+    .unwrap();
+    let centered = s2
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": at, "cabinet": cid,
+                    "coordinate": 50.0, "reference": "opening", "unit": "percent"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts2 = build(&s2.project).unwrap();
+    let p = parts2.iter().find(|p| p.id == centered).unwrap();
+    let expected = low + 50.0 / 100.0 * (high - low - 18.0);
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "centred: {:?} ≠ {expected}",
+        p.origin
+    );
+    assert!(
+        s2.execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": at, "cabinet": cid,
+                    "coordinate": 120.0, "reference": "opening", "unit": "percent"}),
+        )
+        .is_err()
+    );
+    assert!(
+        s2.execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": at, "cabinet": cid, "count": 99}),
+        )
+        .is_err()
+    );
+
+    // Vertical partitions: two dividers with three equal clear gaps.
+    let (vlow, vhigh) = fill::opening_range(&parts, Plane::Vertical, at).expect("vertical opening");
+    let vfills = fill::plan_fills(
+        &parts,
+        Plane::Vertical,
+        at,
+        18.0,
+        [0.0; 4],
+        None,
+        2,
+        Some(frame),
+    )
+    .unwrap();
+    assert_eq!(vfills.len(), 2);
+    let vgap = (vhigh - vlow - 2.0 * 18.0) / 3.0;
+    for (i, f) in vfills.iter().enumerate() {
+        let expected = vlow + vgap + i as f64 * (18.0 + vgap);
+        assert!(
+            (f.position[0] - expected).abs() < 1e-6,
+            "partition {i}: {:?} expected {expected}",
+            f.position
+        );
+    }
+}
+
 /// Edge banding on panel edges: applied, trims the blank, removed; errors are clear.
 #[test]
 fn panel_edges_by_segment() {

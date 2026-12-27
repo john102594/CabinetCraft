@@ -1577,3 +1577,8 @@ Position X	Posición X
 Hover an opening in the front view, then press Insert	Pasá el puntero por un hueco en la vista frontal y apretá Insertar
 Click in the front view or press Insert: this exact position is used	Hacé clic en la vista frontal o apretá Insertar: se usa esta posición exacta
 Opening: {}–{} mm	Hueco: {}–{} mm
+Divisions	Divisiones
+Number of panels to add; more than one are spread evenly in the opening	Cantidad de paneles a agregar; si es más de uno se reparten parejos en el hueco
+Spread evenly in the opening	Se reparten parejos en el hueco
+Divisions: {}	Divisiones: {}
+Equal gap: {} mm	Separación igual: {} mm

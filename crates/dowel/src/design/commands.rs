@@ -232,7 +232,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.fill",
-        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X), reference?: cabinet|opening (where coordinate is measured from; cabinet by default), name?, kind?, cabinet?} → {id}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]",
+        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening (where coordinate is measured from; cabinet by default), name?, kind?, cabinet?} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]",
     ),
     (
         "panel.edge",
@@ -1976,7 +1976,7 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
     };
     let coordinate = match p.get("coordinate") {
         None | Some(Value::Null) => None,
-        Some(v) => Some(v.as_f64().ok_or("coordinate: a number in mm is required")?),
+        Some(v) => Some(v.as_f64().ok_or("coordinate: a number is required")?),
     };
     let reference = match p.get("reference").and_then(Value::as_str) {
         None | Some("cabinet") => fill::FillReference::Cabinet,
@@ -1984,6 +1984,20 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
         Some(other) => {
             return Err(format!("reference: “cabinet” or “opening”, not “{other}”"));
         }
+    };
+    let unit = match p.get("unit").and_then(Value::as_str) {
+        None | Some("mm") => fill::FillUnit::Mm,
+        Some("percent" | "%") => fill::FillUnit::Percent,
+        Some(other) => {
+            return Err(format!("unit: “mm” or “percent”, not “{other}”"));
+        }
+    };
+    let count = match p.get("count") {
+        None | Some(Value::Null) => 1,
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .ok_or("count: a whole number of panels is required")?,
     };
     let t = pr.material(s(p, "material")?)?.thickness;
     let cabinet_frame = if coordinate.is_some() {
@@ -2008,15 +2022,30 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
     } else {
         None
     };
-    let exact = coordinate.map(|value| (value, reference));
-    let f = fill::fill_positioned(&build(pr)?, plane, at, t, gaps, exact, cabinet_frame)?;
-    let mut args = p.clone();
-    let obj = args
-        .as_object_mut()
-        .ok_or("the parameters must be an object")?;
-    obj.insert("size".into(), json!(f.size));
-    obj.insert("position".into(), json!(f.position));
-    panel_add(pr, &args)
+    let exact = coordinate.map(|value| fill::FillExact {
+        value,
+        reference,
+        unit,
+    });
+    let fills = fill::plan_fills(&build(pr)?, plane, at, t, gaps, exact, count, cabinet_frame)?;
+    let mut ids: Vec<u32> = Vec::with_capacity(fills.len());
+    for f in fills {
+        let mut args = p.clone();
+        let obj = args
+            .as_object_mut()
+            .ok_or("the parameters must be an object")?;
+        obj.insert("size".into(), json!(f.size));
+        obj.insert("position".into(), json!(f.position));
+        let out = panel_add(pr, &args)?;
+        if let Some(id) = out.get("id").and_then(Value::as_u64) {
+            ids.push(id as u32);
+        }
+    }
+    match ids.as_slice() {
+        [one] => Ok(json!({ "id": one })),
+        [first, ..] => Ok(json!({ "id": first, "ids": ids })),
+        [] => Err("no panel was created".into()),
+    }
 }
 
 /// `panel.add`: a rectangular panel in one of three planes; `position` is the bounding box min corner.

@@ -1476,3 +1476,8 @@ Position X	Позиция X
 Hover an opening in the front view, then press Insert	Наведите на проём в виде спереди и нажмите «Вставить»
 Click in the front view or press Insert: this exact position is used	Щёлкните в виде спереди или нажмите «Вставить»: используется эта точная позиция
 Opening: {}–{} mm	Проём: {}–{} мм
+Divisions	Деления
+Number of panels to add; more than one are spread evenly in the opening	Количество панелей; больше одной распределяются равномерно в проёме
+Spread evenly in the opening	Равномерно распределяются в проёме
+Divisions: {}	Деления: {}
+Equal gap: {} mm	Равный зазор: {} мм

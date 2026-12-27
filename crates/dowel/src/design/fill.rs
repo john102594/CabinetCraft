@@ -113,10 +113,153 @@ pub fn opening_range(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(f64,
     }
 }
 
-/// Like [`fill`], optionally fixing the coordinate along the placement axis (Y for horizontal,
-/// X for vertical) in mm from the cabinet corner or from the opening's lower/left edge. The panel
-/// still fills the section selected by `at` on the other axis; the exact coordinate must stay
-/// inside the opening under `at`.
+/// Unit of an exact position along the placement axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillUnit {
+    /// Millimetres from the reference.
+    Mm,
+    /// Percent of the reference span (cabinet size or opening range, minus the panel thickness).
+    Percent,
+}
+
+impl FillUnit {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FillUnit::Mm => "mm",
+            FillUnit::Percent => "percent",
+        }
+    }
+}
+
+/// Exact position of one division along the placement axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FillExact {
+    pub value: f64,
+    pub reference: FillReference,
+    pub unit: FillUnit,
+}
+
+/// One or more panels in the opening at `at`: with `count` > 1 the panels are spread evenly in
+/// the opening along the placement axis (horizontal: Y, vertical: X) with equal clear gaps,
+/// including at both ends; with one panel `exact` sets the coordinate along that axis.
+#[allow(clippy::too_many_arguments)]
+pub fn plan_fills(
+    parts: &[Part],
+    plane: Plane,
+    at: [f64; 2],
+    thickness: f64,
+    gaps: [f64; 4],
+    exact: Option<FillExact>,
+    count: u32,
+    cabinet: Option<CabinetFrame>,
+) -> Result<Vec<Fill>, String> {
+    if count == 0 || count > 50 {
+        return Err(format!("count {count} outside 1…50"));
+    }
+    if !matches!(plane, Plane::Horizontal | Plane::Vertical) || (count == 1 && exact.is_none()) {
+        return Ok(vec![fill(parts, plane, at, thickness, gaps)?]);
+    }
+    let axis = match plane {
+        Plane::Horizontal => 1,
+        Plane::Vertical => 0,
+        Plane::Front => unreachable!("handled above"),
+    };
+    let (low, high) = opening_range(parts, plane, at)
+        .ok_or_else(|| format!("no opening boundaries for the placement at {at:?}"))?;
+    let eps = 1e-6;
+    if count > 1 {
+        let total = f64::from(count) * thickness;
+        let free = high - low - total;
+        if free < -eps {
+            return Err(format!(
+                "{count} panels of {thickness} mm do not fit in the {:.1} mm opening",
+                high - low
+            ));
+        }
+        let gap = free / (f64::from(count) + 1.0);
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let world = low + gap + f64::from(i) * (thickness + gap);
+            let mut point = at;
+            point[axis] = world;
+            out.push(fill(parts, plane, point, thickness, gaps)?);
+        }
+        return Ok(out);
+    }
+    let spec = exact.expect("checked count == 1 with an exact position");
+    let c = match spec.reference {
+        FillReference::Opening => None,
+        FillReference::Cabinet => {
+            Some(cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?)
+        }
+    };
+    let world = match (spec.unit, spec.reference) {
+        (FillUnit::Mm, FillReference::Opening) => low + spec.value,
+        (FillUnit::Mm, FillReference::Cabinet) => c.map_or(0.0, |c| c.position[axis]) + spec.value,
+        (FillUnit::Percent, FillReference::Opening) => {
+            if !(0.0..=100.0).contains(&spec.value) {
+                return Err(format!("position {:.1}% outside 0…100%", spec.value));
+            }
+            low + spec.value / 100.0 * (high - low - thickness)
+        }
+        (FillUnit::Percent, FillReference::Cabinet) => {
+            if !(0.0..=100.0).contains(&spec.value) {
+                return Err(format!("position {:.1}% outside 0…100%", spec.value));
+            }
+            let c = c.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+            let size = if axis == 1 { c.height } else { c.width };
+            c.position[axis] + spec.value / 100.0 * (size - thickness)
+        }
+    };
+    let fits = world >= low - eps && world + thickness <= high + eps;
+    if !fits {
+        let from = match spec.reference {
+            FillReference::Cabinet => "the cabinet corner",
+            FillReference::Opening => "the opening edge",
+        };
+        let (min, max) = match spec.reference {
+            FillReference::Opening => {
+                let range = high - low - thickness;
+                match spec.unit {
+                    FillUnit::Mm => (0.0, range),
+                    FillUnit::Percent => (0.0, 100.0),
+                }
+            }
+            FillReference::Cabinet => {
+                let c = c.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+                let base = c.position[axis];
+                let size = if axis == 1 { c.height } else { c.width };
+                let lo = low - base;
+                let hi = high - thickness - base;
+                match spec.unit {
+                    FillUnit::Mm => (lo, hi),
+                    FillUnit::Percent => {
+                        let span = size - thickness;
+                        if span > eps {
+                            (lo / span * 100.0, hi / span * 100.0)
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    }
+                }
+            }
+        };
+        let unit = match spec.unit {
+            FillUnit::Mm => "mm",
+            FillUnit::Percent => "%",
+        };
+        return Err(format!(
+            "position {:.1} {unit} does not fit the opening: use {min:.1}–{max:.1} {unit} from {from}",
+            spec.value
+        ));
+    }
+    let mut point = at;
+    point[axis] = world;
+    Ok(vec![fill(parts, plane, point, thickness, gaps)?])
+}
+
+/// Like [`fill`], optionally fixing the coordinate along the placement axis in millimetres
+/// from the cabinet corner or from the opening edge (kept for callers that work in mm only).
 pub fn fill_positioned(
     parts: &[Part],
     plane: Plane,
@@ -126,44 +269,13 @@ pub fn fill_positioned(
     exact: Option<(f64, FillReference)>,
     cabinet: Option<CabinetFrame>,
 ) -> Result<Fill, String> {
-    let Some((value, reference)) = exact else {
-        return fill(parts, plane, at, thickness, gaps);
-    };
-    let axis = match plane {
-        Plane::Horizontal => 1,
-        Plane::Vertical => 0,
-        Plane::Front => return fill(parts, plane, at, thickness, gaps),
-    };
-    let (low, high) = opening_range(parts, plane, at)
-        .ok_or_else(|| format!("no opening boundaries for the exact position at {at:?}"))?;
-    let base = match reference {
-        FillReference::Opening => low,
-        FillReference::Cabinet => {
-            let c = cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
-            c.position[axis]
-        }
-    };
-    let world = base + value;
-    let (min, max) = match reference {
-        FillReference::Opening => (0.0, high - low - thickness),
-        FillReference::Cabinet => {
-            let c = cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
-            (low - c.position[axis], high - c.position[axis] - thickness)
-        }
-    };
-    let eps = 1e-6;
-    if value < min - eps || value > max + eps {
-        let from = match reference {
-            FillReference::Cabinet => "the cabinet corner",
-            FillReference::Opening => "the opening edge",
-        };
-        return Err(format!(
-            "position {value:.1} mm does not fit the opening: use {min:.1}–{max:.1} mm from {from}"
-        ));
-    }
-    let mut point = at;
-    point[axis] = world;
-    fill(parts, plane, point, thickness, gaps)
+    let exact = exact.map(|(value, reference)| FillExact {
+        value,
+        reference,
+        unit: FillUnit::Mm,
+    });
+    let mut fills = plan_fills(parts, plane, at, thickness, gaps, exact, 1, cabinet)?;
+    Ok(fills.remove(0))
 }
 
 /// Panel in the opening at point `at` (X, Y on the front view, mm). `gaps` are offsets from the boundaries in contour axes:

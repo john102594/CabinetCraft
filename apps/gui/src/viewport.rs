@@ -249,6 +249,10 @@ pub struct FillGhost {
     /// Exact coordinate along the placement axis (horizontal: Y, vertical: X), if enabled.
     pub exact: Option<f64>,
     pub reference: FillReference,
+    /// Exact value is a percentage of the reference span.
+    pub percent: bool,
+    /// Number of panels: more than one are spread evenly in the opening.
+    pub count: u32,
     /// Cabinets to measure the exact coordinate and the opening from their corner.
     pub cabinets: Vec<CabinetFrame>,
 }
@@ -1667,6 +1671,11 @@ impl Viewport {
         rect.center() + self.to_screen([x, y, f64::from(self.camera.target[2])])
     }
 
+    /// Whether the "into opening" ghost was drawn under the pointer in the last frame.
+    pub fn fill_pointer_active(&self) -> bool {
+        self.fill_cursor.is_some()
+    }
+
     /// The "into opening" tool under the mouse at `m` in the front view: a ghost of what goes in, or a hint;
     /// a click gives the point in the opening.
     fn fill_ghost(
@@ -1707,11 +1716,16 @@ impl Viewport {
                     && at[1] <= c.position[1] + c.height
             })
             .copied();
-        let exact = (matches!(t.plane, "horizontal" | "vertical"))
-            .then_some(t.exact)
-            .flatten()
-            .map(|v| (v, t.reference));
-        match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
+        let exact = t.exact.map(|value| fill::FillExact {
+            value,
+            reference: t.reference,
+            unit: if t.percent {
+                fill::FillUnit::Percent
+            } else {
+                fill::FillUnit::Mm
+            },
+        });
+        match fill::plan_fills(parts, pl, at, t.thickness, t.gaps, exact, t.count, cabinet) {
             Ok(_) if resp.clicked() => Click::Fill(at),
             _ => Click::None,
         }
@@ -1763,12 +1777,17 @@ impl Viewport {
                     && at[1] <= c.position[1] + c.height
             })
             .copied();
-        let exact = (matches!(t.plane, "horizontal" | "vertical"))
-            .then_some(t.exact)
-            .flatten()
-            .map(|v| (v, t.reference));
-        match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
-            Ok(f) => {
+        let exact = t.exact.map(|value| fill::FillExact {
+            value,
+            reference: t.reference,
+            unit: if t.percent {
+                fill::FillUnit::Percent
+            } else {
+                fill::FillUnit::Mm
+            },
+        });
+        match fill::plan_fills(parts, pl, at, t.thickness, t.gaps, exact, t.count, cabinet) {
+            Ok(fills) => {
                 if let Some((a, b)) = fill::boundaries(parts, pl, at) {
                     for part in [a, b] {
                         let p0 = self.front_pos(rect, part.origin[0], part.origin[1]);
@@ -1785,26 +1804,35 @@ impl Viewport {
                         );
                     }
                 }
-                let (w, h) = match pl {
-                    cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
-                    cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
-                    cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
+                let mut first: Option<(egui::Rect, f64, f64)> = None;
+                for (idx, f) in fills.iter().enumerate() {
+                    let (w, h) = match pl {
+                        cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
+                        cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
+                        cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
+                    };
+                    let r = egui::Rect::from_two_pos(
+                        self.front_pos(rect, f.position[0], f.position[1]),
+                        self.front_pos(rect, f.position[0] + w, f.position[1] + h),
+                    );
+                    if idx == 0 {
+                        first = Some((r, w, h));
+                    }
+                    painter.rect(
+                        r,
+                        0.0,
+                        Color32::from_rgba_unmultiplied(255, 170, 70, 170),
+                        egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let Some((r, w, h)) = first else {
+                    return;
                 };
-                let r = egui::Rect::from_two_pos(
-                    self.front_pos(rect, f.position[0], f.position[1]),
-                    self.front_pos(rect, f.position[0] + w, f.position[1] + h),
-                );
-                painter.rect(
-                    r,
-                    0.0,
-                    Color32::from_rgba_unmultiplied(255, 170, 70, 90),
-                    egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
-                    egui::StrokeKind::Inside,
-                );
                 painter.text(
                     r.center_top() - Vec2::new(0.0, 4.0),
                     egui::Align2::CENTER_BOTTOM,
-                    format!("{} × {}", crate::num(f.size[0]), crate::num(f.size[1])),
+                    format!("{} × {}", crate::num(w), crate::num(h)),
                     egui::FontId::proportional(13.0),
                     ink,
                 );
@@ -1814,22 +1842,46 @@ impl Viewport {
                     cabinetcraft_core::design::Plane::Front => None,
                 };
                 if let Some((axis, label)) = axis {
-                    let world = f.position[axis];
-                    let coord = cabinet.map_or(world, |c| world - c.position[axis]);
-                    let mut text = format!("{label} = {} mm", crate::num(coord));
-                    if let Some((low, high)) = fill::opening_range(parts, pl, at) {
-                        let (low, high) = cabinet.map_or((low, high), |c| {
+                    let opening = fill::opening_range(parts, pl, at).map(|(low, high)| {
+                        cabinet.map_or((low, high), |c| {
                             (low - c.position[axis], high - c.position[axis])
-                        });
-                        text.push_str(&format!(
-                            " · {}",
-                            crate::i18n::t(format!(
-                                "Opening: {}–{} mm",
-                                crate::num(low),
-                                crate::num(high)
-                            ))
-                        ));
-                    }
+                        })
+                    });
+                    let opening_text = opening.map(|(low, high)| {
+                        crate::i18n::t(format!(
+                            "Opening: {}–{} mm",
+                            crate::num(low),
+                            crate::num(high)
+                        ))
+                    });
+                    let text = if t.count > 1 {
+                        let mut parts = vec![crate::i18n::t(format!("Divisions: {}", t.count))];
+                        if let Some((low, high)) = opening {
+                            let gap = (high - low - f64::from(t.count) * t.thickness)
+                                / (f64::from(t.count) + 1.0);
+                            parts
+                                .push(crate::i18n::t(format!("Equal gap: {} mm", crate::num(gap))));
+                        }
+                        if let Some(o) = opening_text {
+                            parts.push(o);
+                        }
+                        parts.join(" · ")
+                    } else {
+                        let world = fills.first().map_or(0.0, |f| f.position[axis]);
+                        let coord = cabinet.map_or(world, |c| world - c.position[axis]);
+                        let mut text = match (t.exact, t.percent) {
+                            (Some(value), true) => format!(
+                                "{label} = {} % = {} mm",
+                                crate::num(value),
+                                crate::num(coord)
+                            ),
+                            _ => format!("{label} = {} mm", crate::num(coord)),
+                        };
+                        if let Some(o) = opening_text {
+                            text.push_str(&format!(" · {o}"));
+                        }
+                        text
+                    };
                     painter.text(
                         r.center_bottom() + Vec2::new(0.0, 4.0),
                         egui::Align2::CENTER_TOP,

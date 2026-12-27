@@ -448,13 +448,23 @@ impl App {
             .as_ref()
             .map_or(design::fill::FillReference::Cabinet, |f| f.reference);
         let value = prev.as_ref().map_or(0.0, |f| f.value);
+        let percent = prev.as_ref().is_some_and(|f| f.percent);
+        let count = prev.as_ref().map_or(1, |f| f.count);
+        let gaps = if matches!(plane, "horizontal" | "vertical") {
+            [0.0; 4]
+        } else {
+            prev.as_ref().map_or([0.0; 4], |f| f.gaps)
+        };
         self.fill = Some(FillTool {
             plane,
             material,
-            gaps: prev.as_ref().map_or([0.0; 4], |f| f.gaps),
+            gaps,
             exact,
             reference,
             value,
+            percent,
+            count,
+            typed: String::new(),
             door: prev.as_ref().map_or(DoorType::Simple, |f| f.door),
             edge,
             gap: prev.as_ref().map_or(2.0, |f| f.gap),
@@ -960,79 +970,124 @@ impl App {
                 ui.end_row();
                 return;
             }
-            let labels = match t.plane {
-                "horizontal" => ["Gap left", "Gap right", "Gap back", "Gap front"],
-                "vertical" => ["Gap back", "Gap front", "Gap bottom", "Gap top"],
-                _ => ["Gap left", "Gap right", "Gap bottom", "Gap top"],
-            };
-            for (g, l) in t.gaps.iter_mut().zip(labels) {
-                crate::editors::caption(ui, l);
-                crate::expr::add(ui, g, |d| {
-                    d.range(-100.0..=500.0).suffix(crate::i18n::t(" mm"))
-                });
-                ui.end_row();
-            }
-            if matches!(t.plane, "horizontal" | "vertical") {
-                use cabinetcraft_core::design::fill::FillReference;
-                crate::editors::caption(ui, "Exact position");
-                let resp = ui.checkbox(&mut t.exact, "");
-                crate::editors::labelled(ui, resp);
-                ui.end_row();
-                if t.exact {
-                    crate::editors::caption(ui, "Reference");
-                    let (cab_label, open_label) = if t.plane == "horizontal" {
-                        ("From cabinet bottom", "From opening bottom")
-                    } else {
-                        ("From cabinet left", "From opening left")
-                    };
-                    let field = egui::ComboBox::from_id_salt("fill_reference")
-                        .width(120.0)
-                        .selected_text(crate::i18n::t(match t.reference {
-                            FillReference::Cabinet => cab_label,
-                            FillReference::Opening => open_label,
-                        }))
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(
-                                &mut t.reference,
-                                FillReference::Cabinet,
-                                crate::i18n::t(cab_label),
-                            );
-                            ui.selectable_value(
-                                &mut t.reference,
-                                FillReference::Opening,
-                                crate::i18n::t(open_label),
-                            );
-                        });
-                    crate::editors::labelled(ui, field.response);
-                    ui.end_row();
-                    crate::editors::caption(
-                        ui,
-                        if t.plane == "horizontal" {
-                            "Height Y"
-                        } else {
-                            "Position X"
-                        },
-                    );
-                    crate::expr::add(ui, &mut t.value, |d| {
-                        d.range(-1000.0..=6000.0)
-                            .speed(1.0)
-                            .suffix(crate::i18n::t(" mm"))
+            if t.plane == "front" {
+                let labels = ["Gap left", "Gap right", "Gap bottom", "Gap top"];
+                for (g, l) in t.gaps.iter_mut().zip(labels) {
+                    crate::editors::caption(ui, l);
+                    crate::expr::add(ui, g, |d| {
+                        d.range(-100.0..=500.0).suffix(crate::i18n::t(" mm"))
                     });
                     ui.end_row();
-                    crate::editors::caption(ui, "Place");
-                    let resp = ui
-                        .add_enabled(hover.is_some(), egui::Button::new(crate::i18n::t("Insert")))
-                        .on_disabled_hover_text(crate::i18n::t(
-                            "Hover an opening in the front view, then press Insert",
-                        ));
-                    if resp.clicked() {
-                        insert_at = hover;
-                    }
+                }
+            } else {
+                use cabinetcraft_core::design::fill::FillReference;
+                crate::editors::caption(ui, "Divisions");
+                let before_count = t.count;
+                let resp = ui
+                    .add(egui::DragValue::new(&mut t.count).range(1..=50).speed(0.2))
+                    .on_hover_text(crate::i18n::t(
+                        "Number of panels to add; more than one are spread evenly in the opening",
+                    ));
+                crate::editors::labelled(ui, resp);
+                if t.count != before_count {
+                    t.typed.clear();
+                }
+                ui.end_row();
+                if t.count > 1 {
+                    ui.weak(crate::i18n::t("Spread evenly in the opening"));
                     crate::editors::forget_caption(ui);
                     ui.end_row();
+                } else {
+                    crate::editors::caption(ui, "Exact position");
+                    let before_exact = t.exact;
+                    let resp = ui.checkbox(&mut t.exact, "");
+                    crate::editors::labelled(ui, resp);
+                    if t.exact != before_exact && !t.exact {
+                        t.typed.clear();
+                    }
+                    ui.end_row();
+                    if t.exact {
+                        crate::editors::caption(ui, "Reference");
+                        let (cab_label, open_label) = if t.plane == "horizontal" {
+                            ("From cabinet bottom", "From opening bottom")
+                        } else {
+                            ("From cabinet left", "From opening left")
+                        };
+                        let field = egui::ComboBox::from_id_salt("fill_reference")
+                            .width(120.0)
+                            .selected_text(crate::i18n::t(match t.reference {
+                                FillReference::Cabinet => cab_label,
+                                FillReference::Opening => open_label,
+                            }))
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut t.reference,
+                                    FillReference::Cabinet,
+                                    crate::i18n::t(cab_label),
+                                );
+                                ui.selectable_value(
+                                    &mut t.reference,
+                                    FillReference::Opening,
+                                    crate::i18n::t(open_label),
+                                );
+                            });
+                        crate::editors::labelled(ui, field.response);
+                        ui.end_row();
+                        crate::editors::caption(ui, "Unit");
+                        let before_unit = t.percent;
+                        let field = egui::ComboBox::from_id_salt("fill_unit")
+                            .width(120.0)
+                            .selected_text(if t.percent { "%" } else { "mm" })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut t.percent, false, "mm");
+                                ui.selectable_value(&mut t.percent, true, "%");
+                            });
+                        crate::editors::labelled(ui, field.response);
+                        if t.percent != before_unit {
+                            t.typed.clear();
+                            t.value = if t.percent { 50.0 } else { 0.0 };
+                        }
+                        ui.end_row();
+                        crate::editors::caption(
+                            ui,
+                            if t.plane == "horizontal" {
+                                "Height Y"
+                            } else {
+                                "Position X"
+                            },
+                        );
+                        let percent = t.percent;
+                        let resp = crate::expr::add(ui, &mut t.value, |d| {
+                            if percent {
+                                d.range(0.0..=100.0).speed(0.5).suffix(" %")
+                            } else {
+                                d.range(-1000.0..=6000.0)
+                                    .speed(1.0)
+                                    .suffix(crate::i18n::t(" mm"))
+                            }
+                        });
+                        if resp.changed() {
+                            t.typed.clear();
+                        }
+                        ui.end_row();
+                    }
+                }
+                crate::editors::caption(ui, "Place");
+                let resp = ui
+                    .add_enabled(hover.is_some(), egui::Button::new(crate::i18n::t("Insert")))
+                    .on_disabled_hover_text(crate::i18n::t(
+                        "Hover an opening in the front view, then press Insert",
+                    ));
+                if resp.clicked() {
+                    insert_at = hover;
+                }
+                crate::editors::forget_caption(ui);
+                ui.end_row();
+                if t.count == 1 && t.exact {
                     ui.weak(crate::i18n::t(
                         "Click in the front view or press Insert: this exact position is used",
                     ));
+                    crate::editors::forget_caption(ui);
                     ui.end_row();
                 }
             }

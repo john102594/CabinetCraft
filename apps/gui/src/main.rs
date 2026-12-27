@@ -239,6 +239,17 @@ fn main() -> eframe::Result {
             t.value = value;
         }
     }
+    if let Some(i) = args.iter().position(|a| a == "--fill-count")
+        && let Some(count) = args.get(i + 1).and_then(|v| v.parse::<u32>().ok())
+        && let Some(t) = app.fill.as_mut()
+    {
+        t.count = count;
+    }
+    if args.iter().any(|a| a == "--fill-percent")
+        && let Some(t) = app.fill.as_mut()
+    {
+        t.percent = true;
+    }
     if let Some(i) = args.iter().position(|a| a == "--fill-reference") {
         let reference = match args.get(i + 1).map(String::as_str) {
             Some("opening") => design::fill::FillReference::Opening,
@@ -697,6 +708,17 @@ impl DoorType {
     }
 }
 
+/// A character typed while positioning the fill ghost: digits, a decimal point, a leading minus.
+fn fill_type_char(typed: &mut String, c: char) -> bool {
+    let ok = c.is_ascii_digit()
+        || (c == '-' && typed.is_empty())
+        || (matches!(c, '.' | ',') && !typed.contains(['.', ',']));
+    if ok {
+        typed.push(c);
+    }
+    ok
+}
+
 /// Mode for placing a panel into an opening (like "~" in Bazis).
 #[derive(Clone)]
 struct FillTool {
@@ -710,8 +732,14 @@ struct FillTool {
     exact: bool,
     /// Reference of `value`: the cabinet corner or the opening boundary.
     reference: design::fill::FillReference,
-    /// Height Y (horizontal) or position X (vertical), mm from `reference`.
+    /// Height Y (horizontal) or position X (vertical) from `reference`.
     value: f64,
+    /// Exact value is a percentage of the reference span instead of millimetres.
+    percent: bool,
+    /// How many panels to add: more than one are spread evenly in the opening.
+    count: u32,
+    /// Digits typed directly while the ghost is under the pointer.
+    typed: String,
     /// Door type: simple, double, overlay, inset or sliding.
     door: DoorType,
     /// Door edge banding; none — a raw edge.
@@ -2592,6 +2620,88 @@ impl eframe::App for App {
                 self.guide_click(viewport::Click::GuideAdd(axis, at));
             }
         }
+        // The "into opening" ghost takes the position typed on the keyboard (digits, Enter places);
+        // typing turns exact placement on and uses mm or % according to the chosen unit.
+        let typing_fill = self
+            .fill
+            .as_ref()
+            .is_some_and(|t| matches!(t.plane, "horizontal" | "vertical") && t.count == 1)
+            && self.fill_pointer_active()
+            && !ctx.text_edit_focused();
+        let fill_at_hover = self.fill_hover();
+        let mut fill_place = false;
+        if typing_fill && let Some(t) = &mut self.fill {
+            use egui::Key;
+            ui.input_mut(|i| {
+                i.events.retain(|e| match e {
+                    egui::Event::Text(text) => {
+                        let mut taken = false;
+                        for c in text.chars() {
+                            if c == '%' {
+                                t.percent = true;
+                                taken = true;
+                            } else if fill_type_char(&mut t.typed, c) {
+                                t.exact = true;
+                                taken = true;
+                            }
+                        }
+                        if taken && let Ok(v) = t.typed.replace(',', ".").parse::<f64>() {
+                            t.value = v;
+                        }
+                        !taken
+                    }
+                    egui::Event::Key {
+                        key: Key::Backspace,
+                        pressed,
+                        ..
+                    } => {
+                        if *pressed && !t.typed.is_empty() {
+                            t.typed.pop();
+                            if let Ok(v) = t.typed.replace(',', ".").parse::<f64>() {
+                                t.value = v;
+                            }
+                        }
+                        *pressed
+                    }
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        pressed,
+                        ..
+                    } => {
+                        if *pressed && !t.typed.is_empty() {
+                            t.exact = true;
+                            fill_place = true;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    egui::Event::Key { key, modifiers, .. } => {
+                        !(modifiers.is_none() || modifiers.shift_only())
+                            || !matches!(
+                                key,
+                                Key::Num0
+                                    | Key::Num1
+                                    | Key::Num2
+                                    | Key::Num3
+                                    | Key::Num4
+                                    | Key::Num5
+                                    | Key::Num6
+                                    | Key::Num7
+                                    | Key::Num8
+                                    | Key::Num9
+                                    | Key::Minus
+                                    | Key::Period
+                                    | Key::Comma
+                            )
+                    }
+                    _ => true,
+                })
+            });
+        }
+        if fill_place && let Some(at) = fill_at_hover {
+            self.fill_at(at);
+        }
         // Esc leaves the tool, and with no tool active, clears the selection.
         if !ctx.text_edit_focused() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
             if self.fill.is_some()
@@ -2798,8 +2908,11 @@ impl eframe::App for App {
                 .and_then(|s| s.project.material(&t.material).ok())
                 .map_or(16.0, |m| m.thickness),
             gaps: t.gaps,
-            exact: (t.exact && matches!(t.plane, "horizontal" | "vertical")).then_some(t.value),
+            exact: (t.exact && t.count == 1 && matches!(t.plane, "horizontal" | "vertical"))
+                .then_some(t.value),
             reference: t.reference,
+            percent: t.percent,
+            count: t.count,
             cabinets: self.session.as_ref().map_or_else(Vec::new, |s| {
                 s.project
                     .cabinets
@@ -4924,6 +5037,11 @@ impl App {
             .or_else(|| self.views.iter().find_map(|v| v.fill_hover))
     }
 
+    /// Whether the "into opening" ghost is under the pointer this frame.
+    fn fill_pointer_active(&self) -> bool {
+        self.viewport.fill_pointer_active() || self.views.iter().any(|v| v.fill_pointer_active())
+    }
+
     /// The "into opening" tool clicked at `at` (mm in the front view): a shelf, partition or front panel, a door or drawers.
     fn fill_at(&mut self, at: [f64; 2]) {
         let cabinet = self.cabinet_at(at);
@@ -4960,31 +5078,45 @@ impl App {
                 )
             }
             plane => {
-                let mut args = json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps, "cabinet": cabinet });
-                if t.exact && matches!(plane, "horizontal" | "vertical") {
+                let mut args = json!({
+                    "material": t.material, "plane": plane, "at": at,
+                    "gaps": t.gaps, "cabinet": cabinet, "count": t.count
+                });
+                if matches!(plane, "horizontal" | "vertical") && t.exact && t.count == 1 {
                     args["coordinate"] = json!(t.value);
                     args["reference"] = json!(t.reference.as_str());
+                    args["unit"] = json!(if t.percent { "percent" } else { "mm" });
                 }
                 ("panel.fill", args)
             }
         };
         let result = self.exec_ret(cmd, args);
-        // Keep the inserted panel selected so its properties (and exact position) show at once.
+        if let Some(t) = &mut self.fill {
+            t.typed.clear();
+        }
+        // Keep the inserted panels selected so their properties show at once.
         if cmd == "panel.fill"
-            && let Some(id) = result
-                .as_ref()
-                .and_then(|v| v.get("id"))
-                .and_then(Value::as_u64)
+            && let Some(result) = result
         {
-            let id = id as u32;
-            let picked = self.parts.as_ref().ok().and_then(|parts| {
-                parts
-                    .iter()
-                    .position(|p| p.id == id)
-                    .map(|i| Sel::of(parts, i))
-            });
-            if let Some(sel) = picked {
-                self.selection = vec![sel];
+            let mut ids: Vec<u32> = Vec::new();
+            if let Some(list) = result.get("ids").and_then(Value::as_array) {
+                ids.extend(list.iter().filter_map(Value::as_u64).map(|id| id as u32));
+            } else if let Some(id) = result.get("id").and_then(Value::as_u64) {
+                ids.push(id as u32);
+            }
+            let picked: Vec<Sel> = self.parts.as_ref().map_or_else(
+                |_| Vec::new(),
+                |parts| {
+                    parts
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| ids.contains(&p.id))
+                        .map(|(i, _)| Sel::of(parts, i))
+                        .collect()
+                },
+            );
+            if !picked.is_empty() {
+                self.selection = picked;
                 self.furniture_sel = None;
             }
         }
@@ -5699,6 +5831,23 @@ fn save_png(path: &std::path::Path, img: &egui::ColorImage) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
+    use super::fill_type_char;
+
+    #[test]
+    fn fill_typing_accepts_digits_and_one_separator() {
+        let mut typed = String::new();
+        assert!(fill_type_char(&mut typed, '2'));
+        assert!(fill_type_char(&mut typed, '5'));
+        assert!(fill_type_char(&mut typed, ','));
+        assert!(fill_type_char(&mut typed, '5'));
+        assert!(!fill_type_char(&mut typed, '.'));
+        assert!(!fill_type_char(&mut typed, 'a'));
+        assert_eq!(typed, "25,5");
+        let mut minus = String::new();
+        assert!(fill_type_char(&mut minus, '-'));
+        assert!(!fill_type_char(&mut minus, '-'));
+    }
+
     use super::{
         Project, Session, delete_cmds, design, free_name, json, render_options, render_path,
     };
