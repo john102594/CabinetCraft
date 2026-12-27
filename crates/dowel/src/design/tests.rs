@@ -608,7 +608,12 @@ fn free_panels_in_three_planes_and_blocks() {
         (get(fr).origin, get(fr).size),
         ([2016.0, 0.0, 500.0], [600.0, 700.0, 16.0])
     );
-    assert_eq!(get(v).panel.name, format!("Vertical {v}"));
+    assert_eq!(
+        get(v).panel.name,
+        crate::i18n::t("Partition"),
+        "the added piece has a meaningful furniture name"
+    );
+    assert_eq!(get(h).panel.name, crate::i18n::t("Shelf"));
     assert!(
         s.execute(
             "panel.add",

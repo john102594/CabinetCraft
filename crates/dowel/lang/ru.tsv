@@ -136,7 +136,7 @@ Parts become separate panels of a block; cabinet parameters stop applying	Дет
 Corner unit “{}”	Угловой модуль «{}»
 Countertop “{}”	Столешница «{}»
 Panel	Панель
-Edge facing	Облицовка кромки
+Edge facing	Кромка
 Add edge banding in the “Project” panel.	Добавьте кромку на вкладке «Проект».
 Trim	Подрезать
 Blank reduced by the banding thickness: the part size is finished size	Заготовка меньше на толщину кромки: размер детали — чистовой
@@ -1481,3 +1481,6 @@ Number of panels to add; more than one are spread evenly in the opening	Коли
 Spread evenly in the opening	Равномерно распределяются в проёме
 Divisions: {}	Деления: {}
 Equal gap: {} mm	Равный зазор: {} мм
+{} sides	{} сторон
+Edge {}	Кромка {}
+Choose the banding and mark the edges that carry it	Выберите кромку и отметьте рёбра, которые её имеют

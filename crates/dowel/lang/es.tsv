@@ -136,7 +136,7 @@ Parts become separate panels of a block; cabinet parameters stop applying	Las pi
 Corner unit “{}”	Mueble esquinero “{}”
 Countertop “{}”	Encimera “{}”
 Panel	Panel
-Edge facing	Orientación del canto
+Edge facing	Canto
 Add edge banding in the “Project” panel.	Añada el canto en el panel “Proyecto”.
 Trim	Recorte
 Blank reduced by the banding thickness: the part size is finished size	El bruto se reduce en el espesor del canto: la medida de la pieza es la medida final
@@ -1582,3 +1582,6 @@ Number of panels to add; more than one are spread evenly in the opening	Cantidad
 Spread evenly in the opening	Se reparten parejos en el hueco
 Divisions: {}	Divisiones: {}
 Equal gap: {} mm	Separación igual: {} mm
+{} sides	{} lados
+Edge {}	Borde {}
+Choose the banding and mark the edges that carry it	Elegí el canto y marcá los bordes que lo llevan

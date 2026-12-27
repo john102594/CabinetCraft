@@ -966,6 +966,76 @@ enum MenuAct {
 
 /// Commands that delete one selected part. A tree panel goes with its contents; a template part
 /// maps to the parameter that generates it, so its dependants follow and never the whole unit.
+/// Edge-band side checkboxes: the four named edges of a rectangle, or one per contour segment
+/// otherwise, plus all/none shortcuts. Returns the new banded segment set when it changed.
+fn edge_sides_ui(ui: &mut egui::Ui, edges: &[panel::Edge], segments: usize) -> Option<Vec<usize>> {
+    let mut banded: Vec<usize> = edges
+        .iter()
+        .map(|e| e.segment)
+        .filter(|&s| s < segments)
+        .collect();
+    banded.sort_unstable();
+    banded.dedup();
+    let mut next = banded.clone();
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        if segments == 4 {
+            for (segment, label) in ["Bottom edge", "Left edge", "Top edge", "Right edge"]
+                .iter()
+                .enumerate()
+            {
+                let mut on = banded.contains(&segment);
+                if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
+                    changed = true;
+                    if on {
+                        next.push(segment);
+                    } else {
+                        next.retain(|&s| s != segment);
+                    }
+                }
+            }
+        } else {
+            for segment in 0..segments {
+                let mut on = banded.contains(&segment);
+                let label = crate::i18n::t(format!("Edge {}", segment + 1));
+                if ui.checkbox(&mut on, label).changed() {
+                    changed = true;
+                    if on {
+                        next.push(segment);
+                    } else {
+                        next.retain(|&s| s != segment);
+                    }
+                }
+            }
+        }
+    });
+    ui.horizontal(|ui| {
+        if ui.button(crate::i18n::t("All edges")).clicked() {
+            next = (0..segments).collect();
+            changed = true;
+        }
+        if ui.button(crate::i18n::t("Remove from all")).clicked() {
+            next.clear();
+            changed = true;
+        }
+    });
+    next.sort_unstable();
+    next.dedup();
+    changed.then_some(next)
+}
+
+/// Ensures the chosen banding exists in the project before a command names it: copies it from
+/// the global library when needed.
+fn edge_name_for_project(project: &Project, name: Option<&str>, cmds: &mut Cmds) -> Option<String> {
+    let name = name?;
+    if !project.edges.iter().any(|e| e.name == name)
+        && design::catalog::load_edges().iter().any(|l| l.name == name)
+    {
+        cmds.push(("edge.use", json!({ "name": name })));
+    }
+    Some(name.to_string())
+}
+
 fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Value)>, String> {
     if part.id != 0 {
         return Ok(vec![("object.remove", json!({ "ids": [part.id] }))]);
@@ -4441,14 +4511,30 @@ impl App {
                     }
                 });
                 let (edge, clip, allowance) = &mut self.edging;
-                if edge.is_none() {
+                if edge.as_ref().is_none_or(|e| {
+                    !project.edges.iter().any(|x| &x.name == e)
+                        && !design::catalog::load_edges().iter().any(|l| &l.name == e)
+                }) {
                     *edge = part
                         .panel
                         .edges
                         .first()
                         .map(|e| panel::material_name(&e.material).to_string())
-                        .or_else(|| project.edges.first().map(|e| e.name.clone()));
+                        .or_else(|| project.edges.first().map(|e| e.name.clone()))
+                        .or_else(|| {
+                            design::catalog::load_edges()
+                                .first()
+                                .map(|e| e.name.clone())
+                        });
                 }
+                let banded: Vec<usize> = {
+                    let mut v: Vec<usize> = part.panel.edges.iter().map(|e| e.segment).collect();
+                    v.sort_unstable();
+                    v.dedup();
+                    v
+                };
+                let mut picked_edge = false;
+                let mut settings_changed = false;
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::t("Edge banding"));
                     if let Some(pick) = editors::choose_edge(
@@ -4464,45 +4550,43 @@ impl App {
                             cmds.push(("edge.use", json!({ "name": name })));
                         }
                         *edge = pick.name;
+                        picked_edge = true;
                     }
-                    ui.checkbox(clip, crate::i18n::t("Trim"));
-                    crate::expr::add(ui, allowance, |d| {
+                    settings_changed |=
+                        ui.checkbox(clip, crate::i18n::t("Trim")).changed();
+                    let r = crate::expr::add(ui, allowance, |d| {
                         d.range(0.0..=10.0)
                             .speed(0.1)
                             .prefix(crate::i18n::t("allowance "))
                             .suffix(crate::i18n::t(" mm"))
                     });
+                    settings_changed |= r.changed();
                 });
-                if part.panel.segs.len() == 4 {
-                    let mut banded: Vec<usize> =
-                        part.panel.edges.iter().map(|e| e.segment).collect();
-                    banded.sort_unstable();
-                    banded.dedup();
-                    let mut next = banded.clone();
-                    ui.horizontal(|ui| {
-                        for (segment, label) in
-                            ["Bottom", "Left", "Top", "Right"].iter().enumerate()
-                        {
-                            let mut on = banded.contains(&segment);
-                            if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
-                                if on {
-                                    next.push(segment);
-                                } else {
-                                    next.retain(|&s| s != segment);
-                                }
-                            }
-                        }
-                    });
-                    if next != banded
-                        && let Some(name) = edge
-                            .clone()
-                            .or_else(|| project.edges.first().map(|e| e.name.clone()))
+                if let Some(next) = edge_sides_ui(ui, &part.panel.edges, part.panel.segs.len()) {
+                    if let Some(name) =
+                        edge_name_for_project(&project, edge.as_deref(), &mut cmds)
                     {
                         cmds.push((
                             "part.set",
                             json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } }),
                         ));
                     }
+                } else if (picked_edge || settings_changed)
+                    && !banded.is_empty()
+                    && let Some(name) =
+                        edge_name_for_project(&project, edge.as_deref(), &mut cmds)
+                {
+                    cmds.push((
+                        "part.set",
+                        json!({ "key": part.key, "edges": { "material": name, "segments": banded, "clip": *clip, "allowance": *allowance } }),
+                    ));
+                }
+                if banded.is_empty()
+                    && !project.edges.is_empty()
+                {
+                    ui.weak(crate::i18n::t(
+                        "Choose the banding and mark the edges that carry it",
+                    ));
                 }
                 if edit.and_then(|e| e.edges.as_ref()).is_some()
                     && ui
@@ -4720,23 +4804,36 @@ impl App {
                 if edge.as_ref().is_none_or(|e| {
                     !names.contains(e) && !library_edges.iter().any(|l| &l.name == e)
                 }) {
-                    *edge = names.first().cloned();
+                    *edge = names
+                        .first()
+                        .cloned()
+                        .or_else(|| library_edges.first().map(|l| l.name.clone()));
                 }
             }
-            let edge_summary = p
-                .edges
-                .first()
-                .map(|e| panel::material_name(&e.material).to_string())
-                .unwrap_or_else(|| crate::i18n::t("none"));
+            let banded: Vec<usize> = {
+                let mut v: Vec<usize> = p.edges.iter().map(|e| e.segment).collect();
+                v.sort_unstable();
+                v.dedup();
+                v
+            };
+            let edge_summary = if p.edges.is_empty() {
+                crate::i18n::t("none")
+            } else {
+                format!(
+                    "{} · {}",
+                    panel::material_name(&p.edges[0].material),
+                    crate::i18n::t(format!("{} sides", banded.len()))
+                )
+            };
             egui::CollapsingHeader::new(
                 egui::RichText::new(format!(
                     "{} · {edge_summary}",
-                    crate::i18n::t("Edge facing")
+                    crate::i18n::t("Edge banding")
                 ))
                 .strong(),
             )
             .id_salt("prop_edge")
-            .default_open(false)
+            .default_open(true)
             .show(ui, |ui| {
                 let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();
                 let library_edges = design::catalog::load_edges();
@@ -4744,29 +4841,71 @@ impl App {
                     ui.weak(crate::i18n::t("Add edge banding in the “Project” panel."));
                 }
                 let (edge, clip, allowance) = &mut self.edging;
+                let mut picked_edge = false;
+                let mut settings_changed = false;
                 ui.horizontal(|ui| {
-                    if let Some(p) =
-                        editors::choose_edge(ui, "edging", edge.as_deref(), &project, false)
-                    {
-                        // A library banding is copied into the project first: the parts use their own copies.
-                        if p.import
-                            && let Some(name) = &p.name
+                    if let Some(pick) = editors::choose_edge(
+                        ui,
+                        "edging_panel",
+                        edge.as_deref(),
+                        &project,
+                        false,
+                    ) {
+                        if pick.import
+                            && let Some(name) = &pick.name
                         {
                             cmds.push(("edge.use", json!({ "name": name })));
                         }
-                        *edge = p.name;
+                        *edge = pick.name;
+                        picked_edge = true;
                     }
-                    ui.checkbox(clip, crate::i18n::t("Trim"))
+                    settings_changed |= ui
+                        .checkbox(clip, crate::i18n::t("Trim"))
                         .on_hover_text(crate::i18n::t(
                             "Blank reduced by the banding thickness: the part size is finished size",
-                        ));
-                    crate::expr::add(ui, allowance, |d| {
+                        ))
+                        .changed();
+                    let r = crate::expr::add(ui, allowance, |d| {
                         d.range(0.0..=10.0)
                             .speed(0.1)
                             .prefix(crate::i18n::t("allowance "))
                             .suffix(crate::i18n::t(" mm"))
                     });
+                    settings_changed |= r.changed();
                 });
+                if let Some(next) = edge_sides_ui(ui, &p.edges, fp.segs.len()) {
+                    let removed: Vec<usize> =
+                        banded.iter().copied().filter(|s| !next.contains(s)).collect();
+                    if !removed.is_empty() {
+                        cmds.push((
+                            "panel.edge",
+                            json!({ "id": fp.id, "segments": removed, "edge": null }),
+                        ));
+                    }
+                    if !next.is_empty()
+                        && let Some(name) =
+                            edge_name_for_project(&project, edge.as_deref(), &mut cmds)
+                    {
+                        cmds.push((
+                            "panel.edge",
+                            json!({ "id": fp.id, "segments": next, "edge": name, "clip": *clip, "allowance": *allowance }),
+                        ));
+                    }
+                } else if (picked_edge || settings_changed)
+                    && !banded.is_empty()
+                    && let Some(name) =
+                        edge_name_for_project(&project, edge.as_deref(), &mut cmds)
+                {
+                    cmds.push((
+                        "panel.edge",
+                        json!({ "id": fp.id, "segments": banded, "edge": name, "clip": *clip, "allowance": *allowance }),
+                    ));
+                }
+                if banded.is_empty() && (!names.is_empty() || !library_edges.is_empty()) {
+                    ui.weak(crate::i18n::t(
+                        "Choose the banding and mark the edges that carry it",
+                    ));
+                }
             });
             let contour_summary = crate::i18n::t(match self.contour_tool.0 {
                 ContourTool::Edge => "Edge banding",
@@ -4863,18 +5002,6 @@ impl App {
                         }
                     });
                 }
-                let all: Vec<usize> = (0..fp.segs.len()).collect();
-                ui.horizontal(|ui| {
-                    if ui.button(crate::i18n::t("All edges")).clicked() {
-                        cmds.push(("panel.edge", json!({ "id": fp.id, "segments": all, "edge": edge, "clip": clip, "allowance": allowance })));
-                    }
-                    if ui.button(crate::i18n::t("Remove from all")).clicked() {
-                        cmds.push((
-                            "panel.edge",
-                            json!({ "id": fp.id, "segments": all, "edge": null }),
-                        ));
-                    }
-                });
                 let (tool, size) = self.contour_tool;
                 if let Some(c) = editors::contour_view(ui, &fp.segs, &fp.edges, 260.0) {
                     match (tool, c.segment, c.vertex) {

@@ -2092,8 +2092,8 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let name = if a.name.is_empty() {
         match a.plane {
             Plane::Front => crate::i18n::t(format!("Front {id}")),
-            Plane::Horizontal => crate::i18n::t(format!("Horizontal {id}")),
-            Plane::Vertical => crate::i18n::t(format!("Vertical {id}")),
+            Plane::Horizontal => crate::i18n::t("Shelf"),
+            Plane::Vertical => crate::i18n::t("Partition"),
         }
     } else {
         a.name

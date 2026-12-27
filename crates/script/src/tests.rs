@@ -45,7 +45,7 @@ fn old_api_creates_and_edits_panels() {
         r.log,
         vec![
             "Back 600 400 16 Chipboard 16",
-            "Vertical 2 500 700 16 Chipboard 16",
+            "Partition 500 700 16 Chipboard 16",
             "edges 4 true 2000"
         ]
     );
