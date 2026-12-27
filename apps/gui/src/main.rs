@@ -1130,6 +1130,12 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
         })
     };
     if let Some(c) = project.cabinets.iter().find(|c| c.id == id) {
+        if role == "back" {
+            return Ok(vec![(
+                "cabinet.set",
+                json!({ "id": id, "back": null, "back_groove": null }),
+            )]);
+        }
         if let Some(uid) = role
             .strip_prefix("shelf:")
             .and_then(|x| x.parse::<u32>().ok())
@@ -1180,12 +1186,15 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }),
             )]);
         }
-        return Err(format!(
-            "“{}” is the carcass: change the cabinet parameters",
+        return Err(crate::i18n::t(format!(
+            "“{}” is the carcass: change the cabinet parameters or use “Explode into panels”",
             part.panel.name
-        ));
+        )));
     }
     if let Some(c) = project.corners.iter().find(|c| c.id == id) {
+        if matches!(role, "back-x" | "back-z") {
+            return Ok(vec![("corner.set", json!({ "id": id, "back": null }))]);
+        }
         if let Some(uid) = role
             .strip_prefix("shelf:")
             .and_then(|x| x.parse::<u32>().ok())
@@ -6255,6 +6264,62 @@ mod tests {
             cmds[0].1["doors"],
             json!(1),
             "one door goes, the cabinet stays"
+        );
+    }
+
+    #[test]
+    fn deleting_the_back_panel_clears_it_and_keeps_the_other_parts() {
+        let mut s = Session::new(wardrobe_project());
+        let cid = s.project.cabinets[0].id;
+        s.execute("material.add", &json!({ "name": "HDF 3", "thickness": 3 }))
+            .unwrap();
+        s.execute(
+            "cabinet.set",
+            &json!({ "id": cid, "back": "HDF 3", "back_groove": {"offset": 10.0, "depth": 8.0} }),
+        )
+        .unwrap();
+        let project = s.project;
+        let parts = design::build(&project).unwrap();
+        let id = project.cabinets[0].id;
+        let back = parts
+            .iter()
+            .find(|p| p.key == format!("{id}:back"))
+            .expect("the wardrobe has a back panel");
+        let cmds = delete_cmds(&project, back).unwrap();
+        assert_eq!(cmds[0].0, "cabinet.set");
+        assert_eq!(cmds[0].1["back"], json!(null));
+        let shelves = parts
+            .iter()
+            .filter(|p| p.key.starts_with(&format!("{id}:shelf:")))
+            .count();
+        let partitions = parts
+            .iter()
+            .filter(|p| p.key.starts_with(&format!("{id}:partition:")))
+            .count();
+        let mut s = Session::new(project);
+        for (cmd, p) in cmds {
+            s.execute(cmd, &p).unwrap();
+        }
+        let after = design::build(&s.project).unwrap();
+        assert!(
+            after.iter().all(|p| p.key != format!("{id}:back")),
+            "the back panel is gone"
+        );
+        assert_eq!(
+            after
+                .iter()
+                .filter(|p| p.key.starts_with(&format!("{id}:shelf:")))
+                .count(),
+            shelves,
+            "shelves stay"
+        );
+        assert_eq!(
+            after
+                .iter()
+                .filter(|p| p.key.starts_with(&format!("{id}:partition:")))
+                .count(),
+            partitions,
+            "partitions stay"
         );
     }
 
