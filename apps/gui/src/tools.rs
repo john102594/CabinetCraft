@@ -695,11 +695,16 @@ impl App {
             return;
         };
         let project = &s.project;
-        // Manufacturing methods come from the global library; the project keeps a copy when one is used.
-        let methods: Vec<String> = design::methods::load()
+        // Manufacturing methods come from the project and the global library; the project keeps a copy when one is used.
+        let mut methods: Vec<String> = design::methods::load()
             .into_iter()
             .map(|m| m.name)
             .collect();
+        for name in project.methods.iter().map(|m| m.name.clone()) {
+            if !methods.contains(&name) {
+                methods.push(name);
+            }
+        }
         let a = &mut nc.args;
         let num = |a: &Value, k: &str| a.get(k).and_then(Value::as_f64).unwrap_or(0.0);
         let (mut open, mut create) = (true, false);

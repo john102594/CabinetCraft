@@ -117,6 +117,11 @@ pub struct State {
     height: f64,
     depth: f64,
     material: String,
+    /// Manufacturing method of a new cabinet or corner unit; none — no method.
+    method: Option<String>,
+    /// Names of the library methods offered in the form, loaded once when the part form opens.
+    methods: Vec<String>,
+    methods_loaded: bool,
     /// Index of the applied template: 0 is Custom, then `design::templates::all()`.
     template: usize,
     /// How a basic or with-doors cabinet is fixed in the room.
@@ -157,6 +162,9 @@ impl Default for State {
             height: 720.0,
             depth: 560.0,
             material: String::new(),
+            method: None,
+            methods: Vec::new(),
+            methods_loaded: false,
             template: 0,
             mount: MountKind::Standing,
             thickness: 18.0,
@@ -308,6 +316,19 @@ impl State {
         self.materials_loaded = true;
     }
 
+    /// Loads the method library once and preselects its default for the new furniture.
+    fn ensure_methods(&mut self) {
+        if self.methods_loaded {
+            return;
+        }
+        self.methods = design::methods::load()
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+        self.method = design::methods::default_name();
+        self.methods_loaded = true;
+    }
+
     fn create_part(&self, path: &Path) -> Result<(), String> {
         if self.width < 100.0 || self.height < 100.0 || self.depth < 50.0 {
             return Err("width and height must be at least 100 mm, depth at least 50 mm".into());
@@ -361,6 +382,10 @@ impl State {
                 if self.back {
                     corner["back"] = json!(self.material.trim());
                 }
+                corner["method"] = match &self.method {
+                    Some(name) => json!(name),
+                    None => json!(null),
+                };
                 design::methods::fill_default("corner.add", &mut corner);
                 s.execute("corner.add", &corner)?;
             }
@@ -411,6 +436,10 @@ impl State {
                     };
                     cabinet["drawers"] = json!(heights);
                 }
+                cabinet["method"] = match &self.method {
+                    Some(name) => json!(name),
+                    None => json!(null),
+                };
                 design::methods::fill_default("cabinet.add", &mut cabinet);
                 s.execute("cabinet.add", &cabinet)?;
             }
@@ -655,6 +684,34 @@ impl State {
                                             ui.end_row();
                                         }
                                     }
+                                }
+                                if matches!(
+                                    self.part_kind,
+                                    PartKind::Basic | PartKind::WithDoors | PartKind::Corner
+                                ) {
+                                    self.ensure_methods();
+                                    let label = ui
+                                        .label(crate::i18n::t("Method"))
+                                        .on_hover_text(crate::i18n::t(
+                                            "Manufacturing method: panel priority, drawer rules and gola profile",
+                                        ));
+                                    let methods = self.methods.clone();
+                                    let selected =
+                                        self.method.clone().unwrap_or_else(|| "—".to_string());
+                                    let resp = egui::ComboBox::from_id_salt("new_doc_method")
+                                        .selected_text(selected)
+                                        .show_ui(ui, |ui| {
+                                            ui.selectable_value(&mut self.method, None, "—");
+                                            for name in &methods {
+                                                ui.selectable_value(
+                                                    &mut self.method,
+                                                    Some(name.clone()),
+                                                    name,
+                                                );
+                                            }
+                                        });
+                                    resp.response.labelled_by(label.id);
+                                    ui.end_row();
                                 }
                                 let label = ui.label(crate::i18n::t("Material"));
                                 ui.horizontal(|ui| {

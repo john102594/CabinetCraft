@@ -142,7 +142,10 @@ The **Libraries** menu is the first menu:
 - **Manufacturing methods…** opens the neighbouring global library of cabinet-building rules. The window's
   **Default for new cabinets** selector marks the method new cabinets, wall units and corner units use when
   no other is chosen; without a mark a method named “Standard”/“Estándar” is the default. The method is
-  copied into the project as usual, so the file opens the same elsewhere.
+  copied into the project as usual, so the file opens the same elsewhere. When **Save library** changes
+  a method that furniture of the open project applies, a dialog lists the cabinets and corner units and
+  asks whether to update them to the new rules: accepting replaces the project's copy (`method.apply`)
+  and moves the gola flag with the method; declining keeps the old copy.
 - **Sub-methods ▸** is a disabled placeholder until the assembly editor exists.
 
 Saving in a library window writes the library file. New, Duplicate and Delete operate on the library only; a

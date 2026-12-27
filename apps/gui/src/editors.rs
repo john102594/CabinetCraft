@@ -379,6 +379,25 @@ pub fn corner_editor(ui: &mut egui::Ui, project: &Project, c: &design::Corner, c
             set("fastener", json!(v));
         }
         ui.end_row();
+        caption(ui, "Method")
+            .on_hover_text(crate::i18n::t("Manufacturing method of this corner unit"));
+        let mut method_names: Vec<String> =
+            project.methods.iter().map(|m| m.name.clone()).collect();
+        for name in design::methods::load().into_iter().map(|m| m.name) {
+            if !method_names.contains(&name) {
+                method_names.push(name);
+            }
+        }
+        if let Some(v) = choose(
+            ui,
+            ("corner_method", id),
+            c.method.as_deref(),
+            &method_names,
+            true,
+        ) {
+            set("method", json!(v));
+        }
+        ui.end_row();
         for (key, label, value, banding) in [
             ("material", "Material", Some(c.material.as_str()), false),
             (

@@ -974,9 +974,39 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .into_iter()
                 .find(|m| m.name == name)
                 .ok_or_else(|| format!("no method “{name}” in the library"))?;
+            let old_gola = pr
+                .methods
+                .iter()
+                .find(|x| x.name == m.name)
+                .map(|x| x.gola.is_some());
             match pr.methods.iter_mut().find(|x| x.name == m.name) {
                 Some(slot) => *slot = m.clone(),
                 None => pr.methods.push(m.clone()),
+            }
+            // A library change that adds or removes the gola profile moves the furniture that followed it.
+            let new_gola = m.gola.is_some();
+            if let Some(old_gola) = old_gola
+                && old_gola != new_gola
+            {
+                let name = m.name.as_str();
+                for c in pr
+                    .cabinets
+                    .iter_mut()
+                    .filter(|c| c.method.as_deref() == Some(name))
+                {
+                    if c.gola == old_gola {
+                        c.gola = new_gola;
+                    }
+                }
+                for c in pr
+                    .corners
+                    .iter_mut()
+                    .filter(|c| c.method.as_deref() == Some(name))
+                {
+                    if c.gola == old_gola {
+                        c.gola = new_gola;
+                    }
+                }
             }
             return Ok(json!({ "method": m, "revision": m.revision() }));
         }
@@ -1150,6 +1180,16 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 c.name = crate::i18n::t(format!("Cabinet {id}"));
             }
             ensure_method(pr, c.method.as_deref())?;
+            // A new cabinet using a method with a gola profile starts handleless unless gola was given.
+            if p.get("gola").is_none()
+                && let Some(gola) = c
+                    .method
+                    .as_deref()
+                    .and_then(|name| pr.methods.iter().find(|m| m.name == name))
+                    .map(|m| m.gola.is_some())
+            {
+                c.gola = gola;
+            }
             ensure_hardware(
                 pr,
                 c.hinge.as_deref(),
@@ -1410,6 +1450,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "corner.add" | "corner.set" | "corner.remove" => {
             let id = pr.next_id();
+            let method_changed = cmd == "corner.add" || p.get("method").is_some();
+            let gola_given = p.get("gola").is_some();
             let out = item(&mut pr.corners, id, cmd, p, "Corner unit")?;
             if cmd != "corner.remove" {
                 let cid = if cmd == "corner.add" {
@@ -1428,6 +1470,17 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 };
                 ensure_method(pr, method.as_deref())?;
                 ensure_hardware(pr, None, None, hardware.as_deref())?;
+                // Selecting a method applies its gola profile unless gola was given explicitly.
+                if method_changed
+                    && !gola_given
+                    && let Some(gola) = method
+                        .as_deref()
+                        .and_then(|name| pr.methods.iter().find(|m| m.name == name))
+                        .map(|m| m.gola.is_some())
+                    && let Some(c) = pr.corners.iter_mut().find(|c| c.id == cid)
+                {
+                    c.gola = gola;
+                }
             }
             return Ok(out);
         }

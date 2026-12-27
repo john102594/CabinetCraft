@@ -1366,6 +1366,8 @@ struct App {
     method_list: Vec<design::Method>,
     /// Method new cabinets use when the dialog leaves the choice open.
     method_default: Option<String>,
+    /// Methods changed in the library that are applied to furniture of the open document.
+    method_update: Option<Vec<MethodUpdate>>,
     /// "Bibliotecas" windows (board materials and edge bandings of this machine).
     catalog: catalog::State,
     /// The active selection-modifying tool (the "Tools" palette).
@@ -1454,6 +1456,58 @@ struct App {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct GuideTool;
 
+/// A method edited in the library that is applied to furniture of the open document.
+#[derive(Clone, Debug)]
+struct MethodUpdate {
+    method: String,
+    furniture: Vec<String>,
+}
+
+/// Methods whose rules changed in the library and that apply to furniture of the project:
+/// the names of the cabinets and corner units that use it. A project copy already matching the
+/// library, or a method no furniture uses, asks nothing.
+fn method_updates(
+    old: &[design::Method],
+    new: &[design::Method],
+    project: &Project,
+) -> Vec<MethodUpdate> {
+    use crate::i18n::t;
+    let mut updates = Vec::new();
+    for m in new {
+        let library_changed = old
+            .iter()
+            .find(|o| o.name == m.name)
+            .is_none_or(|o| o.revision() != m.revision());
+        if !library_changed {
+            continue;
+        }
+        let Some(copy) = project.methods.iter().find(|p| p.name == m.name) else {
+            continue;
+        };
+        if copy.revision() == m.revision() {
+            continue;
+        }
+        let mut furniture = Vec::new();
+        for c in &project.cabinets {
+            if c.method.as_deref() == Some(m.name.as_str()) {
+                furniture.push(format!("{} “{}”", t("Cabinet"), c.name));
+            }
+        }
+        for c in &project.corners {
+            if c.method.as_deref() == Some(m.name.as_str()) {
+                furniture.push(format!("{} “{}”", t("Corner unit"), c.name));
+            }
+        }
+        if !furniture.is_empty() {
+            updates.push(MethodUpdate {
+                method: m.name.clone(),
+                furniture,
+            });
+        }
+    }
+    updates
+}
+
 /// The part library folders window: roots being edited and the last result.
 pub(crate) struct LibraryFolders {
     pub open: bool,
@@ -1506,6 +1560,7 @@ impl Default for App {
             methods: false,
             method_list: Vec::new(),
             method_default: None,
+            method_update: None,
             catalog: catalog::State::default(),
             new_material: NewMaterial {
                 name: crate::i18n::t("Chipboard 16"),
@@ -3234,6 +3289,7 @@ impl eframe::App for App {
         self.script_window(&ctx);
         self.problems_window(&ctx);
         self.methods_window(&ctx);
+        self.method_update_window(&ctx);
         self.catalog_windows(&ctx);
         self.hardware_ui.window(&ctx);
         self.render_settings_window(&ctx);
@@ -6117,17 +6173,73 @@ impl App {
             });
         });
         if save {
+            let before = design::methods::load();
             let default = self
                 .method_default
                 .clone()
                 .filter(|n| self.method_list.iter().any(|m| &m.name == n));
             self.method_default = default.clone();
             match design::methods::save_with_default(&self.method_list, default.as_deref()) {
-                Ok(()) => self.status = t("Methods saved"),
+                Ok(()) => {
+                    self.status = t("Methods saved");
+                    if self.aux_tab.is_none()
+                        && let Some(s) = &self.session
+                    {
+                        let updates = method_updates(&before, &self.method_list, &s.project);
+                        if !updates.is_empty() {
+                            self.method_update = Some(updates);
+                        }
+                    }
+                }
                 Err(e) => self.status = e,
             }
         }
         self.methods = open;
+    }
+
+    /// Asks whether to refresh the open document's copy of the methods changed in the library.
+    fn method_update_window(&mut self, ctx: &egui::Context) {
+        use crate::i18n::t;
+        let Some(updates) = self.method_update.clone() else {
+            return;
+        };
+        let mut choice: Option<bool> = None;
+        egui::Window::new(t("Method changed in the library"))
+            .id(egui::Id::new("method_update_window"))
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.label(t(
+                    "These methods changed and are applied to furniture in this project:",
+                ));
+                for u in &updates {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(&u.method);
+                        ui.label(format!("— {}", u.furniture.join(", ")));
+                    });
+                }
+                ui.add_space(4.0);
+                ui.label(t("Update the furniture to the new rules?"));
+                ui.horizontal(|ui| {
+                    if ui.button(t("Update furniture")).clicked() {
+                        choice = Some(true);
+                    }
+                    if ui.button(t("Keep current")).clicked() {
+                        choice = Some(false);
+                    }
+                });
+            });
+        match choice {
+            Some(true) => {
+                self.method_update = None;
+                for update in updates {
+                    self.exec("method.apply", json!({ "name": update.method }));
+                }
+            }
+            Some(false) => self.method_update = None,
+            None => {}
+        }
     }
 
     /// `--screenshot file.png`: after a few frames save the window and exit.
@@ -6199,7 +6311,8 @@ mod tests {
     }
 
     use super::{
-        Project, Session, delete_cmds, design, free_name, json, render_options, render_path,
+        Project, Session, delete_cmds, design, free_name, json, method_updates, render_options,
+        render_path,
     };
     use crate::settings::{RenderSettings, RenderView};
 
@@ -6509,6 +6622,73 @@ mod tests {
         let cmds = delete_cmds(&s.project, tree).unwrap();
         assert_eq!(cmds[0].0, "object.remove");
         assert_eq!(cmds[0].1["ids"], json!([pid]));
+    }
+
+    /// Only methods changed in the library that the project applies and whose copy is old ask to update.
+    #[test]
+    fn method_updates_asks_only_for_changed_methods_in_use() {
+        use design::{Method, Priority};
+        let mut project = wardrobe_project();
+        let old = vec![
+            Method {
+                name: "Estándar".into(),
+                ..Default::default()
+            },
+            Method {
+                name: "Gola 25".into(),
+                ..Default::default()
+            },
+            Method {
+                name: "Sin uso".into(),
+                ..Default::default()
+            },
+        ];
+        project.methods = old.clone();
+        project.cabinets[0].method = Some("Estándar".into());
+        project.corners.push(design::Corner {
+            id: 50,
+            name: "Rincón".into(),
+            position: [0.0, 0.0, 0.0],
+            width_x: 900.0,
+            width_z: 900.0,
+            height: 720.0,
+            depth: 560.0,
+            material: "Chipboard White 16".into(),
+            edge: None,
+            plinth: 0.0,
+            back: None,
+            shelves: Vec::new(),
+            shelf_ids: Vec::new(),
+            doors: false,
+            door_material: None,
+            door_gap: 1.5,
+            method: Some("Estándar".into()),
+            gola: false,
+            style: design::DoorStyle::Flat,
+            handle: design::HandleKind::None,
+            handle_length: 128.0,
+            handle_position: design::HandlePosition::Top,
+            handle_hardware: None,
+            fastener: None,
+        });
+        let mut new = old.clone();
+        new[0].priority = Priority::TopBottom;
+        new[1].gola = Some(design::Gola::default());
+        let updates = method_updates(&old, &new, &project);
+        assert_eq!(updates.len(), 1, "only Estándar is applied and changed");
+        assert_eq!(updates[0].method, "Estándar");
+        assert_eq!(updates[0].furniture.len(), 2, "cabinet and corner unit");
+        assert!(updates[0].furniture[0].contains(&project.cabinets[0].name));
+        assert!(updates[0].furniture[1].contains("Rincón"));
+        // Once the project copy is current, saving again asks nothing.
+        project.methods[0] = new[0].clone();
+        assert!(method_updates(&old, &new, &project).is_empty());
+        // A method nobody applies or one whose rules did not change never asks.
+        project.methods[1] = old[1].clone();
+        project.cabinets[0].method = None;
+        project.corners[0].method = Some("Gola 25".into());
+        let same = method_updates(&old, &old, &project);
+        assert!(same.is_empty());
     }
 
     #[test]

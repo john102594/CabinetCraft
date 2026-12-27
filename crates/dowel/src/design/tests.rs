@@ -5600,6 +5600,94 @@ fn new_furniture_follows_the_library_default_method() {
     methods::save_with_default(&[], None).unwrap();
 }
 
+/// A new cabinet or corner unit using a method with gola starts handleless; changing or refreshing
+/// the method keeps the gola flag in step with the method.
+#[test]
+fn method_selection_and_refresh_sync_the_gola_profile() {
+    let _library = library_lock();
+    let gola = Method {
+        name: "Gola 25 test".into(),
+        gola: Some(Gola::default()),
+        ..Default::default()
+    };
+    let plain = Method {
+        name: "Plain test".into(),
+        priority: Priority::TopBottom,
+        ..Default::default()
+    };
+    methods::save_with_default(&[gola.clone(), plain.clone()], None).unwrap();
+
+    let mut s = Session::new(Project::new("Method gola"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18}))
+        .unwrap();
+    // A new cabinet with a gola method, no explicit gola flag, starts with the profile.
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 720, "depth": 560, "material": "Board",
+                "doors": 1, "method": "Gola 25 test"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert!(
+        c.gola,
+        "the method's gola profile is enabled on the new cabinet"
+    );
+    assert!(s.project.methods.iter().any(|m| m.name == "Gola 25 test"));
+    // A new corner unit does the same; changing its method updates the flag.
+    let cid = s
+        .execute(
+            "corner.add",
+            &json!({
+                "width_x": 900, "width_z": 900, "height": 720, "depth": 560,
+                "material": "Board", "doors": true, "method": "Gola 25 test"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let corner = s.project.corners.iter().find(|c| c.id == cid).unwrap();
+    assert!(
+        corner.gola,
+        "the method's gola profile is enabled on the new corner unit"
+    );
+    s.execute("corner.set", &json!({"id": cid, "method": "Plain test"}))
+        .unwrap();
+    let corner = s.project.corners.iter().find(|c| c.id == cid).unwrap();
+    assert!(
+        !corner.gola,
+        "switching to a method without gola turns it off"
+    );
+    // Refresh the project copy from the library: removing gola from the method follows in the cabinet.
+    let mut no_gola = gola.clone();
+    no_gola.gola = None;
+    methods::save_with_default(&[no_gola, plain.clone()], None).unwrap();
+    s.execute("method.apply", &json!({"name": "Gola 25 test"}))
+        .unwrap();
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert!(!c.gola, "the method refresh updates the cabinet gola flag");
+    assert_eq!(
+        s.project
+            .methods
+            .iter()
+            .find(|m| m.name == "Gola 25 test")
+            .unwrap()
+            .gola,
+        None
+    );
+    // Adding gola back in the library enables it again on refresh.
+    methods::save_with_default(&[gola, plain], None).unwrap();
+    s.execute("method.apply", &json!({"name": "Gola 25 test"}))
+        .unwrap();
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert!(c.gola);
+    methods::save_with_default(&[], None).unwrap();
+}
+
 /// Without overrides the method-level rule decides, unchanged.
 #[test]
 fn joint_priority_without_overrides_follows_the_method() {

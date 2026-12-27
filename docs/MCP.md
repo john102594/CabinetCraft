@@ -69,7 +69,9 @@ A cabinet's `door_edge` (or `cabinet.set {door_edge}`) gives the door leaves the
 to the cabinet `edge` when unset. `method.list` returns `{methods, default}`; `method.default {name|null}` marks or
 clears the method new cabinets, wall units and corner units take when a `cabinet.add` or `corner.add` command
 leaves `method` out (pass `"method": null` to opt out). Without a mark, a method named “Standard”/“Estándar” is
-the default; the methods window has the same selector.
+the default; the methods window has the same selector. A new cabinet or corner unit using a method with a gola
+profile starts handleless unless `gola` is given; refreshing the project copy with `method.apply` / `method.use`
+moves the gola flag of furniture that followed the old setting when the profile is added or removed.
 
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.
