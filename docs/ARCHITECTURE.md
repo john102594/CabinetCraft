@@ -58,6 +58,14 @@ reset action for overrides); read-only part data lives in a collapsed `Details` 
 editable parameters are grouped in collapsible sections with the current values in their titles
 (`Part`, `Cabinet`/`Corner unit`/`Countertop`/`Panel`, `Edge facing`, `Contour`, `Priority and oversize`).
 
+In a project document (`.cabprj`) the Instances tab keeps the same narrow left column: the upper part
+holds Add model and `In the project`, and a resizable bottom part holds the selected instance's
+Properties, leaving the center to the 3D view and the right side to the AI chat. Project name, client
+and notes are edited from the `Project parameters` dialog instead of an always-visible header. The
+render document (`.cabredr`) puts its settings in a narrow left sidebar with the interactive 3D
+preview in the center. The drawing document workspace (`.cabdraw`) is hidden from the GUI for now
+(its core format, CLI, MCP and part/project drawing exports remain).
+
 ## Cutting engine
 
 `nest.rs` holds the part, sheet and layout types and a greedy guillotine heuristic. `nest_opt.rs`

@@ -41,6 +41,11 @@ struct PlanItem {
     hi3: [f64; 3],
 }
 
+/// A numeric field edit is finished: drag released or typed from the keyboard.
+fn edit_done(r: &egui::Response) -> bool {
+    r.drag_stopped() || (r.changed() && !r.dragged())
+}
+
 /// New position for an instance dragged in 3D: the floor axes snap to the 10 mm grid used by the
 /// plan, the height follows a height drag and is kept otherwise (the viewport moves one axis).
 fn dragged_position(position: [f64; 3], delta: [f64; 3], snap: bool) -> [f64; 3] {
@@ -127,6 +132,8 @@ pub struct State {
     pub doc: Assembly,
     pub path: PathBuf,
     pub dirty: bool,
+    /// Whether the "Project parameters" dialog is open.
+    params_open: bool,
     tab: Tab,
     selected: Option<u32>,
     /// Further instances selected with Ctrl+click; `selected` stays the primary one.
@@ -194,6 +201,7 @@ impl State {
             doc,
             path: path.to_path_buf(),
             dirty: false,
+            params_open: false,
             tab: Tab::Instances,
             selected: None,
             selected_more: Vec::new(),
@@ -476,7 +484,13 @@ impl State {
         self.status = self.doc.source_status();
         self.groups = self.doc.cut_groups().unwrap_or_default();
         self.budget = self.doc.budget().ok();
-        self.parts = self.doc.parts().unwrap_or_default();
+        self.parts = match self.doc.parts() {
+            Ok(parts) => parts,
+            Err(e) => {
+                self.error = Some(e);
+                Vec::new()
+            }
+        };
         self.revision += 1;
         self.plan.clear();
         for i in &self.doc.instances {
@@ -550,28 +564,56 @@ impl State {
         self.exec(cmd, args);
     }
 
-    fn instances(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
-        ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("Project"));
-            if ui.text_edit_singleline(&mut self.doc.name).changed() {
-                self.dirty = true;
-            }
-            ui.label(crate::i18n::t("Client"));
-            if ui.text_edit_singleline(&mut self.doc.client).changed() {
-                self.dirty = true;
-            }
-        });
-        ui.horizontal(|ui| {
-            if ui.button(crate::i18n::t("Save")).clicked() {
-                self.save();
-            }
-            ui.label(self.path.display().to_string());
-            if self.dirty {
-                ui.colored_label(Color32::from_rgb(220, 160, 60), "*");
-            }
-        });
-        ui.separator();
+    /// Compact dialog to edit project metadata (name, client, notes) through `project.metadata`.
+    fn params_window(&mut self, ctx: &egui::Context) {
+        if !self.params_open {
+            return;
+        }
+        let mut open = true;
+        let mut close = false;
+        egui::Window::new(crate::i18n::t("Project parameters"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(360.0)
+            .show(ctx, |ui| {
+                let mut changed = serde_json::Map::new();
+                crate::editors::props(ui, "project_parameters", |ui| {
+                    crate::editors::field_label(ui, "Name");
+                    if let Some(name) =
+                        crate::editors::text_field(ui, "project_params_name", &self.doc.name)
+                    {
+                        changed.insert("name".to_owned(), serde_json::json!(name));
+                    }
+                    ui.end_row();
+                    crate::editors::field_label(ui, "Client");
+                    if let Some(client) =
+                        crate::editors::text_field(ui, "project_params_client", &self.doc.client)
+                    {
+                        changed.insert("client".to_owned(), serde_json::json!(client));
+                    }
+                    ui.end_row();
+                    crate::editors::field_label(ui, "Notes");
+                    if let Some(notes) =
+                        crate::editors::text_field(ui, "project_params_notes", &self.doc.notes)
+                    {
+                        changed.insert("notes".to_owned(), serde_json::json!(notes));
+                    }
+                    ui.end_row();
+                });
+                if !changed.is_empty() {
+                    self.exec("project.metadata", serde_json::Value::Object(changed));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(crate::i18n::t("Close")).clicked() {
+                        close = true;
+                    }
+                });
+            });
+        self.params_open = open && !close;
+    }
 
+    fn instances(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let changed: Vec<SourceStatus> = self
             .status
             .iter()
@@ -620,23 +662,29 @@ impl State {
         self.instance_tools(ui);
         egui::Panel::left("assembly_models")
             .resizable(true)
-            .default_size(270.0)
-            .size_range(210.0..=430.0)
-            .show(ui, |ui| self.models(ui));
-        egui::Panel::right("assembly_properties")
-            .resizable(true)
-            .default_size(330.0)
-            .size_range(250.0..=500.0)
+            .default_size(285.0)
+            .size_range(250.0..=420.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("assembly_properties")
+                egui::Panel::bottom("assembly_properties")
+                    .resizable(true)
+                    .default_size(320.0)
+                    .size_range(140.0..=520.0)
                     .show(ui, |ui| {
-                        if let Some(id) = self.selected {
-                            self.properties(ui, id);
-                        } else {
-                            ui.label(crate::i18n::t("Select a part to see its properties"));
-                        }
+                        egui::ScrollArea::vertical()
+                            .id_salt("assembly_properties")
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                if let Some(id) = self.selected {
+                                    self.properties(ui, id);
+                                } else {
+                                    ui.label(crate::i18n::t("Select a part to see its properties"));
+                                }
+                            });
                     });
+                egui::ScrollArea::vertical()
+                    .id_salt("assembly_models_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| self.models(ui));
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -693,7 +741,11 @@ impl State {
                             if let Some(owner) = self.parts.get(i).map(|p| p.owner)
                                 && self.doc.instance(owner).is_ok()
                             {
-                                self.select(Some(owner));
+                                if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                                    self.toggle_selection(owner);
+                                } else {
+                                    self.select(Some(owner));
+                                }
                             }
                         }
                         // The viewport previews the drag and reports the whole offset once, on release:
@@ -728,102 +780,109 @@ impl State {
     /// Left panel of the assembly: add a model from a file or the template library, preview it as
     /// a wireframe, and pick an instance already in the project.
     fn models(&mut self, ui: &mut egui::Ui) {
-        ui.heading(crate::i18n::t("Add model"));
-        if ui
-            .button(crate::i18n::t("From file…"))
-            .on_hover_text(crate::i18n::t("A part (.cabprt) or a project (.cabprj)"))
-            .clicked()
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter(
-                    crate::i18n::t("CabinetCraft part"),
-                    &["cabprt", "dcraft", "cabprj"],
-                )
-                .pick_file()
-        {
-            self.pick_candidate(path);
-        }
-        ui.add(
-            egui::TextEdit::singleline(&mut self.lib_search)
-                .hint_text(crate::i18n::t("Search templates"))
-                .desired_width(f32::INFINITY),
-        );
-        let search = self.lib_search.to_lowercase();
-        let rows: Vec<(String, String)> = self
-            .entries
-            .iter()
-            .filter(|e| search.is_empty() || e.name.to_lowercase().contains(&search))
-            .map(|e| (e.path.clone(), e.name.clone()))
-            .collect();
-        // Two templates in different folders can share a name: the folder keeps every row unique
-        // in the accessibility tree, which a desktop agent needs to pick the right one.
-        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for (_, name) in &rows {
-            *seen.entry(name.clone()).or_default() += 1;
-        }
-        egui::ScrollArea::vertical()
-            .id_salt("assembly_templates")
-            .max_height(140.0)
+        // Collapsed by default: with the Properties pane below, the model controls would push
+        // the project list out of the narrow left column. The header still opens them in place.
+        egui::CollapsingHeader::new(egui::RichText::new(crate::i18n::t("Add model")).strong())
+            .id_salt("assembly_add_model")
+            .default_open(false)
             .show(ui, |ui| {
-                if rows.is_empty() {
-                    ui.weak(crate::i18n::t(
-                        "No templates: index a folder in the Library tab",
-                    ));
+                if ui
+                    .button(crate::i18n::t("From file…"))
+                    .on_hover_text(crate::i18n::t("A part (.cabprt) or a project (.cabprj)"))
+                    .clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .add_filter(
+                            crate::i18n::t("CabinetCraft part"),
+                            &["cabprt", "dcraft", "cabprj"],
+                        )
+                        .pick_file()
+                {
+                    self.pick_candidate(path);
                 }
-                for (path, name) in rows {
-                    let label = if seen.get(&name).copied().unwrap_or(0) > 1 {
-                        let folder = Path::new(&path)
-                            .parent()
-                            .and_then(|p| p.file_name())
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        format!("{name} ({folder})")
-                    } else {
-                        name
-                    };
-                    let on = self.model_file.as_deref() == Some(Path::new(&path));
-                    if ui.selectable_label(on, label).clicked() {
-                        self.pick_candidate(PathBuf::from(path));
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.lib_search)
+                        .hint_text(crate::i18n::t("Search templates"))
+                        .desired_width(f32::INFINITY),
+                );
+                let search = self.lib_search.to_lowercase();
+                let rows: Vec<(String, String)> = self
+                    .entries
+                    .iter()
+                    .filter(|e| search.is_empty() || e.name.to_lowercase().contains(&search))
+                    .map(|e| (e.path.clone(), e.name.clone()))
+                    .collect();
+                // Two templates in different folders can share a name: the folder keeps every row unique
+                // in the accessibility tree, which a desktop agent needs to pick the right one.
+                let mut seen: std::collections::HashMap<String, usize> =
+                    std::collections::HashMap::new();
+                for (_, name) in &rows {
+                    *seen.entry(name.clone()).or_default() += 1;
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("assembly_templates")
+                    .max_height(90.0)
+                    .show(ui, |ui| {
+                        if rows.is_empty() {
+                            ui.weak(crate::i18n::t(
+                                "No templates: index a folder in the Library tab",
+                            ));
+                        }
+                        for (path, name) in rows {
+                            let label = if seen.get(&name).copied().unwrap_or(0) > 1 {
+                                let folder = Path::new(&path)
+                                    .parent()
+                                    .and_then(|p| p.file_name())
+                                    .map(|s| s.to_string_lossy().into_owned())
+                                    .unwrap_or_default();
+                                format!("{name} ({folder})")
+                            } else {
+                                name
+                            };
+                            let on = self.model_file.as_deref() == Some(Path::new(&path));
+                            if ui.selectable_label(on, label).clicked() {
+                                self.pick_candidate(PathBuf::from(path));
+                            }
+                        }
+                    });
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 120.0),
+                    egui::Sense::hover(),
+                );
+                let ink = crate::theme::current().text();
+                ui.painter()
+                    .rect_filled(rect, 4.0, ink.gamma_multiply(0.06));
+                match (&self.wire, &self.wire_error) {
+                    (Some((_, boxes)), _) => draw_wire(ui.painter(), rect, boxes, ink),
+                    (None, Some(e)) => {
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            e,
+                            FontId::proportional(12.0),
+                            Color32::from_rgb(230, 110, 110),
+                        );
+                    }
+                    (None, None) => {
+                        ui.painter().text(
+                            rect.center(),
+                            Align2::CENTER_CENTER,
+                            crate::i18n::t("Pick a model to see it here"),
+                            FontId::proportional(12.0),
+                            ink.gamma_multiply(0.6),
+                        );
                     }
                 }
+                ui.add_space(4.0);
+                if ui
+                    .add_enabled(
+                        self.model_file.is_some(),
+                        egui::Button::new(crate::i18n::t("Add to project")),
+                    )
+                    .clicked()
+                {
+                    self.add_candidate();
+                }
             });
-        let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 190.0),
-            egui::Sense::hover(),
-        );
-        let ink = crate::theme::current().text();
-        ui.painter()
-            .rect_filled(rect, 4.0, ink.gamma_multiply(0.06));
-        match (&self.wire, &self.wire_error) {
-            (Some((_, boxes)), _) => draw_wire(ui.painter(), rect, boxes, ink),
-            (None, Some(e)) => {
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    e,
-                    FontId::proportional(12.0),
-                    Color32::from_rgb(230, 110, 110),
-                );
-            }
-            (None, None) => {
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    crate::i18n::t("Pick a model to see it here"),
-                    FontId::proportional(12.0),
-                    ink.gamma_multiply(0.6),
-                );
-            }
-        }
-        ui.add_space(4.0);
-        if ui
-            .add_enabled(
-                self.model_file.is_some(),
-                egui::Button::new(crate::i18n::t("Add to project")),
-            )
-            .clicked()
-        {
-            self.add_candidate();
-        }
         ui.separator();
         ui.label(crate::i18n::t("In the project"));
         let ids: Vec<(u32, String)> = self
@@ -832,23 +891,19 @@ impl State {
             .iter()
             .map(|i| (i.id, i.name.clone()))
             .collect();
-        egui::ScrollArea::vertical()
-            .id_salt("instances")
-            .show(ui, |ui| {
-                for (id, name) in ids {
-                    // The instance id keeps every row unique: several instances share a name.
-                    let label = format!("{name} ({id})");
-                    let on = self.selected == Some(id) || self.selected_more.contains(&id);
-                    if ui.selectable_label(on, label).clicked() {
-                        // Ctrl+click adds to the selection; a plain click keeps the old behavior.
-                        if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
-                            self.toggle_selection(id);
-                        } else {
-                            self.select(Some(id));
-                        }
-                    }
+        for (id, name) in ids {
+            // The instance id keeps every row unique: several instances share a name.
+            let label = format!("{name} ({id})");
+            let on = self.selected == Some(id) || self.selected_more.contains(&id);
+            if ui.selectable_label(on, label).clicked() {
+                // Ctrl+click adds to the selection; a plain click keeps the old behavior.
+                if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                    self.toggle_selection(id);
+                } else {
+                    self.select(Some(id));
                 }
-            });
+            }
+        }
     }
 
     /// Picks a model in the left panel: builds its wireframe preview.
@@ -1011,118 +1066,139 @@ impl State {
         )));
 
         if let Some(c) = &cabinet {
-            let mut w = instance.overrides.width.unwrap_or(c.width);
-            let mut h = instance.overrides.height.unwrap_or(c.height);
-            let mut d = instance.overrides.depth.unwrap_or(c.depth);
-            ui.horizontal(|ui| {
-                crate::editors::field_label(ui, "Width");
-                crate::expr::add(ui, &mut w, |d| d.speed(1.0));
-                crate::editors::field_label(ui, "Height");
-                crate::expr::add(ui, &mut h, |d| d.speed(1.0));
-                crate::editors::field_label(ui, "Depth");
-                crate::expr::add(ui, &mut d, |d| d.speed(1.0));
+            crate::editors::props(ui, ("instance_dimensions", id), |ui| {
+                for (key, label, value) in [
+                    (
+                        "width",
+                        "Width",
+                        instance.overrides.width.unwrap_or(c.width),
+                    ),
+                    (
+                        "height",
+                        "Height",
+                        instance.overrides.height.unwrap_or(c.height),
+                    ),
+                    (
+                        "depth",
+                        "Depth",
+                        instance.overrides.depth.unwrap_or(c.depth),
+                    ),
+                ] {
+                    crate::editors::field_label(ui, label);
+                    if let Some(v) = crate::editors::mm(ui, value, 1.0..=100000.0) {
+                        self.exec("instance.set", serde_json::json!({"id": id, key: v}));
+                    }
+                    ui.end_row();
+                }
             });
-            if ui.button(crate::i18n::t("Apply dimensions")).clicked() {
-                self.exec(
-                    "instance.set",
-                    serde_json::json!({"id": id, "width": w, "height": h, "depth": d}),
-                );
-            }
 
             let materials = instance.materials();
-            for (label, key, current) in [
-                ("Body material", "body", c.material.clone()),
-                (
-                    "Door material",
-                    "door",
-                    c.door_material
-                        .clone()
-                        .unwrap_or_else(|| c.material.clone()),
-                ),
-                ("Back material", "back", c.back.clone().unwrap_or_default()),
-            ] {
-                if key == "back" && c.back.is_none() {
-                    continue;
-                }
-                let mut chosen = current.clone();
-                ui.horizontal(|ui| {
-                    ui.label(crate::i18n::t(label));
+            crate::editors::props(ui, ("instance_materials", id), |ui| {
+                for (label, key, current) in [
+                    ("Body material", "body", c.material.clone()),
+                    (
+                        "Door material",
+                        "door",
+                        c.door_material
+                            .clone()
+                            .unwrap_or_else(|| c.material.clone()),
+                    ),
+                    ("Back material", "back", c.back.clone().unwrap_or_default()),
+                ] {
+                    if key == "back" && c.back.is_none() {
+                        continue;
+                    }
+                    let mut chosen = current.clone();
+                    crate::editors::field_label(ui, label);
                     let shown = if chosen.is_empty() {
                         crate::i18n::t("none")
                     } else {
                         chosen.clone()
                     };
-                    egui::ComboBox::from_id_salt((key, id))
+                    let resp = egui::ComboBox::from_id_salt((key, id))
+                        .width(120.0)
                         .selected_text(shown)
                         .show_ui(ui, |ui| {
                             for m in &materials {
                                 ui.selectable_value(&mut chosen, m.clone(), m);
                             }
                         });
-                });
-                if chosen != current && !chosen.is_empty() {
-                    let field = if key == "body" {
-                        "material"
-                    } else if key == "door" {
-                        "door_material"
-                    } else {
-                        "back_material"
-                    };
-                    self.exec("instance.set", serde_json::json!({"id": id, field: chosen}));
+                    crate::editors::labelled(ui, resp.response);
+                    if chosen != current && !chosen.is_empty() {
+                        let field = if key == "body" {
+                            "material"
+                        } else if key == "door" {
+                            "door_material"
+                        } else {
+                            "back_material"
+                        };
+                        self.exec("instance.set", serde_json::json!({"id": id, field: chosen}));
+                    }
+                    ui.end_row();
                 }
-            }
+            });
         }
 
-        ui.horizontal(|ui| {
-            let mut x = instance.position[0];
-            let mut y = instance.position[1];
-            let mut z = instance.position[2];
-            crate::editors::field_label(ui, "X");
-            crate::expr::add(ui, &mut x, |d| d.speed(10.0));
-            crate::editors::field_label(ui, "Y");
-            crate::expr::add(ui, &mut y, |d| d.speed(10.0));
-            crate::editors::field_label(ui, "Z");
-            crate::expr::add(ui, &mut z, |d| d.speed(10.0));
-            if ui.button(crate::i18n::t("Move")).clicked() {
-                self.exec(
-                    "instance.set",
-                    serde_json::json!({"id": id, "position": [x, y, z]}),
-                );
+        let mut position = instance.position;
+        let mut rotation = instance.rotation;
+        let mut position_changed = false;
+        let mut rotation_changed = false;
+        crate::editors::props(ui, ("instance_transform", id), |ui| {
+            for (k, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                crate::editors::field_label(ui, label);
+                let r = crate::expr::add(ui, &mut position[k], |d| d.speed(10.0));
+                if edit_done(&r) && position[k] != instance.position[k] {
+                    position_changed = true;
+                }
+                ui.end_row();
             }
-            let mut rot = instance.rotation;
-            ui.label(crate::i18n::t("Rotation"));
-            ui.add(egui::DragValue::new(&mut rot).speed(1.0));
-            if ui.button(crate::i18n::t("Rotate")).clicked() {
-                self.exec(
-                    "instance.set",
-                    serde_json::json!({"id": id, "rotation": rot}),
-                );
+            crate::editors::field_label(ui, "Rotation");
+            let r = crate::expr::add(ui, &mut rotation, |d| d.speed(1.0));
+            if edit_done(&r) && rotation != instance.rotation {
+                rotation_changed = true;
             }
+            ui.end_row();
         });
-        ui.horizontal(|ui| {
-            let others: Vec<(u32, String)> = self
-                .doc
-                .instances
-                .iter()
-                .filter(|i| i.id != id)
-                .map(|i| (i.id, i.name.clone()))
-                .collect();
-            if self.join_to == Some(id) {
-                self.join_to = others.first().map(|(i, _)| *i);
+        if position_changed || rotation_changed {
+            let mut args = serde_json::json!({"id": id});
+            if position_changed {
+                args["position"] = serde_json::json!(position);
             }
-            if !others.is_empty() {
-                ui.label(crate::i18n::t("Join to"));
+            if rotation_changed {
+                args["rotation"] = serde_json::json!(rotation);
+            }
+            self.exec("instance.set", args);
+        }
+
+        let others: Vec<(u32, String)> = self
+            .doc
+            .instances
+            .iter()
+            .filter(|i| i.id != id)
+            .map(|i| (i.id, i.name.clone()))
+            .collect();
+        if self.join_to == Some(id) {
+            self.join_to = others.first().map(|(i, _)| *i);
+        }
+        if !others.is_empty() {
+            crate::editors::props(ui, ("instance_join", id), |ui| {
+                crate::editors::field_label(ui, "Join to");
                 let current = self
                     .join_to
                     .and_then(|j| others.iter().find(|(i, _)| *i == j).map(|(_, n)| n.clone()))
                     .unwrap_or_default();
-                egui::ComboBox::from_id_salt(("join_to", id))
+                let resp = egui::ComboBox::from_id_salt(("join_to", id))
+                    .width(140.0)
                     .selected_text(current)
                     .show_ui(ui, |ui| {
                         for (i, n) in &others {
                             ui.selectable_value(&mut self.join_to, Some(*i), n);
                         }
                     });
+                crate::editors::labelled(ui, resp.response);
+                ui.end_row();
+            });
+            ui.horizontal_wrapped(|ui| {
                 for (side, label) in [
                     ("left", "Left"),
                     ("right", "Right"),
@@ -1138,29 +1214,35 @@ impl State {
                         );
                     }
                 }
-            }
-        });
+            });
+        }
         ui.separator();
-        ui.label(crate::i18n::t("Array"));
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::t("Rows"));
-            ui.add(egui::DragValue::new(&mut self.array_rows).range(1..=20));
-            ui.label(crate::i18n::t("Columns"));
-            ui.add(egui::DragValue::new(&mut self.array_cols).range(1..=20));
+        ui.label(egui::RichText::new(crate::i18n::t("Array")).strong());
+        crate::editors::props(ui, ("instance_array", id), |ui| {
+            crate::editors::field_label(ui, "Rows");
+            let resp = ui.add(egui::DragValue::new(&mut self.array_rows).range(1..=20));
+            crate::editors::labelled(ui, resp);
+            ui.end_row();
+            crate::editors::field_label(ui, "Columns");
+            let resp = ui.add(egui::DragValue::new(&mut self.array_cols).range(1..=20));
+            crate::editors::labelled(ui, resp);
+            ui.end_row();
             crate::editors::field_label(ui, "dX");
             crate::expr::add(ui, &mut self.array_dx, |d| {
                 d.range(-10000.0..=10000.0)
                     .speed(10.0)
                     .suffix(crate::i18n::t(" mm"))
             });
+            ui.end_row();
             crate::editors::field_label(ui, "dZ");
             crate::expr::add(ui, &mut self.array_dz, |d| {
                 d.range(-10000.0..=10000.0)
                     .speed(10.0)
                     .suffix(crate::i18n::t(" mm"))
             });
+            ui.end_row();
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button(crate::i18n::t("Create array")).clicked() {
                 self.exec(
                     "instance.array",
@@ -1170,16 +1252,16 @@ impl State {
             if ui.button(crate::i18n::t("Duplicate")).clicked() {
                 // The copy lands right next to the source, along X.
                 let offset = instance.bounds().ok().flatten().map_or(0.0, |(lo, hi)| hi[0] - lo[0]);
-                let mut position = instance.position;
-                position[0] += offset;
-                if let Some(v) = self.exec_value("instance.duplicate", serde_json::json!({"id": id, "position": position}))
+                let mut copy_position = instance.position;
+                copy_position[0] += offset;
+                if let Some(v) = self.exec_value("instance.duplicate", serde_json::json!({"id": id, "position": copy_position}))
                     && let Some(new) = v.get("id").and_then(serde_json::Value::as_u64)
                 {
                     self.select(Some(new as u32));
                 }
             }
         });
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if instance.overrides.is_empty() {
                 ui.label(crate::i18n::t(
                     "No overrides: the source snapshot is used as saved",
@@ -1875,6 +1957,9 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
             if ui.button(crate::i18n::t("Save")).clicked() {
                 state.save();
             }
+            if ui.button(crate::i18n::t("Project parameters…")).clicked() {
+                state.params_open = true;
+            }
             if ui.button(crate::i18n::t("Check clearances")).on_hover_text(crate::i18n::t("Doors that cannot swing and drawers that cannot pull out because a wall or another instance is in the way")).clicked() {
                 match state.doc.clearance(1.0) {
                     Ok(v) if v.is_empty() => {
@@ -1891,10 +1976,6 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
                     }
                 }
             }
-            let statuses: Vec<String> = state.status.iter().filter(|s| s.state != SourceState::Current).map(|s| format!("{}: {}", s.name, s.state.as_str())).collect();
-            if !statuses.is_empty() {
-                ui.colored_label(Color32::from_rgb(220, 170, 70), statuses.join(" · "));
-            }
         });
     });
     ui.separator();
@@ -1910,6 +1991,8 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
         Tab::Budget => state.budget_ui(ui),
         Tab::Library => state.library_ui(ui),
     }
+    let ctx = ui.ctx().clone();
+    state.params_window(&ctx);
 }
 
 #[cfg(test)]

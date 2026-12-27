@@ -1719,7 +1719,7 @@ impl App {
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(design::DRAWING_EXT))
         {
-            self.open_drawing(path);
+            self.error = Some(crate::i18n::t("The drawing module is disabled"));
             return;
         }
         if path
@@ -1806,7 +1806,7 @@ impl App {
         }
     }
 
-    /// Opens the new-document wizard (part, project, drawing or render).
+    /// Opens the new-document wizard (cabinet, project or render).
     fn new_document(&mut self) {
         self.new_doc = Some(new_doc::State::default());
     }
@@ -2020,7 +2020,6 @@ impl App {
                     design::PART_EXT,
                     "dcraft",
                     design::PROJECT_EXT,
-                    design::DRAWING_EXT,
                     design::RENDER_EXT,
                     "b3d",
                     "fr3d",
@@ -3438,7 +3437,7 @@ impl App {
         egui::Panel::top("toolbar").exact_size(34.0).frame(egui::Frame::NONE.fill(theme::current().chrome()).inner_margin(egui::Margin::symmetric(10, 0))).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if labeled(ui, Icon::New, "New", "New document: cabinet, project, drawing or render", false).clicked() {
+                if labeled(ui, Icon::New, "New", "New document: cabinet, project or render", false).clicked() {
                     self.new_document();
                 }
                 if labeled(ui, Icon::Open, "Open", "Open… (.cabprt, .b3d, .fr3d)", false).clicked() {
@@ -6657,6 +6656,24 @@ mod tests {
             !dir.join("versions").exists(),
             "no folder is made for an unsaved document"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// The drawing workspace is hidden: a .cabdraw path never opens a document tab.
+    #[test]
+    fn opening_a_drawing_file_is_blocked() {
+        let dir = std::env::temp_dir().join(format!(
+            "cabinetcraft-drawing-blocked-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("sheet.cabdraw");
+        std::fs::write(&path, "{}").unwrap();
+        let mut app = crate::App::default();
+        app.open(path);
+        assert!(app.drawing_doc.is_none());
+        assert!(app.aux_tab.is_none());
+        assert!(app.error.is_some());
         std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
