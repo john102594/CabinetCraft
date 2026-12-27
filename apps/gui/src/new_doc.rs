@@ -15,9 +15,15 @@ use serde_json::json;
 pub enum Kind {
     Part,
     Project,
+    /// Hidden from the wizard for now; kept dormant with the pending drawing module.
+    #[allow(dead_code)]
     Drawing,
     Render,
 }
+
+/// Document kinds offered by the wizard. Drawing is hidden while the module is disabled; its
+/// variant and icon slot stay dormant so the icon indices of the visible kinds remain stable.
+const VISIBLE_KINDS: [Kind; 3] = [Kind::Part, Kind::Project, Kind::Render];
 
 impl Kind {
     fn index(self) -> usize {
@@ -642,7 +648,7 @@ impl State {
                 ui.label(crate::i18n::t("What do you want to create?"));
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    for kind in [Kind::Part, Kind::Project, Kind::Drawing, Kind::Render] {
+                    for kind in VISIBLE_KINDS {
                         let icon = self
                             .icons
                             .as_ref()
@@ -2220,6 +2226,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn visible_document_kinds_exclude_drawing() {
+        assert_eq!(VISIBLE_KINDS, [Kind::Part, Kind::Project, Kind::Render]);
+        assert!(!VISIBLE_KINDS.contains(&Kind::Drawing));
+        // The card icons are looked up through Kind::index; the dormant drawing icon keeps the
+        // remaining cards aligned.
+        assert!(VISIBLE_KINDS.iter().all(|k| k.index() < 4));
     }
 
     fn render_modal_frames(

@@ -30,6 +30,12 @@ fn recent_file() -> Option<PathBuf> {
     Some(crate::settings::config_dir()?.join("recent.json"))
 }
 
+/// True for a drawing-workspace document; that module is hidden from the GUI for now.
+fn is_drawing(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(cabinetcraft_core::design::DRAWING_EXT))
+}
+
 /// Recently opened and saved files (newest first), only those that still exist.
 pub fn recent() -> Vec<PathBuf> {
     let Some(text) = recent_file().and_then(|f| std::fs::read_to_string(f).ok()) else {
@@ -38,12 +44,15 @@ pub fn recent() -> Vec<PathBuf> {
     serde_json::from_str::<Vec<PathBuf>>(&text)
         .unwrap_or_default()
         .into_iter()
-        .filter(|p| p.exists())
+        .filter(|p| p.exists() && !is_drawing(p))
         .collect()
 }
 
 /// Remember a file in "Recent".
 pub fn remember(path: &Path) {
+    if is_drawing(path) {
+        return;
+    }
     let Some(file) = recent_file() else { return };
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut list = recent();
