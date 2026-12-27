@@ -123,7 +123,17 @@ Document keys are:
 | --- | --- |
 | Saved part `.cabprt` | `part:<canonical absolute path>` |
 | Saved project `.cabprj` | `project:<canonical absolute path>` |
-| Unsaved part tab | `part-unsaved:<tab slot>` |
+| Unsaved part | `part-unsaved:<instance id>` |
+
+Unsaved parts key their chat by a non-recycled per-document instance id, so closing a tab and reusing
+its slot (or restarting the app) never inherits an old conversation. Closing a saved part or project
+tab keeps its stored chat, and reopening the file restores it. Saving to the same path keeps the
+conversation; “Save as” to another path moves the current conversation to the new key and replaces
+any chat previously stored at the target path, even when the source has no stored chat. Creating a
+part or project with the new-document wizard discards any chat stored at the target path; for a
+project this happens only if the created project actually opens (a dirty current project keeps its
+chat). Making a read-only Bazis model editable with “Make editable” discards the chat stored under
+the model's `part:<canonical path>` key and starts a fresh unsaved conversation.
 
 Conversations are stored as JSON in `~/.config/cabinetcraft/chats/<hash>.json`, where the file name is
 a 64-bit FNV-1a hash of the key (owner-only permissions on Unix). Each conversation stores its key,
@@ -132,9 +142,8 @@ attachments as MIME type plus base64 data, so they survive reloads and older cha
 Requests send attached images in OpenAI-compatible format as content parts (`text` if present,
 then `image_url` with a `data:<mime>;base64,...` URL) and in Anthropic format as `image` blocks
 (`source.type = "base64"`, `media_type`, `data`) plus a `text` block if present; messages without
-attachments keep a plain string content. When an unsaved part is saved or “Save as” moves it to a
-new path, the conversation is migrated from the old key to the new one. Drawing and render documents
-do not show the chat panel in this phase.
+attachments keep a plain string content. Drawing and render documents do not show the chat panel in
+this phase.
 
 ## Layout
 

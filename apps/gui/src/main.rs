@@ -1289,6 +1289,8 @@ struct App {
     session: Option<Session>,
     job: Job,
     path: Option<PathBuf>,
+    /// Unique identity of the active document used for the chat key while it has no path.
+    unsaved_id: u64,
     layout: Layout<Pane>,
     /// Selected parts; the last one is the primary (its properties are shown).
     selection: Vec<Sel>,
@@ -1484,6 +1486,7 @@ impl Default for App {
             session: Some(Session::new(Project::new(&crate::i18n::t("New project")))),
             job: Job::from_project(Project::new(&crate::i18n::t("New project"))),
             path: None,
+            unsaved_id: docs::next_unsaved_id(),
             layout: default_layout(),
             selection: Vec::new(),
             actions: ([0.0; 3], 'x', 90.0, 1),
@@ -1922,10 +1925,13 @@ impl App {
 
     /// Bazis model (read-only) → our own project.
     fn make_editable(&mut self) {
+        let old_key = self.assistant_part_key();
+        self.assistant.discard_doc(&old_key);
         let p = self.job.import();
         self.status = format!("Parts imported: {}", p.panels().len());
         self.session = Some(Session::new(p));
         self.path = None;
+        self.unsaved_id = docs::next_unsaved_id();
         self.cut_open = false;
         self.refresh();
     }
@@ -2074,6 +2080,13 @@ impl App {
         if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case(ext)) {
             p.set_extension(ext);
         }
+        let old_project_key = match kind {
+            AuxKind::Project => self
+                .project
+                .as_ref()
+                .map(|s| assistant::project_key(&s.path)),
+            _ => None,
+        };
         let written = match kind {
             AuxKind::Project => self.project.as_mut().map(|s| {
                 let r = cabinetcraft_core::write(&p, s.doc.save());
@@ -2102,6 +2115,12 @@ impl App {
         };
         match written {
             Some(Ok(())) => {
+                if let Some(old_key) = old_project_key
+                    && let Some(s) = &self.project
+                {
+                    let new_key = assistant::project_key(&s.path);
+                    self.assistant.rekey_doc(&old_key, &new_key);
+                }
                 self.status = format!("Saved: {}", p.display());
                 chrome::remember(&p);
             }
@@ -3225,8 +3244,22 @@ impl eframe::App for App {
                 Some(new_doc::Outcome::Created(kind, path)) => {
                     self.new_doc = None;
                     match kind {
-                        new_doc::Kind::Part => self.open(path),
-                        new_doc::Kind::Project => self.open_project(path),
+                        new_doc::Kind::Part => {
+                            self.assistant.discard_doc(&assistant::part_key(&path));
+                            self.open(path);
+                        }
+                        new_doc::Kind::Project => {
+                            let key = assistant::project_key(&path);
+                            self.open_project(path);
+                            if self.error.is_none()
+                                && self
+                                    .project
+                                    .as_ref()
+                                    .is_some_and(|p| assistant::project_key(&p.path) == key)
+                            {
+                                self.assistant.discard_doc(&key);
+                            }
+                        }
                         new_doc::Kind::Drawing => self.open_drawing(path),
                         new_doc::Kind::Render => self.open_render(path),
                     }

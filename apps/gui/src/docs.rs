@@ -2,17 +2,37 @@
 //! selection and unsaved-changes flag. The active one lives in `App` fields, the others in `App::docs`.
 
 use std::path::PathBuf;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cabinetcraft_core::design::{Project, Session};
 use cabinetcraft_core::job::Job;
 
 use crate::{App, Sel};
 
+/// Fresh instance id for a document; unsaved parts key their chat by it so closing or replacing a
+/// tab, or restarting the app, never inherits an old conversation.
+pub(crate) fn next_unsaved_id() -> u64 {
+    static SEED: OnceLock<u64> = OnceLock::new();
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seed = *SEED.get_or_init(|| {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        nanos ^ (u64::from(std::process::id()) << 32)
+    });
+    seed.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed) + 1)
+}
+
 /// An inactive document.
 pub struct Doc {
     pub session: Option<Session>,
     pub job: Job,
     pub path: Option<PathBuf>,
+    /// Instance identity of this document while it has no file path.
+    pub unsaved_id: u64,
     pub selection: Vec<Sel>,
     pub furniture_sel: Option<u32>,
     pub card: usize,
@@ -26,6 +46,7 @@ impl Doc {
             session: Some(Session::new(Project::new(&crate::i18n::t("New project")))),
             job: Job::from_project(Project::new(&crate::i18n::t("New project"))),
             path: None,
+            unsaved_id: next_unsaved_id(),
             selection: Vec::new(),
             furniture_sel: None,
             card: 0,
@@ -89,6 +110,7 @@ impl App {
         std::mem::swap(&mut self.session, &mut doc.session);
         std::mem::swap(&mut self.job, &mut doc.job);
         std::mem::swap(&mut self.path, &mut doc.path);
+        std::mem::swap(&mut self.unsaved_id, &mut doc.unsaved_id);
         std::mem::swap(&mut self.selection, &mut doc.selection);
         std::mem::swap(&mut self.furniture_sel, &mut doc.furniture_sel);
         std::mem::swap(&mut self.card, &mut doc.card);
@@ -155,6 +177,10 @@ impl App {
             return;
         }
         if self.docs.len() == 1 {
+            if self.path.is_none() {
+                let key = crate::assistant::unsaved_part_key(self.unsaved_id);
+                self.assistant.discard_doc(&key);
+            }
             let mut blank = Doc::empty();
             self.swap_doc(&mut blank);
             self.after_switch();
@@ -163,12 +189,19 @@ impl App {
             return;
         }
         if i == self.active {
+            if self.path.is_none() {
+                let key = crate::assistant::unsaved_part_key(self.unsaved_id);
+                self.assistant.discard_doc(&key);
+            }
             let next = if i + 1 < self.docs.len() {
                 i + 1
             } else {
                 i - 1
             };
             self.switch_doc(next);
+        } else if self.docs[i].path.is_none() {
+            let key = crate::assistant::unsaved_part_key(self.docs[i].unsaved_id);
+            self.assistant.discard_doc(&key);
         }
         self.docs.remove(i);
         if self.active > i {
