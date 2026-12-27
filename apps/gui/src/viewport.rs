@@ -253,6 +253,8 @@ pub struct FillGhost {
     pub percent: bool,
     /// Number of panels: more than one are spread evenly in the opening.
     pub count: u32,
+    /// Front panel custom width/height; 0 keeps the opening size.
+    pub size: Option<[f64; 2]>,
     /// Cabinets to measure the exact coordinate and the opening from their corner.
     pub cabinets: Vec<CabinetFrame>,
 }
@@ -1725,7 +1727,17 @@ impl Viewport {
                 fill::FillUnit::Mm
             },
         });
-        match fill::plan_fills(parts, pl, at, t.thickness, t.gaps, exact, t.count, cabinet) {
+        match fill::plan_fills(
+            parts,
+            pl,
+            at,
+            t.thickness,
+            t.gaps,
+            exact,
+            t.count,
+            t.size,
+            cabinet,
+        ) {
             Ok(_) if resp.clicked() => Click::Fill(at),
             _ => Click::None,
         }
@@ -1786,7 +1798,17 @@ impl Viewport {
                 fill::FillUnit::Mm
             },
         });
-        match fill::plan_fills(parts, pl, at, t.thickness, t.gaps, exact, t.count, cabinet) {
+        match fill::plan_fills(
+            parts,
+            pl,
+            at,
+            t.thickness,
+            t.gaps,
+            exact,
+            t.count,
+            t.size,
+            cabinet,
+        ) {
             Ok(fills) => {
                 if let Some((a, b)) = fill::boundaries(parts, pl, at) {
                     for part in [a, b] {
@@ -1882,6 +1904,27 @@ impl Viewport {
                         }
                         text
                     };
+                    painter.text(
+                        r.center_bottom() + Vec2::new(0.0, 4.0),
+                        egui::Align2::CENTER_TOP,
+                        text,
+                        egui::FontId::proportional(12.0),
+                        ink,
+                    );
+                } else if pl == cabinetcraft_core::design::Plane::Front {
+                    let prefix = crate::i18n::t(match t.reference {
+                        FillReference::Back => "From opening back",
+                        _ => "From opening front",
+                    });
+                    let unit = if t.percent { "%" } else { "mm" };
+                    let mut text =
+                        format!("{prefix}: {} {unit}", crate::num(t.exact.unwrap_or(0.0)));
+                    if let Some((z0, z1)) = fill::depth_range(parts, at) {
+                        text.push_str(&format!(
+                            " · {}",
+                            crate::i18n::t(format!("Depth: {} mm", crate::num(z1 - z0)))
+                        ));
+                    }
                     painter.text(
                         r.center_bottom() + Vec2::new(0.0, 4.0),
                         egui::Align2::CENTER_TOP,

@@ -943,6 +943,7 @@ fn fill_distributes_divisions_and_accepts_percent() {
         [0.0; 4],
         None,
         3,
+        None,
         Some(frame),
     )
     .unwrap();
@@ -1036,6 +1037,7 @@ fn fill_distributes_divisions_and_accepts_percent() {
         [0.0; 4],
         None,
         2,
+        None,
         Some(frame),
     )
     .unwrap();
@@ -1130,6 +1132,121 @@ fn edge_banding_deduct_setting_controls_blank() {
         ((without.0 - with_deduct.0) - 0.8).abs() < 1e-6
             && ((without.1 - with_deduct.1) - 0.8).abs() < 1e-6,
         "door blank differs by 0.4 on each of four sides: {with_deduct:?} vs {without:?}"
+    );
+}
+
+/// Front panel into an opening: depth position from the front or the back, percent, and custom size.
+#[test]
+fn front_panel_takes_depth_position_and_custom_size() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 50.0, 0.0]}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let at = [1300.0, 400.0];
+    let (z0, z1) = fill::depth_range(&parts, at).expect("opening depth");
+    assert!(z1 - z0 > 500.0, "depth around the cabinet: {z0}–{z1}");
+    let frame = fill::CabinetFrame {
+        position: [1000.0, 50.0, 0.0],
+        width: 600.0,
+        height: 800.0,
+    };
+    // Default: flush with the front.
+    let default = fill::plan_fills(
+        &parts,
+        Plane::Front,
+        at,
+        18.0,
+        [0.0; 4],
+        None,
+        1,
+        None,
+        Some(frame),
+    )
+    .unwrap();
+    assert!((default[0].position[2] - (z1 - 18.0)).abs() < 1e-6);
+    // From the front 100 mm: the front face moves 100 mm inwards.
+    let from_front = fill::plan_fills(
+        &parts,
+        Plane::Front,
+        at,
+        18.0,
+        [0.0; 4],
+        Some(fill::FillExact {
+            value: 100.0,
+            reference: fill::FillReference::Front,
+            unit: fill::FillUnit::Mm,
+        }),
+        1,
+        None,
+        Some(frame),
+    )
+    .unwrap();
+    assert!((from_front[0].position[2] - (z1 - 18.0 - 100.0)).abs() < 1e-6);
+    // From the back 50 mm.
+    let from_back = fill::plan_fills(
+        &parts,
+        Plane::Front,
+        at,
+        18.0,
+        [0.0; 4],
+        Some(fill::FillExact {
+            value: 50.0,
+            reference: fill::FillReference::Back,
+            unit: fill::FillUnit::Mm,
+        }),
+        1,
+        Some([300.0, 200.0]),
+        Some(frame),
+    )
+    .unwrap();
+    assert!((from_back[0].position[2] - (z0 + 50.0)).abs() < 1e-6);
+    assert_eq!(from_back[0].size, [300.0, 200.0]);
+    // Percent of the depth travel.
+    let travel = z1 - z0 - 18.0;
+    let half = fill::plan_fills(
+        &parts,
+        Plane::Front,
+        at,
+        18.0,
+        [0.0; 4],
+        Some(fill::FillExact {
+            value: 50.0,
+            reference: fill::FillReference::Back,
+            unit: fill::FillUnit::Percent,
+        }),
+        1,
+        None,
+        Some(frame),
+    )
+    .unwrap();
+    assert!((half[0].position[2] - (z0 + 0.5 * travel)).abs() < 1e-6);
+    // CLI command with size and depth position hangs from the cabinet.
+    let out = s
+        .execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "front", "at": at, "cabinet": 1,
+                "size": [300.0, 200.0], "coordinate": 100.0, "reference": "back"
+            }),
+        )
+        .unwrap();
+    let id = out["id"].as_u64().unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let placed = parts.iter().find(|p| p.id == id).unwrap();
+    assert!((placed.origin[2] - (z0 + 100.0)).abs() < 1e-6);
+    assert_eq!((placed.size[0], placed.size[1]), (300.0, 200.0));
+    assert!(s.project.panel(id).is_some());
+    assert!(
+        s.execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "front", "at": at, "cabinet": 1, "size": [9000.0, 200.0]}),
+        )
+        .is_err()
     );
 }
 
@@ -5364,6 +5481,36 @@ fn joint_priority_reversal_restores_every_size() {
     )
     .unwrap();
     assert_eq!(sizes(&s), before, "reversing restores every part exactly");
+}
+
+/// Changing the manufacturing method of an existing cabinet applies it, including its gola profile.
+#[test]
+fn changing_method_of_an_existing_cabinet_applies_it() {
+    let mut s = wardrobe();
+    let id = s.project.cabinets[0].id;
+    let gola = Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola::default()),
+        ..Default::default()
+    };
+    let standard = Method {
+        name: "Estándar".into(),
+        ..Default::default()
+    };
+    s.project.methods.push(gola);
+    s.project.methods.push(standard);
+    assert!(!s.project.cabinets[0].gola);
+    s.execute("cabinet.set", &json!({"id": id, "method": "Gola 25"}))
+        .unwrap();
+    let c = &s.project.cabinets[0];
+    assert_eq!(c.method.as_deref(), Some("Gola 25"));
+    assert!(c.gola, "the gola method turns the handleless fronts on");
+    s.execute("cabinet.set", &json!({"id": id, "method": "Estándar"}))
+        .unwrap();
+    let c = &s.project.cabinets[0];
+    assert_eq!(c.method.as_deref(), Some("Estándar"));
+    assert!(!c.gola, "a method without gola turns them off");
+    assert!(build(&s.project).is_ok());
 }
 
 /// Without overrides the method-level rule decides, unchanged.

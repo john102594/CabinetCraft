@@ -1494,3 +1494,7 @@ Extra millimetres for flush-trimming the banding (0 = exact cut)	Дополни�
 All	Все
 Deduct from part	Вычитать из детали
 Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Вычитает толщину кромки из размера заготовки; иначе кромка наклеивается на размер реза
+From opening front	От передней грани проёма
+From opening back	От задней грани проёма
+Depth: {} mm	Глубина: {} мм
+0 = fill the opening	0 = по размеру проёма

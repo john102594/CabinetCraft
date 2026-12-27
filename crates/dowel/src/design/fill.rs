@@ -62,6 +62,10 @@ pub enum FillReference {
     Cabinet,
     /// The lower/left boundary of the opening at the pointer.
     Opening,
+    /// The front edge of the opening (front panel depth).
+    Front,
+    /// The back edge of the opening (front panel depth).
+    Back,
 }
 
 impl FillReference {
@@ -69,6 +73,8 @@ impl FillReference {
         match self {
             FillReference::Cabinet => "cabinet",
             FillReference::Opening => "opening",
+            FillReference::Front => "front",
+            FillReference::Back => "back",
         }
     }
 }
@@ -113,6 +119,12 @@ pub fn opening_range(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(f64,
     }
 }
 
+/// Depth range (back .. front) of the opening at front-view point `at`, for a front panel.
+pub fn depth_range(parts: &[Part], at: [f64; 2]) -> Option<(f64, f64)> {
+    let (left, right) = bounds(parts, at, 0);
+    depth(left?, right?).ok()
+}
+
 /// Unit of an exact position along the placement axis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FillUnit {
@@ -151,22 +163,98 @@ pub fn plan_fills(
     gaps: [f64; 4],
     exact: Option<FillExact>,
     count: u32,
+    size: Option<[f64; 2]>,
     cabinet: Option<CabinetFrame>,
 ) -> Result<Vec<Fill>, String> {
     if count == 0 || count > 50 {
         return Err(format!("count {count} outside 1…50"));
     }
-    if !matches!(plane, Plane::Horizontal | Plane::Vertical) || (count == 1 && exact.is_none()) {
+    let eps = 1e-6;
+    if plane == Plane::Front {
+        if count > 1 {
+            return Err("count applies to horizontal and vertical divisions".into());
+        }
+        let mut f = fill(parts, plane, at, thickness, gaps)?;
+        if let Some([w, h]) = size {
+            if !(w.is_finite() && h.is_finite() && w >= 0.0 && h >= 0.0) {
+                return Err(format!("size {w}×{h} mm is not valid"));
+            }
+            let [max_w, max_h] = f.size;
+            let nw = if w > 0.0 { w } else { max_w };
+            let nh = if h > 0.0 { h } else { max_h };
+            if nw > max_w + eps || nh > max_h + eps {
+                return Err(format!(
+                    "panel size {nw:.1}×{nh:.1} mm does not fit the {max_w:.1}×{max_h:.1} mm opening"
+                ));
+            }
+            f.size = [nw, nh];
+        }
+        if let Some(spec) = exact {
+            let (z0, z1) =
+                depth_range(parts, at).ok_or("the opening has no depth range for a front panel")?;
+            let travel = z1 - z0 - thickness;
+            if travel < -eps {
+                return Err(format!(
+                    "the opening is {:.1} mm deep, less than the {thickness} mm panel",
+                    z1 - z0
+                ));
+            }
+            let (from_front, label) = match spec.reference {
+                FillReference::Front => (true, "front"),
+                FillReference::Back => (false, "back"),
+                _ => return Err("front panels use the front or back reference".into()),
+            };
+            let pos_z = match (spec.unit, from_front) {
+                (FillUnit::Mm, true) => {
+                    if spec.value < -eps || spec.value > travel + eps {
+                        return Err(format!(
+                            "position {:.1} mm does not fit the opening depth: use 0.0–{travel:.1} mm from the front",
+                            spec.value
+                        ));
+                    }
+                    z1 - thickness - spec.value
+                }
+                (FillUnit::Mm, false) => {
+                    if spec.value < -eps || spec.value > travel + eps {
+                        return Err(format!(
+                            "position {:.1} mm does not fit the opening depth: use 0.0–{travel:.1} mm from the back",
+                            spec.value
+                        ));
+                    }
+                    z0 + spec.value
+                }
+                (FillUnit::Percent, _) => {
+                    if !(0.0..=100.0).contains(&spec.value) {
+                        return Err(format!(
+                            "position {:.1}% outside 0…100% from the {label}",
+                            spec.value
+                        ));
+                    }
+                    let d = spec.value / 100.0 * travel.max(0.0);
+                    if from_front {
+                        z1 - thickness - d
+                    } else {
+                        z0 + d
+                    }
+                }
+            };
+            f.position[2] = pos_z;
+        }
+        return Ok(vec![f]);
+    }
+    if size.is_some() {
+        return Err("size applies to front panels only".into());
+    }
+    if count == 1 && exact.is_none() {
         return Ok(vec![fill(parts, plane, at, thickness, gaps)?]);
     }
     let axis = match plane {
         Plane::Horizontal => 1,
         Plane::Vertical => 0,
-        Plane::Front => unreachable!("handled above"),
+        Plane::Front => unreachable!(),
     };
     let (low, high) = opening_range(parts, plane, at)
         .ok_or_else(|| format!("no opening boundaries for the placement at {at:?}"))?;
-    let eps = 1e-6;
     if count > 1 {
         let total = f64::from(count) * thickness;
         let free = high - low - total;
@@ -192,6 +280,11 @@ pub fn plan_fills(
         FillReference::Cabinet => {
             Some(cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?)
         }
+        FillReference::Front | FillReference::Back => {
+            return Err(
+                "horizontal and vertical panels use the cabinet or opening reference".into(),
+            );
+        }
     };
     let world = match (spec.unit, spec.reference) {
         (FillUnit::Mm, FillReference::Opening) => low + spec.value,
@@ -210,12 +303,14 @@ pub fn plan_fills(
             let size = if axis == 1 { c.height } else { c.width };
             c.position[axis] + spec.value / 100.0 * (size - thickness)
         }
+        _ => unreachable!(),
     };
     let fits = world >= low - eps && world + thickness <= high + eps;
     if !fits {
         let from = match spec.reference {
             FillReference::Cabinet => "the cabinet corner",
             FillReference::Opening => "the opening edge",
+            FillReference::Front | FillReference::Back => unreachable!(),
         };
         let (min, max) = match spec.reference {
             FillReference::Opening => {
@@ -243,6 +338,7 @@ pub fn plan_fills(
                     }
                 }
             }
+            FillReference::Front | FillReference::Back => unreachable!(),
         };
         let unit = match spec.unit {
             FillUnit::Mm => "mm",
@@ -274,7 +370,7 @@ pub fn fill_positioned(
         reference,
         unit: FillUnit::Mm,
     });
-    let mut fills = plan_fills(parts, plane, at, thickness, gaps, exact, 1, cabinet)?;
+    let mut fills = plan_fills(parts, plane, at, thickness, gaps, exact, 1, None, cabinet)?;
     Ok(fills.remove(0))
 }
 

@@ -761,8 +761,11 @@ struct FillTool {
     exact: bool,
     /// Reference of `value`: the cabinet corner or the opening boundary.
     reference: design::fill::FillReference,
-    /// Height Y (horizontal) or position X (vertical) from `reference`.
+    /// Height Y (horizontal), position X (vertical) or depth Z (front) from `reference`.
     value: f64,
+    /// Front panel custom width/height; 0 — fill the opening.
+    width: f64,
+    height: f64,
     /// Exact value is a percentage of the reference span instead of millimetres.
     percent: bool,
     /// How many panels to add: more than one are spread evenly in the opening.
@@ -1218,10 +1221,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }),
             )]);
         }
-        return Err(crate::i18n::t(format!(
-            "“{}” is the carcass: change the cabinet parameters or use “Explode into panels”",
-            part.panel.name
-        )));
+        return Ok(vec![(
+            "cabinet.explode",
+            json!({ "id": id, "skip": [role] }),
+        )]);
     }
     if let Some(c) = project.corners.iter().find(|c| c.id == id) {
         if matches!(role, "back-x" | "back-z") {
@@ -1244,10 +1247,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }),
             )]);
         }
-        return Err(format!(
-            "“{}” is a corner unit part: change the corner unit parameters",
-            part.panel.name
-        ));
+        return Ok(vec![(
+            "corner.explode",
+            json!({ "id": id, "skip": [role] }),
+        )]);
     }
     if project.countertops.iter().any(|c| c.id == id) {
         return Ok(vec![("countertop.remove", json!({ "id": id }))]);
@@ -3114,11 +3117,17 @@ impl eframe::App for App {
                 .and_then(|s| s.project.material(&t.material).ok())
                 .map_or(16.0, |m| m.thickness),
             gaps: t.gaps,
-            exact: (t.exact && t.count == 1 && matches!(t.plane, "horizontal" | "vertical"))
-                .then_some(t.value),
+            exact: if t.plane == "front" {
+                Some(t.value)
+            } else {
+                (t.exact && t.count == 1 && matches!(t.plane, "horizontal" | "vertical"))
+                    .then_some(t.value)
+            },
             reference: t.reference,
             percent: t.percent,
-            count: t.count,
+            count: if t.plane == "front" { 1 } else { t.count },
+            size: (t.plane == "front" && (t.width > 0.0 || t.height > 0.0))
+                .then_some([t.width, t.height]),
             cabinets: self.session.as_ref().map_or_else(Vec::new, |s| {
                 s.project
                     .cabinets
@@ -5339,9 +5348,17 @@ impl App {
             plane => {
                 let mut args = json!({
                     "material": t.material, "plane": plane, "at": at,
-                    "gaps": t.gaps, "cabinet": cabinet, "count": t.count
+                    "gaps": t.gaps, "cabinet": cabinet,
+                    "count": if plane == "front" { 1 } else { t.count }
                 });
-                if matches!(plane, "horizontal" | "vertical") && t.exact && t.count == 1 {
+                if plane == "front" {
+                    args["coordinate"] = json!(t.value);
+                    args["reference"] = json!(t.reference.as_str());
+                    args["unit"] = json!(if t.percent { "percent" } else { "mm" });
+                    if t.width > 0.0 || t.height > 0.0 {
+                        args["size"] = json!([t.width.max(0.0), t.height.max(0.0)]);
+                    }
+                } else if matches!(plane, "horizontal" | "vertical") && t.exact && t.count == 1 {
                     args["coordinate"] = json!(t.value);
                     args["reference"] = json!(t.reference.as_str());
                     args["unit"] = json!(if t.percent { "percent" } else { "mm" });
@@ -6377,16 +6394,33 @@ mod tests {
     }
 
     #[test]
-    fn deleting_the_carcass_is_refused_and_a_tree_panel_takes_its_contents() {
+    fn deleting_a_structural_part_explodes_without_it_and_a_tree_panel_takes_its_contents() {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
         let id = project.cabinets[0].id;
-        let side = parts
-            .iter()
-            .find(|p| p.key == format!("{id}:left-side"))
-            .unwrap();
-        let err = delete_cmds(&project, side).unwrap_err();
-        assert!(err.contains("carcass"), "the carcass is refused: {err}");
+        let top = parts.iter().find(|p| p.key == format!("{id}:top")).unwrap();
+        let cmds = delete_cmds(&project, top).unwrap();
+        assert_eq!(cmds[0].0, "cabinet.explode");
+        assert_eq!(cmds[0].1["id"], json!(id));
+        assert_eq!(cmds[0].1["skip"], json!(["top"]));
+        let mut s = Session::new(project.clone());
+        for (cmd, p) in cmds {
+            s.execute(cmd, &p).unwrap();
+        }
+        let after = design::build(&s.project).unwrap();
+        assert!(
+            after
+                .iter()
+                .all(|p| p.panel.name != crate::i18n::t("Top panel")),
+            "the top panel is gone"
+        );
+        assert!(
+            after
+                .iter()
+                .any(|p| p.panel.name == crate::i18n::t("Bottom")),
+            "the rest of the parts stay as independent panels"
+        );
+        assert!(s.project.cabinets.is_empty(), "the cabinet became a block");
         let mut s = Session::new(project);
         let pid = s
             .execute("panel.add", &json!({ "material": "Chipboard White 16", "plane": "front", "size": [300.0, 300.0], "position": [1000.0, 0.0, 0.0] }))

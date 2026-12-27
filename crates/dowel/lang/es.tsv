@@ -1595,3 +1595,7 @@ Extra millimetres for flush-trimming the banding (0 = exact cut)	Milímetros ext
 All	Todos
 Deduct from part	Descontar de la pieza
 Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Descuenta el espesor del canto del tamaño de corte; si no, el canto se aplica sobre la medida de corte
+From opening front	Desde frente del hueco
+From opening back	Desde parte trasera del hueco
+Depth: {} mm	Profundidad: {} mm
+0 = fill the opening	0 = llenar el hueco

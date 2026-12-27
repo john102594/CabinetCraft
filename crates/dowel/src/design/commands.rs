@@ -232,7 +232,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.fill",
-        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening (where coordinate is measured from; cabinet by default), name?, kind?, cabinet?} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]",
+        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening for horizontal/vertical, front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
     ),
     (
         "panel.edge",
@@ -346,7 +346,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("block.remove", "{id} — a block with all its contents"),
     (
         "cabinet.explode",
-        "{id} — explode a cabinet: its parts become panels of a block with the same number (likewise corner.explode, countertop.explode)",
+        "{id, skip?: [roles]} — explode a cabinet: its parts become panels of a block with the same number (likewise corner.explode, countertop.explode); parts whose role (<id>:<role>) is in skip are left out",
     ),
     (
         "cut.plan",
@@ -1144,6 +1144,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             return Ok(json!({ "id": id, "door_type": door_type }));
         }
         "cabinet.set" => {
+            let id = idx(p, "id")? as u32;
+            let method_changed = p.get("method").is_some();
+            let gola_given = p.get("gola").is_some();
             let c = cabinet_mut(pr, p, "id")?;
             *c = patch(&*c, p, "id")?;
             c.apply_fronts(p);
@@ -1152,6 +1155,17 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 (c.hinge.clone(), c.runner.clone(), c.handle_hardware.clone());
             ensure_method(pr, name.as_deref())?;
             ensure_hardware(pr, hinge.as_deref(), runner.as_deref(), handle.as_deref())?;
+            // Switching an existing cabinet to a method with a gola profile enables the
+            // handleless fronts; a method without one turns them off unless gola was explicit.
+            if method_changed
+                && !gola_given
+                && let Some(m) = name
+                    .as_deref()
+                    .and_then(|n| pr.methods.iter().find(|m| m.name == n))
+                && let Some(c) = pr.cabinets.iter_mut().find(|c| c.id == id)
+            {
+                c.gola = m.gola.is_some();
+            }
         }
         "cabinet.remove" => {
             let id = idx(p, "id")? as u32;
@@ -1459,7 +1473,11 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             return actions::command(pr, cmd, p);
         }
         "cabinet.explode" | "corner.explode" | "countertop.explode" => {
-            return explode(pr, idx(p, "id")? as u32);
+            let skip: Vec<String> = match p.get("skip") {
+                None | Some(Value::Null) => Vec::new(),
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("skip: {e}"))?,
+            };
+            return explode(pr, idx(p, "id")? as u32, &skip);
         }
         "panel.set" | "block.set" => {
             let id = idx(p, "id")? as u32;
@@ -1501,7 +1519,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
 
 /// Explodes a template (cabinet, corner unit, countertop): its parts become panels of a block
 /// with the same id and name. After that they are edited one by one; template parameters no longer apply.
-fn explode(pr: &mut Project, id: u32) -> Result<Value, String> {
+fn explode(pr: &mut Project, id: u32, skip: &[String]) -> Result<Value, String> {
     let name = (pr
         .cabinets
         .iter()
@@ -1520,7 +1538,17 @@ fn explode(pr: &mut Project, id: u32) -> Result<Value, String> {
             .map(|c| c.name.clone())
     })
     .ok_or_else(|| format!("no cabinet, corner unit or countertop {id}"))?;
-    let parts: Vec<Part> = build(pr)?.into_iter().filter(|p| p.owner == id).collect();
+    let prefix = format!("{id}:");
+    let parts: Vec<Part> = build(pr)?
+        .into_iter()
+        .filter(|p| {
+            p.owner == id
+                && !p
+                    .key
+                    .strip_prefix(&prefix)
+                    .is_some_and(|role| skip.iter().any(|s| s == role))
+        })
+        .collect();
     let mut children = Vec::new();
     let mut ids = pr.next_id()..;
     for (next, part) in ids.by_ref().zip(parts) {
@@ -1986,8 +2014,12 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let reference = match p.get("reference").and_then(Value::as_str) {
         None | Some("cabinet") => fill::FillReference::Cabinet,
         Some("opening") => fill::FillReference::Opening,
+        Some("front") => fill::FillReference::Front,
+        Some("back") => fill::FillReference::Back,
         Some(other) => {
-            return Err(format!("reference: “cabinet” or “opening”, not “{other}”"));
+            return Err(format!(
+                "reference: “cabinet”, “opening”, “front” or “back”, not “{other}”"
+            ));
         }
     };
     let unit = match p.get("unit").and_then(Value::as_str) {
@@ -2003,6 +2035,10 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
             .as_u64()
             .and_then(|n| u32::try_from(n).ok())
             .ok_or("count: a whole number of panels is required")?,
+    };
+    let size: Option<[f64; 2]> = match p.get("size") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(serde_json::from_value(v.clone()).map_err(|e| format!("size: {e}"))?),
     };
     let t = pr.material(s(p, "material")?)?.thickness;
     let cabinet_frame = if coordinate.is_some() {
@@ -2032,7 +2068,17 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
         reference,
         unit,
     });
-    let fills = fill::plan_fills(&build(pr)?, plane, at, t, gaps, exact, count, cabinet_frame)?;
+    let fills = fill::plan_fills(
+        &build(pr)?,
+        plane,
+        at,
+        t,
+        gaps,
+        exact,
+        count,
+        size,
+        cabinet_frame,
+    )?;
     let mut ids: Vec<u32> = Vec::with_capacity(fills.len());
     for f in fills {
         let mut args = p.clone();

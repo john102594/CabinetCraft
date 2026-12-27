@@ -444,17 +444,30 @@ impl App {
                 .and_then(|s| s.project.edges.first().map(|e| e.name.clone()))
         });
         let exact = prev.as_ref().is_some_and(|f| f.exact);
-        let reference = prev
-            .as_ref()
-            .map_or(design::fill::FillReference::Cabinet, |f| f.reference);
+        let reference = match plane {
+            "front" => prev
+                .as_ref()
+                .map_or(design::fill::FillReference::Front, |f| match f.reference {
+                    design::fill::FillReference::Back => design::fill::FillReference::Back,
+                    _ => design::fill::FillReference::Front,
+                }),
+            _ => prev
+                .as_ref()
+                .map_or(design::fill::FillReference::Cabinet, |f| {
+                    match f.reference {
+                        design::fill::FillReference::Opening => {
+                            design::fill::FillReference::Opening
+                        }
+                        _ => design::fill::FillReference::Cabinet,
+                    }
+                }),
+        };
         let value = prev.as_ref().map_or(0.0, |f| f.value);
+        let width = prev.as_ref().map_or(0.0, |f| f.width);
+        let height = prev.as_ref().map_or(0.0, |f| f.height);
         let percent = prev.as_ref().is_some_and(|f| f.percent);
         let count = prev.as_ref().map_or(1, |f| f.count);
-        let gaps = if matches!(plane, "horizontal" | "vertical") {
-            [0.0; 4]
-        } else {
-            prev.as_ref().map_or([0.0; 4], |f| f.gaps)
-        };
+        let gaps = [0.0; 4];
         self.fill = Some(FillTool {
             plane,
             material,
@@ -462,6 +475,8 @@ impl App {
             exact,
             reference,
             value,
+            width,
+            height,
             percent,
             count,
             typed: String::new(),
@@ -971,14 +986,82 @@ impl App {
                 return;
             }
             if t.plane == "front" {
-                let labels = ["Gap left", "Gap right", "Gap bottom", "Gap top"];
-                for (g, l) in t.gaps.iter_mut().zip(labels) {
-                    crate::editors::caption(ui, l);
-                    crate::expr::add(ui, g, |d| {
-                        d.range(-100.0..=500.0).suffix(crate::i18n::t(" mm"))
+                use cabinetcraft_core::design::fill::FillReference;
+                crate::editors::caption(ui, "Reference");
+                let field = egui::ComboBox::from_id_salt("fill_front_ref")
+                    .width(120.0)
+                    .selected_text(crate::i18n::t(match t.reference {
+                        FillReference::Back => "From opening back",
+                        _ => "From opening front",
+                    }))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut t.reference,
+                            FillReference::Front,
+                            crate::i18n::t("From opening front"),
+                        );
+                        ui.selectable_value(
+                            &mut t.reference,
+                            FillReference::Back,
+                            crate::i18n::t("From opening back"),
+                        );
                     });
-                    ui.end_row();
+                crate::editors::labelled(ui, field.response);
+                ui.end_row();
+                crate::editors::caption(ui, "Unit");
+                let before_unit = t.percent;
+                let field = egui::ComboBox::from_id_salt("fill_front_unit")
+                    .width(120.0)
+                    .selected_text(if t.percent { "%" } else { "mm" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut t.percent, false, "mm");
+                        ui.selectable_value(&mut t.percent, true, "%");
+                    });
+                crate::editors::labelled(ui, field.response);
+                if t.percent != before_unit {
+                    t.value = if t.percent { 50.0 } else { 0.0 };
                 }
+                ui.end_row();
+                crate::editors::caption(ui, "Depth");
+                let percent = t.percent;
+                let resp = crate::expr::add(ui, &mut t.value, |d| {
+                    if percent {
+                        d.range(0.0..=100.0).speed(0.5).suffix(" %")
+                    } else {
+                        d.range(0.0..=6000.0)
+                            .speed(1.0)
+                            .suffix(crate::i18n::t(" mm"))
+                    }
+                });
+                let _ = resp;
+                ui.end_row();
+                crate::editors::caption(ui, "Width");
+                crate::expr::add(ui, &mut t.width, |d| {
+                    d.range(0.0..=6000.0)
+                        .speed(1.0)
+                        .suffix(crate::i18n::t(" mm"))
+                })
+                .on_hover_text(crate::i18n::t("0 = fill the opening"));
+                ui.end_row();
+                crate::editors::caption(ui, "Height");
+                crate::expr::add(ui, &mut t.height, |d| {
+                    d.range(0.0..=6000.0)
+                        .speed(1.0)
+                        .suffix(crate::i18n::t(" mm"))
+                })
+                .on_hover_text(crate::i18n::t("0 = fill the opening"));
+                ui.end_row();
+                crate::editors::caption(ui, "Place");
+                let resp = ui
+                    .add_enabled(hover.is_some(), egui::Button::new(crate::i18n::t("Insert")))
+                    .on_disabled_hover_text(crate::i18n::t(
+                        "Hover an opening in the front view, then press Insert",
+                    ));
+                if resp.clicked() {
+                    insert_at = hover;
+                }
+                crate::editors::forget_caption(ui);
+                ui.end_row();
             } else {
                 use cabinetcraft_core::design::fill::FillReference;
                 crate::editors::caption(ui, "Divisions");
@@ -1016,8 +1099,8 @@ impl App {
                         let field = egui::ComboBox::from_id_salt("fill_reference")
                             .width(120.0)
                             .selected_text(crate::i18n::t(match t.reference {
-                                FillReference::Cabinet => cab_label,
                                 FillReference::Opening => open_label,
+                                _ => cab_label,
                             }))
                             .show_ui(ui, |ui| {
                                 ui.selectable_value(

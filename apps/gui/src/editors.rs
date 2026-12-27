@@ -581,10 +581,28 @@ pub fn panel_editor(
         }
         ui.end_row();
         caption(ui, "Dimensions");
-        ui.label(crate::i18n::t(format!(
-            "{} × {} × {} mm",
-            size.0, size.1, size.2
-        )));
+        if fp.segs.len() == 4 {
+            ui.horizontal(|ui| {
+                let (mut a, mut b) = (size.0, size.1);
+                let ra = crate::expr::add(ui, &mut a, |d| {
+                    d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                });
+                ui.label("×");
+                let rb = crate::expr::add(ui, &mut b, |d| {
+                    d.range(1.0..=6000.0).suffix(crate::i18n::t(" mm"))
+                });
+                let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
+                if (done(&ra) || done(&rb)) && (a, b) != (size.0, size.1) {
+                    picks.push(("panel.resize", json!({ "id": id, "size": [a, b] })));
+                }
+                ui.weak(format!("× {} mm", size.2));
+            });
+        } else {
+            ui.label(crate::i18n::t(format!(
+                "{} × {} × {} mm",
+                size.0, size.1, size.2
+            )));
+        }
         forget_caption(ui);
         ui.end_row();
         caption(
