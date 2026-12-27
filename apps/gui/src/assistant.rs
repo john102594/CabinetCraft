@@ -559,7 +559,26 @@ impl State {
         self.pending_images.clear();
     }
 
-    /// Moves the conversation when the part gets a new file path.
+    /// Removes the stored conversation of a document and resets the panel when it is active.
+    pub(crate) fn discard_doc(&mut self, key: &str) {
+        if let Err(e) = self.store.remove(key) {
+            eprintln!("[assistant] {e}");
+        }
+        if self.doc_key.as_deref() == Some(key) {
+            self.cancel_stream();
+            self.conversation = Conversation::new(key);
+            self.error = None;
+            self.notice = None;
+            self.confirm_new = false;
+            self.input.clear();
+            self.pending_tools.clear();
+            self.ready_tools = None;
+            self.pending_images.clear();
+        }
+    }
+
+    /// Moves the conversation when a part or project gets a new file path. A different target
+    /// replaces the old conversation stored at the target path.
     pub(crate) fn rekey_doc(&mut self, old_key: &str, new_key: &str) {
         if old_key == new_key {
             return;
@@ -571,6 +590,17 @@ impl State {
             self.doc_key = Some(new_key.to_string());
             self.conversation.key = new_key.to_string();
             self.save_now();
+        } else if self.doc_key.as_deref() == Some(new_key) {
+            self.doc_key = Some(new_key.to_string());
+            self.conversation = self.store.load(new_key);
+            self.cancel_stream();
+            self.error = None;
+            self.notice = None;
+            self.confirm_new = false;
+            self.input.clear();
+            self.pending_tools.clear();
+            self.ready_tools = None;
+            self.pending_images.clear();
         }
     }
 
@@ -1761,6 +1791,21 @@ fn canonical(path: &Path) -> String {
         .to_string()
 }
 
+/// Stable chat key of a saved part file.
+pub(crate) fn part_key(path: &Path) -> String {
+    format!("part:{}", canonical(path))
+}
+
+/// Stable chat key of a saved project file.
+pub(crate) fn project_key(path: &Path) -> String {
+    format!("project:{}", canonical(path))
+}
+
+/// Chat key of one unsaved part instance.
+pub(crate) fn unsaved_part_key(id: u64) -> String {
+    format!("part-unsaved:{id}")
+}
+
 fn tool_definitions() -> Vec<ToolDefinition> {
     vec![
         ToolDefinition {
@@ -2063,14 +2108,13 @@ impl App {
             return match kind {
                 AuxKind::Project => {
                     let project = self.project.as_ref()?;
-                    let path = canonical(&project.path);
                     let label = project
                         .path
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_else(|| project.doc.name.clone());
                     Some(Document {
-                        key: format!("project:{path}"),
+                        key: project_key(&project.path),
                         label,
                         context: project_context(project),
                     })
@@ -2101,8 +2145,8 @@ impl App {
     /// Stable chat key of the active part tab.
     pub(crate) fn assistant_part_key(&self) -> String {
         match &self.path {
-            Some(path) => format!("part:{}", canonical(path)),
-            None => format!("part-unsaved:{}", self.active),
+            Some(path) => part_key(path),
+            None => unsaved_part_key(self.unsaved_id),
         }
     }
 
@@ -2336,6 +2380,314 @@ mod tests {
             state.pending_images.is_empty(),
             "clear chat clears pending images"
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discard_doc_removes_stored_chat_and_resets_the_active_conversation() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-discard-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut state = State {
+            store: Store::with_root(&root),
+            ..State::default()
+        };
+        let part = doc("part:/tmp/reemplazado.cabprt", "reemplazado.cabprt");
+        state.bind(Some(&part));
+        state
+            .conversation
+            .messages
+            .push(ChatMessage::user("Charla vieja"));
+        state.conversation.touch();
+        state.save_now();
+        let old_session = state.conversation.session_id.clone();
+        state.input = "borrador".into();
+        state.error = Some("error".into());
+        state.notice = Some("aviso".into());
+        state.pending_images.push(PendingImage {
+            name: "foto.png".into(),
+            attachment: Attachment::from_bytes("image/jpeg", &[1]),
+            texture: None,
+        });
+
+        state.discard_doc(&part.key);
+
+        assert!(
+            state.store.load(&part.key).messages.is_empty(),
+            "stored chat is removed"
+        );
+        assert_eq!(state.doc_key.as_deref(), Some(part.key.as_str()));
+        assert_eq!(state.conversation.key, part.key);
+        assert!(state.conversation.messages.is_empty());
+        assert!(!state.conversation.session_id.is_empty());
+        assert_ne!(
+            state.conversation.session_id, old_session,
+            "fresh provider session"
+        );
+        assert!(state.pending_images.is_empty());
+        assert!(state.pending_tools.is_empty());
+        assert!(state.ready_tools.is_none());
+        assert!(state.input.is_empty());
+        assert!(state.error.is_none());
+        assert!(state.notice.is_none());
+
+        // Binding the same path again keeps the fresh conversation, not the old stored one.
+        state.bind(Some(&part));
+        assert!(state.conversation.messages.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rekey_doc_replaces_the_target_chat_and_clears_a_stale_one() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-rekey-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut state = State {
+            store: Store::with_root(&root),
+            ..State::default()
+        };
+        let old = doc("part:/tmp/origen.cabprt", "origen.cabprt");
+        let new = doc("part:/tmp/destino.cabprt", "destino.cabprt");
+        let mut target = Conversation::new(&new.key);
+        target
+            .messages
+            .push(ChatMessage::user("Memoria vieja del destino"));
+        state.store.save(&target).unwrap();
+
+        state.bind(Some(&old));
+        state
+            .conversation
+            .messages
+            .push(ChatMessage::user("Charla actual"));
+        state.conversation.touch();
+        state.rekey_doc(&old.key, &new.key);
+        assert!(state.store.load(&old.key).messages.is_empty());
+        let moved = state.store.load(&new.key);
+        assert_eq!(moved.messages.len(), 1);
+        assert_eq!(moved.messages[0].content, "Charla actual");
+        assert_eq!(state.conversation.key, new.key);
+
+        // Saving over another piece when the source has nothing stored still clears the target.
+        let empty = doc("part:/tmp/vacio.cabprt", "vacio.cabprt");
+        let other_target = "part:/tmp/otro-destino.cabprt";
+        let mut stale = Conversation::new(other_target);
+        stale.messages.push(ChatMessage::user("No resucitar"));
+        state.store.save(&stale).unwrap();
+        state.rekey_doc(&empty.key, other_target);
+        assert!(state.store.load(other_target).messages.is_empty());
+
+        // A panel bound to the target key must not keep showing the target's old chat.
+        let occupied = doc("part:/tmp/ocupado.cabprt", "ocupado.cabprt");
+        let mut stale = Conversation::new(&occupied.key);
+        stale.messages.push(ChatMessage::user("Vieja memoria"));
+        state.store.save(&stale).unwrap();
+        state.bind(Some(&occupied));
+        assert_eq!(state.conversation.messages[0].content, "Vieja memoria");
+        state.rekey_doc("part:/tmp/sin-chat.cabprt", &occupied.key);
+        assert!(
+            state.conversation.messages.is_empty(),
+            "the active target state is reloaded without stale memory"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn document_keys_separate_parts_projects_and_unsaved_instances() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-keys-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("pieza.cabprt");
+        std::fs::write(&path, b"part").unwrap();
+        let part = part_key(&path);
+        assert!(part.starts_with("part:"));
+        assert_eq!(part, part_key(&root.join(".").join("pieza.cabprt")));
+        let project = project_key(&path);
+        assert!(project.starts_with("project:"));
+        assert_ne!(part, project);
+        assert!(unsaved_part_key(1).starts_with("part-unsaved:"));
+        assert_ne!(unsaved_part_key(1), unsaved_part_key(2));
+        assert_ne!(
+            crate::docs::next_unsaved_id(),
+            crate::docs::next_unsaved_id()
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unsaved_slot_reuse_does_not_inherit_old_chat() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-unsaved-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut app = crate::App {
+            assistant: State {
+                store: Store::with_root(&root),
+                ..State::default()
+            },
+            ..crate::App::default()
+        };
+        let first_key = app.assistant_part_key();
+        let first_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&first_doc));
+        app.assistant
+            .conversation
+            .messages
+            .push(ChatMessage::user("Mueble viejo"));
+        app.assistant.conversation.touch();
+        app.assistant.save_now();
+        let old_session = app.assistant.conversation.session_id.clone();
+
+        // Closing the last tab swaps a blank into the same slot.
+        app.close_doc(0);
+        let second_key = app.assistant_part_key();
+        assert_ne!(first_key, second_key);
+        assert!(
+            app.assistant.store.load(&first_key).messages.is_empty(),
+            "the closed unsaved document's chat is discarded"
+        );
+        let second_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&second_doc));
+        assert!(app.assistant.conversation.messages.is_empty());
+        assert_ne!(app.assistant.conversation.session_id, old_session);
+
+        // Adding a new unsaved document also gets a fresh conversation.
+        app.assistant
+            .conversation
+            .messages
+            .push(ChatMessage::user("Mueble nuevo"));
+        app.assistant.conversation.touch();
+        app.assistant.save_now();
+        let before_add = app.assistant_part_key();
+        app.new_project();
+        let after_add = app.assistant_part_key();
+        assert_ne!(before_add, after_add);
+        let third_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&third_doc));
+        assert!(app.assistant.conversation.messages.is_empty());
+        // Switching back keeps the previous unsaved document's own memory.
+        app.switch_doc(0);
+        let back_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&back_doc));
+        assert_eq!(app.assistant.conversation.messages.len(), 1);
+        assert_eq!(
+            app.assistant.conversation.messages[0].content,
+            "Mueble nuevo"
+        );
+
+        // Making a read-only model editable starts a new unsaved conversation.
+        app.make_editable();
+        assert_ne!(app.assistant_part_key(), before_add);
+        let editable_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&editable_doc));
+        assert!(app.assistant.conversation.messages.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn closing_a_saved_part_keeps_its_stored_chat() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-saved-close-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("pieza.cabprt");
+        std::fs::write(&path, b"part").unwrap();
+        let mut app = crate::App {
+            assistant: State {
+                store: Store::with_root(&root),
+                ..State::default()
+            },
+            ..crate::App::default()
+        };
+        app.path = Some(path.clone());
+        let saved_key = app.assistant_part_key();
+        assert_eq!(saved_key, part_key(&path));
+        let saved_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&saved_doc));
+        app.assistant
+            .conversation
+            .messages
+            .push(ChatMessage::user("Charla guardada"));
+        app.assistant.conversation.touch();
+        app.assistant.save_now();
+
+        app.close_doc(0);
+        assert!(app.path.is_none());
+        app.assistant.bind(None);
+        let stored = app.assistant.store.load(&saved_key);
+        assert_eq!(stored.messages.len(), 1, "saved chat survives closing");
+        assert_eq!(stored.messages[0].content, "Charla guardada");
+
+        // Reopening the saved part restores its conversation.
+        app.path = Some(path);
+        let reopened_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&reopened_doc));
+        assert_eq!(app.assistant.conversation.messages.len(), 1);
+        assert_eq!(
+            app.assistant.conversation.messages[0].content,
+            "Charla guardada"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn make_editable_discards_the_bazis_model_chat_and_starts_unsaved() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-editable-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let model = root.join("modelo.b3d");
+        std::fs::write(&model, b"model").unwrap();
+        let mut app = crate::App {
+            assistant: State {
+                store: Store::with_root(&root),
+                ..State::default()
+            },
+            ..crate::App::default()
+        };
+        // A read-only Bazis model has no session and keeps its .b3d path.
+        app.session = None;
+        app.path = Some(model.clone());
+        let bazis_key = app.assistant_part_key();
+        assert_eq!(bazis_key, part_key(&model));
+        let bazis_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&bazis_doc));
+        app.assistant
+            .conversation
+            .messages
+            .push(ChatMessage::user("Charla del .b3d"));
+        app.assistant.conversation.touch();
+        app.assistant.save_now();
+
+        app.make_editable();
+
+        assert!(app.session.is_some());
+        assert!(app.path.is_none());
+        let editable_key = app.assistant_part_key();
+        assert!(editable_key.starts_with("part-unsaved:"));
+        assert_ne!(editable_key, bazis_key);
+        assert!(
+            app.assistant.store.load(&bazis_key).messages.is_empty(),
+            "the read-only model's stored chat is discarded"
+        );
+        let editable_doc = app.assistant_doc().unwrap();
+        app.assistant.bind(Some(&editable_doc));
+        assert_eq!(
+            app.assistant.doc_key.as_deref(),
+            Some(editable_key.as_str())
+        );
+        assert!(app.assistant.conversation.messages.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 }

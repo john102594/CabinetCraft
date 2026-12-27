@@ -1,7 +1,7 @@
 //! Per-document conversation memory, stored as JSON files in the configuration folder.
 //!
 //! Keys are document identities: `part:<canonical path>`, `project:<canonical path>` or a
-//! temporary `part-unsaved:<slot>` key for a part that has not been saved yet. The file name is a
+//! temporary `part-unsaved:<id>` key for a part that has not been saved yet. The file name is a
 //! hash of the key, so arbitrary paths never become file names.
 
 use std::path::{Path, PathBuf};
@@ -261,11 +261,13 @@ impl Store {
         }
     }
 
-    /// Moves a stored conversation after the document is saved under a new path.
+    /// Moves a stored conversation after the document is saved under a new path. Any old
+    /// conversation of the target path is replaced, even when the source has nothing stored.
     pub fn migrate(&self, old_key: &str, new_key: &str) -> Result<(), String> {
         if old_key == new_key {
             return Ok(());
         }
+        self.remove(new_key)?;
         let Some(old_path) = self.file_for(old_key) else {
             return Ok(());
         };
@@ -442,6 +444,34 @@ mod tests {
         let moved = store.load("part:/tmp/nuevo.cabprt");
         assert_eq!(moved.messages[0].content, "Sin guardar");
         assert_eq!(moved.key, "part:/tmp/nuevo.cabprt");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrate_replaces_the_target_and_clears_it_without_a_source() {
+        let root = temp_root("migrate-replace");
+        let store = Store::with_root(&root);
+        let mut target = Conversation::new("part:/tmp/destino.cabprt");
+        target.messages.push(ChatMessage::user("Viejo destino"));
+        store.save(&target).unwrap();
+        let mut source = Conversation::new("part:/tmp/origen.cabprt");
+        source.messages.push(ChatMessage::user("Origen"));
+        store.save(&source).unwrap();
+        store
+            .migrate("part:/tmp/origen.cabprt", "part:/tmp/destino.cabprt")
+            .unwrap();
+        assert!(store.load("part:/tmp/origen.cabprt").messages.is_empty());
+        let moved = store.load("part:/tmp/destino.cabprt");
+        assert_eq!(moved.messages[0].content, "Origen");
+        assert_eq!(moved.messages.len(), 1);
+
+        store
+            .migrate("part:/tmp/inexistente.cabprt", "part:/tmp/destino.cabprt")
+            .unwrap();
+        assert!(
+            store.load("part:/tmp/destino.cabprt").messages.is_empty(),
+            "target chat is cleared even when the source has nothing stored"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
