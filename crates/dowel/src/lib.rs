@@ -13,6 +13,7 @@ pub mod drawing_doc;
 pub mod export;
 pub mod fasteners;
 pub mod geom;
+pub mod gltf;
 pub mod i18n;
 pub mod job;
 pub mod library;
@@ -28,6 +29,7 @@ pub mod pdf;
 pub mod raskroy;
 pub mod render_doc;
 pub mod report;
+pub mod scene_export;
 pub mod units;
 pub mod view;
 

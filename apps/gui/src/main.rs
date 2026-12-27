@@ -871,12 +871,14 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 13] = [
+const EXPORTS: [(&str, &str); 15] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
     ("smeta", "Material estimate (CSV)…"),
     ("obj", "3D model (OBJ) for visualisation…"),
+    ("glb", "3D model (glTF/GLB) for visualisation…"),
+    ("gltf", "3D model (glTF JSON) for visualisation…"),
     ("b3d", "Bazis-Mebelshchik model (.b3d)…"),
     ("drawings", "Drawings: assembly and parts (printable HTML)…"),
     ("drawings_pdf", "Drawings (PDF)…"),
@@ -2710,6 +2712,8 @@ impl App {
             "spec" | "smeta" => ("csv", "CSV table"),
             "b3d" => ("b3d", "Bazis-Mebelshchik model"),
             "obj" => ("obj", "OBJ 3D model"),
+            "glb" => ("glb", "glTF binary 3D model"),
+            "gltf" => ("gltf", "glTF 3D model"),
             "drawings" => ("html", "Drawings"),
             "drawings_pdf" | "cards_pdf" | "document_pdf" => ("pdf", "PDF"),
             _ => return,
@@ -2722,13 +2726,43 @@ impl App {
             "smeta" => " estimate",
             _ => "",
         };
+        let base_name = if self.aux_tab == Some(AuxKind::Project) {
+            self.project
+                .as_ref()
+                .map(|state| state.doc.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| self.job.name.clone())
+        } else {
+            self.job.name.clone()
+        };
         let Some(p) = rfd::FileDialog::new()
             .add_filter(filter, &[ext])
-            .set_file_name(format!("{}{}.{ext}", self.job.name, crate::i18n::t(suffix)))
+            .set_file_name(format!("{}{}.{ext}", base_name, crate::i18n::t(suffix)))
             .save_file()
         else {
             return;
         };
+        if matches!(what, "obj" | "glb" | "gltf") {
+            let scene = if self.aux_tab == Some(AuxKind::Project) {
+                match &self.project {
+                    Some(state) => {
+                        cabinetcraft_core::scene_export::Scene::from_assembly(&state.doc)
+                    }
+                    None => Err("no project document is open".into()),
+                }
+            } else {
+                cabinetcraft_core::scene_export::Scene::from_job(&self.job)
+            };
+            let result = scene.and_then(|scene| match what {
+                "obj" => cabinetcraft_core::obj::save_scene(&p, &scene),
+                _ => cabinetcraft_core::gltf::save(&p, &scene),
+            });
+            match result {
+                Ok(()) => self.status = format!("Saved: {}", p.display()),
+                Err(e) => self.error = Some(e),
+            }
+            return;
+        }
         // An export of the maps prints the optimizer's layout; nest it first when the model
         // changed since the last run.
         if matches!(what, "html" | "cards_pdf") && self.cuts_stale {
@@ -2787,17 +2821,6 @@ impl App {
                 .into_bytes(),
                 Err(e) => return self.error = Some(e),
             },
-            "obj" => {
-                // Two files: the model and its materials (.mtl) next to it.
-                let r = job::parts(job).and_then(|parts| {
-                    cabinetcraft_core::obj::save(&p, &parts, job.project.as_ref(), &job.name)
-                });
-                match r {
-                    Ok(()) => self.status = format!("Saved: {}", p.display()),
-                    Err(e) => self.error = Some(e),
-                }
-                return;
-            }
             "b3d" => match job.project.as_ref().map(cabinetcraft_core::export::b3d) {
                 Some(Ok(b)) => b,
                 Some(Err(e)) => return self.error = Some(e),
@@ -3421,7 +3444,7 @@ impl App {
                     self.redo();
                 }
                 ui.separator();
-                let export = labeled(ui, Icon::Export, "Export", "Export: cutting, BAZIS-Cutting, specification, estimate, .b3d, drawings", false);
+                let export = labeled(ui, Icon::Export, "Export", "Export: cutting, BAZIS-Cutting, specification, estimate, .b3d, OBJ, glTF/GLB, drawings", false);
                 egui::Popup::menu(&export).show(|ui| {
                     for (what, label) in EXPORTS {
                         if ui.button(crate::i18n::t(label)).clicked() {

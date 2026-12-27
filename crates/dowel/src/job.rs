@@ -23,6 +23,9 @@ pub struct Job {
     pub holes_lost: usize,
     /// Our own part, if a `.cabprt` (or legacy `.dcraft`) is open: sheet sizes and coefficients come from it.
     pub project: Option<Project>,
+    /// The project document when the job came from a `.cabprj`: instances, walls and floors keep
+    /// their identity for exports even though `project` is the flattened cut/part view.
+    pub assembly: Option<crate::assembly::Assembly>,
     /// Bazis model blocks and each panel's block (in `panels` order) — for import into our project.
     pub blocks: Vec<panel::BlockInfo>,
     pub panel_block: Vec<Option<usize>>,
@@ -46,12 +49,14 @@ impl Job {
             let text =
                 String::from_utf8(data).map_err(|_| format!("{}: not UTF-8", path.display()))?;
             let assembly = crate::assembly::Assembly::load(&text)?;
-            let name = if assembly.name.is_empty() {
+            let part_name = if assembly.name.is_empty() {
                 name
             } else {
                 assembly.name.clone()
             };
-            Ok(Job::from_project(assembly.to_part_project(&name)?))
+            let mut job = Job::from_project(assembly.to_part_project(&part_name)?);
+            job.assembly = Some(assembly);
+            Ok(job)
         } else {
             let file = crate::b3d::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
             let ex = panel::panels(&file);
@@ -62,6 +67,7 @@ impl Job {
                 hardware: panel::hardware(&file),
                 holes_lost: ex.holes_lost,
                 project: None,
+                assembly: None,
                 blocks: ex.blocks,
                 panel_block: ex.panel_block,
             })
@@ -80,9 +86,22 @@ impl Job {
             hardware,
             holes_lost: 0,
             project: Some(p),
+            assembly: None,
             blocks: Vec::new(),
             panel_block: Vec::new(),
         }
+    }
+
+    /// Job for a project document: the flattened part view plus the assembly for exports.
+    pub fn from_assembly(assembly: crate::assembly::Assembly) -> Result<Job, String> {
+        let name = if assembly.name.is_empty() {
+            "Project".to_string()
+        } else {
+            assembly.name.clone()
+        };
+        let mut job = Job::from_project(assembly.to_part_project(&name)?);
+        job.assembly = Some(assembly);
+        Ok(job)
     }
 
     /// Bazis model as our project: panels with exact placement, Bazis blocks as blocks.

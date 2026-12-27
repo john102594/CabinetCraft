@@ -38,7 +38,9 @@ A model is a Bazis .b3d file, your own .cabprt part (legacy .dcraft parts are re
 Your own parts:
   cabinetcraft import <file.b3d> [-o part.cabprt]       Bazis model → your part (parts become editable)
   cabinetcraft b3d <part.cabprt> [-o model.b3d]         your part → a Bazis-Mebelshchik model
-  cabinetcraft obj <model> [-o model.obj]               3D model for visualisation (OBJ + MTL, mm)
+  cabinetcraft obj <model> [-o model.obj]               3D model for visualisation (OBJ + MTL + textures + manifest, mm)
+  cabinetcraft gltf <model> [-o model.glb|model.gltf]   glTF 2.0 scene for PBR rendering (GLB by default; .gltf embeds data)
+  cabinetcraft glb <model> [-o model.glb]               binary glTF 2.0 (GLB) scene for PBR rendering
   cabinetcraft render <part.cabprt> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
                                                         PNG render (three-d); the cabinetcraft-render helper sits next to the program
@@ -98,6 +100,8 @@ pub fn is_command(name: &str) -> bool {
             | "import"
             | "b3d"
             | "obj"
+            | "gltf"
+            | "glb"
             | "render"
             | "script"
             | "check"
@@ -433,15 +437,24 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "obj" => {
             let job = Job::open(Path::new(path))?;
-            let parts = cabinetcraft_core::job::parts(&job)?;
+            let scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            let count: usize = scene.nodes.iter().map(|n| n.parts.len()).sum();
             let out = opt(args, "-o")
                 .map(PathBuf::from)
                 .unwrap_or_else(|| Path::new(path).with_extension("obj"));
-            cabinetcraft_core::obj::save(&out, &parts, job.project.as_ref(), &job.name)?;
-            println!(
-                "{}",
-                t(format!("parts {} → {}", parts.len(), out.display()))
-            );
+            cabinetcraft_core::obj::save_scene(&out, &scene)?;
+            println!("{}", t(format!("parts {} → {}", count, out.display())));
+            return Ok(());
+        }
+        "gltf" | "glb" => {
+            let job = Job::open(Path::new(path))?;
+            let scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            let count: usize = scene.nodes.iter().map(|n| n.parts.len()).sum();
+            let out = opt(args, "-o")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| Path::new(path).with_extension("glb"));
+            cabinetcraft_core::gltf::save(&out, &scene)?;
+            println!("{}", t(format!("parts {} → {}", count, out.display())));
             return Ok(());
         }
         "drawings" => {
