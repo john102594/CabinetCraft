@@ -323,6 +323,12 @@ impl State {
         }
     }
 
+    /// Shows the 3D instances view and refits it after an assistant change.
+    pub(crate) fn reveal_3d(&mut self) {
+        self.tab = Tab::Instances;
+        self.viewport.refit();
+    }
+
     /// Compact text list of the resolved parts, for the in-app assistant context.
     pub(crate) fn parts_list_summary(&self) -> String {
         let mut out = String::new();
