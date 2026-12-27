@@ -155,7 +155,11 @@ pub fn mm(ui: &mut egui::Ui, value: f64, range: std::ops::RangeInclusive<f64>) -
 }
 
 /// Optional field in mm: a "custom value" checkbox and a number.
-fn optional_mm(ui: &mut egui::Ui, value: Option<f64>, default_text: &str) -> Option<Option<f64>> {
+pub(crate) fn optional_mm(
+    ui: &mut egui::Ui,
+    value: Option<f64>,
+    default_text: &str,
+) -> Option<Option<f64>> {
     let mut on = value.is_some();
     let mut out = None;
     ui.horizontal(|ui| {
@@ -532,6 +536,7 @@ fn hardware_options(project: &Project, kind: design::HardwareKind) -> Vec<String
 }
 
 /// Standalone tree panel: name, material, role, texture, position; sizes come from the contour.
+#[allow(clippy::too_many_arguments)]
 pub fn panel_editor(
     ui: &mut egui::Ui,
     project: &Project,
@@ -539,6 +544,7 @@ pub fn panel_editor(
     size: (f64, f64, f64),
     in_cabinet: bool,
     box_position: Option<[f64; 3]>,
+    references: &[(String, String)],
     cmds: &mut Cmds,
 ) {
     let id = fp.id;
@@ -624,35 +630,162 @@ pub fn panel_editor(
         }
         forget_caption(ui);
         ui.end_row();
-        caption(
-            ui,
-            if in_cabinet {
-                "Position in cabinet"
-            } else {
-                "Panel origin"
-            },
-        )
-        .on_hover_text(crate::i18n::t(if in_cabinet {
-            "From the cabinet's bottom-left-back corner, mm"
+        let anchors: Vec<&design::PanelAnchor> = project
+            .panel_anchors
+            .iter()
+            .filter(|a| a.panel == id)
+            .collect();
+        // A simple relative placement: the three low edges follow one reference corner.
+        let simple = if anchors.len() == 3
+            && anchors
+                .iter()
+                .all(|a| !a.edge && a.reference == anchors[0].reference)
+            && anchors
+                .iter()
+                .all(|a| a.reference_edge == anchors[0].reference_edge)
+        {
+            let mut offset = [0.0; 3];
+            let mut ok = true;
+            for a in &anchors {
+                if a.axis > 2 {
+                    ok = false;
+                } else {
+                    offset[a.axis] = a.offset;
+                }
+            }
+            ok.then(|| {
+                (
+                    anchors[0].reference.clone(),
+                    anchors[0].reference_edge,
+                    offset,
+                )
+            })
         } else {
-            "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"
-        }));
-        // Inside a cabinet the field shows the bounding-box corner from the cabinet corner (the same
-        // coordinate used when inserting: bottom face height / left face X); translating the box
-        // moves the frame origin by the same delta. Root panels keep the raw frame origin.
-        let shown = box_position.unwrap_or(fp.frame.origin);
-        if let Some(next) = position_editor(ui, shown) {
-            let origin = if box_position.is_some() {
-                std::array::from_fn(|k| fp.frame.origin[k] + (next[k] - shown[k]))
+            None
+        };
+        if anchors.is_empty() {
+            caption(
+                ui,
+                if in_cabinet {
+                    "Position in cabinet"
+                } else {
+                    "Panel origin"
+                },
+            )
+            .on_hover_text(crate::i18n::t(if in_cabinet {
+                "From the cabinet's front-left-bottom corner, mm"
             } else {
-                next
-            };
-            set(
-                "frame",
-                json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }),
-            );
+                "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"
+            }));
+            // Inside a cabinet the field shows the bounding-box corner from the cabinet corner (the same
+            // coordinate used when inserting: bottom face height / left face X); translating the box
+            // moves the frame origin by the same delta. Root panels keep the raw frame origin.
+            let shown = box_position.unwrap_or(fp.frame.origin);
+            if let Some(next) = position_editor(ui, shown) {
+                let origin = if box_position.is_some() {
+                    std::array::from_fn(|k| fp.frame.origin[k] + (next[k] - shown[k]))
+                } else {
+                    next
+                };
+                set(
+                    "frame",
+                    json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }),
+                );
+            }
+            ui.end_row();
         }
-        ui.end_row();
+        caption(ui, "Relative position").on_hover_text(crate::i18n::t(
+            "Follow another part: the panel corner keeps this offset from the reference corner",
+        ));
+        if anchors.is_empty() || simple.is_some() {
+            let mut reference = simple.as_ref().map(|(r, _, _)| r.clone());
+            let mut edge = simple.as_ref().is_some_and(|(_, e, _)| *e);
+            let mut offset = simple.as_ref().map_or([0.0; 3], |(_, _, o)| *o);
+            let (mut ref_changed, mut off_changed) = (false, false);
+            ui.horizontal(|ui| {
+                let selected = reference
+                    .as_ref()
+                    .and_then(|r| references.iter().find(|(k, _)| k == r))
+                    .map_or_else(
+                        || reference.clone().unwrap_or_else(|| crate::i18n::t("none")),
+                        |(_, name)| name.clone(),
+                    );
+                egui::ComboBox::from_id_salt(("panel_ref", id))
+                    .selected_text(selected)
+                    .show_ui(ui, |ui| {
+                        if ui
+                            .selectable_label(reference.is_none(), crate::i18n::t("none"))
+                            .clicked()
+                            && reference.is_some()
+                        {
+                            reference = None;
+                            ref_changed = true;
+                        }
+                        for (key, name) in references {
+                            if ui
+                                .selectable_label(reference.as_deref() == Some(key), name)
+                                .clicked()
+                                && reference.as_deref() != Some(key)
+                            {
+                                reference = Some(key.clone());
+                                ref_changed = true;
+                            }
+                        }
+                    });
+            });
+            ui.end_row();
+            if reference.is_some() {
+                caption(ui, "Reference corner");
+                ui.horizontal(|ui| {
+                    for (high, text) in [(false, "low corner"), (true, "high corner")] {
+                        if ui
+                            .selectable_label(edge == high, crate::i18n::t(text))
+                            .clicked()
+                            && edge != high
+                        {
+                            edge = high;
+                            ref_changed = true;
+                        }
+                    }
+                });
+                ui.end_row();
+                for (k, label) in ["Offset, X", "Offset, Y", "Offset, Z"].iter().enumerate() {
+                    caption(ui, label);
+                    let mut v = offset[k];
+                    let r = crate::expr::add(ui, &mut v, |d| {
+                        d.speed(1.0)
+                            .range(-5000.0..=5000.0)
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != offset[k] {
+                        offset[k] = v;
+                        off_changed = true;
+                    }
+                    ui.end_row();
+                }
+            }
+            if ref_changed || off_changed {
+                if let Some(r) = &reference {
+                    picks.push((
+                        "panel.anchor",
+                        json!({
+                            "panel": id, "reference": r,
+                            "edge": if edge { "high" } else { "low" }, "offset": offset
+                        }),
+                    ));
+                } else if !anchors.is_empty() {
+                    picks.push(("panel.anchor.clear", json!({ "panel": id })));
+                }
+            }
+        } else {
+            ui.horizontal(|ui| {
+                ui.weak(crate::i18n::t("Linked to the opening"));
+                if ui.small_button(crate::i18n::t("Remove link")).clicked() {
+                    picks.push(("panel.anchor.clear", json!({ "panel": id })));
+                }
+            });
+            ui.end_row();
+        }
     });
     cmds.extend(picks);
     if ui.button(crate::i18n::t("Delete panel")).clicked() {
@@ -705,6 +838,14 @@ pub fn handle_label(kind: design::HandleKind) -> &'static str {
 }
 
 /// Handle position as the interface names it; the strings are translation keys.
+/// Where the drawer bottom sits, as the interface names it; the strings are translation keys.
+pub fn drawer_bottom_label(placement: design::DrawerBottom) -> &'static str {
+    match placement {
+        design::DrawerBottom::Inside => "Between the sides",
+        design::DrawerBottom::Under => "Under the box",
+    }
+}
+
 pub fn handle_position_label(position: design::HandlePosition) -> &'static str {
     match position {
         design::HandlePosition::Top => "At the top",

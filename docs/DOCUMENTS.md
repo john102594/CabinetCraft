@@ -136,9 +136,11 @@ edge; a panel over the back extends backwards and shrinks the back at that edge.
 longer exist, and references to them, are pruned after every successful build, so deleting a part also
 deletes its edits; the front group key stays while the cabinet has fronts. Deleting a tree panel or block also
 drops the fasteners that used any of its panels (`prune_fasteners`), so no orphan fastener survives a delete.
-Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference, delta}` moves the edge of
+Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference, delta, axis?}` moves the edge of
 the part that faces the reference by `delta` mm in the part's own plane — positive grows, negative shrinks,
-`0` removes the edit — and `oversize.clear` drops it. The reference `<owner>:front` or `<owner>:back` of the
+`0` removes the edit — and `oversize.clear` drops it. `axis: x|y|z` picks the edge when the reference
+overlaps the part in both directions (a door or drawer front against a side panel); generated fronts also
+offer oversize rows against the sides, partitions, shelves and neighbouring fronts. The reference `<owner>:front` or `<owner>:back` of the
 part's own owner moves the front or back edge along Z directly, even when no such part exists. The reference
 part never changes, and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
 translation in mm), `material` (a board from the project, with its thickness) and `edges` (the banded
@@ -491,6 +493,13 @@ The core is Y-up, millimetres:
 - X to the right,
 - Y up,
 - Z toward the front.
+
+A cabinet's `position` is its front-left-bottom corner: the body extends towards negative Z and the
+front face lies on Z = `position.z`. Files of format 2 and older stored the back corner; loading them
+moves the anchor forward by the cabinet depth so the body stays where it was. Format 3 stores the front
+anchor. Free panels inside a cabinet keep their local construction coordinates and can be tied to another
+part's edge with the project's `panel_anchors` (`panel.anchor {panel, reference, edge, offset}`); panels
+filled into an opening carry anchors to their boundary parts and resize with them.
 
 Front views use X and Y. Room tools draw in plan, the X–Z plane, and extrude along Y: walls go up
 from their base, floors go down from their top. Instance rotation is around Y, in degrees,

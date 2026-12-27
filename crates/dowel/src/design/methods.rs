@@ -55,6 +55,21 @@ impl Default for DoorRule {
     }
 }
 
+/// Where the drawer bottom sits: between the four walls or under the box.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum DrawerBottom {
+    /// Cut to the inner size and fitted between the four walls, flush with their bottom edge.
+    #[default]
+    Inside,
+    /// Cut to the full outer box size and fixed under the four walls.
+    Under,
+}
+
+impl DrawerBottom {
+    pub const ALL: [DrawerBottom; 2] = [DrawerBottom::Inside, DrawerBottom::Under];
+}
+
 /// Drawer box rules, mm.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 #[serde(default)]
@@ -63,8 +78,12 @@ pub struct DrawerRule {
     pub top: f64,
     /// Clearance from the section to each box side.
     pub side: f64,
-    /// Clearance under the box bottom.
+    /// Clearance under the box bottom (under the bottom panel when it goes under the box).
     pub bottom: f64,
+    /// Box depth, mm; 0 — automatic (inner depth minus 10 mm, rounded down to 50 mm).
+    pub depth: f64,
+    /// How the bottom is fitted: between the walls or under the box.
+    pub bottom_placement: DrawerBottom,
 }
 
 impl Default for DrawerRule {
@@ -73,6 +92,8 @@ impl Default for DrawerRule {
             top: 40.0,
             side: 13.0,
             bottom: 3.0,
+            depth: 0.0,
+            bottom_placement: DrawerBottom::Inside,
         }
     }
 }

@@ -483,7 +483,7 @@ fn add(pr: &mut Project, p: &Value) -> Result<Value, String> {
             if !obj.contains_key("position") {
                 obj.insert(
                     "position".into(),
-                    json!([c.position[0], c.position[1], c.position[2] + c.depth]),
+                    json!([c.position[0], c.position[1], c.position[2]]),
                 );
             }
             if !obj.contains_key("opening_w") {

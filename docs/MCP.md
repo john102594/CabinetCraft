@@ -68,7 +68,7 @@ start of a design instead of reading each library separately.
 Manufacturing methods carry a `carcass` rule: `{top?: true|false, back?: true|false, rear_rail?: mm}` (default
 top and back on, no rails). An open carcass method — `top: false, back: false, rear_rail: 70` — builds base units
 without a top panel or back panel, with 70 mm structural rails between the sides at the back top and bottom and
-the gola profile at the top edge (the marble closes the top). `method.add` and `method.set` validate `rear_rail ≥ 0`;
+the gola profile at the top edge (the marble closes the top). ``method.add` and `method.set` validate `rear_rail ≥ 0` and the drawer rules (`top`, `side`, `bottom`, `depth` in mm; `depth` is the box depth, 0 — automatic; `bottom_placement` is `inside` — bottom between the four walls, the default — or `under` — a full-size bottom under the box). A cabinet's `drawer_depth` overrides the method depth, and selecting the drawer or its group in the GUI edits that override. The methods window in the GUI edits the same rules;
 the methods window in the GUI edits the three rules. `corner.add` and `corner.set` take `method`, `style`, `handle`,
 `handle_length`, `handle_position` and `handle_hardware` with the same rules as `cabinet.add`, so a corner unit
 follows the method (including the open carcass rails on both wings), the gola profile on both wings and its handles.
@@ -79,6 +79,8 @@ leaves `method` out (pass `"method": null` to opt out). Without a mark, a method
 the default; the methods window has the same selector. A new cabinet or corner unit using a method with a gola
 profile starts handleless unless `gola` is given; refreshing the project copy with `method.apply` / `method.use`
 moves the gola flag of furniture that followed the old setting when the profile is added or removed.
+
+Cabinet positions are their **front-left-bottom** corner (the body extends towards negative Z; the front face lies on Z = position.z); older files migrate on load. `panel.fill` panels keep edge anchors to their opening and resize when the cabinet or a shelf/partition moves; `panel.anchor {panel, reference, edge?: low|high, offset?: [dx,dy,dz]}` ties a free panel's low corner to another part's corner, and `panel.anchor.clear` removes it.
 
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.

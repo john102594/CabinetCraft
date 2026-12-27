@@ -190,7 +190,7 @@ fn into_cabinet(pr: &mut Project, cid: u32, mut block: Block) -> Result<(), Stri
         .iter_mut()
         .find(|c| c.id == cid)
         .ok_or_else(|| format!("no cabinet {cid}"))?;
-    shift(&mut block.children, c.position);
+    shift(&mut block.children, c.back_origin());
     c.parts.push(Object::Block(block));
     Ok(())
 }
@@ -1593,7 +1593,7 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
         },
         None => m.thickness,
     };
-    let o = c.position;
+    let o = c.back_origin();
     let mut out = Vec::new();
     let model = |kind: HandleKind| -> super::Hardware {
         match &c.handle_hardware {
@@ -1908,7 +1908,7 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
                         let (fitting, mut frame) =
                             hinge_fitting(&model, edge_x, inward, y, leaf.z, face, c.depth);
                         for k in 0..3 {
-                            frame.origin[k] += c.position[k];
+                            frame.origin[k] += c.back_origin()[k];
                         }
                         out.push((fitting, frame));
                     }
@@ -1959,7 +1959,7 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
                 out.push((
                     runner_fitting(&model, drawer_depth, face, dir, y, c.depth),
                     Frame {
-                        origin: c.position,
+                        origin: c.back_origin(),
                         ..Frame::IDENTITY
                     },
                 ));
