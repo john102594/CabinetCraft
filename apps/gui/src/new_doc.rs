@@ -361,6 +361,7 @@ impl State {
                 if self.back {
                     corner["back"] = json!(self.material.trim());
                 }
+                design::methods::fill_default("corner.add", &mut corner);
                 s.execute("corner.add", &corner)?;
             }
             PartKind::Basic | PartKind::WithDoors => {
@@ -410,6 +411,7 @@ impl State {
                     };
                     cabinet["drawers"] = json!(heights);
                 }
+                design::methods::fill_default("cabinet.add", &mut cabinet);
                 s.execute("cabinet.add", &cabinet)?;
             }
         }

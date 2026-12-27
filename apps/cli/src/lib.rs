@@ -635,10 +635,11 @@ fn design_cmd(path: &str, rest: &[String]) -> Result<(), String> {
     let cmd = rest
         .first()
         .ok_or_else(|| t("a command is required, see cabinetcraft design --help"))?;
-    let params: serde_json::Value = match rest.get(1) {
+    let mut params: serde_json::Value = match rest.get(1) {
         Some(j) => serde_json::from_str(j).map_err(|e| t(format!("parameters: {e}")))?,
         None => serde_json::json!({}),
     };
+    cabinetcraft_core::design::methods::fill_default(cmd, &mut params);
     let project = match std::fs::read_to_string(path) {
         Ok(text) => Project::load(&text)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Project::new(

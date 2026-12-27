@@ -626,7 +626,8 @@ impl Server {
                         let cmd = c.get("command").and_then(Value::as_str).ok_or_else(|| {
                             t(format!("command {}: “command” is required", i + 1))
                         })?;
-                        let params = c.get("params").cloned().unwrap_or_else(|| json!({}));
+                        let mut params = c.get("params").cloned().unwrap_or_else(|| json!({}));
+                        cabinetcraft_core::design::methods::fill_default(cmd, &mut params);
                         let out = if dry {
                             tmp.preview(cmd, &params)
                         } else {
@@ -642,7 +643,8 @@ impl Server {
                     return Ok(json_text(json!({"results": results})));
                 }
                 let cmd = str_arg("command")?;
-                let params = a.get("params").cloned().unwrap_or_else(|| json!({}));
+                let mut params = a.get("params").cloned().unwrap_or_else(|| json!({}));
+                cabinetcraft_core::design::methods::fill_default(cmd, &mut params);
                 let out = if dry {
                     s.preview(cmd, &params)?
                 } else {
@@ -1230,7 +1232,9 @@ impl Server {
             return assembly::execute(a, command, args);
         }
         let s = self.session.as_mut().ok_or_else(|| t("a Bazis model is open — it is read-only; project_import first to keep cut runs and prices"))?;
-        s.execute(command, args)
+        let mut params = args.clone();
+        cabinetcraft_core::design::methods::fill_default(command, &mut params);
+        s.execute(command, &params)
     }
 
     fn params(&self, a: &Value) -> Result<Params, String> {

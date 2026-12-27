@@ -1362,6 +1362,8 @@ struct App {
     /// "Manufacturing methods" window: open, and the library being edited.
     methods: bool,
     method_list: Vec<design::Method>,
+    /// Method new cabinets use when the dialog leaves the choice open.
+    method_default: Option<String>,
     /// "Bibliotecas" windows (board materials and edge bandings of this machine).
     catalog: catalog::State,
     /// The active selection-modifying tool (the "Tools" palette).
@@ -1500,6 +1502,7 @@ impl Default for App {
             status: String::new(),
             methods: false,
             method_list: Vec::new(),
+            method_default: None,
             catalog: catalog::State::default(),
             new_material: NewMaterial {
                 name: crate::i18n::t("Chipboard 16"),
@@ -1773,11 +1776,14 @@ impl App {
     }
 
     /// Same, returning the command's response (e.g. `{id}` of the new object); `None` on error.
-    fn exec_ret(&mut self, cmd: &str, p: Value) -> Option<Value> {
+    fn exec_ret(&mut self, cmd: &str, mut p: Value) -> Option<Value> {
         let Some(s) = &mut self.session else {
             eprintln!("[command] {cmd}: no own project (a Bazis file is open read-only)");
             return None;
         };
+        // New furniture follows the method marked as the default in the library unless the
+        // command names one (or passes `method: null`).
+        design::methods::fill_default(cmd, &mut p);
         match s.execute(cmd, &p) {
             Ok(r) => {
                 eprintln!(
@@ -5966,9 +5972,29 @@ impl App {
         let mut save = false;
         egui::Window::new(t("Manufacturing methods")).open(&mut open).default_width(560.0).show(ctx, |ui| {
             ui.weak(t("The library is global to this machine; every project keeps a copy of the methods it uses."));
+            let names: Vec<String> = self.method_list.iter().map(|m| m.name.clone()).collect();
+            let mut chosen = self.method_default.clone();
+            ui.horizontal(|ui| {
+                ui.label(t("Default for new cabinets")).on_hover_text(t(
+                    "Method new cabinets and corner units use when no other is chosen",
+                ));
+                egui::ComboBox::from_id_salt("method_default")
+                    .width(220.0)
+                    .selected_text(chosen.as_deref().unwrap_or("—"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut chosen, None, "—");
+                        for name in &names {
+                            ui.selectable_value(&mut chosen, Some(name.clone()), name);
+                        }
+                    });
+            });
+            if chosen != self.method_default {
+                self.method_default = chosen;
+            }
             ui.separator();
             let mut remove = None;
             for i in 0..self.method_list.len() {
+                let old_name = self.method_list[i].name.clone();
                 let m = &mut self.method_list[i];
                 egui::CollapsingHeader::new(if m.name.is_empty() { t("(no name)") } else { m.name.clone() }).id_salt(("method", i)).show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -6028,9 +6054,18 @@ impl App {
                         remove = Some(i);
                     }
                 });
+                let new_name = self.method_list[i].name.clone();
+                if new_name != old_name
+                    && self.method_default.as_deref() == Some(old_name.as_str())
+                {
+                    self.method_default = Some(new_name);
+                }
             }
             if let Some(i) = remove {
-                self.method_list.remove(i);
+                let gone = self.method_list.remove(i);
+                if self.method_default.as_deref() == Some(gone.name.as_str()) {
+                    self.method_default = None;
+                }
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -6049,7 +6084,12 @@ impl App {
             });
         });
         if save {
-            match design::methods::save(&self.method_list) {
+            let default = self
+                .method_default
+                .clone()
+                .filter(|n| self.method_list.iter().any(|m| &m.name == n));
+            self.method_default = default.clone();
+            match design::methods::save_with_default(&self.method_list, default.as_deref()) {
                 Ok(()) => self.status = t("Methods saved"),
                 Err(e) => self.status = e,
             }

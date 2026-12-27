@@ -66,7 +66,10 @@ the methods window in the GUI edits the three rules. `corner.add` and `corner.se
 `handle_length`, `handle_position` and `handle_hardware` with the same rules as `cabinet.add`, so a corner unit
 follows the method (including the open carcass rails on both wings), the gola profile on both wings and its handles.
 A cabinet's `door_edge` (or `cabinet.set {door_edge}`) gives the door leaves their own edge banding, falling back
-to the cabinet `edge` when unset.
+to the cabinet `edge` when unset. `method.list` returns `{methods, default}`; `method.default {name|null}` marks or
+clears the method new cabinets, wall units and corner units take when a `cabinet.add` or `corner.add` command
+leaves `method` out (pass `"method": null` to opt out). Without a mark, a method named “Standard”/“Estándar” is
+the default; the methods window has the same selector.
 
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.

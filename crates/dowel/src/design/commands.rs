@@ -113,7 +113,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "method.list",
-        "the global manufacturing methods (the library of this machine)",
+        "the global manufacturing methods (the library of this machine) and the default one for new cabinets",
+    ),
+    (
+        "method.default",
+        "{name | null} — the method new cabinets and corner units use when none is chosen (null clears the mark; without one, a method named “Standard”/“Estándar” is used)",
     ),
     (
         "method.add",
@@ -918,7 +922,27 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .collect();
             return Ok(json!({ "edges": list }));
         }
-        "method.list" => return Ok(json!({ "methods": methods::load() })),
+        "method.list" => {
+            return Ok(json!({
+                "methods": methods::load(),
+                "default": methods::default_name(),
+            }));
+        }
+        "method.default" => {
+            let methods = methods::load();
+            let name = match p.get("name") {
+                Some(Value::Null) | None => None,
+                Some(Value::String(name)) => Some(name.as_str()),
+                Some(_) => return Err("name: a method name or null".into()),
+            };
+            if let Some(name) = name
+                && !methods.iter().any(|m| m.name == name)
+            {
+                return Err(format!("no method “{name}” in the library"));
+            }
+            methods::save_with_default(&methods, name)?;
+            return Ok(json!({ "default": name }));
+        }
         "method.add" | "method.set" => {
             let m: Method =
                 serde_json::from_value(p.clone()).map_err(|e| format!("method: {e}"))?;

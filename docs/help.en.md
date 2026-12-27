@@ -51,6 +51,7 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 ## Libraries
 
 - **The “Libraries” menu** (the first one) opens “Material - boards…” and “Material - edge bandings…” — the tables of the boards and edge bandings stored on this computer; “Manufacturing methods…” sits in the same menu.
+- **Default method for new cabinets.** In “Manufacturing methods…” pick **Default for new cabinets**; without a mark, a method named “Standard”/“Estándar” is used. New cabinets, wall units and corner units take it when no other method is chosen (a command can pass `null` to opt out).
 - **The library is global.** It is kept in the program's config folder (Linux `~/.config/cabinetcraft`, Windows `%APPDATA%\cabinetcraft`; `CABINETCRAFT_CONFIG_DIR` overrides it), not in a project. A missing library file simply means an empty library.
 - **A project keeps the copies it uses.** Choosing a material or edge banding from the library copies it into the project once; the `.dcraft` then opens the same on a computer that has no library.
 - **Editing the library never changes a project.** When a project copy differs from the library, its card shows “library copy differs”: “Update from library” replaces the copy, “Save to library” writes the project entry back into the library.

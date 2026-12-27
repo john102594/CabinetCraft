@@ -194,6 +194,7 @@ impl App {
                     .clicked()
                 {
                     self.method_list = cabinetcraft_core::design::methods::load();
+                    self.method_default = cabinetcraft_core::design::methods::default_name();
                     self.methods = true;
                 }
                 ui.menu_button(crate::i18n::t("Sub-methods"), |ui| {

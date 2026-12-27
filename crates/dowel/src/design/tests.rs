@@ -5513,6 +5513,93 @@ fn changing_method_of_an_existing_cabinet_applies_it() {
     assert!(build(&s.project).is_ok());
 }
 
+/// New furniture follows the library's default method: the marked one or “Estándar”.
+#[test]
+fn new_furniture_follows_the_library_default_method() {
+    let _library = library_lock();
+    let standard = Method {
+        name: "Estándar".into(),
+        priority: Priority::TopBottom,
+        ..Default::default()
+    };
+    let gola = Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola::default()),
+        ..Default::default()
+    };
+    // A method named “Estándar” is the default even before one is marked.
+    methods::save_with_default(&[standard.clone(), gola.clone()], None).unwrap();
+    assert_eq!(methods::default_name().as_deref(), Some("Estándar"));
+    // A marked default wins over the name.
+    methods::save_with_default(&[standard.clone(), gola.clone()], Some("Gola 25")).unwrap();
+    assert_eq!(methods::default_name().as_deref(), Some("Gola 25"));
+    methods::save_with_default(&[standard, gola], Some("Estándar")).unwrap();
+    let mut s = Session::new(Project::new("Default method"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18}))
+        .unwrap();
+    let mut params = json!({"width": 600, "height": 720, "depth": 560, "material": "Board"});
+    assert!(methods::fill_default("cabinet.add", &mut params));
+    assert_eq!(params["method"], json!("Estándar"));
+    let id = s.execute("cabinet.add", &params).unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.method.as_deref(), Some("Estándar"));
+    assert!(s.project.methods.iter().any(|m| m.name == "Estándar"));
+    let parts = build(&s.project).unwrap();
+    let top = parts.iter().find(|p| p.key == format!("{id}:top")).unwrap();
+    let side = parts
+        .iter()
+        .find(|p| p.key == format!("{id}:left-side"))
+        .unwrap();
+    assert!((top.size[0] - 600.0).abs() < 1e-6, "top over the sides");
+    assert!(
+        (side.size[1] - (720.0 - 36.0)).abs() < 1e-6,
+        "sides between top and bottom"
+    );
+    // A named method or an explicit null is kept as given; other commands are untouched.
+    let mut named = json!({"method": "Gola 25"});
+    assert!(!methods::fill_default("cabinet.add", &mut named));
+    assert_eq!(named["method"], json!("Gola 25"));
+    let mut none = json!({"method": null});
+    assert!(!methods::fill_default("cabinet.add", &mut none));
+    assert!(none["method"].is_null());
+    let mut shelf = json!({});
+    assert!(!methods::fill_default("shelf.add", &mut shelf));
+    // method.default marks, lists and clears the default.
+    let listed = s.execute("method.list", &json!({})).unwrap();
+    assert_eq!(listed["default"], json!("Estándar"));
+    s.execute("method.default", &json!({"name": "Gola 25"}))
+        .unwrap();
+    assert_eq!(methods::default_name().as_deref(), Some("Gola 25"));
+    s.execute("method.default", &json!({"name": null})).unwrap();
+    assert_eq!(
+        methods::default_name().as_deref(),
+        Some("Estándar"),
+        "without a mark a method called Estándar is the default"
+    );
+    // A new corner unit follows the same default.
+    let mut corner = json!({
+        "width_x": 900, "width_z": 900, "height": 720, "depth": 560, "material": "Board"
+    });
+    assert!(methods::fill_default("corner.add", &mut corner));
+    s.execute("corner.add", &corner).unwrap();
+    assert_eq!(s.project.corners[0].method.as_deref(), Some("Estándar"));
+    // Explicit null in cabinet.add keeps the cabinet on the built-in rule.
+    let id2 = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 720, "depth": 560, "material": "Board", "method": null}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c2 = s.project.cabinets.iter().find(|c| c.id == id2).unwrap();
+    assert_eq!(c2.method, None);
+    // Leave this test thread's scratch library empty.
+    methods::save_with_default(&[], None).unwrap();
+}
+
 /// Without overrides the method-level rule decides, unchanged.
 #[test]
 fn joint_priority_without_overrides_follows_the_method() {

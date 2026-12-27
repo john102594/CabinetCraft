@@ -139,7 +139,10 @@ The **Libraries** menu is the first menu:
   Description, Thickness, Grain, Price, Colour, Transparency, Gloss, Texture. Below the table is the form for the
   selected entry, with its Advanced fields, and the New, Duplicate, Delete and Save buttons; OK and Cancel close
   the window.
-- **Manufacturing methods…** opens the neighbouring global library of cabinet-building rules.
+- **Manufacturing methods…** opens the neighbouring global library of cabinet-building rules. The window's
+  **Default for new cabinets** selector marks the method new cabinets, wall units and corner units use when
+  no other is chosen; without a mark a method named “Standard”/“Estándar” is the default. The method is
+  copied into the project as usual, so the file opens the same elsewhere.
 - **Sub-methods ▸** is a disabled placeholder until the assembly editor exists.
 
 Saving in a library window writes the library file. New, Duplicate and Delete operate on the library only; a

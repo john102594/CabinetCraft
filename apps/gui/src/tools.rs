@@ -611,7 +611,7 @@ impl App {
             .collect();
         // To the right of everything already there (cabinets, panels, furniture) with a 50 mm gap, otherwise the new one lands on top.
         let right = self.free_x();
-        let (cmd, args) = match kind {
+        let (cmd, mut args) = match kind {
             "cabinet" => (
                 "cabinet.add",
                 json!({ "width": 600, "height": 820, "depth": 560, "material": material, "plinth": 100, "edge": edge, "doors": 1, "position": [right, 0, 0] }),
@@ -667,6 +667,8 @@ impl App {
                 )
             }
         };
+        // New furniture follows the library's default method unless the dialog picks another.
+        design::methods::fill_default(cmd, &mut args);
         self.fill = None;
         self.modify = None;
         // A cabinet is set up in the "New cabinet" window first.
@@ -763,9 +765,8 @@ impl App {
                     ) {
                         match v {
                             Some(name) => a["method"] = json!(name),
-                            None => {
-                                a.as_object_mut().map(|o| o.remove("method"));
-                            }
+                            // Chosen “—”: no method, even when the library has a default.
+                            None => a["method"] = Value::Null,
                         }
                     }
                     ui.end_row();

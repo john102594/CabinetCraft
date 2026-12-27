@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// Which panels run the full height: the sides, or the top and the bottom.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -154,9 +155,15 @@ impl Method {
 pub fn config_dir() -> Option<PathBuf> {
     // Unit tests keep their library in a scratch folder, never in the one of the person running them.
     if cfg!(test) {
-        return Some(
-            std::env::temp_dir().join(format!("cabinetcraft-methods-test-{}", std::process::id())),
-        );
+        // Each test thread keeps its own scratch library so one test's default never leaks into another.
+        let thread: String = format!("{:?}", std::thread::current().id())
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        return Some(std::env::temp_dir().join(format!(
+            "cabinetcraft-methods-test-{}-{thread}",
+            std::process::id()
+        )));
     }
     crate::config::dir()
 }
@@ -166,33 +173,95 @@ pub fn library_path() -> Option<PathBuf> {
     config_dir().map(|d| d.join("methods.json"))
 }
 
+/// The library file as stored on this machine.
+#[derive(Default, Deserialize, Serialize)]
+struct LibraryFile {
+    #[serde(default)]
+    methods: Vec<Method>,
+    /// Marked default method for new cabinets (name from `methods`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default: Option<String>,
+}
+
+/// A missing or unreadable library file is an empty library, not an error.
+fn read_library() -> LibraryFile {
+    let Some(path) = library_path() else {
+        return LibraryFile::default();
+    };
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return LibraryFile::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
 /// The global library; a missing or unreadable file is an empty library, not an error.
 pub fn load() -> Vec<Method> {
-    let Some(path) = library_path() else {
-        return Vec::new();
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
-    };
-    #[derive(Deserialize)]
-    struct File {
-        #[serde(default)]
-        methods: Vec<Method>,
+    read_library().methods
+}
+
+/// True for the conventional name of the standard method, used when none is marked as default.
+fn is_standard_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_lowercase().as_str(),
+        "standard" | "estándar" | "estandar"
+    )
+}
+
+/// The method new cabinets and corner units use when none is chosen: the method marked as the
+/// library default, or a method named “Standard”/“Estándar” when there is no valid mark.
+pub fn default_name() -> Option<String> {
+    let library = read_library();
+    if let Some(name) = &library.default
+        && library.methods.iter().any(|m| &m.name == name)
+    {
+        return Some(name.clone());
     }
-    serde_json::from_str::<File>(&text)
-        .map(|f| f.methods)
-        .unwrap_or_default()
+    library
+        .methods
+        .iter()
+        .find(|m| is_standard_name(&m.name))
+        .map(|m| m.name.clone())
+}
+
+/// Puts the library's default method into the parameters of `cabinet.add` or `corner.add` when
+/// they leave `method` out. An explicit name or `method: null` is kept as given.
+pub fn fill_default(command: &str, params: &mut Value) -> bool {
+    if !matches!(command, "cabinet.add" | "corner.add") {
+        return false;
+    }
+    let Some(obj) = params.as_object_mut() else {
+        return false;
+    };
+    if obj.contains_key("method") {
+        return false;
+    }
+    let Some(name) = default_name() else {
+        return false;
+    };
+    obj.insert("method".into(), json!(name));
+    true
 }
 
 pub fn save(methods: &[Method]) -> Result<(), String> {
+    let current = read_library().default;
+    save_with_default(methods, current.as_deref())
+}
+
+/// Writes the library, marking `default` as the method new cabinets use (`None` — no mark).
+pub fn save_with_default(methods: &[Method], default: Option<&str>) -> Result<(), String> {
     let Some(path) = library_path() else {
         return Err("no config directory to save the methods".into());
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    let text = serde_json::to_string_pretty(&serde_json::json!({ "methods": methods }))
-        .map_err(|e| e.to_string())?;
+    let file = LibraryFile {
+        methods: methods.to_vec(),
+        default: default
+            .filter(|name| methods.iter().any(|m| m.name == *name))
+            .map(str::to_owned),
+    };
+    let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
