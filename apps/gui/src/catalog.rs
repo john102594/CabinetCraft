@@ -756,13 +756,11 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
             ui.end_row();
 
             crate::editors::field_label(ui, "Thickness, mm");
-            let field = ui.add(
-                egui::DragValue::new(&mut m.thickness)
-                    .range(0.1..=100.0)
+            crate::expr::add(ui, &mut m.thickness, |d| {
+                d.range(0.1..=100.0)
                     .speed(0.1)
-                    .suffix(crate::i18n::t(" mm")),
-            );
-            crate::editors::labelled(ui, field);
+                    .suffix(crate::i18n::t(" mm"))
+            });
             ui.end_row();
 
             ui.label(crate::i18n::t("Grain (Fibra)"));
@@ -836,20 +834,17 @@ fn material_form(ui: &mut egui::Ui, m: &mut Material, advanced: &mut bool) {
             ui.spacing_mut().interact_size.x = 160.0;
             crate::editors::field_label(ui, "Sheet, mm");
             ui.horizontal(|ui| {
-                let field = ui.add(
-                    egui::DragValue::new(&mut m.sheet.0)
-                        .range(100.0..=6000.0)
+                crate::expr::add(ui, &mut m.sheet.0, |d| {
+                    d.range(100.0..=6000.0)
                         .speed(1.0)
-                        .suffix(crate::i18n::t(" mm")),
-                );
-                crate::editors::labelled(ui, field);
+                        .suffix(crate::i18n::t(" mm"))
+                });
                 ui.label("×");
-                ui.add(
-                    egui::DragValue::new(&mut m.sheet.1)
-                        .range(100.0..=6000.0)
+                crate::expr::add(ui, &mut m.sheet.1, |d| {
+                    d.range(100.0..=6000.0)
                         .speed(1.0)
-                        .suffix(crate::i18n::t(" mm")),
-                );
+                        .suffix(crate::i18n::t(" mm"))
+                });
             });
             ui.end_row();
 
@@ -939,23 +934,15 @@ fn edge_form(ui: &mut egui::Ui, e: &mut EdgeMaterial) {
             ui.end_row();
 
             crate::editors::field_label(ui, "Thickness, mm");
-            let field = ui.add(
-                egui::DragValue::new(&mut e.thickness)
-                    .range(0.1..=100.0)
-                    .speed(0.1)
-                    .suffix(crate::i18n::t(" mm")),
-            );
-            crate::editors::labelled(ui, field);
+            crate::expr::add(ui, &mut e.thickness, |d| {
+                d.range(0.1..=100.0).speed(0.1).suffix(crate::i18n::t(" mm"))
+            });
             ui.end_row();
 
             crate::editors::field_label(ui, "Width, mm");
-            let field = ui.add(
-                egui::DragValue::new(&mut e.width)
-                    .range(1.0..=200.0)
-                    .speed(0.5)
-                    .suffix(crate::i18n::t(" mm")),
-            );
-            crate::editors::labelled(ui, field);
+            crate::expr::add(ui, &mut e.width, |d| {
+                d.range(1.0..=200.0).speed(0.5).suffix(crate::i18n::t(" mm"))
+            });
             ui.end_row();
 
             crate::editors::field_label(ui, "Price");
@@ -1057,13 +1044,11 @@ fn texture_editor(ui: &mut egui::Ui, texture: &mut Option<String>) {
 /// so the library file stays clean.
 fn tile_editor(ui: &mut egui::Ui, size: &mut Option<[f64; 2]>, axis: usize) {
     let mut tile = size.unwrap_or([1000.0, 1000.0]);
-    let resp = ui.add(
-        egui::DragValue::new(&mut tile[axis])
-            .range(10.0..=5000.0)
+    let resp = crate::expr::add(ui, &mut tile[axis], |d| {
+        d.range(10.0..=5000.0)
             .speed(1.0)
-            .suffix(crate::i18n::t(" mm")),
-    );
-    let resp = crate::editors::labelled(ui, resp);
+            .suffix(crate::i18n::t(" mm"))
+    });
     if resp.changed() {
         *size = if tile == [1000.0, 1000.0] {
             None
@@ -1084,13 +1069,9 @@ fn optional_mm(ui: &mut egui::Ui, value: &mut Option<f64>, hint: String) {
         }
         match value {
             Some(v) => {
-                let field = ui.add(
-                    egui::DragValue::new(v)
-                        .range(0.0..=50.0)
-                        .speed(0.1)
-                        .suffix(crate::i18n::t(" mm")),
-                );
-                crate::editors::labelled(ui, field);
+                crate::expr::add(ui, v, |d| {
+                    d.range(0.0..=50.0).speed(0.1).suffix(crate::i18n::t(" mm"))
+                });
             }
             None => {
                 ui.weak(crate::i18n::t("the general setting"));

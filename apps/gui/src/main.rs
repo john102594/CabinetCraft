@@ -4640,13 +4640,12 @@ impl App {
                     ui.label(crate::i18n::t("Offset"));
                     let mut done = false;
                     for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                        ui.label(*axis);
-                        let r = ui.add(
-                            egui::DragValue::new(&mut offset[k])
-                                .speed(1.0)
+                        crate::editors::field_label(ui, axis);
+                        let r = crate::expr::add(ui, &mut offset[k], |d| {
+                            d.speed(1.0)
                                 .range(-5000.0..=5000.0)
-                                .suffix(" mm"),
-                        );
+                                .suffix(" mm")
+                        });
                         done |= r.drag_stopped() || (r.changed() && !r.dragged());
                     }
                     if done && offset != current_offset {
@@ -4856,13 +4855,10 @@ impl App {
                                 let delta = oversize_delta(&reference);
                                 let mut d = delta;
                                 ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    let r = ui.add(
-                                        egui::DragValue::new(&mut d)
-                                            .speed(0.1)
-                                            .range(-100.0..=100.0)
-                                            .suffix(" mm"),
-                                    );
+                                    ui.label(&label);
+                                    let r = crate::expr::add(ui, &mut d, |d| {
+                                        d.speed(0.1).range(-100.0..=100.0).suffix(" mm")
+                                    });
                                     if (r.drag_stopped() || (r.changed() && !r.dragged()))
                                         && d != delta
                                     {
@@ -6017,16 +6013,16 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(t("Door extra, mm"));
                         for (label, v) in [("below", &mut m.doors.bottom), ("above", &mut m.doors.top), ("sides", &mut m.doors.side)] {
-                            let name = ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.5))
+                            let name = crate::editors::field_label(ui, label);
+                            crate::expr::add(ui, v, |d| d.range(0.0..=100.0).speed(0.5))
                                 .labelled_by(name.id);
                         }
                     });
                     ui.horizontal(|ui| {
                         ui.label(t("Drawer box, mm"));
                         for (label, v, min, max) in [("top", &mut m.drawers.top, 0.0, 200.0), ("side", &mut m.drawers.side, 0.0, 100.0), ("bottom", &mut m.drawers.bottom, 0.0, 100.0)] {
-                            let name = ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(min..=max).speed(0.5))
+                            let name = crate::editors::field_label(ui, label);
+                            crate::expr::add(ui, v, |d| d.range(min..=max).speed(0.5))
                                 .labelled_by(name.id);
                         }
                     });
@@ -6037,8 +6033,8 @@ impl App {
                     if let Some(g) = &mut m.gola {
                         ui.horizontal(|ui| {
                             for (label, v) in [("strip", &mut g.strip), ("lip", &mut g.lip), ("setback", &mut g.setback), ("gap", &mut g.gap)] {
-                                let name = ui.label(t(label));
-                                ui.add(egui::DragValue::new(v).range(0.0..=200.0).speed(0.5))
+                                let name = crate::editors::field_label(ui, label);
+                                crate::expr::add(ui, v, |d| d.range(0.0..=200.0).speed(0.5))
                                     .labelled_by(name.id);
                             }
                         });
@@ -6046,9 +6042,11 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut m.carcass.top, t("Top panel"));
                         ui.checkbox(&mut m.carcass.back, t("Back panel"));
-                        let name = ui.label(t("Rear rail, mm"));
-                        ui.add(egui::DragValue::new(&mut m.carcass.rear_rail).range(0.0..=300.0).speed(1.0))
-                            .labelled_by(name.id);
+                        let name = crate::editors::field_label(ui, "Rear rail, mm");
+                        crate::expr::add(ui, &mut m.carcass.rear_rail, |d| {
+                            d.range(0.0..=300.0).speed(1.0)
+                        })
+                        .labelled_by(name.id);
                     });
                     if ui.button(t("Delete method")).clicked() {
                         remove = Some(i);

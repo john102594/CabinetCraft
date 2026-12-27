@@ -926,10 +926,14 @@ impl State {
                 }
             }
             ui.checkbox(&mut self.distribute_fixed, crate::i18n::t("Fixed gap"));
-            ui.add_enabled(
-                self.distribute_fixed,
-                egui::DragValue::new(&mut self.distribute_gap).range(0.0..=10000.0).speed(1.0).suffix(crate::i18n::t(" mm")),
-            );
+            let fixed = self.distribute_fixed;
+            ui.add_enabled_ui(fixed, |ui| {
+                crate::expr::add(ui, &mut self.distribute_gap, |d| {
+                    d.range(0.0..=10000.0)
+                        .speed(1.0)
+                        .suffix(crate::i18n::t(" mm"))
+                });
+            });
         });
         self.group_tools(ui);
     }
@@ -969,9 +973,17 @@ impl State {
                 }
             });
             ui.label(crate::i18n::t("Delta"));
-            ui.add(egui::DragValue::new(&mut self.group_dx).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("X"))));
-            ui.add(egui::DragValue::new(&mut self.group_dy).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("Y"))));
-            ui.add(egui::DragValue::new(&mut self.group_dz).range(-10000.0..=10000.0).speed(10.0).prefix(format!("{} ", crate::i18n::t("Z"))));
+            for (value, axis) in [
+                (&mut self.group_dx, "X"),
+                (&mut self.group_dy, "Y"),
+                (&mut self.group_dz, "Z"),
+            ] {
+                crate::expr::add(ui, value, |d| {
+                    d.range(-10000.0..=10000.0)
+                        .speed(10.0)
+                        .prefix(format!("{} ", crate::i18n::t(axis)))
+                });
+            }
             if ui.button(crate::i18n::t("Move group")).clicked()
                 && let Some(group) = self.move_group
             {
@@ -997,12 +1009,12 @@ impl State {
             let mut h = instance.overrides.height.unwrap_or(c.height);
             let mut d = instance.overrides.depth.unwrap_or(c.depth);
             ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Width"));
-                ui.add(egui::DragValue::new(&mut w).speed(1.0));
-                ui.label(crate::i18n::t("Height"));
-                ui.add(egui::DragValue::new(&mut h).speed(1.0));
-                ui.label(crate::i18n::t("Depth"));
-                ui.add(egui::DragValue::new(&mut d).speed(1.0));
+                crate::editors::field_label(ui, "Width");
+                crate::expr::add(ui, &mut w, |d| d.speed(1.0));
+                crate::editors::field_label(ui, "Height");
+                crate::expr::add(ui, &mut h, |d| d.speed(1.0));
+                crate::editors::field_label(ui, "Depth");
+                crate::expr::add(ui, &mut d, |d| d.speed(1.0));
             });
             if ui.button(crate::i18n::t("Apply dimensions")).clicked() {
                 self.exec(
@@ -1059,12 +1071,12 @@ impl State {
             let mut x = instance.position[0];
             let mut y = instance.position[1];
             let mut z = instance.position[2];
-            ui.label("X");
-            ui.add(egui::DragValue::new(&mut x).speed(10.0));
-            ui.label("Y");
-            ui.add(egui::DragValue::new(&mut y).speed(10.0));
-            ui.label("Z");
-            ui.add(egui::DragValue::new(&mut z).speed(10.0));
+            crate::editors::field_label(ui, "X");
+            crate::expr::add(ui, &mut x, |d| d.speed(10.0));
+            crate::editors::field_label(ui, "Y");
+            crate::expr::add(ui, &mut y, |d| d.speed(10.0));
+            crate::editors::field_label(ui, "Z");
+            crate::expr::add(ui, &mut z, |d| d.speed(10.0));
             if ui.button(crate::i18n::t("Move")).clicked() {
                 self.exec(
                     "instance.set",
@@ -1129,20 +1141,18 @@ impl State {
             ui.add(egui::DragValue::new(&mut self.array_rows).range(1..=20));
             ui.label(crate::i18n::t("Columns"));
             ui.add(egui::DragValue::new(&mut self.array_cols).range(1..=20));
-            ui.label(crate::i18n::t("dX"));
-            ui.add(
-                egui::DragValue::new(&mut self.array_dx)
-                    .range(-10000.0..=10000.0)
+            crate::editors::field_label(ui, "dX");
+            crate::expr::add(ui, &mut self.array_dx, |d| {
+                d.range(-10000.0..=10000.0)
                     .speed(10.0)
-                    .suffix(crate::i18n::t(" mm")),
-            );
-            ui.label(crate::i18n::t("dZ"));
-            ui.add(
-                egui::DragValue::new(&mut self.array_dz)
-                    .range(-10000.0..=10000.0)
+                    .suffix(crate::i18n::t(" mm"))
+            });
+            crate::editors::field_label(ui, "dZ");
+            crate::expr::add(ui, &mut self.array_dz, |d| {
+                d.range(-10000.0..=10000.0)
                     .speed(10.0)
-                    .suffix(crate::i18n::t(" mm")),
-            );
+                    .suffix(crate::i18n::t(" mm"))
+            });
         });
         ui.horizontal(|ui| {
             if ui.button(crate::i18n::t("Create array")).clicked() {
@@ -1202,15 +1212,15 @@ impl State {
         });
         ui.horizontal(|ui| {
             if self.room == Some(RoomTool::Wall) {
-                ui.label(crate::i18n::t("Height"));
-                ui.add(egui::DragValue::new(&mut self.wall_height).speed(10.0));
-                ui.label(crate::i18n::t("Thickness"));
-                ui.add(egui::DragValue::new(&mut self.wall_thickness).speed(1.0));
+                crate::editors::field_label(ui, "Height");
+                crate::expr::add(ui, &mut self.wall_height, |d| d.speed(10.0));
+                crate::editors::field_label(ui, "Thickness");
+                crate::expr::add(ui, &mut self.wall_thickness, |d| d.speed(1.0));
                 ui.label(crate::i18n::t("Material"));
                 ui.text_edit_singleline(&mut self.wall_material);
             } else {
-                ui.label(crate::i18n::t("Thickness"));
-                ui.add(egui::DragValue::new(&mut self.floor_thickness).speed(1.0));
+                crate::editors::field_label(ui, "Thickness");
+                crate::expr::add(ui, &mut self.floor_thickness, |d| d.speed(1.0));
                 ui.label(crate::i18n::t("Material"));
                 ui.text_edit_singleline(&mut self.floor_material);
             }
@@ -1605,30 +1615,19 @@ impl State {
             ui.label(crate::i18n::t("Sheet"));
             let mut l = self.params.sheet.0;
             let mut w = self.params.sheet.1;
-            ui.add(
-                egui::DragValue::new(&mut l)
-                    .speed(10.0)
-                    .range(500.0..=6000.0),
-            );
+            crate::editors::field_label(ui, "Sheet");
+            crate::expr::add(ui, &mut l, |d| d.speed(10.0).range(500.0..=6000.0));
             ui.label("×");
-            ui.add(
-                egui::DragValue::new(&mut w)
-                    .speed(10.0)
-                    .range(500.0..=6000.0),
-            );
+            crate::expr::add(ui, &mut w, |d| d.speed(10.0).range(500.0..=6000.0));
             self.params.sheet = (l, w);
-            ui.label(crate::i18n::t("Kerf"));
-            ui.add(
-                egui::DragValue::new(&mut self.params.kerf)
-                    .speed(0.5)
-                    .range(0.0..=10.0),
-            );
-            ui.label(crate::i18n::t("Trim"));
-            ui.add(
-                egui::DragValue::new(&mut self.params.trim)
-                    .speed(1.0)
-                    .range(0.0..=50.0),
-            );
+            crate::editors::field_label(ui, "Kerf");
+            crate::expr::add(ui, &mut self.params.kerf, |d| {
+                d.speed(0.5).range(0.0..=10.0)
+            });
+            crate::editors::field_label(ui, "Trim");
+            crate::expr::add(ui, &mut self.params.trim, |d| {
+                d.speed(1.0).range(0.0..=50.0)
+            });
             if ui.button(crate::i18n::t("Optimise")).clicked() {
                 let name = format!("Run {}", self.doc.cut.runs.len() + 1);
                 match self.doc.cut_run_with(Engine::Optimizer, &name, self.params) {
