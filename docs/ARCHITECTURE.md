@@ -48,8 +48,10 @@ The part editor keeps the parametric controls together. The left column is a ver
 between **Model structure** (the assembly tree) and **Properties**; when nothing is selected the
 Properties pane edits the project itself (name, materials, edge bandings, prices and the rest of the
 former Project pane). The center holds the 3D, parts and cutting views, and the AI chat is the
-right-side panel. The editing tools live in a horizontal icon bar under the document tabs, with
-their parameters below the row when a tool is active. The dedicated Guide lines pane was removed;
+right-side panel. The editing tools live in a horizontal icon bar under the document tabs. When a
+tool with options is active, its configuration panel takes the left column, hiding Model structure
+and Properties; inserting a piece or applying closes the tool and restores the panes, and its icon
+starts it again. The dedicated Guide lines pane was removed;
 the guide-line tool is still reachable with its `G` shortcut and the core `guide.*` commands.
 The Properties pane starts with a header (identity, tree path, `Inherited`/`Modified`/`Read-only` chips and a
 reset action for overrides); read-only part data lives in a collapsed `Details` section and the

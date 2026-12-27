@@ -1609,3 +1609,4 @@ Default for new cabinets	Predeterminado para muebles nuevos
 Method new cabinets and corner units use when no other is chosen	Método que usan los muebles y esquineros nuevos si no se elige otro
 Preview	Vista previa
 snap corner {} = {}	esquina {} = {}
+Half overlay	Media superpuesta

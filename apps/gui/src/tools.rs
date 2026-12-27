@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32};
 use serde_json::{Value, json};
 
 use crate::icons::Icon;
-use crate::{App, DoorType, FillTool, MenuAct, Pane};
+use crate::{App, DoorLeaves, DoorMount, DoorSystem, FillTool, MenuAct, Pane};
 
 /// Tool that modifies the selection: parameters below the palette, Enter applies.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -266,21 +266,25 @@ impl App {
                     Some(Pick::Ruler) => self.toggle_ruler(),
                     None => {}
                 }
-                // Parameters of the active tool.
-                if self.drawing.is_some() {
-                    ui.separator();
-                    self.draw_params(ui);
-                } else if self.fill.is_some() || self.modify.is_some() || self.fastening {
-                    ui.separator();
-                    if self.fill.is_some() {
-                        self.fill_params(ui);
-                    } else if self.modify.is_some() {
-                        self.modify_params(ui);
-                    } else {
-                        self.fastener_params(ui);
-                    }
-                }
             });
+    }
+
+    /// Whether the active tool has a configuration panel of its own.
+    pub(crate) fn tool_config_active(&self) -> bool {
+        self.drawing.is_some() || self.fill.is_some() || self.modify.is_some() || self.fastening
+    }
+
+    /// Body of the left-sidebar configuration panel for the active tool.
+    pub(crate) fn tool_config_ui(&mut self, ui: &mut egui::Ui) {
+        if self.drawing.is_some() {
+            self.draw_params(ui);
+        } else if self.fill.is_some() {
+            self.fill_params(ui);
+        } else if self.modify.is_some() {
+            self.modify_params(ui);
+        } else if self.fastening {
+            self.fastener_params(ui);
+        }
     }
 
     /// The ruler on or off; the other tools step aside.
@@ -480,7 +484,9 @@ impl App {
             percent,
             count,
             typed: String::new(),
-            door: prev.as_ref().map_or(DoorType::Simple, |f| f.door),
+            door_system: prev.as_ref().map_or(DoorSystem::Hinged, |f| f.door_system),
+            door_leaves: prev.as_ref().map_or(DoorLeaves::Single, |f| f.door_leaves),
+            door_mount: prev.as_ref().map_or(DoorMount::Overlay, |f| f.door_mount),
             edge,
             gap: prev.as_ref().map_or(2.0, |f| f.gap),
             mount: prev.as_ref().map_or("overlay", |f| f.mount),
@@ -934,10 +940,10 @@ impl App {
                 crate::editors::caption(ui, "Type");
                 let field = egui::ComboBox::from_id_salt("fill_door_type")
                     .width(120.0)
-                    .selected_text(crate::i18n::t(t.door.label()))
+                    .selected_text(crate::i18n::t(t.door_system.label()))
                     .show_ui(ui, |ui| {
-                        for d in DoorType::ALL {
-                            ui.selectable_value(&mut t.door, d, crate::i18n::t(d.label()));
+                        for d in DoorSystem::ALL {
+                            ui.selectable_value(&mut t.door_system, d, crate::i18n::t(d.label()));
                         }
                     });
                 crate::editors::labelled(ui, field.response);
@@ -952,16 +958,39 @@ impl App {
                     t.edge = p.name;
                 }
                 ui.end_row();
-                if t.door == DoorType::Sliding {
+                if t.door_system == DoorSystem::Sliding {
                     crate::editors::caption(ui, "Leaves");
                     ui.weak(crate::i18n::t("two leaves, two tracks, 50 mm overlap"));
                     crate::editors::forget_caption(ui);
-                } else {
-                    crate::editors::caption(ui, "Gap");
-                    crate::expr::add(ui, &mut t.gap, |d| {
-                        d.range(0.0..=50.0).suffix(crate::i18n::t(" mm"))
-                    });
+                    ui.end_row();
+                    return;
                 }
+                crate::editors::caption(ui, "Leaves");
+                ui.horizontal_wrapped(|ui| {
+                    for leaves in DoorLeaves::ALL {
+                        ui.selectable_value(
+                            &mut t.door_leaves,
+                            leaves,
+                            crate::i18n::t(leaves.label()),
+                        );
+                    }
+                });
+                ui.end_row();
+                crate::editors::caption(ui, "Mounting");
+                ui.horizontal_wrapped(|ui| {
+                    for mount in DoorMount::ALL {
+                        ui.selectable_value(
+                            &mut t.door_mount,
+                            mount,
+                            crate::i18n::t(mount.label()),
+                        );
+                    }
+                });
+                ui.end_row();
+                crate::editors::caption(ui, "Gap");
+                crate::expr::add(ui, &mut t.gap, |d| {
+                    d.range(0.0..=50.0).suffix(crate::i18n::t(" mm"))
+                });
                 ui.end_row();
                 return;
             }
@@ -1269,6 +1298,7 @@ impl App {
             ),
         };
         self.exec(cmd, args);
+        self.modify = None;
     }
 
     /// Fasteners: type from the catalog, a description and "Place on selection".
@@ -1424,6 +1454,7 @@ impl App {
                 "No joints found: panels must touch — the edge of one on the face of the other.",
             ));
         }
+        self.fastening = false;
     }
 
     /// Status bar hint: what to do next.
