@@ -26,6 +26,7 @@ mod project;
 mod render_doc;
 mod render_preview;
 mod settings;
+mod snap;
 mod structure;
 mod textures;
 mod theme;

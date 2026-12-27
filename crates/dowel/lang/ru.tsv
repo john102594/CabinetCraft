@@ -1507,3 +1507,4 @@ Image unavailable	Изображение недоступно
 Default for new cabinets	Метод по умолчанию для новых шкафов
 Method new cabinets and corner units use when no other is chosen	Метод для новых шкафов и угловых модулей, если не выбран другой
 Preview	Предпросмотр
+snap corner {} = {}	угол {} = {}

@@ -699,6 +699,11 @@ pub struct Viewport {
     pub connect_targets: Vec<crate::connect::Target>,
     pub drag_box: Option<([f64; 3], [f64; 3])>,
     connect_fit: Option<crate::connect::Fit>,
+    /// Boxes for corner snapping while dragging design parts: union of the selected parts and
+    /// the boxes of the other parts.
+    snap_moved: Option<([f64; 3], [f64; 3])>,
+    snap_others: Vec<([f64; 3], [f64; 3])>,
+    drag_snap: Option<crate::snap::Snap>,
     opening_built: Option<Opening>,
     /// Shift+drag selection frame: where it started (screen point) and whether Ctrl was held then.
     framing: Option<(egui::Pos2, bool)>,
@@ -777,6 +782,9 @@ impl Default for Viewport {
             connect_targets: Vec::new(),
             drag_box: None,
             connect_fit: None,
+            snap_moved: None,
+            snap_others: Vec::new(),
+            drag_snap: None,
             offset_built: [0.0; 3],
         }
     }
@@ -2097,8 +2105,45 @@ impl Viewport {
         ]
     }
 
+    /// Collects the moved selection box and the boxes of the other visible parts, used for
+    /// corner snapping while dragging parts by hand. The floor-plane instance drag keeps its
+    /// own connection assistant and is left alone.
+    fn prepare_snap(&mut self, parts: &[Part], selected: &[usize], skip: &impl Fn(&Part) -> bool) {
+        self.snap_moved = None;
+        self.snap_others.clear();
+        if self.floor_drag || selected.is_empty() {
+            return;
+        }
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        for &i in selected {
+            let Some(p) = parts.get(i) else { continue };
+            for k in 0..3 {
+                lo[k] = lo[k].min(p.origin[k]);
+                hi[k] = hi[k].max(p.origin[k] + p.size[k]);
+            }
+        }
+        if lo[0] == f64::MAX {
+            return;
+        }
+        for (i, p) in parts.iter().enumerate() {
+            if selected.contains(&i) || skip(p) {
+                continue;
+            }
+            let plo = p.origin;
+            let phi = [
+                p.origin[0] + p.size[0],
+                p.origin[1] + p.size[1],
+                p.origin[2] + p.size[2],
+            ];
+            self.snap_others.push((plo, phi));
+        }
+        self.snap_moved = Some((lo, hi));
+    }
+
     fn drag_offset(&mut self) -> [f64; 3] {
         self.connect_fit = None;
+        self.drag_snap = None;
         let Some(d) = self.dragging else {
             return [0.0; 3];
         };
@@ -2126,6 +2171,16 @@ impl Viewport {
         if let Some(k) = best {
             let s = screen(k);
             out[k] = f64::from(d.dot(s) / s.length_sq()).round();
+            if out[k] != 0.0
+                && let Some((lo, hi)) = self.snap_moved
+            {
+                let reach = 8.0 * f64::from(self.camera.mm_per_px);
+                if let Some(snap) = crate::snap::snap_axis(lo, hi, out, k, &self.snap_others, reach)
+                {
+                    out[k] += snap.delta;
+                    self.drag_snap = Some(snap);
+                }
+            }
         }
         self.snap_contact(out)
     }
@@ -2224,6 +2279,7 @@ impl Viewport {
             self.selected = None;
         }
         let textured = self.mode == Mode::Textured;
+        self.prepare_snap(parts, selected, &skip);
         let offset = self.drag_offset().map(|v| v as f32);
         if self.offset_built != offset
             || self.selected.as_deref() != Some(selected)
@@ -2889,6 +2945,32 @@ impl Viewport {
                 Color32::from_rgb(0xf5, 0x9e, 0x3b),
             );
         }
+        if let Some(snap) = &self.drag_snap {
+            let c = rect.center();
+            let p = c + self.to_screen(snap.point);
+            let ink = Color32::from_rgb(0x5c, 0xd6, 0x8f);
+            ui.painter()
+                .circle_stroke(p, 7.0, egui::Stroke::new(2.0, ink));
+            for (a, b) in [
+                (Vec2::new(-11.0, 0.0), Vec2::new(11.0, 0.0)),
+                (Vec2::new(0.0, -11.0), Vec2::new(0.0, 11.0)),
+            ] {
+                ui.painter()
+                    .line_segment([p + a, p + b], egui::Stroke::new(1.2, ink));
+            }
+            let label = crate::i18n::t(format!(
+                "snap corner {} = {}",
+                ["X", "Y", "Z"][snap.axis],
+                snap.at
+            ));
+            ui.painter().text(
+                p + Vec2::new(12.0, -10.0),
+                egui::Align2::LEFT_BOTTOM,
+                label,
+                egui::FontId::proportional(13.0),
+                ink,
+            );
+        }
         if let Some(fit) = &self.connect_fit {
             let c = rect.center();
             let a = c + self.to_screen(fit.edge.0);
@@ -3232,6 +3314,28 @@ mod tests {
         v.camera.mm_per_px = 2.0;
         v.dragging = Some(d);
         v.drag_offset()
+    }
+
+    /// Dragging a part snags its corner on a nearby part's corner only along the moved axis.
+    #[test]
+    fn drag_snaps_corner_on_the_moved_axis_only() {
+        let mut v = Viewport::default();
+        v.set_view(0.0, 0.0);
+        v.camera.mm_per_px = 2.0;
+        v.snap_moved = Some(([705.0, 10.0, 510.0], [721.0, 700.0, 526.0]));
+        v.snap_others = vec![([100.0, 0.0, 0.0], [700.0, 720.0, 560.0])];
+        // 10 px right at 2 mm/px = 20 mm: the low X edge would be 725; there is no corner within 16 mm.
+        v.dragging = Some(Vec2::new(10.0, 0.0));
+        let free = v.drag_offset();
+        assert_eq!(free, [20.0, 0.0, 0.0]);
+        assert!(v.drag_snap.is_none());
+        // 6 px right = 12 mm -> moved low X is 717; its other corners are beyond reach too.
+        v.dragging = Some(Vec2::new(2.0, 0.0));
+        let near = v.drag_offset();
+        assert_eq!(near[1], 0.0, "Y is untouched");
+        assert_eq!(near[2], 0.0, "Z is untouched");
+        assert_eq!(near[0], -5.0, "X snaps the low corner from 705 to 700");
+        assert_eq!(v.drag_snap.map(|s| s.axis), Some(0));
     }
 
     /// The grid lies on the floor, moves to the facing wall only for an almost edge-on view, and does not flicker
