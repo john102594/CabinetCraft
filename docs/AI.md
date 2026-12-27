@@ -58,13 +58,16 @@ Streaming uses Server-Sent Events for both wire protocols:
 - The top bar **AI** button shows or hides the right-side panel.
 - The header shows the connector/model selector (the model list is loaded from the provider and can
   be refreshed with `↻`), the `Effort` selector, the gear for AI settings and the document memory label.
-- Messages stream live; **Stop** cancels the request (the partial answer, if any, stays in the
-  conversation). `Enter` sends and `Shift+Enter` inserts a new line; the send button is an arrow icon.
-- The composer's paperclip (**Attach images**) opens a multi-select PNG/JPEG picker. Each image is
-  normalized to JPEG (quality 85, longest edge at most 1568 px); files over 25 MB or broken images
-  show an inline error and are not attached. Pending images appear as thumbnails with `×`
-  (**Remove image**) above the input, and a message can be sent with images and no text. Attached
-  images show as thumbnails in the user bubble too.
+- Messages stream live; assistant messages render Markdown (headings, bold/italic, inline code,
+  fenced code blocks, bullet and numbered lists, links and real tables with header, rows and inline
+  formatting inside the cells) inside the bubble, while user messages stay plain text. **Stop**
+  cancels the request (the partial answer, if any, stays in the conversation). `Enter` sends and
+  `Shift+Enter` inserts a new line; the send button is an arrow icon.
+- The composer's larger paperclip button (tooltip **Attach images**) opens a multi-select PNG/JPEG
+  picker. Each image is normalized to JPEG (quality 85, longest edge at most 1568 px); files over
+  25 MB or broken images show an inline error and are not attached. Pending images appear as
+  thumbnails with `×` (**Remove image**) above the input, and a message can be sent with images and
+  no text. Attached images show as thumbnails in the user bubble too.
 - **New chat** clears only the conversation of the active document after an inline confirmation.
 - Each request starts with the full real panel/part list of the active document (name, position,
   designation, cut size, thickness, material, edges, holes and grooves; for projects every resolved
@@ -97,23 +100,32 @@ binary from `cabinetcraft_cli::USAGE`, the core `COMMANDS` tables and a constant
 (`apps/gui/src/assistant_docs.rs`), then included in the fixed system prompt. The prompt is static
 and cacheable; only the active user message changes per request.
 
-The assistant asks for missing brief data before creating or resizing a piece: dimensions
-(width × height × depth in mm; per module in a kitchen), door/front method (gola, tirador or push)
-and carcass priority (laterales corridos `sides` or superior e inferior corridos `top-bottom`).
-It waits for the answer instead of inventing values. Attached images are treated as visual
-references (style, layout, proportions, openings) combined with the measurements and choices from
-the chat.
+The assistant asks a short question and waits for the answer before modifying anything when in
+doubt or when data needed for a change is missing or ambiguous: which cabinet or part, dimensions
+(width × height × depth in mm; per module in a kitchen), material, door/front style and opening
+(gola, tirador or push), carcass priority (laterales corridos `sides` or superior e inferior
+corridos `top-bottom`), or whether to replace or remove something. Read-only checks are allowed
+while waiting; it never guesses when a wrong assumption would change the furniture. Attached images
+are treated as visual references (style, layout, proportions, openings) combined with the
+measurements and choices from the chat.
 
 The stream finishes with the tool calls, the GUI executes them on the UI thread, appends the results
 as `tool` / `tool_result` messages and sends the conversation back to the model until it answers
 without tool calls. There is no fixed tool-round limit; **Stop** cancels the loop. Read-only Bazis
 models can use `parts` and `catalog`; `command` refuses edits on them and on drawing/render tabs.
 
+Modifying commands automatically switch the central view to the 3D model (for projects, the
+instances view), refit the camera so the change is visible and repaint; read-only commands do not
+move the view. This is how the chat interacts with the open document and 3D view.
+
 In the conversation UI each tool call renders in execution order as an expandable step card built
 from the persisted `tool_calls` and `tool` messages (`✓` success, `✗` error, `…` pending). The
-header shows the compact arguments; expanding it shows the full arguments and the result or error
-(truncated to 4000 characters in the view, or **No result yet** while pending). Cards stay visible
-after reopening the chat and alongside assistant text.
+header shows a friendly action label translated to the interface language (for example
+**Agregando tabla** in Spanish or **Adding panel** in English) instead of the raw JSON arguments;
+known actions use the translation keys in `crates/dowel/lang/es.tsv` and `ru.tsv`, and unmapped
+commands fall back to the raw command name. Expanding the card shows the full raw arguments and the
+result or error (truncated to 4000 characters in the view, or **No result yet** while pending).
+Cards stay visible after reopening the chat and alongside assistant text.
 
 ## Memory per mueble or proyecto
 
@@ -154,6 +166,7 @@ crates/assistant        cabinetcraft-assistant: config, provider streaming, conv
   src/store.rs          per-document conversations, hashing, migration
 apps/gui/src/assistant.rs  right-side panel, AI settings window, document keys and summaries
 apps/gui/src/assistant_docs.rs  built-in CLI reference and shop guide for the system prompt
+apps/gui/src/markdown.rs  chat Markdown parser/renderer
 ```
 
 The crate is independent of egui/CLI/MCP and depends only on `cabinetcraft-core` (for the config

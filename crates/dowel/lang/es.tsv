@@ -1627,3 +1627,71 @@ Like the cabinet	Como el mueble
 Push (no handle)	Push (sin tirador)
 How the fronts open: push (no handle), a bar, a knob or the handleless gola profile	Cómo abren los frentes: push (sin tirador), barra, pomo o el perfil Gola sin tirador
 How this stack opens: like the cabinet, gola, bar handle, knob or push	Cómo abre esta pila: como el mueble, gola, manija, pomo o push
+Reading parts	Leyendo piezas
+Reading catalog	Leyendo catálogo
+Checking the model	Verificando el modelo
+Reading project	Leyendo proyecto
+Reading the library	Leyendo biblioteca
+Running command	Ejecutando comando
+Adding panel	Agregando tabla
+Updating panel	Actualizando tabla
+Removing panel	Eliminando tabla
+Adding cabinet	Agregando mueble
+Updating cabinet	Actualizando mueble
+Removing cabinet	Eliminando mueble
+Exploding cabinet	Desarmando mueble
+Adding shelf	Agregando estante
+Removing shelf	Eliminando estante
+Adding partition	Agregando división
+Removing partition	Eliminando división
+Adding door	Agregando puerta
+Adding drawers	Agregando cajones
+Adding countertop	Agregando mesada
+Updating countertop	Actualizando mesada
+Adding corner unit	Agregando esquinero
+Updating corner unit	Actualizando esquinero
+Updating sliding door	Actualizando puerta corrediza
+Moving parts	Moviendo piezas
+Rotating parts	Rotando piezas
+Mirroring parts	Reflejando piezas
+Copying parts	Copiando piezas
+Removing parts	Eliminando piezas
+Grouping parts	Agrupando piezas
+Updating group	Actualizando grupo
+Editing guides	Editando guías
+Setting joint priority	Ajustando prioridad de unión
+Setting oversize	Ajustando sobrante
+Updating part	Actualizando pieza
+Editing fasteners	Editando fijaciones
+Adding furniture	Agregando mobiliario
+Creating method	Creando método
+Applying method	Aplicando método
+Updating method	Actualizando método
+Using material	Usando material
+Adding material	Agregando material
+Removing material	Eliminando material
+Updating material	Actualizando material
+Using edge banding	Usando canto
+Adding edge banding	Agregando canto
+Removing edge banding	Eliminando canto
+Updating edge banding	Actualizando canto
+Updating hardware	Actualizando herrajes
+Updating cut	Actualizando corte
+Updating budget	Actualizando presupuesto
+Adding module	Agregando módulo
+Updating module	Actualizando módulo
+Removing module	Eliminando módulo
+Duplicating module	Duplicando módulo
+Arraying modules	Creando serie de módulos
+Aligning modules	Alineando módulos
+Syncing module	Sincronizando módulo
+Moving group	Moviendo grupo
+Adding wall	Agregando pared
+Updating wall	Actualizando pared
+Updating floor	Actualizando piso
+Updating ceiling	Actualizando techo
+Grouping modules	Agrupando módulos
+Adding plinth	Agregando zócalo
+Renaming project	Renombrando proyecto
+Undoing	Deshaciendo
+Redoing	Rehaciendo

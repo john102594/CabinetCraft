@@ -1526,3 +1526,71 @@ Like the cabinet	Как у шкафа
 Push (no handle)	Нажатие (без ручки)
 How the fronts open: push (no handle), a bar, a knob or the handleless gola profile	Как открываются фасады: нажатие (без ручки), ручка-скоба, кнопка или профиль-гола без ручки
 How this stack opens: like the cabinet, gola, bar handle, knob or push	Как открывается эта стопка: как у шкафа, гола, ручка-скоба, кнопка или нажатие
+Reading parts	Чтение деталей
+Reading catalog	Чтение каталога
+Checking the model	Проверка модели
+Reading project	Чтение проекта
+Reading the library	Чтение библиотеки
+Running command	Выполнение команды
+Adding panel	Добавление панели
+Updating panel	Обновление панели
+Removing panel	Удаление панели
+Adding cabinet	Добавление шкафа
+Updating cabinet	Обновление шкафа
+Removing cabinet	Удаление шкафа
+Exploding cabinet	Разборка шкафа
+Adding shelf	Добавление полки
+Removing shelf	Удаление полки
+Adding partition	Добавление перегородки
+Removing partition	Удаление перегородки
+Adding door	Добавление двери
+Adding drawers	Добавление ящиков
+Adding countertop	Добавление столешницы
+Updating countertop	Обновление столешницы
+Adding corner unit	Добавление углового шкафа
+Updating corner unit	Обновление углового шкафа
+Updating sliding door	Обновление раздвижной двери
+Moving parts	Перемещение деталей
+Rotating parts	Вращение деталей
+Mirroring parts	Отражение деталей
+Copying parts	Копирование деталей
+Removing parts	Удаление деталей
+Grouping parts	Группировка деталей
+Updating group	Обновление группы
+Editing guides	Редактирование направляющих
+Setting joint priority	Настройка приоритета стыка
+Setting oversize	Настройка припуска
+Updating part	Обновление детали
+Editing fasteners	Редактирование крепежа
+Adding furniture	Добавление мебели
+Creating method	Создание метода
+Applying method	Применение метода
+Updating method	Обновление метода
+Using material	Использование материала
+Adding material	Добавление материала
+Removing material	Удаление материала
+Updating material	Обновление материала
+Using edge banding	Использование кромки
+Adding edge banding	Добавление кромки
+Removing edge banding	Удаление кромки
+Updating edge banding	Обновление кромки
+Updating hardware	Обновление фурнитуры
+Updating cut	Обновление раскроя
+Updating budget	Обновление сметы
+Adding module	Добавление модуля
+Updating module	Обновление модуля
+Removing module	Удаление модуля
+Duplicating module	Дублирование модуля
+Arraying modules	Массив модулей
+Aligning modules	Выравнивание модулей
+Syncing module	Синхронизация модуля
+Moving group	Перемещение группы
+Adding wall	Добавление стены
+Updating wall	Обновление стены
+Updating floor	Обновление пола
+Updating ceiling	Обновление потолка
+Grouping modules	Группировка модулей
+Adding plinth	Добавление цоколя
+Renaming project	Переименование проекта
+Undoing	Отмена
+Redoing	Повтор

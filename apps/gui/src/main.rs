@@ -22,6 +22,7 @@ mod icons;
 mod keys;
 mod library;
 mod live;
+mod markdown;
 mod new_doc;
 mod project;
 mod render_doc;
@@ -2925,6 +2926,7 @@ impl eframe::App for App {
             };
             self.assistant
                 .finish_tools(fresh_doc.as_ref(), &ctx, results);
+            ctx.request_repaint();
         }
         if self.guiding.is_none() {
             self.guide_place = None;

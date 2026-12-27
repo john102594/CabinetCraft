@@ -18,7 +18,7 @@ use cabinetcraft_assistant::store::{Conversation, HISTORY_LIMIT, Store};
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{Value, json};
 
-use crate::{App, AuxKind};
+use crate::{App, AuxKind, Pane};
 
 /// What the chat panel needs to know about the active document.
 #[derive(Clone, Debug)]
@@ -288,13 +288,179 @@ fn thumbnail_size(texture: &egui::TextureHandle, max: f32) -> egui::Vec2 {
     size * (max / longest).min(1.0)
 }
 
-fn compact_arguments(arguments: &str) -> String {
-    let single = arguments.split_whitespace().collect::<Vec<_>>().join(" ");
-    if single.chars().count() > 96 {
-        single.chars().take(96).collect::<String>() + "…"
-    } else {
-        single
+/// Extracts the trimmed `command` argument from the `command` tool JSON.
+fn tool_command(arguments: &str) -> Option<String> {
+    let args: Value = serde_json::from_str(arguments).ok()?;
+    args.get("command")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
+/// Commands that only read the document or libraries (no change, no 3D reveal).
+fn is_read_only_command(command: &str) -> bool {
+    matches!(
+        command,
+        "parts"
+            | "catalog"
+            | "check"
+            | "project.validate"
+            | "mount.validate"
+            | "sliding_door.validate"
+            | "project.get"
+            | "project.metadata"
+            | "project.info"
+            | "cut.plan"
+            | "cut.history"
+            | "budget.get"
+            | "render.get"
+            | "drawing.get"
+            | "drawing.bom"
+    ) || command.ends_with(".list")
+        || command.ends_with(".library")
+        || command.ends_with(".status")
+}
+
+/// English i18n source key for the action shown in a friendly tool step card.
+fn command_action_key(command: &str) -> Option<&'static str> {
+    if is_read_only_command(command) {
+        return Some(match command {
+            "parts" => "Reading parts",
+            "catalog" => "Reading catalog",
+            "check" | "project.validate" | "mount.validate" | "sliding_door.validate" => {
+                "Checking the model"
+            }
+            "project.get" | "project.metadata" | "project.info" => "Reading project",
+            _ => "Reading the library",
+        });
     }
+    let key = match command {
+        "panel.add" | "panel.box" => "Adding panel",
+        "panel.set"
+        | "panel.resize"
+        | "panel.edge"
+        | "panel.fill"
+        | "panel.groove"
+        | "panel.groove_remove"
+        | "panel.corner"
+        | "panel.cutout"
+        | "panel.contour" => "Updating panel",
+        "panel.remove" => "Removing panel",
+        "cabinet.add" => "Adding cabinet",
+        "cabinet.set" | "front.resize" => "Updating cabinet",
+        "cabinet.remove" => "Removing cabinet",
+        "cabinet.explode" => "Exploding cabinet",
+        "shelf.add" => "Adding shelf",
+        "shelf.remove" => "Removing shelf",
+        "partition.add" => "Adding partition",
+        "partition.remove" => "Removing partition",
+        "door.add" => "Adding door",
+        "drawers.add" => "Adding drawers",
+        "countertop.add" | "run.countertop" => "Adding countertop",
+        "countertop.set" | "countertop.remove" | "countertop.explode" => "Updating countertop",
+        "corner.add" => "Adding corner unit",
+        "corner.set" | "corner.remove" | "corner.explode" => "Updating corner unit",
+        "object.move" | "object.reparent" => "Moving parts",
+        "object.rotate" => "Rotating parts",
+        "object.mirror" => "Mirroring parts",
+        "object.copy" => "Copying parts",
+        "object.remove" => "Removing parts",
+        "block.create" => "Grouping parts",
+        "block.explode" | "block.set" | "block.remove" | "group.set" | "group.remove" => {
+            "Updating group"
+        }
+        "group.add" => "Grouping modules",
+        "guide.add" | "guide.set" | "guide.remove" | "guide.clear" | "guide.hide_all"
+        | "guide.show_all" => "Editing guides",
+        "joint.set" | "joint.clear" => "Setting joint priority",
+        "oversize.set" | "oversize.clear" => "Setting oversize",
+        "part.set" | "part.clear" => "Updating part",
+        "fastener.add" | "fastener.auto" | "fastener.set" | "fastener.remove" | "fastener.def" => {
+            "Editing fasteners"
+        }
+        "furniture.add" => "Adding furniture",
+        "method.add" => "Creating method",
+        "method.use" | "method.apply" => "Applying method",
+        "method.set" | "method.remove" | "method.default" => "Updating method",
+        "material.use" => "Using material",
+        "material.add" => "Adding material",
+        "material.remove" => "Removing material",
+        "material.set"
+        | "material.replace"
+        | "material.push"
+        | "material.library_add"
+        | "material.library_set"
+        | "material.library_remove" => "Updating material",
+        "edge.use" => "Using edge banding",
+        "edge.add" => "Adding edge banding",
+        "edge.remove" => "Removing edge banding",
+        "edge.set"
+        | "edge.replace"
+        | "edge.push"
+        | "edge.library_add"
+        | "edge.library_set"
+        | "edge.library_remove" => "Updating edge banding",
+        "hardware.use"
+        | "hardware.push"
+        | "hardware.library_add"
+        | "hardware.library_set"
+        | "hardware.library_remove" => "Updating hardware",
+        "cut.run" | "cut.select" | "cut.remove" | "cut.refresh" => "Updating cut",
+        "budget.set_price" | "budget.clear_price" => "Updating budget",
+        "instance.add" => "Adding module",
+        "instance.set" | "instance.reset" | "instance.join" | "instance.separate"
+        | "instance.visible" => "Updating module",
+        "instance.remove" => "Removing module",
+        "instance.duplicate" => "Duplicating module",
+        "instance.array" => "Arraying modules",
+        "instance.align" | "instance.distribute" => "Aligning modules",
+        "instance.sync" | "instance.sync_all" => "Syncing module",
+        "instance.move_group" => "Moving group",
+        "wall.add" => "Adding wall",
+        "wall.set" | "wall.remove" | "wall.visible" => "Updating wall",
+        "floor.add" | "floor.set" | "floor.remove" | "floor.visible" => "Updating floor",
+        "ceiling.add" | "ceiling.set" | "ceiling.remove" | "ceiling.visible" => "Updating ceiling",
+        "run.plinth" => "Adding plinth",
+        "project.rename" => "Renaming project",
+        "undo" => "Undoing",
+        "redo" => "Redoing",
+        _ if command.starts_with("sliding_door.") => "Updating sliding door",
+        _ => return None,
+    };
+    Some(key)
+}
+
+/// English i18n source key for a tool call header (unknown commands keep their raw name).
+fn step_action_key(name: &str, arguments: &str) -> String {
+    match name {
+        "parts" => "Reading parts".to_string(),
+        "catalog" => "Reading catalog".to_string(),
+        "command" => match tool_command(arguments) {
+            Some(command) => command_action_key(&command)
+                .map(str::to_string)
+                .unwrap_or(command),
+            None => "Running command".to_string(),
+        },
+        other => other.to_string(),
+    }
+}
+
+/// Whether a tool call edits the open document (and should reveal its 3D view).
+fn modifies_document(name: &str, arguments: &str) -> bool {
+    name == "command"
+        && tool_command(arguments).is_some_and(|command| !is_read_only_command(&command))
+}
+
+fn pretty_json_or_raw(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .and_then(|value| serde_json::to_string_pretty(&value).ok())
+        .unwrap_or_else(|| text.to_string())
 }
 
 fn is_error_result(content: &str) -> bool {
@@ -375,7 +541,11 @@ fn chat_bubble(
                         ui.weak(t("Thinking…"));
                     });
                 } else if !message.content.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(&message.content).size(13.5)).wrap());
+                    if is_user {
+                        ui.add(egui::Label::new(RichText::new(&message.content).size(13.5)).wrap());
+                    } else {
+                        crate::markdown::render(ui, &message.content, accent);
+                    }
                 }
             });
     };
@@ -394,7 +564,7 @@ fn chat_steps(
     results: &HashMap<&str, &ChatMessage>,
     accent: Color32,
 ) {
-    let t = crate::i18n::t;
+    let t = |text: &str| crate::i18n::t(text);
     let error_color = Color32::from_rgb(230, 100, 100);
     for (position, call) in calls.iter().enumerate() {
         let result = results.get(call.id.as_str()).copied();
@@ -404,24 +574,17 @@ fn chat_steps(
             Some(_) => "✓",
             None => "…",
         };
-        let args = compact_arguments(&call.arguments);
-        let header_text = if args.is_empty() || args == "{}" {
-            format!("{status} {}", call.name)
-        } else {
-            format!("{status} {} — {args}", call.name)
-        };
-        let header = RichText::new(header_text).small().strong().color(if error {
-            error_color
-        } else {
-            accent
-        });
+        let action = t(&step_action_key(&call.name, &call.arguments));
+        let header = RichText::new(format!("{status} {action}"))
+            .small()
+            .strong()
+            .color(if error { error_color } else { accent });
         egui::CollapsingHeader::new(header)
             .id_salt(("assistant_tool_step", index, position))
             .show(ui, |ui| {
                 ui.label(RichText::new(t("Arguments")).small().weak());
-                ui.add(
-                    egui::Label::new(RichText::new(&call.arguments).monospace().size(11.0)).wrap(),
-                );
+                let args = pretty_json_or_raw(&call.arguments);
+                ui.add(egui::Label::new(RichText::new(args).monospace().size(11.0)).wrap());
                 ui.add_space(2.0);
                 match result {
                     Some(result) => {
@@ -430,7 +593,10 @@ fn chat_steps(
                                 .small()
                                 .weak(),
                         );
-                        let text = truncate_display(&result.content, TOOL_RESULT_DISPLAY_CHARS);
+                        let text = truncate_display(
+                            &pretty_json_or_raw(&result.content),
+                            TOOL_RESULT_DISPLAY_CHARS,
+                        );
                         ui.add(egui::Label::new(RichText::new(text).monospace().size(11.0)).wrap());
                     }
                     None => {
@@ -1270,7 +1436,10 @@ impl State {
                         |ui| {
                             let clicked = send_icon_button(ui, can_send, accent).clicked();
                             if ui
-                                .small_button("📎")
+                                .add_sized(
+                                    [34.0, 28.0],
+                                    egui::Button::new(RichText::new("📎").size(21.0)),
+                                )
                                 .on_hover_text(t("Attach images"))
                                 .clicked()
                             {
@@ -1848,6 +2017,8 @@ Tools are connected to the document currently open in the window: `parts` reads 
   - Doors/fronts: gola, tirador (handle) or push.
   - Carcass priority: sides (laterales corridos: side panels full height, top and bottom between them) or top-bottom (superior e inferior corridos: top and bottom full width, sides between them).
   If any of these was not given in the chat and is not already in the open document, ask for the missing ones in one short message and wait for the answer. Do not call `command` to create or resize a piece until the user answers, and never invent dimensions, the door method or the priority.
+- When in doubt, ask first. If anything needed for a change is missing or ambiguous (which cabinet or part, dimensions, material, door style or opening, carcass priority, whether to replace or remove something), ask a short question and wait for the answer before calling any `command` that modifies the document. Never guess if a wrong assumption would change the furniture; read-only tools (`parts`, `catalog`) may be used first.
+- Modifying `command` calls update the open document and the 3D view immediately. After running them, briefly summarize what changed in the user's language.
 - The user may attach images to a message. Treat attached images as visual references for the piece: read their style, layout, proportions, door and drawer count and openings, combine them with the measurements and choices from the chat, and ask for any dimension, door method or priority that is still missing.
 - Work efficiently: batch independent tool calls in the same reply (for example several `command` calls); do not call `project.get` (its output is huge) when `parts` already lists the panels; do not repeat a command that already succeeded or re-check after every single edit.
 - When a tool returns an error, fix the arguments or explain it instead of repeating the same call.
@@ -2005,13 +2176,16 @@ impl App {
             .map(str::to_string)
             .ok_or_else(|| "the “command” parameter is required".to_string())?;
         let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+        let modifies = modifies_document("command", &args.to_string());
         if matches!(self.aux_tab, Some(AuxKind::Project)) {
             let Some(project) = self.project.as_mut() else {
                 return Err("no project is open".into());
             };
-            return project
-                .agent_command(&command, params)
-                .map(|out| json!({ "ok": true, "result": out }));
+            let out = project.agent_command(&command, params)?;
+            if modifies {
+                project.reveal_3d();
+            }
+            return Ok(json!({ "ok": true, "result": out }));
         }
         if self.aux_tab.is_some() {
             return Err("the active tab cannot run CabinetCraft commands".into());
@@ -2020,7 +2194,13 @@ impl App {
             return Err("the open document is a read-only Bazis model; it cannot be edited".into());
         }
         match self.exec_ret(&command, params) {
-            Some(result) => Ok(json!({ "ok": true, "result": result })),
+            Some(result) => {
+                if modifies {
+                    self.show_pane(Pane::Model);
+                    self.viewport.refit();
+                }
+                Ok(json!({ "ok": true, "result": result }))
+            }
             None => Err(self
                 .error
                 .clone()
@@ -2250,6 +2430,8 @@ mod tests {
         assert!(prompt.contains("top-bottom"));
         assert!(prompt.contains("The user may attach images"));
         assert!(prompt.contains("Do not call `command` to create or resize"));
+        assert!(prompt.contains("When in doubt, ask first"));
+        assert!(prompt.contains("update the open document and the 3D view immediately"));
         assert!(
             !prompt.contains("opencode/skills"),
             "no external skill path"
@@ -2309,14 +2491,121 @@ mod tests {
     #[test]
     fn tool_steps_summarize_arguments_and_errors() {
         assert_eq!(
-            compact_arguments("{\n  \"command\": \"parts\"\n}"),
-            "{ \"command\": \"parts\" }"
+            pretty_json_or_raw("{\"command\":\"parts\"}"),
+            "{\n  \"command\": \"parts\"\n}"
         );
-        assert!(compact_arguments(&"x".repeat(200)).ends_with('…'));
+        assert_eq!(pretty_json_or_raw("not json"), "not json");
+        assert_eq!(pretty_json_or_raw("  "), "");
         assert!(is_error_result("{\"error\":\"nope\"}"));
         assert!(!is_error_result("{\"ok\":true}"));
         assert!(!is_error_result("plain"));
         assert_eq!(truncate_display("abcdef", 4), "abcd …");
+    }
+
+    #[test]
+    fn step_action_keys_map_commands_and_fall_back() {
+        let cmd = |name: &str| serde_json::json!({ "command": name }).to_string();
+        assert_eq!(
+            step_action_key("command", &cmd("panel.add")),
+            "Adding panel"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("panel.box")),
+            "Adding panel"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("panel.set")),
+            "Updating panel"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("panel.remove")),
+            "Removing panel"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("cabinet.add")),
+            "Adding cabinet"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("front.resize")),
+            "Updating cabinet"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("corner.explode")),
+            "Updating corner unit"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("countertop.explode")),
+            "Updating countertop"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("project.rename")),
+            "Renaming project"
+        );
+        assert_eq!(step_action_key("command", &cmd("undo")), "Undoing");
+        assert_eq!(step_action_key("command", &cmd("redo")), "Redoing");
+        assert_eq!(
+            step_action_key("command", &cmd("instance.array")),
+            "Arraying modules"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("method.use")),
+            "Applying method"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("material.library_remove")),
+            "Updating material"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("project.validate")),
+            "Checking the model"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("sliding_door.validate")),
+            "Checking the model"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("sliding_door.add")),
+            "Updating sliding door"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("material.list")),
+            "Reading the library"
+        );
+        assert_eq!(
+            step_action_key("command", &cmd("custom.frobnicate")),
+            "custom.frobnicate"
+        );
+        assert_eq!(step_action_key("parts", "{}"), "Reading parts");
+        assert_eq!(step_action_key("catalog", "{}"), "Reading catalog");
+        assert_eq!(step_action_key("command", "not json"), "Running command");
+        assert_eq!(step_action_key("command", "{}"), "Running command");
+        assert_eq!(step_action_key("command", &cmd("   ")), "Running command");
+    }
+
+    #[test]
+    fn modifies_document_only_for_editing_commands() {
+        let cmd = |name: &str| serde_json::json!({ "command": name }).to_string();
+        assert!(modifies_document("command", &cmd("panel.add")));
+        assert!(modifies_document("command", &cmd("panel.box")));
+        assert!(modifies_document("command", &cmd("cabinet.set")));
+        assert!(modifies_document("command", &cmd("front.resize")));
+        assert!(modifies_document("command", &cmd("corner.explode")));
+        assert!(modifies_document("command", &cmd("countertop.explode")));
+        assert!(modifies_document("command", &cmd("project.rename")));
+        assert!(modifies_document("command", &cmd("undo")));
+        assert!(modifies_document("command", &cmd("redo")));
+        assert!(modifies_document("command", &cmd("custom.frobnicate")));
+        assert!(!modifies_document("command", &cmd("parts")));
+        assert!(!modifies_document("command", &cmd("check")));
+        assert!(!modifies_document("command", &cmd("project.get")));
+        assert!(!modifies_document("command", &cmd("sliding_door.validate")));
+        assert!(!modifies_document("command", &cmd("panel.list")));
+        assert!(!modifies_document("command", &cmd("cut.plan")));
+        assert!(!modifies_document("parts", "{}"));
+        assert!(!modifies_document("catalog", "{}"));
+        assert!(!modifies_document("command", "{"));
+        assert!(!modifies_document("command", "{}"));
+        assert!(!modifies_document("command", "{\"command\":\"  \"}"));
     }
 
     #[test]
