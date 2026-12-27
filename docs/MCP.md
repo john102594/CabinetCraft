@@ -78,6 +78,8 @@ the default; the methods window has the same selector. A new cabinet or corner u
 profile starts handleless unless `gola` is given; refreshing the project copy with `method.apply` / `method.use`
 moves the gola flag of furniture that followed the old setting when the profile is added or removed.
 
+Cabinet positions are their **front-left-bottom** corner (the body extends towards negative Z; the front face lies on Z = position.z); older files migrate on load. `panel.fill` panels keep edge anchors to their opening and resize when the cabinet or a shelf/partition moves; `panel.anchor {panel, reference, edge?: low|high, offset?: [dx,dy,dz]}` ties a free panel's low corner to another part's corner, and `panel.anchor.clear` removes it.
+
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.
 

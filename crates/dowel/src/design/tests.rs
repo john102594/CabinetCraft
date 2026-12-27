@@ -582,7 +582,7 @@ fn generated_parts_have_exact_frames() {
         (f.x, f.y, f.z),
         ([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0])
     );
-    assert_eq!(f.origin, [16.0, 80.0 + 16.0 + 400.0 + 16.0, 0.0]);
+    assert_eq!(f.origin, [16.0, 80.0 + 16.0 + 400.0 + 16.0, -600.0]);
 }
 
 #[test]
@@ -735,7 +735,7 @@ fn panel_fill_takes_the_opening() {
     let p = parts.iter().find(|p| p.id == shelf).unwrap();
     assert_eq!(
         (p.origin, p.size),
-        ([16.0, 1500.0, 0.0], [376.0, 16.0, 580.0])
+        ([16.0, 1500.0, -600.0], [376.0, 16.0, 580.0])
     );
     // Upright in the right section between the shelf (800 above the bottom → top 80+16+800+16 = 912) and the top (2000−16).
     let post = id(s
@@ -748,7 +748,7 @@ fn panel_fill_takes_the_opening() {
     let p = parts.iter().find(|p| p.id == post).unwrap();
     assert_eq!(
         (p.origin, p.size),
-        ([600.0, 912.0, 0.0], [16.0, 1984.0 - 912.0, 600.0])
+        ([600.0, 912.0, -600.0], [16.0, 1984.0 - 912.0, 600.0])
     );
     // Front panel in the left section: between the bottom (top at 96) and the wardrobe shelf at 400 (bottom at 496), 2 mm gaps.
     let front = id(s.execute("panel.fill", &json!({"material": "Chipboard White 16", "plane": "front", "at": [200, 300], "gaps": [2, 2, 2, 2]})).unwrap());
@@ -756,7 +756,7 @@ fn panel_fill_takes_the_opening() {
     let p = parts.iter().find(|p| p.id == front).unwrap();
     assert_eq!(
         (p.origin, p.size),
-        ([18.0, 98.0, 584.0], [372.0, 396.0, 16.0])
+        ([18.0, 98.0, -16.0], [372.0, 396.0, 16.0])
     );
     // No opening outside the wardrobe.
     assert!(
@@ -813,7 +813,7 @@ fn front_panel_fits_an_open_top_cabinet() {
     assert_eq!(p.size, [564.0, 782.0, 18.0]);
     assert!((p.origin[0] - 18.0).abs() < 1e-6, "{:?}", p.origin);
     assert!((p.origin[1] - 18.0).abs() < 1e-6, "{:?}", p.origin);
-    assert!((p.origin[2] - 542.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.origin[2] + 18.0).abs() < 1e-6, "{:?}", p.origin);
 
     // Two separate cabinets with a gap still do not form an opening between them.
     let mut other = Session::new(Project::new("Apart"));
@@ -2161,7 +2161,7 @@ fn doors_and_drawers_in_opening() {
     // Overlay: at the outer faces of the uprights minus a 2 gap.
     assert_eq!(
         (door.origin, door.size),
-        ([2.0, 2.0, 500.0], [596.0, 716.0, 16.0])
+        ([2.0, 2.0, 0.0], [596.0, 716.0, 16.0])
     );
     // Two hinges: ⌀35 cup in the door 22 mm from the left edge, 100 mm from the bottom and top.
     let cups: Vec<_> = door
@@ -2216,7 +2216,7 @@ fn doors_and_drawers_in_opening() {
     assert_eq!(leaves.len(), 2);
     assert_eq!(
         (leaves[0].origin, leaves[0].size),
-        ([18.0, 18.0, 484.0], [281.0, 684.0, 16.0])
+        ([18.0, 18.0, -16.0], [281.0, 684.0, 16.0])
     );
     s.execute("block.remove", &json!({"id": block})).unwrap();
     // Drawers: two fronts, boxes as wide as the opening minus 2·13.
@@ -2313,10 +2313,10 @@ fn cabinet_on_legs() {
             .map(|(_, fr)| fr.origin)
             .collect::<Vec<_>>(),
         [
-            [1050.0, 0.0, 50.0],
-            [1050.0, 0.0, 510.0],
-            [1550.0, 0.0, 50.0],
-            [1550.0, 0.0, 510.0]
+            [1050.0, 0.0, -510.0],
+            [1050.0, 0.0, -50.0],
+            [1550.0, 0.0, -510.0],
+            [1550.0, 0.0, -50.0]
         ]
     );
     assert!(
@@ -2360,7 +2360,7 @@ fn analysis_finds_real_problems_only() {
     let clean = analysis::analyze(&s.project).unwrap();
     assert!(clean.is_empty(), "{clean:#?}");
     // Panel inside the wardrobe's side panel — intersection.
-    s.execute("panel.add", &json!({"material": "Chipboard White 16", "plane": "horizontal", "size": [300, 300], "position": [-100, 1000, 100]})).unwrap();
+    s.execute("panel.add", &json!({"material": "Chipboard White 16", "plane": "horizontal", "size": [300, 300], "position": [-100, 1000, -300]})).unwrap();
     // Panel larger than the 2800×2070 sheet (trim 10).
     s.execute("panel.add", &json!({"material": "Chipboard White 16", "plane": "front", "size": [3000, 500], "position": [6000, 0, 0]})).unwrap();
     let found = analysis::analyze(&s.project).unwrap();
@@ -2494,9 +2494,9 @@ fn back_panel_in_grooves() {
     let back = one("Back panel");
     // Inner 768 × 1888 plus 7 mm into each groove; 16.5 mm from the back edge.
     assert_eq!(back.size, [782.0, 1902.0, 3.0]);
-    assert_eq!(back.origin, [9.0, 89.0, 16.5]);
+    assert_eq!(back.origin, [9.0, 89.0, -583.5]);
     let shelf = one("Shelf");
-    assert_eq!((shelf.origin[2], shelf.size[2]), (20.0, 580.0));
+    assert_eq!((shelf.origin[2], shelf.size[2]), (-580.0, 580.0));
     let problems = analysis::analyze(&s.project).unwrap();
     assert!(problems.is_empty(), "{problems:#?}");
     // Without a back panel material there is nothing to put into grooves: no grooves.
@@ -2519,8 +2519,8 @@ fn back_panel_in_grooves() {
         by_name(&parts, "Left side")[0].panel.grooves[0].across,
         [0.0, 5.0]
     );
-    assert_eq!(by_name(&parts, "Back panel")[0].origin[2], 17.0);
-    assert_eq!(by_name(&parts, "Shelf")[0].origin[2], 21.0);
+    assert_eq!(by_name(&parts, "Back panel")[0].origin[2], -583.0);
+    assert_eq!(by_name(&parts, "Shelf")[0].origin[2], -579.0);
     assert!(
         s.execute(
             "cabinet.set",
@@ -3097,11 +3097,7 @@ fn door_methods_set_mount_and_overhangs() {
         "alto {}",
         e.size[1]
     );
-    assert!(
-        (e.origin[2] - (500.0 - 16.0)).abs() < 1e-9,
-        "z {}",
-        e.origin[2]
-    );
+    assert!((e.origin[2] + 16.0).abs() < 1e-9, "z {}", e.origin[2]);
 }
 
 /// An open carcass comes from the manufacturing method: no top panel, no back panel, a rear rail top and
@@ -3371,7 +3367,159 @@ fn method_drawer_depth_cannot_be_negative() {
     assert!(err.contains("drawer rules"), "{err}");
 }
 
-/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
+/// Panels filled into a parametric cabinet follow the opening: moving a parametric shelf resizes a
+/// vertical panel under it, moving a partition or the cabinet width resizes a horizontal panel.
+#[test]
+fn filled_panels_follow_parametric_shelves_and_partitions() {
+    let mut s = Session::new(Project::new("Anchors"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute("shelf.add", &json!({"cabinet": id, "height": 400.0}))
+        .unwrap();
+    let post = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "vertical", "at": [300.0, 200.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == post).unwrap();
+    assert!((p.origin[1] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.size[1] - 400.0).abs() < 1e-6, "{:?}", p.size);
+    assert!(
+        s.project.panel_anchors.iter().any(|a| a.panel == post),
+        "the fill panel carries anchors"
+    );
+
+    // Move the shelf up: the partition grows with the opening between bottom and shelf.
+    let mut shelves = s.project.cabinets[0].shelves.clone();
+    shelves[0].height = 250.0;
+    s.execute("cabinet.set", &json!({"id": id, "shelves": shelves}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == post).unwrap();
+    assert!((p.origin[1] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.size[1] - 250.0).abs() < 1e-6, "{:?}", p.size);
+
+    // A horizontal panel between the sides follows a width change and a partition move.
+    let h = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": [300.0, 500.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == h).unwrap();
+    assert!((p.origin[0] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.size[0] - 564.0).abs() < 1e-6, "{:?}", p.size);
+    s.execute("cabinet.set", &json!({"id": id, "width": 800.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == h).unwrap();
+    assert!((p.origin[0] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.size[0] - 764.0).abs() < 1e-6, "{:?}", p.size);
+}
+
+/// A free panel anchored to another part keeps the offset when the reference moves or resizes;
+/// the anchor survives save and load.
+#[test]
+fn a_panel_anchored_to_the_top_follows_it() {
+    let mut s = Session::new(Project::new("Relative"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [100.0, 50.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "front", "size": [200.0, 200.0], "position": [150.0, 300.0, 542.0], "cabinet": id}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let top = format!("{id}:top");
+    s.execute(
+        "panel.anchor",
+        &json!({"panel": panel, "reference": top, "edge": "low", "offset": [10.0, -70.0, -100.0]}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let top_part = parts.iter().find(|q| q.key == top).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    for k in 0..3 {
+        assert!(
+            (p.origin[k] - (top_part.origin[k] + [10.0, -70.0, -100.0][k])).abs() < 1e-6,
+            "axis {k}: {:?} vs {:?}",
+            p.origin,
+            top_part.origin
+        );
+    }
+    s.execute("cabinet.set", &json!({"id": id, "height": 900.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let top_part = parts.iter().find(|q| q.key == top).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!((p.origin[1] - (top_part.origin[1] - 70.0)).abs() < 1e-6);
+    let loaded = Project::load(&s.project.save()).unwrap();
+    let parts = build(&loaded).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!((p.origin[1] - (top_part.origin[1] - 70.0)).abs() < 1e-6);
+
+    s.execute("panel.anchor.clear", &json!({"panel": panel}))
+        .unwrap();
+    assert!(s.project.panel_anchors.is_empty());
+}
+
+/// Older files stored the cabinet position at the back corner: loading moves the anchor to the front
+/// without moving the body, and the new format round-trips unchanged.
+#[test]
+fn old_cabinet_positions_migrate_to_the_front_origin() {
+    let mut s = Session::new(Project::new("Migrate"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 700.0, "depth": 560.0, "material": "Board", "position": [10.0, 20.0, 30.0]}),
+    )
+    .unwrap();
+    let bodies = |p: &Project| {
+        build(p)
+            .unwrap()
+            .into_iter()
+            .map(|q| (q.origin, q.size))
+            .collect::<Vec<_>>()
+    };
+    let before = bodies(&s.project);
+    let mut old: serde_json::Value = serde_json::from_str(&s.project.save()).unwrap();
+    old["format"] = json!("dowel-craft/2");
+    old["cabinets"][0]["position"] = json!([10.0, 20.0, 30.0 - 560.0]);
+    let loaded = Project::load(&old.to_string()).unwrap();
+    assert_eq!(loaded.cabinets[0].position, [10.0, 20.0, 30.0]);
+    assert_eq!(bodies(&loaded), before);
+    let again = Project::load(&loaded.save()).unwrap();
+    assert_eq!(again.cabinets[0].position, [10.0, 20.0, 30.0]);
+    assert_eq!(bodies(&again), before);
+}
+
+/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]
 fn method_rules_build_the_cabinet() {
@@ -3484,7 +3632,7 @@ fn gola_cuts_the_doors_and_adds_two_strips() {
         "the door stands 10 mm above the floor"
     );
     assert!(
-        (back.origin[2] + back.size[2] - (600.0 - 30.0)).abs() < 1e-9,
+        (back.origin[2] + back.size[2] + 30.0).abs() < 1e-9,
         "the vertical strip is 30 mm behind the front"
     );
     // The overhang makes the doors hang 15 mm below the carcass.
@@ -3593,8 +3741,8 @@ fn doors_and_drawers_open() {
         &json!({"name": "Chipboard 16", "thickness": 16}),
     )
     .unwrap();
-    s.execute("cabinet.add", &json!({"width": 400, "height": 720, "depth": 500, "material": "Chipboard 16", "plinth": 0, "doors": 1})).unwrap();
-    s.execute("cabinet.add", &json!({"width": 400, "height": 720, "depth": 650, "material": "Chipboard 16", "plinth": 0, "position": [400, 0, 0]})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 400, "height": 720, "depth": 500, "material": "Chipboard 16", "plinth": 0, "doors": 1, "position": [0, 0, 500]})).unwrap();
+    s.execute("cabinet.add", &json!({"width": 400, "height": 720, "depth": 650, "material": "Chipboard 16", "plinth": 0, "position": [400, 0, 650]})).unwrap();
     let parts = build(&s.project).unwrap();
     let door = (0..parts.len())
         .find(|&i| parts[i].kind == Kind::Door)
@@ -4309,7 +4457,7 @@ fn sliding_from_an_opening_point() {
     }))
     .unwrap();
     let system = &s.project.sliding[0];
-    assert_eq!(system.position[2], 600.0);
+    assert_eq!(system.position[2], 0.0);
     assert!(system.position[0] > 0.0 && system.opening_w > 1000.0 && system.opening_h > 1900.0);
     assert_eq!(
         build(&s.project)
@@ -6190,7 +6338,7 @@ fn joint_priority_over_front_puts_doors_under_the_top_panel() {
     s.execute("joint.set", &json!({"part": top, "over": front}))
         .unwrap();
     let after = boxes(&s);
-    assert_eq!(after[&top].0[2], 0.0, "the top keeps its back edge");
+    assert_eq!(after[&top].0[2], -600.0, "the top keeps its back edge");
     assert_eq!(
         after[&top].1[2],
         600.0 + dt,
@@ -6286,7 +6434,7 @@ fn joint_priority_over_back_shrinks_the_back_and_extends_the_panel() {
     let top = key("top");
     let back = key("back");
     let left = key("left-side");
-    assert_eq!(before[&back].0[2], -3.0);
+    assert_eq!(before[&back].0[2], -603.0);
     assert_eq!(before[&back].1, [800.0, 1920.0, 3.0]);
     let rows = s.execute("joint.list", &json!({"part": back})).unwrap();
     let rows = rows.as_array().unwrap();
@@ -6302,7 +6450,7 @@ fn joint_priority_over_back_shrinks_the_back_and_extends_the_panel() {
     s.execute("joint.set", &json!({"part": top, "over": back}))
         .unwrap();
     let after = boxes(&s);
-    assert_eq!(after[&top].0[2], -3.0, "the top extends past the back");
+    assert_eq!(after[&top].0[2], -603.0, "the top extends past the back");
     assert_eq!(
         after[&top].1[2], 603.0,
         "top depth grows by the back thickness"
@@ -6316,7 +6464,7 @@ fn joint_priority_over_back_shrinks_the_back_and_extends_the_panel() {
     s.execute("joint.set", &json!({"part": left, "over": back}))
         .unwrap();
     let after = boxes(&s);
-    assert_eq!(after[&left].0[2], -3.0);
+    assert_eq!(after[&left].0[2], -603.0);
     assert_eq!(after[&left].1[2], 603.0);
     assert_eq!(
         after[&back].0[0], 16.0,
@@ -6359,7 +6507,7 @@ fn overlay_door_discounts_an_oversized_top() {
         .unwrap();
     assert_eq!(
         top.origin[2] + top.size[2],
-        520.0,
+        20.0,
         "the top projects 20 mm forward"
     );
 
@@ -6383,7 +6531,7 @@ fn overlay_door_discounts_an_oversized_top() {
         702.0,
         "the available height stops at the top panel's inner face minus the gap"
     );
-    assert_eq!(door.origin[2], 500.0);
+    assert_eq!(door.origin[2], 0.0);
     let overlaps = |a: &Part, b: &Part| {
         (0..3).all(|k| {
             a.origin[k] < b.origin[k] + b.size[k] - 1e-6
@@ -6633,7 +6781,7 @@ fn oversize_direction_moves_the_front_and_back_edges() {
     )
     .unwrap();
     let p = part(&s, &top);
-    assert_eq!(p.origin[2], 0.0, "the back edge stays");
+    assert_eq!(p.origin[2], -600.0, "the back edge stays");
     assert_eq!(p.size[2], 620.0, "the front edge grows 20 mm forward");
     s.execute(
         "oversize.set",
@@ -6641,7 +6789,7 @@ fn oversize_direction_moves_the_front_and_back_edges() {
     )
     .unwrap();
     let p = part(&s, &top);
-    assert_eq!(p.origin[2], -20.0, "the back edge grows 20 mm backward");
+    assert_eq!(p.origin[2], -620.0, "the back edge grows 20 mm backward");
     assert_eq!(p.size[2], 640.0, "the front edge keeps its 620 mm");
     assert_eq!(
         part(&s, &back).size[2],
@@ -6654,11 +6802,11 @@ fn oversize_direction_moves_the_front_and_back_edges() {
     )
     .unwrap();
     let p = part(&s, &top);
-    assert_eq!((p.origin[2], p.size[2]), (-20.0, 620.0));
+    assert_eq!((p.origin[2], p.size[2]), (-620.0, 620.0));
     s.execute("oversize.clear", &json!({"part": top, "reference": back}))
         .unwrap();
     let p = part(&s, &top);
-    assert_eq!((p.origin[2], p.size[2]), (0.0, 600.0));
+    assert_eq!((p.origin[2], p.size[2]), (-600.0, 600.0));
 }
 
 /// The depth directions work with no front parts (the reference is the cabinet direction itself) and round-trip.
@@ -6697,7 +6845,7 @@ fn oversize_direction_works_without_fronts_and_round_trips() {
         .into_iter()
         .find(|p| p.key == top)
         .unwrap();
-    assert_eq!((part.origin[2], part.size[2]), (0.0, 615.0));
+    assert_eq!((part.origin[2], part.size[2]), (-600.0, 615.0));
     assert!(
         loaded
             .part_edits

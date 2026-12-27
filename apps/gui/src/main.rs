@@ -3404,14 +3404,8 @@ impl eframe::App for App {
                 .cabinets
                 .iter()
                 .map(|c| {
-                    (
-                        c.position,
-                        [
-                            c.position[0] + c.width,
-                            c.position[1] + c.height,
-                            c.position[2] + c.depth,
-                        ],
-                    )
+                    let lo = c.back_origin();
+                    (lo, [lo[0] + c.width, lo[1] + c.height, c.position[2]])
                 })
                 .collect()
         });
@@ -5350,6 +5344,16 @@ impl App {
                 num(p.size.1),
                 num(p.thickness)
             );
+            let references: Vec<(String, String)> = parts
+                .iter()
+                .filter(|q| q.id != fp.id && (q.owner == part.owner || !nested_panel))
+                .map(|q| {
+                    let name = format!("{} {}", q.panel.pos, q.panel.name)
+                        .trim()
+                        .to_string();
+                    (q.key.clone(), name)
+                })
+                .collect();
             egui::CollapsingHeader::new(egui::RichText::new(panel_title).strong())
                 .id_salt("prop_panel")
                 .default_open(true)
@@ -5374,6 +5378,7 @@ impl App {
                             (p.size.0, p.size.1, p.thickness),
                             nested_panel,
                             box_position,
+                            &references,
                             &mut cmds,
                         )
                     });

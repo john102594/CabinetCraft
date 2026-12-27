@@ -1,7 +1,7 @@
 //! Panel "into the opening" (like the "~" key in Bazis): from a point on the front view the nearest
 //! opening boundaries are found, and the panel fills it entirely minus the gaps. Doors and fronts are not boundaries.
 
-use super::{Kind, Part, Plane};
+use super::{Kind, PanelAnchor, Part, Plane};
 
 /// Opening boundaries around a point and the resulting panel.
 #[derive(Debug, Clone, PartialEq)]
@@ -10,6 +10,8 @@ pub struct Fill {
     pub size: [f64; 2],
     /// Bounding box min corner.
     pub position: [f64; 3],
+    /// Edges tied to the opening boundaries (panel id 0 until the panel is created).
+    pub anchors: Vec<PanelAnchor>,
 }
 
 fn blocks(p: &Part) -> bool {
@@ -22,14 +24,17 @@ pub struct Bound {
     pub origin: [f64; 3],
     pub size: [f64; 3],
     owner: u32,
+    /// Index of the part in the built list; none for an inferred bound.
+    part: Option<usize>,
 }
 
 impl Bound {
-    fn of(p: &Part) -> Self {
+    fn of(index: usize, p: &Part) -> Self {
         Bound {
             origin: p.origin,
             size: p.size,
             owner: p.owner,
+            part: Some(index),
         }
     }
 
@@ -45,16 +50,25 @@ fn raw_bounds(parts: &[Part], at: [f64; 2], axis: usize) -> (Option<Bound>, Opti
     let other = 1 - axis;
     let across =
         |p: &&Part| p.origin[other] <= at[other] && at[other] <= p.origin[other] + p.size[other];
-    let cands: Vec<&Part> = parts.iter().filter(|p| blocks(p)).filter(across).collect();
+    let cands: Vec<(usize, &Part)> = parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| blocks(p) && across(p))
+        .collect();
     let lo = cands
         .iter()
-        .filter(|p| p.origin[axis] + p.size[axis] <= at[axis])
-        .max_by(|a, b| (a.origin[axis] + a.size[axis]).total_cmp(&(b.origin[axis] + b.size[axis])));
+        .filter(|(_, p)| p.origin[axis] + p.size[axis] <= at[axis])
+        .max_by(|a, b| {
+            (a.1.origin[axis] + a.1.size[axis]).total_cmp(&(b.1.origin[axis] + b.1.size[axis]))
+        });
     let hi = cands
         .iter()
-        .filter(|p| p.origin[axis] >= at[axis])
-        .min_by(|a, b| a.origin[axis].total_cmp(&b.origin[axis]));
-    (lo.map(|p| Bound::of(p)), hi.map(|p| Bound::of(p)))
+        .filter(|(_, p)| p.origin[axis] >= at[axis])
+        .min_by(|a, b| a.1.origin[axis].total_cmp(&b.1.origin[axis]));
+    (
+        lo.map(|(i, p)| Bound::of(*i, p)),
+        hi.map(|(i, p)| Bound::of(*i, p)),
+    )
 }
 
 /// Nearest boundaries around a point in the front view, closing the sides a unit leaves open:
@@ -79,6 +93,7 @@ pub(crate) fn opening_bounds(
                 origin: [x0, y, z0],
                 size: [width, 0.0, z1 - z0],
                 owner: lb.owner,
+                part: None,
             });
         }
         if b.is_none() {
@@ -87,6 +102,7 @@ pub(crate) fn opening_bounds(
                 origin: [x0, y, z0],
                 size: [width, 0.0, z1 - z0],
                 owner: lb.owner,
+                part: None,
             });
         }
     }
@@ -103,6 +119,7 @@ pub(crate) fn opening_bounds(
                 origin: [x, y0, z0],
                 size: [0.0, height, z1 - z0],
                 owner: bb.owner,
+                part: None,
             });
         }
         if r.is_none() {
@@ -111,6 +128,7 @@ pub(crate) fn opening_bounds(
                 origin: [x, y0, z0],
                 size: [0.0, height, z1 - z0],
                 owner: bb.owner,
+                part: None,
             });
         }
     }
@@ -311,6 +329,12 @@ pub fn plan_fills(
                 ));
             }
             f.size = [nw, nh];
+            if w > 0.0 {
+                f.anchors.retain(|a| a.axis != 0);
+            }
+            if h > 0.0 {
+                f.anchors.retain(|a| a.axis != 1);
+            }
         }
         if let Some(spec) = exact {
             let (z0, z1) =
@@ -497,6 +521,26 @@ pub fn fill_positioned(
     Ok(fills.remove(0))
 }
 
+/// One edge anchor of a fill panel to a boundary part, when the boundary is a real part.
+fn bound_anchor(
+    parts: &[Part],
+    b: &Bound,
+    axis: usize,
+    edge: bool,
+    reference_edge: bool,
+    offset: f64,
+) -> Option<PanelAnchor> {
+    let p = parts.get(b.part?)?;
+    Some(PanelAnchor {
+        panel: 0,
+        axis,
+        edge,
+        reference: p.key.clone(),
+        reference_edge,
+        offset,
+    })
+}
+
 /// Panel in the opening at point `at` (X, Y on the front view, mm). `gaps` are offsets from the boundaries in contour axes:
 /// horizontal — [left, right, back, front], vertical — [back, front, bottom, top],
 /// front — [left, right, bottom, top]. A horizontal panel rests its bottom face at height `at.y`,
@@ -523,9 +567,21 @@ pub fn fill(
             let (z0, z1) = depth(&l, &r)?;
             let x0 = l.end(0);
             let size = check([r.origin[0] - x0 - g0 - g1, z1 - z0 - g2 - g3])?;
+            let zlow = if l.origin[2] >= r.origin[2] { &l } else { &r };
+            let zhigh = if l.end(2) <= r.end(2) { &l } else { &r };
+            let anchors = [
+                bound_anchor(parts, &l, 0, false, true, g0),
+                bound_anchor(parts, &r, 0, true, false, -g1),
+                bound_anchor(parts, zlow, 2, false, false, g2),
+                bound_anchor(parts, zhigh, 2, true, true, -g3),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             Ok(Fill {
                 size,
                 position: [x0 + g0, at[1], z0 + g2],
+                anchors,
             })
         }
         Plane::Vertical => {
@@ -533,9 +589,21 @@ pub fn fill(
             let (z0, z1) = depth(&b, &t)?;
             let y0 = b.end(1);
             let size = check([z1 - z0 - g0 - g1, t.origin[1] - y0 - g2 - g3])?;
+            let zlow = if b.origin[2] >= t.origin[2] { &b } else { &t };
+            let zhigh = if b.end(2) <= t.end(2) { &b } else { &t };
+            let anchors = [
+                bound_anchor(parts, &b, 1, false, true, g2),
+                bound_anchor(parts, &t, 1, true, false, -g3),
+                bound_anchor(parts, zlow, 2, false, false, g0),
+                bound_anchor(parts, zhigh, 2, true, true, -g1),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             Ok(Fill {
                 size,
                 position: [at[0], y0 + g2, z0 + g0],
+                anchors,
             })
         }
         Plane::Front => {
@@ -548,9 +616,19 @@ pub fn fill(
             let (_, z1) = depth(&l, &r)?;
             let (x0, y0) = (l.end(0), b.end(1));
             let size = check([r.origin[0] - x0 - g0 - g1, t.origin[1] - y0 - g2 - g3])?;
+            let anchors = [
+                bound_anchor(parts, &l, 0, false, true, g0),
+                bound_anchor(parts, &r, 0, true, false, -g1),
+                bound_anchor(parts, &b, 1, false, true, g2),
+                bound_anchor(parts, &t, 1, true, false, -g3),
+            ]
+            .into_iter()
+            .flatten()
+            .collect();
             Ok(Fill {
                 size,
                 position: [x0 + g0, y0 + g2, z1 - thickness],
+                anchors,
             })
         }
     }

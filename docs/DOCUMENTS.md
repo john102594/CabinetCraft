@@ -494,6 +494,13 @@ The core is Y-up, millimetres:
 - Y up,
 - Z toward the front.
 
+A cabinet's `position` is its front-left-bottom corner: the body extends towards negative Z and the
+front face lies on Z = `position.z`. Files of format 2 and older stored the back corner; loading them
+moves the anchor forward by the cabinet depth so the body stays where it was. Format 3 stores the front
+anchor. Free panels inside a cabinet keep their local construction coordinates and can be tied to another
+part's edge with the project's `panel_anchors` (`panel.anchor {panel, reference, edge, offset}`); panels
+filled into an opening carry anchors to their boundary parts and resize with them.
+
 Front views use X and Y. Room tools draw in plan, the X–Z plane, and extrude along Y: walls go up
 from their base, floors go down from their top. Instance rotation is around Y, in degrees,
 counter-clockwise seen from above. Plan data is never treated as XY then mapped to a Z height.

@@ -289,7 +289,7 @@ fn view(id: u32, name: String, origin: [f64; 3], size: [f64; 3]) -> (Furniture, 
 /// Adjustable legs are the leg models under a cabinet on legs (`legs: true`) and are not drawn a second time here.
 pub fn views(c: &Cabinet) -> Vec<(Furniture, Frame)> {
     let mut out = Vec::new();
-    let o = c.position;
+    let o = c.back_origin();
     let clearance = c.mount_clearance.max(0.0);
     match c.mount_kind() {
         MountKind::FrenchCleat => {

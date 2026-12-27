@@ -239,6 +239,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening for horizontal/vertical, front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?, block? — cabinet or exploded block to hang the panel in} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
     ),
     (
+        "panel.anchor",
+        "{panel, reference, edge?: low|high (which reference corner: low by default), offset?: [dx, dy, dz]} — place a free panel relative to another part: all three low edges follow the reference corner plus the offset; replaces the panel's anchors",
+    ),
+    (
+        "panel.anchor.clear",
+        "{panel} — drop the relative anchors of a free panel",
+    ),
+    (
         "panel.edge",
         "{id, segments: [edge numbers], edge: edge banding name | null, clip?: override — by default the edge banding's deduct setting decides} — edge banding on panel edges; null removes it",
     ),
@@ -1604,6 +1612,49 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 }
             }
         }
+        "panel.anchor" => {
+            let panel = idx(p, "panel")? as u32;
+            let reference = s(p, "reference")?.to_string();
+            let built = build(pr)?;
+            let Some(_me) = built.iter().find(|q| q.id == panel && q.id != 0) else {
+                return Err(format!("no panel {panel}"));
+            };
+            let Some(target) = built.iter().find(|q| q.key == reference) else {
+                return Err(format!("no part “{reference}”"));
+            };
+            if target.id == panel {
+                return Err("a panel cannot be anchored to itself".into());
+            }
+            let reference_edge = match p.get("edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            let offset: [f64; 3] = match p.get("offset") {
+                None | Some(Value::Null) => [0.0; 3],
+                Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("offset: {e}"))?,
+            };
+            if offset.iter().any(|v| !v.is_finite()) {
+                return Err("offset: finite millimetres are required".into());
+            }
+            pr.panel_anchors.retain(|a| a.panel != panel);
+            for (axis, offset) in offset.into_iter().enumerate() {
+                pr.panel_anchors.push(super::PanelAnchor {
+                    panel,
+                    axis,
+                    edge: false,
+                    reference: reference.clone(),
+                    reference_edge,
+                    offset,
+                });
+            }
+        }
+        "panel.anchor.clear" => {
+            let panel = idx(p, "panel")? as u32;
+            pr.panel_anchors.retain(|a| a.panel != panel);
+        }
         "panel.remove" | "block.remove" => {
             let id = idx(p, "id")? as u32;
             let want_block = cmd == "block.remove";
@@ -2195,9 +2246,15 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
             .ok_or("the parameters must be an object")?;
         obj.insert("size".into(), json!(f.size));
         obj.insert("position".into(), json!(f.position));
+        let anchors = f.anchors;
         let out = panel_add(pr, &args)?;
         if let Some(id) = out.get("id").and_then(Value::as_u64) {
-            ids.push(id as u32);
+            let id = id as u32;
+            ids.push(id);
+            for mut anchor in anchors {
+                anchor.panel = id;
+                pr.panel_anchors.push(anchor);
+            }
         }
     }
     match ids.as_slice() {
@@ -2282,8 +2339,9 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
             .ok_or_else(|| format!("no cabinet {cid}"))?;
         // Stored from the cabinet corner (the build adds it back): moving the cabinet takes the panel.
         let mut fp = fp;
-        for k in 0..3 {
-            fp.frame.origin[k] -= c.position[k];
+        let o = c.back_origin();
+        for (k, origin) in fp.frame.origin.iter_mut().enumerate() {
+            *origin -= o[k];
         }
         c.parts.push(Object::Panel(fp));
     } else {

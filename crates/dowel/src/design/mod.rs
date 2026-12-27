@@ -56,7 +56,10 @@ pub fn is_project_file(path: &std::path::Path) -> bool {
 }
 
 /// Format tag in a `.dcraft` project file.
-pub const FORMAT: &str = "dowel-craft/2";
+pub const FORMAT: &str = "dowel-craft/3";
+/// Format 2 and older: `Cabinet.position` was the bottom-left-back corner.
+const FORMAT_BACK_ORIGIN: &str = "dowel-craft/2";
+const FORMAT_BACK_ORIGIN_OLD_NAME: &str = "basis-craft/2";
 /// The same format under the program's former name (basis-craft).
 const FORMAT_OLD_NAME: &str = "basis-craft/2";
 /// Former format: no object tree (free parts stored as bounding boxes). Readable if it has no free parts.
@@ -247,7 +250,8 @@ pub struct Cabinet {
     /// Cabinet joint fasteners (name from the library); shelves sit on shelf supports. None — no drilling.
     #[serde(default)]
     pub fastener: Option<String>,
-    /// Position of the bottom-left-back corner, mm.
+    /// Position of the front-left-bottom corner, mm; the cabinet body extends towards negative Z
+    /// and the front face lies on Z = position.z.
     #[serde(default)]
     pub position: [f64; 3],
     pub width: f64,
@@ -375,6 +379,16 @@ pub struct Cabinet {
 }
 
 impl Cabinet {
+    /// Bottom-left-back corner of the body in project coordinates: the origin of the internal
+    /// construction axes, derived from the front-left-bottom [`Cabinet::position`].
+    pub fn back_origin(&self) -> [f64; 3] {
+        [
+            self.position[0],
+            self.position[1],
+            self.position[2] - self.depth,
+        ]
+    }
+
     /// The drawer stacks in effect: the spaces of the file, or one stack at the bottom of
     /// `drawer_section` for the legacy `drawers` list.
     pub fn spaces(&self) -> Vec<DrawerSpace> {
@@ -745,6 +759,9 @@ pub struct Project {
     /// Per-part edits keyed by [`Part::key`]. Stale entries are pruned after every successful build.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub part_edits: Vec<PartEdit>,
+    /// Relative edge anchors of free panels (filled panels follow their opening, or a user anchor).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub panel_anchors: Vec<PanelAnchor>,
 }
 
 /// A per-part edit keyed by [`Part::key`]. Every field is optional: an edit carries only what changed.
@@ -828,6 +845,27 @@ pub struct Oversize {
         with = "opt_axis_name"
     )]
     pub axis: Option<usize>,
+}
+
+/// Relative placement of a free panel edge: it follows an edge of another part plus an offset, mm.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct PanelAnchor {
+    /// Free panel id.
+    pub panel: u32,
+    /// Axis (0 — X, 1 — Y, 2 — Z) of the edge.
+    #[serde(with = "axis_name")]
+    pub axis: usize,
+    /// true — the panel's far edge (origin + size), false — its near edge (origin).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edge: bool,
+    /// Reference part key (`<cabinet>:<role>` or `tree:<id>`).
+    pub reference: String,
+    /// Which edge of the reference part: true — far edge, false — near edge.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reference_edge: bool,
+    /// Offset added to the reference edge, mm.
+    #[serde(default)]
+    pub offset: f64,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -923,6 +961,7 @@ impl Project {
             cut: crate::cut::History::default(),
             prices: std::collections::BTreeMap::new(),
             part_edits: Vec::new(),
+            panel_anchors: Vec::new(),
         }
     }
 
@@ -987,10 +1026,23 @@ impl Project {
                     .into(),
             );
         }
-        if format != FORMAT && format != FORMAT_OLD_NAME && format != FORMAT_V1 {
+        if format != FORMAT
+            && format != FORMAT_BACK_ORIGIN
+            && format != FORMAT_BACK_ORIGIN_OLD_NAME
+            && format != FORMAT_OLD_NAME
+            && format != FORMAT_V1
+        {
             return Err(format!("project: unknown format “{format}”"));
         }
+        let old_origin = format != FORMAT;
         let mut p: Project = serde_json::from_value(v).map_err(|e| format!("project: {e}"))?;
+        // Cabinets used to store the bottom-left-back corner: move the anchor to the front so the
+        // body stays where it was.
+        if old_origin {
+            for c in &mut p.cabinets {
+                c.position[2] += c.depth;
+            }
+        }
         p.format = FORMAT.into();
         p.rename_legacy_fasteners();
         p.normalize_part_ids();
@@ -1281,6 +1333,9 @@ impl Project {
                 .retain(|o| is_key(&o.reference) || is_direction(&o.reference));
         }
         self.part_edits.retain(|e| !e.is_empty());
+        let ids: BTreeSet<u32> = parts.iter().filter(|p| p.id != 0).map(|p| p.id).collect();
+        self.panel_anchors
+            .retain(|a| ids.contains(&a.panel) && keys.contains(a.reference.as_str()));
     }
 
     /// Drops fasteners whose panels are gone: deleting a part takes its fasteners with it.
@@ -1982,6 +2037,100 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
     Ok(())
 }
 
+/// Applies edge anchors: each anchored panel edge follows the referenced part edge plus its offset.
+/// Free panels with both edges of an axis anchored resize; one anchored edge moves the panel keeping
+/// its size. Iterates so an anchor can reference another anchored panel.
+fn apply_panel_anchors(parts: &mut [Part], anchors: &[PanelAnchor]) -> Result<(), String> {
+    if anchors.is_empty() {
+        return Ok(());
+    }
+    let panels: std::collections::BTreeSet<u32> = anchors.iter().map(|a| a.panel).collect();
+    for _ in 0..anchors.len() + 2 {
+        let mut changed = false;
+        for &panel in &panels {
+            let Some(i) = parts.iter().position(|p| p.id == panel && p.id != 0) else {
+                continue;
+            };
+            let (mut lo, mut hi) = ([None; 3], [None; 3]);
+            for a in anchors.iter().filter(|a| a.panel == panel) {
+                if a.axis > 2 {
+                    return Err(format!("panel anchor axis {} is not x, y or z", a.axis));
+                }
+                let Some(j) = parts.iter().position(|p| p.key == a.reference) else {
+                    continue;
+                };
+                if j == i {
+                    continue;
+                }
+                let base = if a.reference_edge {
+                    parts[j].origin[a.axis] + parts[j].size[a.axis]
+                } else {
+                    parts[j].origin[a.axis]
+                };
+                let val = base + a.offset;
+                if a.edge {
+                    hi[a.axis] = Some(val);
+                } else {
+                    lo[a.axis] = Some(val);
+                }
+            }
+            let (po, ps) = (parts[i].origin, parts[i].size);
+            let (mut origin, mut size) = (po, ps);
+            for axis in 0..3 {
+                match (lo[axis], hi[axis]) {
+                    (Some(a), Some(b)) => {
+                        if b - a <= 1e-6 {
+                            return Err(format!(
+                                "panel anchor leaves “{}” with no size along axis {axis}",
+                                parts[i].panel.name
+                            ));
+                        }
+                        origin[axis] = a;
+                        size[axis] = b - a;
+                    }
+                    (Some(a), None) => origin[axis] = a,
+                    (None, Some(b)) => origin[axis] = b - ps[axis],
+                    (None, None) => {}
+                }
+            }
+            if origin == po && size == ps {
+                continue;
+            }
+            let Some(frame) = parts[i].panel.frame else {
+                continue;
+            };
+            let mut panel = parts[i].panel.clone();
+            let mut ls = panel.size;
+            let mut resized = false;
+            for axis in 0..3 {
+                if (size[axis] - ps[axis]).abs() > 1e-9 {
+                    if frame.x[axis].abs() > 0.5 {
+                        ls.0 = size[axis];
+                        resized = true;
+                    } else if frame.y[axis].abs() > 0.5 {
+                        ls.1 = size[axis];
+                        resized = true;
+                    }
+                }
+            }
+            if resized && (ls.0 - panel.size.0).abs() + (ls.1 - panel.size.1).abs() > 1e-9 {
+                panel.segs = shape::resize(&panel.segs, [ls.0, ls.1])
+                    .map_err(|e| format!("panel anchor of “{}”: {e}", panel.name))?;
+                panel.size = ls;
+            }
+            let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, origin, size)?;
+            part.id = parts[i].id;
+            part.key = parts[i].key.clone();
+            parts[i] = part;
+            changed = true;
+        }
+        if !changed {
+            break;
+        }
+    }
+    Ok(())
+}
+
 /// Builds the parts of all cabinets. Error if the parameters don't yield a valid product.
 pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     check_priority_cycles(&p.part_edits)?;
@@ -2011,6 +2160,7 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     }
     apply_part_edits(&mut parts, p, &p.part_edits)?;
     apply_oversizes(&mut parts, &p.part_edits)?;
+    apply_panel_anchors(&mut parts, &p.panel_anchors)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.
     for (i, part) in parts.iter_mut().enumerate() {
@@ -2179,7 +2329,7 @@ fn legs(c: &Cabinet) -> Vec<(Furniture, Frame)> {
     } else {
         vec![ix, c.width - ix]
     };
-    let o = c.position;
+    let o = c.back_origin();
     xs.iter()
         .flat_map(|&x| [iz, c.depth - iz].map(|z| (x, z)))
         .map(|(x, z)| {
@@ -2403,7 +2553,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             c.plinth
         ));
     }
-    let o = c.position;
+    let o = c.back_origin();
     let mut add = |kind: Kind,
                    role: &str,
                    panel: Panel,

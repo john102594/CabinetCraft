@@ -2759,13 +2759,13 @@ impl Instance {
                 let (label, lo, hi) = match f.kind {
                     design::FrontKind::Door => (
                         format!("the {:.0} mm door", f.w),
-                        add([f.x, f.y, f.z], c.position),
-                        add([f.x + f.w, f.y + f.h, f.z + f.w], c.position),
+                        add([f.x, f.y, f.z], c.back_origin()),
+                        add([f.x + f.w, f.y + f.h, f.z + f.w], c.back_origin()),
                     ),
                     design::FrontKind::Drawer => (
                         format!("the {:.0} mm drawer", f.h),
-                        add([f.x, f.y, f.z], c.position),
-                        add([f.x + f.w, f.y + f.h, f.z + drawer_depth], c.position),
+                        add([f.x, f.y, f.z], c.back_origin()),
+                        add([f.x + f.w, f.y + f.h, f.z + drawer_depth], c.back_origin()),
                     ),
                 };
                 let (lo, hi) = rotate_bounds(lo, hi, self.position, self.rotation);
@@ -2845,7 +2845,7 @@ mod tests {
             &json!({"name": "Board", "thickness": 18.0, "price": 25.0}),
         )
         .unwrap();
-        s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1})).unwrap();
+        s.execute("cabinet.add", &json!({"width": width, "height": 720.0, "depth": 560.0, "material": "Board", "doors": 1, "position": [0.0, 0.0, 560.0]})).unwrap();
         let file = dir.join("base.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         file
@@ -4178,7 +4178,7 @@ mod tests {
         let mut s = design::Session::new(Project::new("Drawers"));
         s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
             .unwrap();
-        s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [200.0], "drawer_depth": 500.0})).unwrap();
+        s.execute("cabinet.add", &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [200.0], "drawer_depth": 500.0, "position": [0.0, 0.0, 560.0]})).unwrap();
         let file = dir.join("drawers.cabprt");
         crate::write(&file, s.project.save()).unwrap();
         let mut a = Assembly::new("Kitchen", "");
