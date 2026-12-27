@@ -59,6 +59,13 @@ pub(super) fn call(shared: &Shared, name: &str, a: &Value) -> Option<ToolResult>
             Path::new(source_arg(a).unwrap_or_default()),
             name == "render_blood_video",
         )),
+        "render_blender" | "render_blender_video" if source_arg(a).is_some() => {
+            Some(render_blender(
+                a,
+                Path::new(source_arg(a).unwrap_or_default()),
+                name == "render_blender_video",
+            ))
+        }
         "render_iso" if source_arg(a).is_some() => Some(render_view(name, a)),
         "render_front" if source_arg(a).is_some() => Some(render_view(name, a)),
         "document_pdf" if source_arg(a).is_some() => Some(
@@ -332,6 +339,115 @@ pub(super) fn render_blood(a: &Value, source: &Path, video: bool) -> ToolResult 
     };
     ensure_parent(&out)?;
     let result = cabinetcraft_core::blood::render(&request)?;
+    if video {
+        let mut meta = result.metadata();
+        if let Some(v) = &request.video {
+            meta["duration"] = json!(v.duration);
+            meta["fps"] = json!(v.fps);
+            meta["move"] = json!(v.movement.as_str());
+        }
+        return Ok(json_text(meta));
+    }
+    if path_only(a)? {
+        return Ok(text(t(format!("Render: {}", out.display()))));
+    }
+    let png = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(vec![
+        json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+        json!({"type": "text", "text": t(format!("Render: {}", out.display()))}),
+    ])
+}
+
+/// `render_blender` / `render_blender_video` of the saved file `source` through the external
+/// Blender Cycles sidecar (CABINETCRAFT_BLENDER or render.blender.command, auto-detected).
+pub(super) fn render_blender(a: &Value, source: &Path, video: bool) -> ToolResult {
+    let out = PathBuf::from(arg(a, "path")?);
+    let defaults = cabinetcraft_core::blender::RenderDefaults::from_source(source)?;
+    let draft = a.get("preset").and_then(Value::as_str) == Some("draft");
+    let default_dims = match (video, draft) {
+        (false, false) => (
+            defaults.width,
+            defaults.height,
+            cabinetcraft_core::blender::FINAL_SAMPLES,
+        ),
+        (false, true) => (
+            cabinetcraft_core::blender::DRAFT_WIDTH,
+            cabinetcraft_core::blender::DRAFT_HEIGHT,
+            cabinetcraft_core::blender::DRAFT_SAMPLES,
+        ),
+        (true, false) => (
+            cabinetcraft_core::blender::FINAL_VIDEO_WIDTH,
+            cabinetcraft_core::blender::FINAL_VIDEO_HEIGHT,
+            cabinetcraft_core::blender::FINAL_VIDEO_SAMPLES,
+        ),
+        (true, true) => (
+            cabinetcraft_core::blender::DRAFT_VIDEO_WIDTH,
+            cabinetcraft_core::blender::DRAFT_VIDEO_HEIGHT,
+            cabinetcraft_core::blender::DRAFT_VIDEO_SAMPLES,
+        ),
+    };
+    let width = a
+        .get("width")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(320, 8192) as u32)
+        .unwrap_or(default_dims.0);
+    let height = a
+        .get("height")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(200, 8192) as u32)
+        .unwrap_or(default_dims.1);
+    let view = match a.get("view").and_then(Value::as_str) {
+        Some(text) => cabinetcraft_core::blender::BlenderView::parse(text)?,
+        None => defaults.view,
+    };
+    let staging = match a.get("staging").and_then(Value::as_str) {
+        Some(text) => Some(cabinetcraft_core::blender::BlenderStaging::parse(text)?),
+        None => None,
+    };
+    let open = a
+        .get("open")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.open);
+    let samples = a
+        .get("samples")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(1, 4096) as u32)
+        .or(Some(default_dims.2));
+    let video_options = if video {
+        let duration = a
+            .get("duration")
+            .and_then(Value::as_f64)
+            .unwrap_or(cabinetcraft_core::blender::VIDEO_DURATION);
+        let fps = a
+            .get("fps")
+            .and_then(Value::as_u64)
+            .map(|v| v.clamp(1, 240) as u32)
+            .unwrap_or(cabinetcraft_core::blender::VIDEO_FPS);
+        let movement = match a.get("move").and_then(Value::as_str) {
+            Some(text) => cabinetcraft_core::blood::BloodMove::parse(text)?,
+            None => cabinetcraft_core::blood::BloodMove::Orbit,
+        };
+        Some(cabinetcraft_core::blood::VideoOptions {
+            duration,
+            fps,
+            movement,
+        })
+    } else {
+        None
+    };
+    let request = cabinetcraft_core::blender::RenderRequest {
+        source: defaults.source,
+        output: out.clone(),
+        width,
+        height,
+        view,
+        open,
+        samples,
+        staging,
+        video: video_options,
+    };
+    ensure_parent(&out)?;
+    let result = cabinetcraft_core::blender::render(&request)?;
     if video {
         let mut meta = result.metadata();
         if let Some(v) = &request.video {

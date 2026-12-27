@@ -100,6 +100,8 @@ pub struct RenderSettings {
     pub pitch: f32,
     /// External Bloodshot render sidecar (settings.json render.blood.command).
     pub blood: BloodSettings,
+    /// External Blender Cycles sidecar (settings.json render.blender.command).
+    pub blender: BlenderSettings,
 }
 
 /// Bloodshot sidecar configuration kept in settings.json under render → blood.
@@ -107,6 +109,14 @@ pub struct RenderSettings {
 #[serde(default)]
 pub struct BloodSettings {
     /// Worker binary or wrapper script command; empty uses CABINETCRAFT_BLOODSHOT.
+    pub command: String,
+}
+
+/// Blender Cycles sidecar configuration kept in settings.json under render → blender.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BlenderSettings {
+    /// Blender executable path or command; empty uses CABINETCRAFT_BLENDER or auto-detection.
     pub command: String,
 }
 
@@ -122,6 +132,7 @@ impl Default for RenderSettings {
             yaw: 38.0,
             pitch: 22.0,
             blood: BloodSettings::default(),
+            blender: BlenderSettings::default(),
         }
     }
 }

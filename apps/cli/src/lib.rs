@@ -47,6 +47,13 @@ Your own parts:
                                                         render with the external Bloodshot worker
                                                         (CABINETCRAFT_BLOODSHOT or settings.json render.blood.command;
                                                         a .cabredr supplies source, size, view and opening)
+  cabinetcraft blender <model> -o out.png|out.mp4 [--draft] [--video] [--width W] [--height H]
+                        [--view three_quarter|front|detail] [--samples N]
+                        [--staging auto|room|kitchen|none] [--open]
+                        [--duration S] [--fps N] [--move orbit|turntable|crane|static]
+                                                        render with Blender Cycles (CABINETCRAFT_BLENDER or
+                                                        settings.json render.blender.command; auto-detects Blender)
+                                                        --draft uses the quick 800x500/32 sample preview preset
   cabinetcraft render <part.cabprt> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
                                                         PNG render (three-d); the cabinetcraft-render helper sits next to the program
@@ -109,6 +116,7 @@ pub fn is_command(name: &str) -> bool {
             | "gltf"
             | "glb"
             | "blood"
+            | "blender"
             | "render"
             | "script"
             | "check"
@@ -409,6 +417,131 @@ fn run(args: &[String]) -> Result<(), String> {
                 "{}",
                 t(format!(
                     "Bloodshot ({}): {} × {}, {} ms",
+                    result.renderer, result.width, result.height, result.duration_ms
+                ))
+            );
+            return Ok(());
+        }
+        "blender" => {
+            let defaults =
+                cabinetcraft_core::blender::RenderDefaults::from_source(Path::new(path))?;
+            let video_flag = args.iter().any(|a| a == "--video")
+                || opt(args, "-o").is_some_and(|o| {
+                    Path::new(o)
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+                });
+            let draft = args.iter().any(|a| a == "--draft");
+            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| {
+                Path::new(path).with_extension(if video_flag { "mp4" } else { "png" })
+            });
+            let (default_w, default_h, default_samples) = match (video_flag, draft) {
+                (false, false) => (
+                    defaults.width,
+                    defaults.height,
+                    cabinetcraft_core::blender::FINAL_SAMPLES,
+                ),
+                (false, true) => (
+                    cabinetcraft_core::blender::DRAFT_WIDTH,
+                    cabinetcraft_core::blender::DRAFT_HEIGHT,
+                    cabinetcraft_core::blender::DRAFT_SAMPLES,
+                ),
+                (true, false) => (
+                    cabinetcraft_core::blender::FINAL_VIDEO_WIDTH,
+                    cabinetcraft_core::blender::FINAL_VIDEO_HEIGHT,
+                    cabinetcraft_core::blender::FINAL_VIDEO_SAMPLES,
+                ),
+                (true, true) => (
+                    cabinetcraft_core::blender::DRAFT_VIDEO_WIDTH,
+                    cabinetcraft_core::blender::DRAFT_VIDEO_HEIGHT,
+                    cabinetcraft_core::blender::DRAFT_VIDEO_SAMPLES,
+                ),
+            };
+            let width = match opt(args, "--width") {
+                Some(v) => v
+                    .parse::<u32>()
+                    .map_err(|_| t(format!("--width: not a number “{v}”")))?,
+                None => default_w,
+            };
+            let height = match opt(args, "--height") {
+                Some(v) => v
+                    .parse::<u32>()
+                    .map_err(|_| t(format!("--height: not a number “{v}”")))?,
+                None => default_h,
+            };
+            let view = match opt(args, "--view") {
+                Some(v) => cabinetcraft_core::blender::BlenderView::parse(v)
+                    .map_err(|e| t(format!("--view: {e}")))?,
+                None => defaults.view,
+            };
+            let open = defaults.open || args.iter().any(|a| a == "--open");
+            let samples = match opt(args, "--samples") {
+                Some(v) => Some(
+                    v.parse::<u32>()
+                        .map_err(|_| t(format!("--samples: not a number “{v}”")))?,
+                ),
+                None => Some(default_samples),
+            };
+            let staging = match opt(args, "--staging") {
+                Some(v) => Some(
+                    cabinetcraft_core::blender::BlenderStaging::parse(v)
+                        .map_err(|e| t(format!("--staging: {e}")))?,
+                ),
+                None => None,
+            };
+            let video = if video_flag {
+                let duration = match opt(args, "--duration") {
+                    Some(v) => v
+                        .replace(',', ".")
+                        .parse::<f64>()
+                        .map_err(|_| t(format!("--duration: not a number “{v}”")))?,
+                    None => cabinetcraft_core::blender::VIDEO_DURATION,
+                };
+                let fps = match opt(args, "--fps") {
+                    Some(v) => v
+                        .parse::<u32>()
+                        .map_err(|_| t(format!("--fps: not a number “{v}”")))?,
+                    None => cabinetcraft_core::blender::VIDEO_FPS,
+                };
+                let movement = match opt(args, "--move") {
+                    Some(v) => cabinetcraft_core::blood::BloodMove::parse(v)
+                        .map_err(|e| t(format!("--move: {e}")))?,
+                    None => cabinetcraft_core::blood::BloodMove::Orbit,
+                };
+                Some(cabinetcraft_core::blood::VideoOptions {
+                    duration,
+                    fps,
+                    movement,
+                })
+            } else {
+                None
+            };
+            let request = cabinetcraft_core::blender::RenderRequest {
+                source: defaults.source,
+                output: out.clone(),
+                width,
+                height,
+                view,
+                open,
+                samples,
+                staging,
+                video,
+            };
+            let result = cabinetcraft_core::blender::render(&request)?;
+            println!("→ {}", out.display());
+            if request.video.is_some()
+                && let Some(poster) = result
+                    .files
+                    .iter()
+                    .skip(1)
+                    .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("png")))
+            {
+                println!("→ {}", poster.display());
+            }
+            println!(
+                "{}",
+                t(format!(
+                    "Blender ({}): {} × {}, {} ms",
                     result.renderer, result.width, result.height, result.duration_ms
                 ))
             );

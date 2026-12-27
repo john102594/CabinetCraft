@@ -640,3 +640,132 @@ fn render_blood_tools_use_the_stub_worker_and_report_missing_configuration() {
     assert!(text.contains("render.blood.command"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[cfg(unix)]
+fn blender_stub(dir: &Path, log: &Path, copy: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("blender-stub.sh");
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$@" > '{}'
+SCENE=''
+OUT=''
+POSTER=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scene) SCENE="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    --poster) POSTER="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "$SCENE" '{}'
+printf '\211PNG\r\n\032\nfake' > "$OUT"
+if [ -n "$POSTER" ]; then printf '\211PNG\r\n\032\nposter' > "$POSTER"; fi
+printf '{{"renderer":"blender-stub","width":800,"height":500,"duration_ms":123}}\n'
+"#,
+        log.display(),
+        copy.display()
+    );
+    std::fs::write(&path, script).unwrap();
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&path, perms).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn render_blender_tools_use_the_stub_and_expose_presets() {
+    let dir = scratch("blender-mcp");
+    let config = dir.join("config");
+    library(&config);
+    let log = dir.join("args.log");
+    let copy = dir.join("worker.glb");
+    let worker = blender_stub(&dir, &log, &copy);
+
+    let mut c = Client::start_with(
+        &config,
+        &[("CABINETCRAFT_BLENDER", worker.to_str().unwrap())],
+    );
+    let tools = c.tools();
+    assert!(tools.iter().any(|t| t == "render_blender"), "{tools:?}");
+    assert!(
+        tools.iter().any(|t| t == "render_blender_video"),
+        "{tools:?}"
+    );
+
+    let part = dir.join("base.cabprt");
+    c.ok(
+        "template_build",
+        json!({"template": "base_doors", "path": part, "material": "Test Board"}),
+    );
+    let png = dir.join("still.png");
+    let text = c.ok(
+        "render_blender",
+        json!({"source": part, "path": png, "preset": "draft", "view": "detail", "return": "path"}),
+    );
+    assert!(text.starts_with("Render:"), "{text}");
+    assert!(std::fs::read(&png).unwrap().starts_with(b"\x89PNG"));
+    let args = std::fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    let value = |flag: &str| {
+        let i = args.iter().position(|a| *a == flag).unwrap();
+        args[i + 1]
+    };
+    assert!(args.contains(&"--background"));
+    assert!(args.contains(&"still"));
+    assert_eq!(value("--width"), "800");
+    assert_eq!(value("--height"), "500");
+    assert_eq!(value("--samples"), "32");
+    assert_eq!(value("--view"), "detail");
+    assert_eq!(&std::fs::read(&copy).unwrap()[..4], b"glTF");
+
+    let mp4 = dir.join("film.mp4");
+    let meta = c.ok(
+        "render_blender_video",
+        json!({"source": part, "path": mp4, "preset": "draft", "duration": 2.5, "fps": 12, "move": "crane"}),
+    );
+    let meta = json_text(&meta);
+    assert_eq!(meta["renderer"], "blender-stub");
+    assert_eq!(meta["duration"], 2.5);
+    assert_eq!(meta["fps"], 12);
+    assert_eq!(meta["move"], "crane");
+    assert_eq!(meta["files"][0], mp4.display().to_string());
+    assert_eq!(
+        meta["files"][1],
+        mp4.with_extension("png").display().to_string()
+    );
+    assert!(mp4.with_extension("png").is_file());
+    let args = std::fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert!(args.contains(&"video"));
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--width").unwrap() + 1],
+        "640"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--samples").unwrap() + 1],
+        "24"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--duration").unwrap() + 1],
+        "2.5"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--fps").unwrap() + 1],
+        "12"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--move").unwrap() + 1],
+        "crane"
+    );
+
+    let mut missing =
+        Client::start_with(&config, &[("CABINETCRAFT_BLENDER", "/nonexistent/blender")]);
+    let err = missing.call("render_blender", json!({"source": part, "path": png}));
+    assert_eq!(err["isError"], true, "{err}");
+    let text = err["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Blender"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

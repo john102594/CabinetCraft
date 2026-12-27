@@ -209,6 +209,70 @@ the stderr summary. The worker is never bundled or downloaded by this repository
 - GUI: **File → Export → Render with Blood (PNG)…** and **Animar con Blood…** open a dialog (output path, resolution, view, open doors, samples, duration, fps, camera move). The job runs in the background with progress and Cancel; the output path is reported when done.
 - Reuse of `.cabredr`: its source, width/height, opening state and camera select the defaults. The worker's two view presets are chosen from the camera (straight-on front within 10° of yaw/pitch 0, otherwise three-quarter); the render document's look preset is not a worker argument (Bloodshot uses its own look).
 
+## Blender Cycles sidecar
+
+`crates/dowel/src/blender.rs` runs the installed Blender in background mode with the embedded
+`crates/dowel/assets/blender/render_cabinetcraft.py` scene builder. It reuses the GLB scene export
+(#7): material colours, `texture`/`texture_size`, UVs, gloss, transparency and instance transforms
+travel inside the GLB, so colours and textures assigned in CabinetCraft arrive in Blender without
+duplication.
+
+### Configuration
+
+- Auto-detection: Blender on `PATH`, `/snap/bin/blender`, `/usr/bin/blender`, `/usr/local/bin/blender`,
+  the Flatpak export, `/Applications/Blender.app` or `Program Files\Blender Foundation` (Windows).
+- `CABINETCRAFT_BLENDER` — Blender executable or command (optional arguments allowed); wins over settings.
+- `settings.json` → `render.blender.command` (also edited in **Render settings… → Blender renderer**).
+- Blender 4.2 or newer is required; it stays an **optional external process**, not a DLL (GPL boundary;
+  no Blender binary is bundled).
+
+### What the script builds
+
+- Imports the GLB and welds box corners, adds 0.8 mm bevelled edges and weighted normals.
+- Preserves CabinetCraft colours and textures. Flat untextured materials get a satin Cycles finish
+  with fine bump; wood-named untextured materials (roble/oak/nogal/walnut/…) get procedural grain
+  tinted from their CabinetCraft colour; assigned image textures are kept as `Base Color`.
+- Stages a room around the model: porcelain tiles, plaster walls/baseboards, ceiling with recessed
+  fixtures, soft daylight window and warm ceiling spots. For base-cabinet runs it also adds a dark
+  stone countertop, glazed subway backsplash, oak board and a celadon bowl with lemons. If the GLB
+  already contains a `Room` node, auto staging adds nothing; `--staging auto|room|kitchen|none`
+  overrides the choice.
+- Cameras: `three_quarter`, `front` and `detail`.
+- Cycles on OptiX when available, then CUDA, then CPU; AgX Medium High Contrast; denoise; PNG stills
+  and H.264 MP4 orbit videos via Blender's own FFmpeg integration.
+
+### Presets
+
+| Preset | Still | Video (4 s, 24 fps) |
+| --- | --- | --- |
+| Draft preview | 800 × 500, 32 spp | 640 × 400, 24 spp |
+| Final | requested size (1600 × 1000 default), 128 spp | 1280 × 720, 64 spp |
+
+### GUI flow
+
+**File → Export → Render with Blender Cycles…** (also **Render with Blender…** in the Render tab, Render settings and next to **Optimise** in the project Cut tab):
+
+1. Choose Still or Video, view (3/4, front, detail), output path and final resolution/samples.
+2. **Preview (draft)** renders in the background and shows the PNG inside the dialog; the three view
+   buttons switch between cached previews, and each new view can be previewed separately.
+3. **OK — Render final** renders the selected view at final quality and loads it in the same viewer.
+4. Video mode renders a short orbit and writes the MP4 plus a poster PNG next to it (`<name>.png`).
+
+### CLI and MCP
+
+```
+cabinetcraft blender <model> -o out.png|out.mp4 [--draft] [--video]
+    [--width W] [--height H] [--view three_quarter|front|detail] [--samples N]
+    [--staging auto|room|kitchen|none] [--open]
+    [--duration S] [--fps N] [--move orbit|turntable|crane|static]
+```
+
+- `--draft` selects the draft preset (800×500/32 still, 640×400/24 video); explicit flags override.
+- MCP: `render_blender` (`preset: "draft" | "final"`, `view`, `width`, `height`, `samples`,
+  `staging`) and `render_blender_video` (`duration`, `fps`, `move`). Video metadata includes both the
+  MP4 and poster PNG paths.
+- `--open` is accepted for contract parity; the Blender worker currently renders closed fronts.
+
 ## Phase 1 — Blender sidecar
 
 1. Export the scene as **glTF/GLB** (preferred) or OBJ + MTL (both exporters are implemented; see Scene export above).
