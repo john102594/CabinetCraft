@@ -236,7 +236,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.fill",
-        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening for horizontal/vertical, front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
+        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening for horizontal/vertical, front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?, block? — cabinet or exploded block to hang the panel in} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
     ),
     (
         "panel.edge",
@@ -311,11 +311,11 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("fastener.remove", "{id}"),
     (
         "door.add",
-        "{at: [x, y] a point in the opening in the front view, material, mount?: overlay|half|inset (overlay by default), double?: true, gap?: 2, edge?, hinges?: left|right|none} → {block id}. A door with hinges: a ⌀35 cup in the door, the plate in the side; the number of hinges depends on height",
+        "{at: [x, y] a point in the opening in the front view, material, mount?: overlay|half|inset (overlay by default), double?: true, gap?: 2, edge?, hinges?: left|right|none, cabinet?, block? — cabinet or exploded block to hang the door in} → {block id}. A door with hinges: a ⌀35 cup in the door, the plate in the side; the number of hinges depends on height",
     ),
     (
         "drawers.add",
-        "{at, material, heights: [fronts, bottom up; 0 — auto, sharing the rest of the opening], mount?: overlay|half|inset, gap?: 2, depth?: runner length, bottom?: bottom material, edge?} → {block id}. Drawers into an opening: boxes, fronts, runners with drilling in the sides",
+        "{at, material, heights: [fronts, bottom up; 0 — auto, sharing the rest of the opening], mount?: overlay|half|inset, gap?: 2, depth?: runner length, bottom?: bottom material, edge?, cabinet?, block? — cabinet or exploded block to hang the drawers in} → {block id}. Drawers into an opening: boxes, fronts, runners with drilling in the sides",
     ),
     (
         "front.resize",

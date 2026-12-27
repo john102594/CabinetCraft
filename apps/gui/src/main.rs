@@ -5589,6 +5589,18 @@ impl App {
             .map(|c| c.id)
     }
 
+    /// Exploded cabinet block whose parts surround the point: what is added in its opening
+    /// belongs to that block, so it stays inside the unit's tree.
+    fn block_at(&self, at: [f64; 2]) -> Option<u32> {
+        let session = self.session.as_ref()?;
+        let parts = self.parts.as_ref().ok()?;
+        let owner = design::fill::unit_at(parts, at)?;
+        session.project.objects.iter().find_map(|o| match o {
+            design::Object::Block(b) if b.id == owner => Some(b.id),
+            _ => None,
+        })
+    }
+
     /// The "into opening" mode panel: toggle, plane, material, gaps.
     /// Last point under the pointer in the front view while the "into opening" tool is active.
     fn fill_hover(&self) -> Option<[f64; 2]> {
@@ -5605,6 +5617,11 @@ impl App {
     /// The "into opening" tool clicked at `at` (mm in the front view): a shelf, partition or front panel, a door or drawers.
     fn fill_at(&mut self, at: [f64; 2]) {
         let cabinet = self.cabinet_at(at);
+        let block = if cabinet.is_none() {
+            self.block_at(at)
+        } else {
+            None
+        };
         let Some(t) = self.fill.clone() else { return };
         let (cmd, args) = match t.plane {
             // Sliding doors are a separate system in front of the opening, not a hinged leaf.
@@ -5616,20 +5633,20 @@ impl App {
             ),
             "door" => (
                 "door.add",
-                json!({ "at": at, "material": t.material, "mount": t.door_mount.as_str(), "double": t.door_leaves.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet }),
+                json!({ "at": at, "material": t.material, "mount": t.door_mount.as_str(), "double": t.door_leaves.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet, "block": block }),
             ),
             "drawers" => {
                 // Height 0 — auto: the fronts share the opening height equally.
                 let heights = vec![0.0; t.drawer_count.max(1) as usize];
                 (
                     "drawers.add",
-                    json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights, "cabinet": cabinet }),
+                    json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights, "cabinet": cabinet, "block": block }),
                 )
             }
             plane => {
                 let mut args = json!({
                     "material": t.material, "plane": plane, "at": at,
-                    "gaps": t.gaps, "cabinet": cabinet,
+                    "gaps": t.gaps, "cabinet": cabinet, "block": block,
                     "count": if plane == "front" { 1 } else { t.count }
                 });
                 if plane == "front" {

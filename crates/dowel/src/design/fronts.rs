@@ -24,37 +24,23 @@ enum Mount {
     Inset,
 }
 
-/// Opening boundaries at a point: left, right, bottom, top parts (shared with sliding doors).
-pub(super) fn opening<'a>(parts: &'a [Part], at: [f64; 2]) -> Result<[&'a Part; 4], String> {
-    let blocks = |p: &&Part| !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding);
-    let side = |axis: usize, lo: bool| -> Option<&'a Part> {
-        let other = 1 - axis;
-        let c = parts.iter().filter(blocks).filter(|p| {
-            p.origin[other] <= at[other] && at[other] <= p.origin[other] + p.size[other]
-        });
-        if lo {
-            c.filter(|p| p.origin[axis] + p.size[axis] <= at[axis])
-                .max_by(|a, b| {
-                    (a.origin[axis] + a.size[axis]).total_cmp(&(b.origin[axis] + b.size[axis]))
-                })
-        } else {
-            c.filter(|p| p.origin[axis] >= at[axis])
-                .min_by(|a, b| a.origin[axis].total_cmp(&b.origin[axis]))
-        }
-    };
-    let need = |p: Option<&'a Part>, s: &str| {
+/// Opening boundaries at a point: left, right, bottom, top (shared with sliding doors).
+/// An open side of one unit is closed by the unit's own bounds (see [`super::fill::opening_bounds`]).
+pub(super) fn opening(parts: &[Part], at: [f64; 2]) -> Result<[super::fill::Bound; 4], String> {
+    let (l, r, b, t) = super::fill::opening_bounds(parts, at);
+    let need = |p: Option<super::fill::Bound>, s: &str| {
         p.ok_or_else(|| format!("no opening bound {s} of point {at:?}"))
     };
     Ok([
-        need(side(0, true), "on the left")?,
-        need(side(0, false), "on the right")?,
-        need(side(1, true), "below")?,
-        need(side(1, false), "above")?,
+        need(l, "on the left")?,
+        need(r, "on the right")?,
+        need(b, "below")?,
+        need(t, "above")?,
     ])
 }
 
 /// Whether the part crosses the front slab `z0..z1` where the new front will sit.
-fn crosses_front(p: &Part, slab: (f64, f64)) -> bool {
+fn crosses_front(p: &super::fill::Bound, slab: (f64, f64)) -> bool {
     let (lo, hi) = (p.origin[2], p.origin[2] + p.size[2]);
     hi > slab.0 + 1e-6 && lo < slab.1 - 1e-6
 }
@@ -62,7 +48,14 @@ fn crosses_front(p: &Part, slab: (f64, f64)) -> bool {
 /// Front edges along an axis between boundaries `lo` and `hi`: overlay — at outer faces, half-overlay — at middles,
 /// inset — at inner faces; minus the gap. A boundary part that projects into the front slab (an oversize towards the
 /// front) is not covered: the available span stops at its inner face, so the front never intersects it.
-fn span(lo: &Part, hi: &Part, axis: usize, mount: Mount, gap: f64, slab: (f64, f64)) -> (f64, f64) {
+fn span(
+    lo: &super::fill::Bound,
+    hi: &super::fill::Bound,
+    axis: usize,
+    mount: Mount,
+    gap: f64,
+    slab: (f64, f64),
+) -> (f64, f64) {
     let (lmin, lmax, hmin, hmax) = (
         lo.origin[axis],
         lo.origin[axis] + lo.size[axis],
@@ -164,7 +157,31 @@ fn hinge_count(h: f64) -> usize {
     }
 }
 
-/// `door.add {at, material, mount?, double?, gap?, edge?, hinges?: "left"|"right"|"none"}` → {block id}.
+/// Puts a newly built block (door, drawers) into a cabinet, an existing exploded block or the root.
+fn insert_block(
+    pr: &mut Project,
+    cabinet: Option<u32>,
+    block_id: Option<u32>,
+    block: Block,
+    what: &str,
+) -> Result<(), String> {
+    match (cabinet, block_id) {
+        (Some(_), Some(_)) => Err(format!("{what}: cabinet and block cannot both be given")),
+        (Some(cid), None) => into_cabinet(pr, cid, block),
+        (None, Some(b)) => match super::find_mut(&mut pr.objects, b) {
+            Some(Object::Block(owner)) => {
+                owner.children.push(Object::Block(block));
+                Ok(())
+            }
+            _ => Err(format!("no block {b}")),
+        },
+        (None, None) => {
+            pr.objects.push(Object::Block(block));
+            Ok(())
+        }
+    }
+}
+
 /// Moves a block built in world coordinates into a cabinet: the children are stored from the
 /// cabinet corner (the build adds it back), so the block hangs from the cabinet in the tree.
 fn into_cabinet(pr: &mut Project, cid: u32, mut block: Block) -> Result<(), String> {
@@ -196,6 +213,7 @@ fn shift(objects: &mut [Object], d: [f64; 3]) {
     }
 }
 
+/// `door.add {at, material, mount?, double?, gap?, edge?, hinges?: "left"|"right"|"none", cabinet?, block?}` → {block id}.
 pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct A {
@@ -213,6 +231,8 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         hinges: String,
         #[serde(default)]
         cabinet: Option<u32>,
+        #[serde(default)]
+        block: Option<u32>,
     }
     fn overlay() -> Mount {
         Mount::Overlay
@@ -235,8 +255,8 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         front
     };
     let slab = (z, z + m.thickness);
-    let (x0, x1) = span(l, r, 0, a.mount, a.gap, slab);
-    let (y0, y1) = span(b, t, 1, a.mount, a.gap, slab);
+    let (x0, x1) = span(&l, &r, 0, a.mount, a.gap, slab);
+    let (y0, y1) = span(&b, &t, 1, a.mount, a.gap, slab);
     occupied(&parts, (x0, x1), (y0, y1))?;
     let leaves = if a.double { 2 } else { 1 };
     let w = (x1 - x0 - a.gap * (leaves - 1) as f64) / leaves as f64;
@@ -312,10 +332,7 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         frame: Frame::IDENTITY,
         children,
     };
-    match a.cabinet {
-        Some(cid) => into_cabinet(pr, cid, block)?,
-        None => pr.objects.push(Object::Block(block)),
-    }
+    insert_block(pr, a.cabinet, a.block, block, "door")?;
     Ok(json!({ "id": id }))
 }
 
@@ -339,6 +356,8 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         edge: Option<String>,
         #[serde(default)]
         cabinet: Option<u32>,
+        #[serde(default)]
+        block: Option<u32>,
     }
     fn overlay() -> Mount {
         Mount::Overlay
@@ -384,8 +403,8 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         z1
     };
     let slab = (front_z, front_z + m.thickness);
-    let (fx0, fx1) = span(l, r, 0, a.mount, a.gap, slab);
-    let (fy0, fy1) = span(b, t, 1, a.mount, a.gap, slab);
+    let (fx0, fx1) = span(&l, &r, 0, a.mount, a.gap, slab);
+    let (fy0, fy1) = span(&b, &t, 1, a.mount, a.gap, slab);
     // Height 0 — "Auto": the auto fronts share what is left of the opening.
     let heights =
         super::front_heights(&a.heights, fy1 - fy0, a.gap * (a.heights.len() - 1) as f64)?;
@@ -548,10 +567,7 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         frame: Frame::IDENTITY,
         children,
     };
-    match a.cabinet {
-        Some(cid) => into_cabinet(pr, cid, block)?,
-        None => pr.objects.push(Object::Block(block)),
-    }
+    insert_block(pr, a.cabinet, a.block, block, "drawers")?;
     Ok(json!({ "id": id }))
 }
 

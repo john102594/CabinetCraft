@@ -768,6 +768,116 @@ fn panel_fill_takes_the_opening() {
     );
 }
 
+/// An open-top cabinet (top panel deleted by exploding without it) still bounds its opening:
+/// a front panel fills the space between the sides up to the cabinet top.
+#[test]
+fn front_panel_fits_an_open_top_cabinet() {
+    let mut s = Session::new(Project::new("Open"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board"}),
+    )
+    .unwrap();
+    s.execute("cabinet.explode", &json!({"id": 1, "skip": ["top"]}))
+        .unwrap();
+    // An exact position measured from the cabinet corner still works in the exploded block.
+    let vid = s
+        .execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "vertical", "at": [300.0, 400.0],
+                "coordinate": 50.0, "reference": "cabinet", "unit": "percent"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let v = parts.iter().find(|p| p.id == vid).unwrap();
+    assert!((v.origin[0] - 291.0).abs() < 1e-6, "{:?}", v.origin);
+    assert!((v.origin[1] - 18.0).abs() < 1e-6, "{:?}", v.origin);
+    assert!((v.size[1] - 782.0).abs() < 1e-6, "{:?}", v.size);
+
+    let id = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "front", "at": [300.0, 700.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(p.size, [564.0, 782.0, 18.0]);
+    assert!((p.origin[0] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.origin[1] - 18.0).abs() < 1e-6, "{:?}", p.origin);
+    assert!((p.origin[2] - 542.0).abs() < 1e-6, "{:?}", p.origin);
+
+    // Two separate cabinets with a gap still do not form an opening between them.
+    let mut other = Session::new(Project::new("Apart"));
+    other
+        .execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    for x in [0.0, 700.0] {
+        other
+            .execute(
+                "cabinet.add",
+                &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [x, 0.0, 0.0]}),
+            )
+            .unwrap();
+    }
+    assert!(
+        other
+            .execute(
+                "panel.fill",
+                &json!({"material": "Board", "plane": "front", "at": [650.0, 400.0]}),
+            )
+            .is_err(),
+        "no opening between separate cabinets"
+    );
+}
+
+/// Panels inserted into an exploded cabinet block stay inside the block's tree.
+#[test]
+fn panels_filled_in_an_exploded_block_join_its_tree() {
+    let mut s = Session::new(Project::new("Open"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board"}),
+    )
+    .unwrap();
+    s.execute("cabinet.explode", &json!({"id": 1, "skip": ["top"]}))
+        .unwrap();
+    let id = s
+        .execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "vertical", "at": [300.0, 400.0],
+                "coordinate": 50.0, "reference": "cabinet", "unit": "percent", "block": 1
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    match s.project.objects.as_slice() {
+        [Object::Block(block)] => {
+            assert_eq!(block.id, 1);
+            assert!(
+                block
+                    .children
+                    .iter()
+                    .any(|o| matches!(o, Object::Panel(p) if p.id == id)),
+                "the partition is inside the block"
+            );
+        }
+        other => panic!("expected one block, got {}", other.len()),
+    }
+}
+
 /// Exact placement into an opening: coordinate measured from the cabinet corner or from the
 /// opening boundary, plus the opening range and boundary parts used by the ghost.
 #[test]

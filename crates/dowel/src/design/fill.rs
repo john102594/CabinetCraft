@@ -16,10 +16,32 @@ fn blocks(p: &Part) -> bool {
     !matches!(p.kind, Kind::Door | Kind::Drawer | Kind::Sliding)
 }
 
+/// Geometry of a part bounding an opening; an inferred bound closes an open side of one unit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bound {
+    pub origin: [f64; 3],
+    pub size: [f64; 3],
+    owner: u32,
+}
+
+impl Bound {
+    fn of(p: &Part) -> Self {
+        Bound {
+            origin: p.origin,
+            size: p.size,
+            owner: p.owner,
+        }
+    }
+
+    fn end(&self, axis: usize) -> f64 {
+        self.origin[axis] + self.size[axis]
+    }
+}
+
 /// Nearest boundaries along axis `axis` (0 — X, 1 — Y) from `at` among parts whose projection on the other
 /// front-view axis covers the point. Parts covering the point along `axis` are not boundaries (a shelf doesn't bound
 /// the opening width, a back panel bounds nothing). Returns (nearest left/below, nearest right/above).
-fn bounds(parts: &[Part], at: [f64; 2], axis: usize) -> (Option<&Part>, Option<&Part>) {
+fn raw_bounds(parts: &[Part], at: [f64; 2], axis: usize) -> (Option<Bound>, Option<Bound>) {
     let other = 1 - axis;
     let across =
         |p: &&Part| p.origin[other] <= at[other] && at[other] <= p.origin[other] + p.size[other];
@@ -32,11 +54,71 @@ fn bounds(parts: &[Part], at: [f64; 2], axis: usize) -> (Option<&Part>, Option<&
         .iter()
         .filter(|p| p.origin[axis] >= at[axis])
         .min_by(|a, b| a.origin[axis].total_cmp(&b.origin[axis]));
-    (lo.copied(), hi.copied())
+    (lo.map(|p| Bound::of(p)), hi.map(|p| Bound::of(p)))
+}
+
+/// Nearest boundaries around a point in the front view, closing the sides a unit leaves open:
+/// with no top panel the opening ends at the top of the sides that hold it, and a missing side ends at
+/// the horizontal panels. Only parts of the same unit close each other.
+pub(crate) fn opening_bounds(
+    parts: &[Part],
+    at: [f64; 2],
+) -> (Option<Bound>, Option<Bound>, Option<Bound>, Option<Bound>) {
+    let (mut l, mut r) = raw_bounds(parts, at, 0);
+    let (mut b, mut t) = raw_bounds(parts, at, 1);
+    if let (Some(lb), Some(rb)) = (l, r)
+        && lb.owner == rb.owner
+    {
+        let x0 = lb.end(0);
+        let width = (rb.origin[0] - x0).max(0.0);
+        let z0 = lb.origin[2].max(rb.origin[2]);
+        let z1 = lb.end(2).min(rb.end(2)).max(z0);
+        if t.is_none() {
+            let y = lb.end(1).min(rb.end(1));
+            t = Some(Bound {
+                origin: [x0, y, z0],
+                size: [width, 0.0, z1 - z0],
+                owner: lb.owner,
+            });
+        }
+        if b.is_none() {
+            let y = lb.origin[1].max(rb.origin[1]);
+            b = Some(Bound {
+                origin: [x0, y, z0],
+                size: [width, 0.0, z1 - z0],
+                owner: lb.owner,
+            });
+        }
+    }
+    if let (Some(bb), Some(tb)) = (b, t)
+        && bb.owner == tb.owner
+    {
+        let y0 = bb.end(1);
+        let height = (tb.origin[1] - y0).max(0.0);
+        let z0 = bb.origin[2].max(tb.origin[2]);
+        let z1 = bb.end(2).min(tb.end(2)).max(z0);
+        if l.is_none() {
+            let x = bb.origin[0].min(tb.origin[0]);
+            l = Some(Bound {
+                origin: [x, y0, z0],
+                size: [0.0, height, z1 - z0],
+                owner: bb.owner,
+            });
+        }
+        if r.is_none() {
+            let x = bb.end(0).max(tb.end(0));
+            r = Some(Bound {
+                origin: [x, y0, z0],
+                size: [0.0, height, z1 - z0],
+                owner: bb.owner,
+            });
+        }
+    }
+    (l, r, b, t)
 }
 
 /// Common Z range of two boundaries — the opening depth.
-fn depth(a: &Part, b: &Part) -> Result<(f64, f64), String> {
+fn depth(a: &Bound, b: &Bound) -> Result<(f64, f64), String> {
     let (z0, z1) = (
         a.origin[2].max(b.origin[2]),
         (a.origin[2] + a.size[2]).min(b.origin[2] + b.size[2]),
@@ -44,14 +126,11 @@ fn depth(a: &Part, b: &Part) -> Result<(f64, f64), String> {
     if z1 > z0 {
         Ok((z0, z1))
     } else {
-        Err(format!(
-            "the bounds “{}” and “{}” do not overlap in depth",
-            a.panel.name, b.panel.name
-        ))
+        Err("the opening bounds do not overlap in depth".into())
     }
 }
 
-fn need<'a>(b: Option<&'a Part>, side: &str, at: [f64; 2]) -> Result<&'a Part, String> {
+fn need(b: Option<Bound>, side: &str, at: [f64; 2]) -> Result<Bound, String> {
     b.ok_or_else(|| format!("no opening bound {side} of point {at:?}"))
 }
 
@@ -79,6 +158,53 @@ impl FillReference {
     }
 }
 
+/// Outer frame of the unit (cabinet or exploded block) whose structural parts surround a
+/// front-view point: the "cabinet" reference still works after a structural part is deleted
+/// and the cabinet becomes a block.
+fn enclosing_unit(parts: &[Part], at: [f64; 2]) -> Option<(u32, CabinetFrame)> {
+    let mut frames: Vec<(u32, CabinetFrame)> = Vec::new();
+    for p in parts.iter().filter(|p| blocks(p)) {
+        if let Some((_, f)) = frames.iter_mut().find(|(owner, _)| *owner == p.owner) {
+            let x0 = f.position[0].min(p.origin[0]);
+            let y0 = f.position[1].min(p.origin[1]);
+            let x1 = (f.position[0] + f.width).max(p.origin[0] + p.size[0]);
+            let y1 = (f.position[1] + f.height).max(p.origin[1] + p.size[1]);
+            f.position[0] = x0;
+            f.position[1] = y0;
+            f.width = x1 - x0;
+            f.height = y1 - y0;
+        } else {
+            frames.push((
+                p.owner,
+                CabinetFrame {
+                    position: p.origin,
+                    width: p.size[0],
+                    height: p.size[1],
+                },
+            ));
+        }
+    }
+    frames
+        .into_iter()
+        .filter(|(_, f)| {
+            at[0] >= f.position[0]
+                && at[0] <= f.position[0] + f.width
+                && at[1] >= f.position[1]
+                && at[1] <= f.position[1] + f.height
+        })
+        .min_by(|a, b| (a.1.width * a.1.height).total_cmp(&(b.1.width * b.1.height)))
+}
+
+fn frame_at(parts: &[Part], at: [f64; 2]) -> Option<CabinetFrame> {
+    enclosing_unit(parts, at).map(|(_, f)| f)
+}
+
+/// Owner of the unit (cabinet or exploded block) whose structural parts surround a front-view
+/// point: a panel added into the opening goes inside that unit's tree.
+pub fn unit_at(parts: &[Part], at: [f64; 2]) -> Option<u32> {
+    enclosing_unit(parts, at).map(|(owner, _)| owner)
+}
+
 /// Cabinet bounds needed to measure an exact position from its corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CabinetFrame {
@@ -89,16 +215,11 @@ pub struct CabinetFrame {
 
 /// Nearest boundaries of the opening at `at` along the placement axis:
 /// horizontal — parts below and above (Y); vertical — parts left and right (X).
-pub fn boundaries(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(&Part, &Part)> {
+pub fn boundaries(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(Bound, Bound)> {
+    let (l, r, b, t) = opening_bounds(parts, at);
     match plane {
-        Plane::Horizontal => {
-            let (below, above) = bounds(parts, at, 1);
-            Some((below?, above?))
-        }
-        Plane::Vertical => {
-            let (left, right) = bounds(parts, at, 0);
-            Some((left?, right?))
-        }
+        Plane::Horizontal => Some((b?, t?)),
+        Plane::Vertical => Some((l?, r?)),
         Plane::Front => None,
     }
 }
@@ -106,14 +227,15 @@ pub fn boundaries(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(&Part, 
 /// Opening range along the placement axis at `at`: horizontal — Y (bottom face to top),
 /// vertical — X (left face to right), mm in project coordinates.
 pub fn opening_range(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(f64, f64)> {
+    let (l, r, b, t) = opening_bounds(parts, at);
     match plane {
         Plane::Horizontal => {
-            let (below, above) = bounds(parts, at, 1);
-            Some((below?.origin[1] + below?.size[1], above?.origin[1]))
+            let (b, t) = (b?, t?);
+            Some((b.end(1), t.origin[1]))
         }
         Plane::Vertical => {
-            let (left, right) = bounds(parts, at, 0);
-            Some((left?.origin[0] + left?.size[0], right?.origin[0]))
+            let (l, r) = (l?, r?);
+            Some((l.end(0), r.origin[0]))
         }
         Plane::Front => None,
     }
@@ -121,8 +243,8 @@ pub fn opening_range(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(f64,
 
 /// Depth range (back .. front) of the opening at front-view point `at`, for a front panel.
 pub fn depth_range(parts: &[Part], at: [f64; 2]) -> Option<(f64, f64)> {
-    let (left, right) = bounds(parts, at, 0);
-    depth(left?, right?).ok()
+    let (l, r, _, _) = opening_bounds(parts, at);
+    depth(&l?, &r?).ok()
 }
 
 /// Unit of an exact position along the placement axis.
@@ -169,6 +291,7 @@ pub fn plan_fills(
     if count == 0 || count > 50 {
         return Err(format!("count {count} outside 1…50"));
     }
+    let cabinet = cabinet.or_else(|| frame_at(parts, at));
     let eps = 1e-6;
     if plane == Plane::Front {
         if count > 1 {
@@ -393,12 +516,12 @@ pub fn fill(
             Err(format!("the opening minus the offsets is empty: {size:?}"))
         }
     };
+    let (l, r, b, t) = opening_bounds(parts, at);
     match plane {
         Plane::Horizontal => {
-            let (l, r) = bounds(parts, at, 0);
             let (l, r) = (need(l, "on the left", at)?, need(r, "on the right", at)?);
-            let (z0, z1) = depth(l, r)?;
-            let x0 = l.origin[0] + l.size[0];
+            let (z0, z1) = depth(&l, &r)?;
+            let x0 = l.end(0);
             let size = check([r.origin[0] - x0 - g0 - g1, z1 - z0 - g2 - g3])?;
             Ok(Fill {
                 size,
@@ -406,10 +529,9 @@ pub fn fill(
             })
         }
         Plane::Vertical => {
-            let (b, t) = bounds(parts, at, 1);
             let (b, t) = (need(b, "below", at)?, need(t, "above", at)?);
-            let (z0, z1) = depth(b, t)?;
-            let y0 = b.origin[1] + b.size[1];
+            let (z0, z1) = depth(&b, &t)?;
+            let y0 = b.end(1);
             let size = check([z1 - z0 - g0 - g1, t.origin[1] - y0 - g2 - g3])?;
             Ok(Fill {
                 size,
@@ -417,16 +539,14 @@ pub fn fill(
             })
         }
         Plane::Front => {
-            let (l, r) = bounds(parts, at, 0);
-            let (b, t) = bounds(parts, at, 1);
             let (l, r, b, t) = (
                 need(l, "on the left", at)?,
                 need(r, "on the right", at)?,
                 need(b, "below", at)?,
                 need(t, "above", at)?,
             );
-            let (_, z1) = depth(l, r)?;
-            let (x0, y0) = (l.origin[0] + l.size[0], b.origin[1] + b.size[1]);
+            let (_, z1) = depth(&l, &r)?;
+            let (x0, y0) = (l.end(0), b.end(1));
             let size = check([r.origin[0] - x0 - g0 - g1, t.origin[1] - y0 - g2 - g3])?;
             Ok(Fill {
                 size,
