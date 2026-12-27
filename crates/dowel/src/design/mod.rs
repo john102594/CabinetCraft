@@ -143,6 +143,17 @@ pub struct EdgeMaterial {
     /// 0–100 %: 0 is matt.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub gloss: f64,
+    /// Deduct the banding thickness from the blank cut size on banded sides. None — legacy
+    /// default: only 2 mm and thicker bandings deduct.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deduct: Option<bool>,
+}
+
+impl EdgeMaterial {
+    /// Whether this banding is deducted from the piece's cut size.
+    pub fn deducts(&self) -> bool {
+        self.deduct.unwrap_or(self.thickness >= 2.0)
+    }
 }
 
 fn default_sheet() -> (f64, f64) {
@@ -778,9 +789,9 @@ pub struct EdgeSet {
     /// Contour segment indices: 0 bottom, 1 left, 2 top, 3 right for a rectangle.
     #[serde(default)]
     pub segments: Vec<usize>,
-    /// Trim the blank by the banding thickness.
-    #[serde(default)]
-    pub clip: bool,
+    /// Trim the blank by the banding thickness; none — use the edge banding's deduct setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<bool>,
     /// Jointing allowance, mm.
     #[serde(default)]
     pub allowance: f64,
@@ -947,9 +958,36 @@ impl Project {
         p.format = FORMAT.into();
         p.rename_legacy_fasteners();
         p.normalize_part_ids();
+        p.sync_edge_clip();
         let parts = build(&p)?;
         p.prune_part_edits(&parts);
         Ok(p)
+    }
+
+    /// Keeps stored free-panel edge `clip` flags in line with their banding material's
+    /// “deduct from part” setting (generated parts read it at build time).
+    pub fn sync_edge_clip(&mut self) {
+        fn walk(objects: &mut [Object], edges: &[EdgeMaterial]) {
+            for o in objects {
+                match o {
+                    Object::Panel(fp) => {
+                        for e in &mut fp.edges {
+                            let name = crate::panel::material_name(&e.material);
+                            if let Some(m) = edges.iter().find(|m| m.name == name) {
+                                e.clip = m.deducts();
+                            }
+                        }
+                    }
+                    Object::Block(b) => walk(&mut b.children, edges),
+                    Object::Furniture(_) => {}
+                }
+            }
+        }
+        let edges = self.edges.clone();
+        for c in &mut self.cabinets {
+            walk(&mut c.parts, &edges);
+        }
+        walk(&mut self.objects, &edges);
     }
 
     /// Projects saved before the built-in catalogue was in English name its fasteners in Russian (`lang/bazis.tsv`).
@@ -1617,8 +1655,8 @@ fn poly(
                     thickness: e.thickness,
                     width: e.width,
                     allowance: 0.0,
-                    // Part size in the model is the finished size; edge banding trims the blank.
-                    clip: true,
+                    // Blank deduction follows the banding definition (deduct from part).
+                    clip: e.deducts(),
                     segment,
                 })
                 .collect()
@@ -1775,7 +1813,7 @@ fn apply_part_edits(parts: &mut [Part], p: &Project, edits: &[PartEdit]) -> Resu
                     thickness: e.thickness,
                     width: e.width,
                     allowance: set.allowance,
-                    clip: set.clip,
+                    clip: set.clip.unwrap_or_else(|| e.deducts()),
                     segment,
                 })
                 .collect();

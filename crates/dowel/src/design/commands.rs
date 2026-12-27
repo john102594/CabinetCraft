@@ -51,7 +51,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "edge.add",
-        "{name, thickness, article?, width?, price?: per metre}",
+        "{name, thickness, article?, width?, price?: per metre, deduct?: true — deduct the banding thickness from the part's cut size}",
     ),
     (
         "edge.set",
@@ -208,7 +208,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "part.set",
-        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?, allowance?} | null} — per-part overrides; null clears one",
+        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?} | null} — per-part overrides; null clears one. clip omitted uses the edge banding's deduct setting",
     ),
     (
         "part.clear",
@@ -236,7 +236,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.edge",
-        "{id, segments: [edge numbers], edge: edge banding name | null, clip?: true — trim the blank by the banding thickness, allowance?: jointing allowance, mm} — edge banding on panel edges; null removes it",
+        "{id, segments: [edge numbers], edge: edge banding name | null, clip?: override — by default the edge banding's deduct setting decides} — edge banding on panel edges; null removes it",
     ),
     (
         "panel.groove",
@@ -809,6 +809,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 return Err("price and weight cannot be negative".into());
             }
             pr.edges[i] = e;
+            pr.sync_edge_clip();
         }
         "edge.add" => {
             let e: EdgeMaterial =
@@ -887,6 +888,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 Some(slot) => *slot = e.clone(),
                 None => pr.edges.push(e.clone()),
             }
+            pr.sync_edge_clip();
             return Ok(json!({ "edge": e, "edges": pr.edges }));
         }
         "edge.push" => {
@@ -1933,7 +1935,10 @@ fn panel_edge(pr: &mut Project, p: &Value) -> Result<Value, String> {
             )
         }
     };
-    let clip = p.get("clip").and_then(Value::as_bool).unwrap_or(true);
+    let clip = match p.get("clip").and_then(Value::as_bool) {
+        Some(clip) => clip,
+        None => edge.as_ref().is_some_and(|e| e.deducts()),
+    };
     let allowance = p.get("allowance").and_then(Value::as_f64).unwrap_or(0.0);
     if !(0.0..=50.0).contains(&allowance) {
         return Err(format!("allowance {allowance} mm outside 0…50"));

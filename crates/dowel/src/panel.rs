@@ -183,14 +183,9 @@ impl Panel {
         self.edges
             .iter()
             .filter(|e| self.rect_side(e.segment) == Some(side))
-            // Only a 2 mm edge banding is thick enough to trim the blank: thinner banding
-            // (0.4 mm, the shop standard) is applied over the cut size.
+            // `clip` comes from the edge banding's “deduct from part” setting.
             .map(|e| {
-                let trim = if e.clip && e.thickness >= 2.0 {
-                    e.thickness
-                } else {
-                    0.0
-                };
+                let trim = if e.clip { e.thickness } else { 0.0 };
                 trim - e.allowance
             })
             // An allowance larger than the banding thickness makes the blank larger than the bounding box; no banding — 0.

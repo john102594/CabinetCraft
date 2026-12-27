@@ -1263,7 +1263,7 @@ struct App {
     error: Option<String>,
     status: String,
     new_material: NewMaterial,
-    new_edge: (String, f64, f64),
+    new_edge: (String, f64, f64, bool),
     /// The "New material" and "New edge banding" forms are open (via the button).
     adding: (bool, bool),
     /// New panel: plane and contour dimensions.
@@ -1453,7 +1453,7 @@ impl Default for App {
                 coef: 1.2,
                 texture: None,
             },
-            new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0),
+            new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0, false),
             adding: (false, false),
             new_panel: ("vertical", 560.0, 720.0),
             fill: None,
@@ -3566,6 +3566,17 @@ impl App {
                             cmds.push(("edge.set", json!({ "name": e.name, "price": v })));
                         }
                         ui.end_row();
+                        editors::caption(ui, "Deduct from part");
+                        let mut deduct = e.deducts();
+                        let resp = ui
+                            .checkbox(&mut deduct, "")
+                            .on_hover_text(crate::i18n::t(
+                                "Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size",
+                            ));
+                        if editors::labelled(ui, resp).changed() {
+                            cmds.push(("edge.set", json!({ "name": e.name, "deduct": deduct })));
+                        }
+                        ui.end_row();
                     });
                     ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
@@ -3585,7 +3596,7 @@ impl App {
                     });
                 });
             }
-            let (n, t, w) = &mut self.new_edge;
+            let (n, t, w, deduct) = &mut self.new_edge;
             let name_id = egui::Id::new("new_edge_name");
             let names: Vec<&str> = project.edges.iter().map(|e| e.name.as_str()).collect();
             if !ui.memory(|m| m.has_focus(name_id)) {
@@ -3621,10 +3632,18 @@ impl App {
                     editors::caption(ui, "Width");
                     crate::expr::add(ui, w, |d| d.range(1.0..=100.0).suffix(crate::i18n::t(" mm")));
                     ui.end_row();
+                    editors::caption(ui, "Deduct from part");
+                    let resp = ui
+                        .checkbox(deduct, "")
+                        .on_hover_text(crate::i18n::t(
+                            "Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size",
+                        ));
+                    editors::labelled(ui, resp);
+                    ui.end_row();
                 });
                 ui.horizontal(|ui| {
                     if ui.add_enabled(!taken && !n.trim().is_empty(), egui::Button::new(crate::i18n::t("Add edge banding"))).clicked() {
-                        cmds.push(("edge.add", json!({ "name": n.trim(), "thickness": t, "width": w })));
+                        cmds.push(("edge.add", json!({ "name": n.trim(), "thickness": t, "width": w, "deduct": *deduct })));
                     }
                     if ui.button(crate::i18n::t("Cancel")).clicked() {
                         self.adding.1 = false;
@@ -4587,7 +4606,7 @@ impl App {
                         cmds.push(("part.set", json!({ "key": part.key, "material": null })));
                     }
                 });
-                let (edge, clip, allowance) = &mut self.edging;
+                let edge = &mut self.edging.0;
                 if edge.as_ref().is_none_or(|e| {
                     !project.edges.iter().any(|x| &x.name == e)
                         && !design::catalog::load_edges().iter().any(|l| &l.name == e)
@@ -4611,7 +4630,6 @@ impl App {
                     v
                 };
                 let mut picked_edge = false;
-                let mut settings_changed = false;
                 ui.horizontal(|ui| {
                     ui.label(crate::i18n::t("Edge banding"));
                     if let Some(pick) = editors::choose_edge(
@@ -4636,42 +4654,19 @@ impl App {
                     {
                         cmds.push((
                             "part.set",
-                            json!({ "key": part.key, "edges": { "material": name, "segments": next, "clip": *clip, "allowance": *allowance } }),
+                            json!({ "key": part.key, "edges": { "material": name, "segments": next } }),
                         ));
                     }
-                } else if (picked_edge || settings_changed)
+                } else if picked_edge
                     && !banded.is_empty()
                     && let Some(name) =
                         edge_name_for_project(&project, edge.as_deref(), &mut cmds)
                 {
                     cmds.push((
                         "part.set",
-                        json!({ "key": part.key, "edges": { "material": name, "segments": banded, "clip": *clip, "allowance": *allowance } }),
+                        json!({ "key": part.key, "edges": { "material": name, "segments": banded } }),
                     ));
                 }
-                egui::CollapsingHeader::new(crate::i18n::t("Cut adjustments"))
-                    .id_salt(("edge_cut_adjust", &part.key))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            settings_changed |= ui
-                                .checkbox(clip, crate::i18n::t("Deduct thickness"))
-                                .on_hover_text(crate::i18n::t(
-                                    "Blank reduced by the banding thickness: the part size is finished size",
-                                ))
-                                .changed();
-                            let r = crate::expr::add(ui, allowance, |d| {
-                                d.range(0.0..=10.0)
-                                    .speed(0.1)
-                                    .prefix(crate::i18n::t("Trimming allowance "))
-                                    .suffix(crate::i18n::t(" mm"))
-                            })
-                            .on_hover_text(crate::i18n::t(
-                                "Extra millimetres for flush-trimming the banding (0 = exact cut)",
-                            ));
-                            settings_changed |= r.changed();
-                        });
-                    });
                 if banded.is_empty()
                     && !project.edges.is_empty()
                 {
@@ -4931,17 +4926,12 @@ impl App {
                 if names.is_empty() && library_edges.is_empty() {
                     ui.weak(crate::i18n::t("Add edge banding in the “Project” panel."));
                 }
-                let (edge, clip, allowance) = &mut self.edging;
+                let edge = &mut self.edging.0;
                 let mut picked_edge = false;
-                let mut settings_changed = false;
                 ui.horizontal(|ui| {
-                    if let Some(pick) = editors::choose_edge(
-                        ui,
-                        "edging_panel",
-                        edge.as_deref(),
-                        &project,
-                        false,
-                    ) {
+                    if let Some(pick) =
+                        editors::choose_edge(ui, "edging_panel", edge.as_deref(), &project, false)
+                    {
                         if pick.import
                             && let Some(name) = &pick.name
                         {
@@ -4952,8 +4942,11 @@ impl App {
                     }
                 });
                 if let Some(next) = edge_sides_ui(ui, &p.edges, fp.segs.len()) {
-                    let removed: Vec<usize> =
-                        banded.iter().copied().filter(|s| !next.contains(s)).collect();
+                    let removed: Vec<usize> = banded
+                        .iter()
+                        .copied()
+                        .filter(|s| !next.contains(s))
+                        .collect();
                     if !removed.is_empty() {
                         cmds.push((
                             "panel.edge",
@@ -4966,42 +4959,18 @@ impl App {
                     {
                         cmds.push((
                             "panel.edge",
-                            json!({ "id": fp.id, "segments": next, "edge": name, "clip": *clip, "allowance": *allowance }),
+                            json!({ "id": fp.id, "segments": next, "edge": name }),
                         ));
                     }
-                } else if (picked_edge || settings_changed)
+                } else if picked_edge
                     && !banded.is_empty()
-                    && let Some(name) =
-                        edge_name_for_project(&project, edge.as_deref(), &mut cmds)
+                    && let Some(name) = edge_name_for_project(&project, edge.as_deref(), &mut cmds)
                 {
                     cmds.push((
                         "panel.edge",
-                        json!({ "id": fp.id, "segments": banded, "edge": name, "clip": *clip, "allowance": *allowance }),
+                        json!({ "id": fp.id, "segments": banded, "edge": name }),
                     ));
                 }
-                egui::CollapsingHeader::new(crate::i18n::t("Cut adjustments"))
-                    .id_salt(("edge_cut_adjust_panel", fp.id))
-                    .default_open(false)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            settings_changed |= ui
-                                .checkbox(clip, crate::i18n::t("Deduct thickness"))
-                                .on_hover_text(crate::i18n::t(
-                                    "Blank reduced by the banding thickness: the part size is finished size",
-                                ))
-                                .changed();
-                            let r = crate::expr::add(ui, allowance, |d| {
-                                d.range(0.0..=10.0)
-                                    .speed(0.1)
-                                    .prefix(crate::i18n::t("Trimming allowance "))
-                                    .suffix(crate::i18n::t(" mm"))
-                            })
-                            .on_hover_text(crate::i18n::t(
-                                "Extra millimetres for flush-trimming the banding (0 = exact cut)",
-                            ));
-                            settings_changed |= r.changed();
-                        });
-                    });
                 if banded.is_empty() && (!names.is_empty() || !library_edges.is_empty()) {
                     ui.weak(crate::i18n::t(
                         "Choose the banding and mark the edges that carry it",
@@ -5025,7 +4994,7 @@ impl App {
             .id_salt("prop_contour")
             .default_open(false)
             .show(ui, |ui| {
-                let (edge, clip, allowance) = &mut self.edging;
+                let edge = &mut self.edging.0;
                 let (tool, size) = &mut self.contour_tool;
                 ui.horizontal(|ui| {
                     for (t, label) in [
@@ -5114,7 +5083,7 @@ impl App {
                                     })
                             });
                             let edge = if same { None } else { edge.clone() };
-                            cmds.push(("panel.edge", json!({ "id": fp.id, "segments": [i], "edge": edge, "clip": clip, "allowance": allowance })));
+                            cmds.push(("panel.edge", json!({ "id": fp.id, "segments": [i], "edge": edge })));
                         }
                         (ContourTool::Round, _, Some(v)) => cmds.push((
                             "panel.corner",

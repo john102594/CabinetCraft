@@ -1492,3 +1492,5 @@ Deduct thickness	Учитывать толщину
 Trimming allowance 	Припуск на шлифовку
 Extra millimetres for flush-trimming the banding (0 = exact cut)	Дополнительные мм для запила кромки заподлицо (0 = точный рез)
 All	Все
+Deduct from part	Вычитать из детали
+Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Вычитает толщину кромки из размера заготовки; иначе кромка наклеивается на размер реза

@@ -1593,3 +1593,5 @@ Deduct thickness	Descontar espesor
 Trimming allowance 	Sobrante para lijar
 Extra millimetres for flush-trimming the banding (0 = exact cut)	Milímetros extra para lijar el canto al ras (0 = corte exacto)
 All	Todos
+Deduct from part	Descontar de la pieza
+Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Descuenta el espesor del canto del tamaño de corte; si no, el canto se aplica sobre la medida de corte

@@ -499,6 +499,7 @@ fn blank_edge(name: String) -> EdgeMaterial {
         color: None,
         transparency: 0.0,
         gloss: 0.0,
+        deduct: Some(true),
     }
 }
 
@@ -965,6 +966,18 @@ fn edge_form(ui: &mut egui::Ui, e: &mut EdgeMaterial) {
                     .suffix(format!(" {}", crate::i18n::t("per metre"))),
             );
             crate::editors::labelled(ui, field);
+            ui.end_row();
+
+            crate::editors::field_label(ui, "Deduct from part");
+            let mut deduct = e.deducts();
+            let field = ui
+                .checkbox(&mut deduct, "")
+                .on_hover_text(crate::i18n::t(
+                    "Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size",
+                ));
+            if crate::editors::labelled(ui, field).changed() {
+                e.deduct = Some(deduct);
+            }
             ui.end_row();
 
             crate::editors::field_label(ui, "Colour");

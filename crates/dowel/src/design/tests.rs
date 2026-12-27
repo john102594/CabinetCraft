@@ -1051,6 +1051,88 @@ fn fill_distributes_divisions_and_accepts_percent() {
     }
 }
 
+/// The edge banding definition decides whether its thickness is deducted from the piece:
+/// thin banding can also deduct, 2 mm banding can opt out, and changing it updates existing panels.
+#[test]
+fn edge_banding_deduct_setting_controls_blank() {
+    let mut s = wardrobe();
+    let id = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Chipboard White 16", "plane": "horizontal", "size": [600, 400], "position": [2000, 0, 0]}),
+        )
+        .unwrap()["id"]
+        .clone();
+    let cut = |s: &Session| {
+        build(&s.project)
+            .unwrap()
+            .into_iter()
+            .find(|p| json!(p.id) == id)
+            .unwrap()
+            .panel
+            .cut_size()
+    };
+    s.execute(
+        "edge.add",
+        &json!({"name": "Cinta 0.4", "thickness": 0.4, "width": 19}),
+    )
+    .unwrap();
+    s.execute(
+        "panel.edge",
+        &json!({"id": id, "segments": [2], "edge": "Cinta 0.4"}),
+    )
+    .unwrap();
+    assert_eq!(
+        cut(&s),
+        (600.0, 400.0),
+        "legacy default for thin banding: no deduction"
+    );
+    s.execute("edge.set", &json!({"name": "Cinta 0.4", "deduct": true}))
+        .unwrap();
+    assert_eq!(cut(&s), (600.0, 399.6), "thin banding now deducts 0.4");
+    let back = Project::load(&s.project.save()).unwrap();
+    let saved = build(&back)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == id)
+        .unwrap()
+        .panel
+        .cut_size();
+    assert_eq!(saved, (600.0, 399.6), "the setting survives save/load");
+    s.execute("edge.set", &json!({"name": "Cinta 0.4", "deduct": false}))
+        .unwrap();
+    assert_eq!(cut(&s), (600.0, 400.0));
+
+    // Generated cabinet parts read the same setting: a 2 mm banding can opt out.
+    let mut g = Session::new(Project::new("Generated"));
+    g.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    g.execute(
+        "edge.add",
+        &json!({"name": "Cinta", "thickness": 0.4, "width": 19, "deduct": true}),
+    )
+    .unwrap();
+    g.execute(
+        "cabinet.add",
+        &json!({"width": 600, "height": 800, "depth": 550, "material": "Board", "edge": "Cinta", "doors": 1}),
+    )
+    .unwrap();
+    let door_cut = |g: &Session| {
+        let parts = build(&g.project).unwrap();
+        let door = parts.iter().find(|p| p.kind == Kind::Door).unwrap();
+        door.panel.cut_size()
+    };
+    let with_deduct = door_cut(&g);
+    g.execute("edge.set", &json!({"name": "Cinta", "deduct": false}))
+        .unwrap();
+    let without = door_cut(&g);
+    assert!(
+        ((without.0 - with_deduct.0) - 0.8).abs() < 1e-6
+            && ((without.1 - with_deduct.1) - 0.8).abs() < 1e-6,
+        "door blank differs by 0.4 on each of four sides: {with_deduct:?} vs {without:?}"
+    );
+}
+
 /// Edge banding on panel edges: applied, trims the blank, removed; errors are clear.
 #[test]
 fn panel_edges_by_segment() {

@@ -217,6 +217,7 @@ mod tests {
             color: None,
             transparency: 0.0,
             gloss: 0.0,
+            deduct: None,
         }
     }
 
