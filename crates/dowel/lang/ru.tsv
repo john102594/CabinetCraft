@@ -1484,3 +1484,6 @@ Equal gap: {} mm	Равный зазор: {} мм
 {} sides	{} сторон
 Edge {}	Кромка {}
 Choose the banding and mark the edges that carry it	Выберите кромку и отметьте рёбра, которые её имеют
+Grain direction	Направление волокон
+Horizontal grain	Горизонтальные волокна
+Vertical grain	Вертикальные волокна

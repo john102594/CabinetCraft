@@ -1,5 +1,6 @@
 //! Project object editors: each change is a command (`cabinet.set` etc.), applied on release.
 
+use crate::icons::{self, Icon};
 use cabinetcraft_core::design::{self, Project};
 use cabinetcraft_core::panel::Texture;
 use eframe::egui;
@@ -535,37 +536,47 @@ pub fn panel_editor(
             push_pick(&mut picks, "panel.set", id, "material", false, p);
         }
         ui.end_row();
-        caption(ui, "Purpose");
-        let mut kind = fp.kind;
-        let resp = egui::ComboBox::from_id_salt(("pk", id))
-            .selected_text(kind_name(kind))
-            .show_ui(ui, |ui| {
-                for k in [
-                    design::Kind::Body,
-                    design::Kind::Back,
-                    design::Kind::Door,
-                    design::Kind::Drawer,
-                    design::Kind::Sliding,
-                ] {
-                    ui.selectable_value(&mut kind, k, kind_name(k));
+        caption(ui, "Grain direction");
+        let current = match fp.texture {
+            Texture::Horizontal => Texture::Horizontal,
+            Texture::Vertical => Texture::Vertical,
+            Texture::Default => {
+                if size.1 > size.0 {
+                    Texture::Vertical
+                } else {
+                    Texture::Horizontal
                 }
-            });
-        labelled(ui, resp.response);
-        if kind != fp.kind {
-            set("kind", json!(kind));
-        }
-        ui.end_row();
-        caption(ui, "Texture");
-        let mut tex = fp.texture;
-        let resp = egui::ComboBox::from_id_salt(("pt", id))
-            .selected_text(texture_name(tex))
-            .show_ui(ui, |ui| {
-                for t in [Texture::Horizontal, Texture::Vertical, Texture::Default] {
-                    ui.selectable_value(&mut tex, t, texture_name(t));
-                }
-            });
-        labelled(ui, resp.response);
-        if tex != fp.texture {
+            }
+        };
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            if icons::button(
+                ui,
+                Icon::GrainH,
+                22.0,
+                "Horizontal grain",
+                current == Texture::Horizontal,
+            )
+            .clicked()
+                && fp.texture != Texture::Horizontal
+            {
+                chosen = Some(Texture::Horizontal);
+            }
+            if icons::button(
+                ui,
+                Icon::GrainV,
+                22.0,
+                "Vertical grain",
+                current == Texture::Vertical,
+            )
+            .clicked()
+                && fp.texture != Texture::Vertical
+            {
+                chosen = Some(Texture::Vertical);
+            }
+        });
+        forget_caption(ui);
+        if let Some(tex) = chosen {
             set("texture", json!(tex));
         }
         ui.end_row();
@@ -619,14 +630,6 @@ pub fn kind_name(k: design::Kind) -> &'static str {
         design::Kind::Door => "Door",
         design::Kind::Drawer => "Drawer front",
         design::Kind::Sliding => "Sliding door",
-    }
-}
-
-pub fn texture_name(t: Texture) -> &'static str {
-    match t {
-        Texture::Horizontal => "along contour X",
-        Texture::Vertical => "along contour Y",
-        Texture::Default => "no direction",
     }
 }
 

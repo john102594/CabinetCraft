@@ -4366,6 +4366,9 @@ impl App {
                 editors::caption(ui, "Part");
                 editors::value_box(ui, format!("{} {}", p.pos, p.name).trim().to_string());
                 ui.end_row();
+                editors::caption(ui, "Purpose");
+                editors::value_box(ui, crate::i18n::t(crate::editors::kind_name(part.kind)));
+                ui.end_row();
                 editors::caption(ui, "Material");
                 editors::value_box(ui, panel::material_name(&p.material).to_string());
                 ui.end_row();

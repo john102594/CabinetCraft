@@ -23,6 +23,8 @@ pub enum Icon {
     Countertop,
     PanelH,
     PanelV,
+    GrainH,
+    GrainV,
     PanelF,
     PanelFree,
     Door,
@@ -317,6 +319,22 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             pen.poly(&[(2.0, 9.0), (6.0, 5.0), (22.0, 5.0), (18.0, 9.0)], true, a);
             pen.rect(2.0, 9.0, 16.0, 2.5, a);
             pen.carcass(3.0, 11.5, 17.0, 21.0, 0.0);
+        }
+        GrainH => {
+            pen.rect(4.0, 5.0, 16.0, 14.0, b);
+            pen.la(6.5, 9.0, 17.5, 9.0);
+            pen.la(6.5, 12.0, 17.5, 12.0);
+            pen.la(6.5, 15.0, 17.5, 15.0);
+            pen.la(17.5, 12.0, 15.0, 10.5);
+            pen.la(17.5, 12.0, 15.0, 13.5);
+        }
+        GrainV => {
+            pen.rect(5.0, 4.0, 14.0, 16.0, b);
+            pen.la(9.0, 6.5, 9.0, 17.5);
+            pen.la(12.0, 6.5, 12.0, 17.5);
+            pen.la(15.0, 6.5, 15.0, 17.5);
+            pen.la(12.0, 17.5, 10.5, 15.0);
+            pen.la(12.0, 17.5, 13.5, 15.0);
         }
         PanelH | PanelV | PanelF => {
             pen.carcass(4.0, 3.0, 20.0, 21.0, 0.0);
