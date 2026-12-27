@@ -570,15 +570,20 @@ fn chat_steps(
         let result = results.get(call.id.as_str()).copied();
         let error = result.is_some_and(|message| is_error_result(&message.content));
         let status = match result {
-            Some(_) if error => "✗",
-            Some(_) => "✓",
-            None => "…",
+            Some(_) if error => Some("×"),
+            Some(_) => None,
+            None => Some("…"),
         };
         let action = t(&step_action_key(&call.name, &call.arguments));
-        let header = RichText::new(format!("{status} {action}"))
-            .small()
-            .strong()
-            .color(if error { error_color } else { accent });
+        let header = match status {
+            Some(symbol) => format!("{symbol} {action}"),
+            None => action,
+        };
+        let header =
+            RichText::new(header)
+                .small()
+                .strong()
+                .color(if error { error_color } else { accent });
         egui::CollapsingHeader::new(header)
             .id_salt(("assistant_tool_step", index, position))
             .show(ui, |ui| {

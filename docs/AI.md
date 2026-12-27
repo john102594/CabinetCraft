@@ -119,7 +119,8 @@ instances view), refit the camera so the change is visible and repaint; read-onl
 move the view. This is how the chat interacts with the open document and 3D view.
 
 In the conversation UI each tool call renders in execution order as an expandable step card built
-from the persisted `tool_calls` and `tool` messages (`✓` success, `✗` error, `…` pending). The
+from the persisted `tool_calls` and `tool` messages (completed steps show the action alone,
+pending steps a `…` prefix and failed steps a `×` prefix in red). The
 header shows a friendly action label translated to the interface language (for example
 **Agregando tabla** in Spanish or **Adding panel** in English) instead of the raw JSON arguments;
 known actions use the translation keys in `crates/dowel/lang/es.tsv` and `ru.tsv`, and unmapped
