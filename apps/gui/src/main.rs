@@ -5126,6 +5126,36 @@ impl App {
                     cmds.push(("part.set", json!({ "key": part.key, "edges": null })));
                 }
             });
+            if (part.kind == design::Kind::Drawer || part.key.contains(":drawer:"))
+                && let Some(c) = project.cabinets.iter().find(|c| c.id == part.owner)
+            {
+                egui::CollapsingHeader::new(
+                    egui::RichText::new(crate::i18n::t("Drawers")).strong(),
+                )
+                .id_salt(("prop_drawers", c.id))
+                .default_open(true)
+                .show(ui, |ui| {
+                    crate::editors::props(ui, ("prop_drawers_grid", c.id), |ui| {
+                        crate::editors::caption(ui, "Drawer depth").on_hover_text(
+                            crate::i18n::t(
+                                "Empty — the method depth when set, otherwise the cabinet inner depth minus 10 mm rounded down to 50 mm",
+                            ),
+                        );
+                        if let Some(v) = crate::editors::optional_mm(
+                            ui,
+                            c.drawer_depth,
+                            "auto",
+                        ) {
+                            cmds.push((
+                                "cabinet.set",
+                                json!({ "id": c.id, "drawer_depth": v }),
+                            ));
+                        }
+                        ui.end_row();
+                    });
+                });
+            }
+
             let joints = project.carcass_joints(&part.key);
             let has_depth = part.panel.frame.as_ref().is_some_and(|f| {
                 (f.x[2].abs() - 1.0).abs() < 1e-9 || (f.y[2].abs() - 1.0).abs() < 1e-9
@@ -6432,6 +6462,30 @@ impl App {
                             crate::expr::add(ui, v, |d| d.range(min..=max).speed(0.5))
                                 .labelled_by(name.id);
                         }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(t("Drawer depth")).on_hover_text(t(
+                            "0 — automatic: inner depth of the cabinet minus 10 mm, rounded down to 50 mm",
+                        ));
+                        crate::expr::add(ui, &mut m.drawers.depth, |d| {
+                            d.range(0.0..=3000.0).speed(1.0).suffix(" mm")
+                        });
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(t("Drawer bottom"));
+                        let mut placement = m.drawers.bottom_placement;
+                        egui::ComboBox::from_id_salt(("method_drawer_bottom", i))
+                            .selected_text(t(crate::editors::drawer_bottom_label(placement)))
+                            .show_ui(ui, |ui| {
+                                for p in design::DrawerBottom::ALL {
+                                    ui.selectable_value(
+                                        &mut placement,
+                                        p,
+                                        t(crate::editors::drawer_bottom_label(p)),
+                                    );
+                                }
+                            });
+                        m.drawers.bottom_placement = placement;
                     });
                     let mut on = m.gola.is_some();
                     if ui.checkbox(&mut on, t("Gola profile")).changed() {

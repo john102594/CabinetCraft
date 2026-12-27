@@ -31,7 +31,7 @@ pub mod templates;
 pub use commands::{COMMANDS, Session};
 pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use hardware_catalog::{Hardware, Kind as HardwareKind};
-pub use methods::{CarcassRule, DoorRule, DrawerRule, Gola, Method, Mount, Priority};
+pub use methods::{CarcassRule, DoorRule, DrawerBottom, DrawerRule, Gola, Method, Mount, Priority};
 pub use mount::{Anchor, Cleat, MountKind};
 pub use sliding::SlidingSystem;
 
@@ -2696,10 +2696,13 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         return Err(format!("the partitions leave a section {sw} mm wide"));
     }
 
-    // Drawer runner length is a multiple of 50 mm.
+    // Drawer box depth: the cabinet override, then the method, then the automatic runner length
+    // (a multiple of 50 mm).
     let drawer_depth = c
         .drawer_depth
+        .or_else(|| (dr.depth > 0.0).then_some(dr.depth))
         .unwrap_or(((inner_d - 10.0) / 50.0).floor() * 50.0);
+    let under_bottom = dr.bottom_placement == DrawerBottom::Under;
     // Drawer fronts, door leaves and the gola profile, shared with the 3D handles.
     let fronts = fronts::layout(p, c, &sections)?;
     for (si, s) in c.shelves.iter().enumerate() {
@@ -2782,7 +2785,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         let floor = if i == st.first { st.floor } else { front_y - g };
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
         let gola_below = st.gola.is_some() && i != st.first;
-        let lift = (floor + dr.bottom - (front_y + 20.0)).max(0.0)
+        let lift = (floor + dr.bottom + if under_bottom { t } else { 0.0 } - (front_y + 20.0))
+            .max(0.0)
             + if gola_below {
                 st.gola.map_or(0.0, |go| go.strip - go.gap - go.lip)
             } else {
@@ -2853,21 +2857,31 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             [bx + t, by, bz],
             [bw - 2.0 * t, bh, t],
         )?;
-        add(
-            Kind::Body,
-            &format!("drawer:{duid}:bottom"),
-            rect(
-                "Drawer bottom",
-                m,
-                bw - 2.0 * t,
-                bd - 2.0 * t,
-                Texture::Default,
-                &[],
-                None,
-            ),
-            [bx + t, by, bz + t],
-            [bw - 2.0 * t, t, bd - 2.0 * t],
-        )?;
+        if under_bottom {
+            add(
+                Kind::Body,
+                &format!("drawer:{duid}:bottom"),
+                rect("Drawer bottom", m, bw, bd, Texture::Default, &[], None),
+                [bx, by - t, bz],
+                [bw, t, bd],
+            )?;
+        } else {
+            add(
+                Kind::Body,
+                &format!("drawer:{duid}:bottom"),
+                rect(
+                    "Drawer bottom",
+                    m,
+                    bw - 2.0 * t,
+                    bd - 2.0 * t,
+                    Texture::Default,
+                    &[],
+                    None,
+                ),
+                [bx + t, by, bz + t],
+                [bw - 2.0 * t, t, bd - 2.0 * t],
+            )?;
+        }
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
         if let Some(go) = st.gola.filter(|_| i != st.last) {

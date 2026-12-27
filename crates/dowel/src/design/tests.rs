@@ -3281,7 +3281,97 @@ fn carcass_rules_work_with_drawers() {
     );
 }
 
-/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
+/// A drawer bottom goes under the box when the method asks for it, outside the four walls and
+/// above the floor by the bottom clearance; the method depth sets the box depth and the cabinet
+/// override wins over the method.
+#[test]
+fn method_drawer_depth_and_under_bottom_build_the_box() {
+    let mut s = Session::new(Project::new("Drawer method"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.project.methods.push(Method {
+        name: "Cajón con fondo abajo".into(),
+        drawers: DrawerRule {
+            depth: 420.0,
+            bottom_placement: DrawerBottom::Under,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board",
+                "drawers": [0, 0, 0], "method": "Cajón con fondo abajo"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let drawer = |parts: &[Part], suffix: &str| {
+        parts
+            .iter()
+            .find(|p| p.key.contains(":drawer:") && p.key.ends_with(suffix))
+            .unwrap_or_else(|| panic!("drawer part {suffix}"))
+            .clone()
+    };
+    let side = drawer(&parts, ":side-left");
+    let right = drawer(&parts, ":side-right");
+    let bottom = drawer(&parts, ":bottom");
+    assert_eq!(side.size[2], 420.0, "box depth from the method");
+    let bw = right.origin[0] + right.size[0] - side.origin[0];
+    assert!((bottom.size[0] - bw).abs() < 1e-6, "full outer width");
+    assert!((bottom.size[2] - 420.0).abs() < 1e-6, "full outer depth");
+    assert!((bottom.origin[1] - (side.origin[1] - 18.0)).abs() < 1e-6);
+    assert!((bottom.origin[2] - side.origin[2]).abs() < 1e-6);
+    assert!(
+        bottom.origin[1] >= 3.0 - 1e-6,
+        "the bottom panel keeps the bottom clearance: {}",
+        bottom.origin[1]
+    );
+
+    s.execute("cabinet.set", &json!({"id": id, "drawer_depth": 380.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(drawer(&parts, ":side-left").size[2], 380.0);
+    assert_eq!(drawer(&parts, ":bottom").size[2], 380.0);
+
+    // The default placement keeps the bottom between the four walls, cut to the inner size.
+    let mut plain = Session::new(Project::new("Plain drawers"));
+    plain
+        .execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    plain
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [0, 0, 0]}),
+        )
+        .unwrap();
+    let parts = build(&plain.project).unwrap();
+    let side = drawer(&parts, ":side-left");
+    let right = drawer(&parts, ":side-right");
+    let bottom = drawer(&parts, ":bottom");
+    let bw = right.origin[0] + right.size[0] - side.origin[0];
+    assert!((bottom.size[0] - (bw - 2.0 * 18.0)).abs() < 1e-6);
+    assert!((bottom.origin[1] - side.origin[1]).abs() < 1e-6);
+    assert!((bottom.origin[0] - (side.origin[0] + 18.0)).abs() < 1e-6);
+}
+
+/// A negative drawer depth is refused by method.add.
+#[test]
+fn method_drawer_depth_cannot_be_negative() {
+    let _library = library_lock();
+    let mut s = Session::new(Project::new("Drawer method"));
+    let err = s
+        .execute(
+            "method.add",
+            &json!({"name": "Bad drawer", "drawers": {"depth": -10}}),
+        )
+        .unwrap_err();
+    assert!(err.contains("drawer rules"), "{err}");
+}
+
+/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]
 fn method_rules_build_the_cabinet() {

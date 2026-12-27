@@ -155,7 +155,11 @@ pub fn mm(ui: &mut egui::Ui, value: f64, range: std::ops::RangeInclusive<f64>) -
 }
 
 /// Optional field in mm: a "custom value" checkbox and a number.
-fn optional_mm(ui: &mut egui::Ui, value: Option<f64>, default_text: &str) -> Option<Option<f64>> {
+pub(crate) fn optional_mm(
+    ui: &mut egui::Ui,
+    value: Option<f64>,
+    default_text: &str,
+) -> Option<Option<f64>> {
     let mut on = value.is_some();
     let mut out = None;
     ui.horizontal(|ui| {
@@ -705,6 +709,14 @@ pub fn handle_label(kind: design::HandleKind) -> &'static str {
 }
 
 /// Handle position as the interface names it; the strings are translation keys.
+/// Where the drawer bottom sits, as the interface names it; the strings are translation keys.
+pub fn drawer_bottom_label(placement: design::DrawerBottom) -> &'static str {
+    match placement {
+        design::DrawerBottom::Inside => "Between the sides",
+        design::DrawerBottom::Under => "Under the box",
+    }
+}
+
 pub fn handle_position_label(position: design::HandlePosition) -> &'static str {
     match position {
         design::HandlePosition::Top => "At the top",

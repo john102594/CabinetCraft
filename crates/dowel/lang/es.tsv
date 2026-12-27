@@ -1628,3 +1628,7 @@ Like the cabinet	Como el mueble
 Push (no handle)	Push (sin tirador)
 How the fronts open: push (no handle), a bar, a knob or the handleless gola profile	Cómo abren los frentes: push (sin tirador), barra, pomo o el perfil Gola sin tirador
 How this stack opens: like the cabinet, gola, bar handle, knob or push	Cómo abre esta pila: como el mueble, gola, manija, pomo o push
+Between the sides	Entre los laterales
+Under the box	Por debajo de la caja
+0 — automatic: inner depth of the cabinet minus 10 mm, rounded down to 50 mm	0 — automático: profundidad interior del mueble menos 10 mm, redondeado hacia abajo a 50 mm
+Empty — the method depth when set, otherwise the cabinet inner depth minus 10 mm rounded down to 50 mm	Vacío — la profundidad del método si está definida; si no, la profundidad interior del mueble menos 10 mm redondeada hacia abajo a 50 mm

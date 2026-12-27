@@ -12,10 +12,12 @@ Objetivo: configurar desde el método de fabricación cómo se arma el fondo del
 
 ## Tasks
 
-| T1 | S1 | inline | pendiente | Fondo del cajón configurable en core y editor de métodos |
-| T2 | S2 | inline | pendiente | Profundidad en el método y en las propiedades del cajón |
-| T3 | S3 | inline | pendiente | Validación, tests y documentación |
+| T1 | S1 | inline | hecho | Fondo `inside`/`under` en `DrawerRule`; geometría y despeje en `design/mod.rs`; selector en el editor de métodos |
+| T2 | S2 | inline | hecho | `DrawerRule.depth`, override `cabinet.drawer_depth`, campo en método y en Propiedades → Cajones |
+| T3 | S3 | inline | hecho | `method.add` valida profundidad; tests de fondo/profundidad/override; ayuda y MCP actualizados |
 
 ## Log
 
 L1 (2026-12-27): «osea cuando te digo es que el fondo puede ir metido dentro de los laterales del cajon y no por debajo, ademas deberia poder cambiar, si quiero poder tambien configurar la profundidad del cajon pero desde el metodo de fabricacion sin embargo tambien lo pueda modificar desde la propiedad del cajon como tal cuando selecicono el gp de cajon».
+
+L2 (2026-12-27): implementado. `DrawerBottom::{Inside,Under}` (`inside` por defecto, `under` corta el fondo a la medida exterior y lo apoya debajo de la caja descontando su espesor del despeje inferior). `DrawerRule.depth` (0 = automático) y `Cabinet.drawer_depth` con prioridad sobre el método. Editor de métodos con **Fondo del cajón** y **Profundidad del cajón**; al seleccionar un cajón o el grupo **Cajones**, Propiedades → **Cajones** → **Profundidad del cajón** edita el override del mueble. Tests `method_drawer_depth_and_under_bottom_build_the_box` y `method_drawer_depth_cannot_be_negative`; fmt/clippy/tests en verificación.

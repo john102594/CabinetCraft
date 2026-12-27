@@ -121,7 +121,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "method.add",
-        "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null, carcass?: {top?: true|false, back?: true|false, rear_rail?: mm}} — add or replace a method in the global library",
+        "{name, note?, priority?: sides|top-bottom, drawers?: {top?: 40, side?: 13, bottom?: 3, depth?: mm (0 — auto), bottom_placement?: inside|under}, gola?: {strip?: 70, lip?: 10, setback?: 30, gap?: 35} | null, carcass?: {top?: true|false, back?: true|false, rear_rail?: mm}} — add or replace a method in the global library",
     ),
     ("method.set", "same as method.add"),
     (
@@ -953,7 +953,12 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if m.name.trim().is_empty() {
                 return Err("a method needs a name".into());
             }
-            if !(m.drawers.top >= 0.0 && m.drawers.side >= 0.0 && m.drawers.bottom >= 0.0) {
+            if !(m.drawers.top >= 0.0
+                && m.drawers.side >= 0.0
+                && m.drawers.bottom >= 0.0
+                && m.drawers.depth.is_finite()
+                && m.drawers.depth >= 0.0)
+            {
                 return Err("drawer rules cannot be negative".into());
             }
             if let Some(g) = m.gola
