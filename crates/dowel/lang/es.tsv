@@ -1613,3 +1613,6 @@ These methods changed and are applied to furniture in this project:	Estos métod
 Update the furniture to the new rules?	¿Actualizar los muebles a las reglas nuevas?
 Update furniture	Actualizar muebles
 Keep current	Mantener como está
+Preview	Vista previa
+snap corner {} = {}	esquina {} = {}
+Half overlay	Media superpuesta

@@ -1512,3 +1512,6 @@ These methods changed and are applied to furniture in this project:	Эти сп�
 Update the furniture to the new rules?	Обновить мебель по новым правилам?
 Update furniture	Обновить мебель
 Keep current	Оставить как есть
+Preview	Предпросмотр
+snap corner {} = {}	угол {} = {}
+Half overlay	Полунакладная

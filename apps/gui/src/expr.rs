@@ -257,6 +257,7 @@ mod tests {
     #[test]
     fn expressions() {
         assert_eq!(eval_math_expression("600+100"), Some(700.0));
+        assert_eq!(eval_math_expression("150+20"), Some(170.0));
         assert_eq!(eval_math_expression("600-4"), Some(596.0));
         assert_eq!(eval_math_expression("600 mm + 100"), Some(700.0));
         assert_eq!(

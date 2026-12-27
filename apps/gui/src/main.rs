@@ -26,6 +26,7 @@ mod project;
 mod render_doc;
 mod render_preview;
 mod settings;
+mod snap;
 mod structure;
 mod textures;
 mod theme;
@@ -427,6 +428,19 @@ fn default_layout() -> Layout<Pane> {
     }
 }
 
+/// Layout shown while a tool configuration panel takes the left sidebar: only the model canvas
+/// remains; the Model structure and Properties panes (and their library tab) are hidden until the
+/// tool closes and the user layout returns untouched.
+fn tool_layout() -> Layout<Pane> {
+    Layout {
+        root: Some(Node::Tabs {
+            panels: vec![Pane::Model],
+            active: 0,
+        }),
+        floating: Vec::new(),
+    }
+}
+
 /// Panes can't be closed (there'd be no way to bring them back), but they move and detach.
 fn permissions(p: &Pane) -> Permissions {
     // The center canvas has no tab strip and is fixed, as in cadcraft; the view is chosen in the top bar.
@@ -690,51 +704,74 @@ enum ContourTool {
     Groove,
 }
 
-/// Type of the door placed by the "into opening" tool.
+/// Door system placed by the "into opening" tool.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum DoorType {
-    /// One overlay leaf.
-    Simple,
-    /// Two overlay leaves meeting at the middle.
-    Double,
-    /// One overlay leaf, named explicitly (the same geometry as `Simple`).
-    Overlay,
-    /// One inset leaf, flush with the carcass front.
-    Inset,
+enum DoorSystem {
+    /// Hinged leaves (single or double, overlay, half overlay or inset).
+    Hinged,
     /// A two-leaf sliding system in front of the opening.
     Sliding,
 }
 
-impl DoorType {
-    const ALL: [DoorType; 5] = [
-        DoorType::Simple,
-        DoorType::Double,
-        DoorType::Overlay,
-        DoorType::Inset,
-        DoorType::Sliding,
-    ];
+impl DoorSystem {
+    const ALL: [DoorSystem; 2] = [DoorSystem::Hinged, DoorSystem::Sliding];
 
     fn label(self) -> &'static str {
         match self {
-            DoorType::Simple => "Simple",
-            DoorType::Double => "Double",
-            DoorType::Overlay => "Overlay",
-            DoorType::Inset => "Inset",
-            DoorType::Sliding => "Sliding",
+            DoorSystem::Hinged => "Hinged",
+            DoorSystem::Sliding => "Sliding",
         }
     }
+}
 
-    /// `door.add` mounting: only the inset type sits inside the opening.
-    fn mount(self) -> &'static str {
-        if self == DoorType::Inset {
-            "inset"
-        } else {
-            "overlay"
+/// Number of hinged leaves of a door placed into an opening.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DoorLeaves {
+    Single,
+    Double,
+}
+
+impl DoorLeaves {
+    const ALL: [DoorLeaves; 2] = [DoorLeaves::Single, DoorLeaves::Double];
+
+    fn label(self) -> &'static str {
+        match self {
+            DoorLeaves::Single => "Simple",
+            DoorLeaves::Double => "Double",
         }
     }
 
     fn double(self) -> bool {
-        self == DoorType::Double
+        self == DoorLeaves::Double
+    }
+}
+
+/// Mounting of a hinged door relative to the opening.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum DoorMount {
+    Overlay,
+    Half,
+    Inset,
+}
+
+impl DoorMount {
+    const ALL: [DoorMount; 3] = [DoorMount::Overlay, DoorMount::Half, DoorMount::Inset];
+
+    fn label(self) -> &'static str {
+        match self {
+            DoorMount::Overlay => "Overlay",
+            DoorMount::Half => "Half overlay",
+            DoorMount::Inset => "Inset",
+        }
+    }
+
+    /// `door.add` mounting parameter.
+    fn as_str(self) -> &'static str {
+        match self {
+            DoorMount::Overlay => "overlay",
+            DoorMount::Half => "half",
+            DoorMount::Inset => "inset",
+        }
     }
 }
 
@@ -773,8 +810,12 @@ struct FillTool {
     count: u32,
     /// Digits typed directly while the ghost is under the pointer.
     typed: String,
-    /// Door type: simple, double, overlay, inset or sliding.
-    door: DoorType,
+    /// Door system: hinged leaves or sliding.
+    door_system: DoorSystem,
+    /// Hinged leaves: one or two.
+    door_leaves: DoorLeaves,
+    /// Hinged door mounting: overlay, half overlay or inset.
+    door_mount: DoorMount,
     /// Door edge banding; none — a raw edge.
     edge: Option<String>,
     /// Gap between the door and the opening, mm.
@@ -3087,6 +3128,16 @@ impl eframe::App for App {
                 });
             });
         });
+        let tool_config = !self.start && self.aux_tab.is_none() && self.tool_config_active();
+        if tool_config {
+            egui::Panel::left("tool_config")
+                .resizable(true)
+                .default_size(380.0)
+                .frame(egui::Frame::NONE.fill(theme::current().panel()))
+                .show(ui, |ui| {
+                    side(ui, "tool_config", None, |ui| self.tool_config_ui(ui));
+                });
+        }
         if !self.start
             && self.assistant.open
             && let Some(doc) = &assistant_doc
@@ -3125,7 +3176,11 @@ impl eframe::App for App {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::current().chrome_dark()))
                 .show(ui, |ui| {
-                    let layout = self.layout.clone();
+                    let layout = if tool_config {
+                        tool_layout()
+                    } else {
+                        self.layout.clone()
+                    };
                     // Palette colors as in cadcraft: headers lighter than the background, the active tab bluish.
                     let mut style = DockStyle::from_ui(ui);
                     style.min_pane = 96.0;
@@ -3177,6 +3232,10 @@ impl eframe::App for App {
                         },
                     );
                     for a in out.actions {
+                        // The temporary tool layout must not rewrite the saved user layout.
+                        if tool_config {
+                            continue;
+                        }
                         if let Err(e) = self.layout.apply_with_permissions(a, permissions) {
                             self.status = format!("Layout: {e:?}");
                         }
@@ -4729,13 +4788,12 @@ impl App {
                     ui.label(crate::i18n::t("Offset"));
                     let mut done = false;
                     for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-                        ui.label(*axis);
-                        let r = ui.add(
-                            egui::DragValue::new(&mut offset[k])
-                                .speed(1.0)
+                        crate::editors::field_label(ui, axis);
+                        let r = crate::expr::add(ui, &mut offset[k], |d| {
+                            d.speed(1.0)
                                 .range(-5000.0..=5000.0)
-                                .suffix(" mm"),
-                        );
+                                .suffix(" mm")
+                        });
                         done |= r.drag_stopped() || (r.changed() && !r.dragged());
                     }
                     if done && offset != current_offset {
@@ -4945,13 +5003,10 @@ impl App {
                                 let delta = oversize_delta(&reference);
                                 let mut d = delta;
                                 ui.horizontal(|ui| {
-                                    ui.label(label);
-                                    let r = ui.add(
-                                        egui::DragValue::new(&mut d)
-                                            .speed(0.1)
-                                            .range(-100.0..=100.0)
-                                            .suffix(" mm"),
-                                    );
+                                    crate::editors::field_label(ui, &label);
+                                    let r = crate::expr::add(ui, &mut d, |d| {
+                                        d.speed(0.1).range(-100.0..=100.0).suffix(" mm")
+                                    });
                                     if (r.drag_stopped() || (r.changed() && !r.dragged()))
                                         && d != delta
                                     {
@@ -5412,7 +5467,7 @@ impl App {
         let Some(t) = self.fill.clone() else { return };
         let (cmd, args) = match t.plane {
             // Sliding doors are a separate system in front of the opening, not a hinged leaf.
-            "door" if t.door == DoorType::Sliding => (
+            "door" if t.door_system == DoorSystem::Sliding => (
                 "sliding_door.add",
                 json!({
                     "at": at, "material": t.material, "edge": t.edge, "n": 2, "tracks": 2, "overlap": 50
@@ -5420,7 +5475,7 @@ impl App {
             ),
             "door" => (
                 "door.add",
-                json!({ "at": at, "material": t.material, "mount": t.door.mount(), "double": t.door.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet }),
+                json!({ "at": at, "material": t.material, "mount": t.door_mount.as_str(), "double": t.door_leaves.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet }),
             ),
             "drawers" => {
                 // "auto" (in either language) or 0 — an auto front.
@@ -5465,6 +5520,15 @@ impl App {
         let result = self.exec_ret(cmd, args);
         if let Some(t) = &mut self.fill {
             t.typed.clear();
+        }
+        // A successful placement ends the tool: its configuration panel closes and the
+        // tool has to be chosen again from the toolbar to place another piece.
+        if result.is_some() {
+            self.fill = None;
+            self.viewport.fill_hover = None;
+            for v in &mut self.views {
+                v.fill_hover = None;
+            }
         }
         // Keep the inserted panels selected so their properties show at once.
         if cmd == "panel.fill"
@@ -6106,16 +6170,16 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.label(t("Door extra, mm"));
                         for (label, v) in [("below", &mut m.doors.bottom), ("above", &mut m.doors.top), ("sides", &mut m.doors.side)] {
-                            let name = ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(0.0..=100.0).speed(0.5))
+                            let name = crate::editors::field_label(ui, label);
+                            crate::expr::add(ui, v, |d| d.range(0.0..=100.0).speed(0.5))
                                 .labelled_by(name.id);
                         }
                     });
                     ui.horizontal(|ui| {
                         ui.label(t("Drawer box, mm"));
                         for (label, v, min, max) in [("top", &mut m.drawers.top, 0.0, 200.0), ("side", &mut m.drawers.side, 0.0, 100.0), ("bottom", &mut m.drawers.bottom, 0.0, 100.0)] {
-                            let name = ui.label(t(label));
-                            ui.add(egui::DragValue::new(v).range(min..=max).speed(0.5))
+                            let name = crate::editors::field_label(ui, label);
+                            crate::expr::add(ui, v, |d| d.range(min..=max).speed(0.5))
                                 .labelled_by(name.id);
                         }
                     });
@@ -6126,8 +6190,8 @@ impl App {
                     if let Some(g) = &mut m.gola {
                         ui.horizontal(|ui| {
                             for (label, v) in [("strip", &mut g.strip), ("lip", &mut g.lip), ("setback", &mut g.setback), ("gap", &mut g.gap)] {
-                                let name = ui.label(t(label));
-                                ui.add(egui::DragValue::new(v).range(0.0..=200.0).speed(0.5))
+                                let name = crate::editors::field_label(ui, label);
+                                crate::expr::add(ui, v, |d| d.range(0.0..=200.0).speed(0.5))
                                     .labelled_by(name.id);
                             }
                         });
@@ -6135,9 +6199,11 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut m.carcass.top, t("Top panel"));
                         ui.checkbox(&mut m.carcass.back, t("Back panel"));
-                        let name = ui.label(t("Rear rail, mm"));
-                        ui.add(egui::DragValue::new(&mut m.carcass.rear_rail).range(0.0..=300.0).speed(1.0))
-                            .labelled_by(name.id);
+                        let name = crate::editors::field_label(ui, "Rear rail, mm");
+                        crate::expr::add(ui, &mut m.carcass.rear_rail, |d| {
+                            d.range(0.0..=300.0).speed(1.0)
+                        })
+                        .labelled_by(name.id);
                     });
                     if ui.button(t("Delete method")).clicked() {
                         remove = Some(i);
@@ -6311,8 +6377,8 @@ mod tests {
     }
 
     use super::{
-        Project, Session, delete_cmds, design, free_name, json, method_updates, render_options,
-        render_path,
+        DoorLeaves, DoorMount, DoorSystem, Project, Session, delete_cmds, design, free_name, json,
+        method_updates, render_options, render_path,
     };
     use crate::settings::{RenderSettings, RenderView};
 
@@ -6581,6 +6647,22 @@ mod tests {
     }
 
     #[test]
+    fn door_options_are_independent_leaves_and_mounting() {
+        assert_eq!(DoorLeaves::Single.label(), "Simple");
+        assert!(!DoorLeaves::Single.double());
+        assert!(DoorLeaves::Double.double());
+        assert_eq!(DoorMount::Overlay.as_str(), "overlay");
+        assert_eq!(DoorMount::Half.as_str(), "half");
+        assert_eq!(DoorMount::Inset.as_str(), "inset");
+        assert_eq!(DoorSystem::Sliding.label(), "Sliding");
+        assert_eq!(DoorSystem::Hinged.label(), "Hinged");
+        // The enum lists are distinct: no duplicated Simple/Overlay option.
+        assert_eq!(DoorSystem::ALL.len(), 2);
+        assert_eq!(DoorLeaves::ALL.len(), 2);
+        assert_eq!(DoorMount::ALL.len(), 3);
+    }
+
+    #[test]
     fn deleting_a_structural_part_explodes_without_it_and_a_tree_panel_takes_its_contents() {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
@@ -6689,6 +6771,49 @@ mod tests {
         project.corners[0].method = Some("Gola 25".into());
         let same = method_updates(&old, &old, &project);
         assert!(same.is_empty());
+    }
+
+    #[test]
+    fn tool_config_layout_hides_structure_and_properties() {
+        use craft_ui::docking::Node;
+
+        fn has(node: &Node<crate::Pane>, pane: crate::Pane) -> bool {
+            match node {
+                Node::Tabs { panels, .. } => panels.contains(&pane),
+                Node::Stack { entries } => entries.iter().any(|e| e.panel == pane),
+                Node::Split { first, second, .. } => has(first, pane) || has(second, pane),
+            }
+        }
+
+        let layout = crate::tool_layout();
+        let root = layout.root.as_ref().expect("the tool layout has a root");
+        assert!(has(root, crate::Pane::Model));
+        assert!(!has(root, crate::Pane::Structure));
+        assert!(!has(root, crate::Pane::Properties));
+        assert!(!has(root, crate::Pane::Library));
+    }
+
+    #[test]
+    fn inserting_with_the_fill_tool_closes_its_panel_and_icon_reopens_it() {
+        let mut app = crate::App::default();
+        app.exec(
+            "material.add",
+            json!({"name": "Chipboard 16", "thickness": 16}),
+        );
+        app.exec(
+            "cabinet.add",
+            json!({"width": 600, "height": 720, "depth": 500, "material": "Chipboard 16", "doors": 0}),
+        );
+        app.toggle_fill("horizontal");
+        assert!(app.fill.is_some());
+        assert!(app.tool_config_active());
+        app.fill_at([300.0, 360.0]);
+        assert!(app.fill.is_none(), "inserting closes the tool");
+        assert!(!app.tool_config_active(), "the configuration panel closes");
+        app.toggle_fill("horizontal");
+        assert!(app.fill.is_some(), "the tool opens again only by the icon");
+        app.toggle_fill("horizontal");
+        assert!(app.fill.is_none(), "the icon closes it again");
     }
 
     #[test]

@@ -53,18 +53,41 @@ pub(super) fn opening<'a>(parts: &'a [Part], at: [f64; 2]) -> Result<[&'a Part; 
     ])
 }
 
+/// Whether the part crosses the front slab `z0..z1` where the new front will sit.
+fn crosses_front(p: &Part, slab: (f64, f64)) -> bool {
+    let (lo, hi) = (p.origin[2], p.origin[2] + p.size[2]);
+    hi > slab.0 + 1e-6 && lo < slab.1 - 1e-6
+}
+
 /// Front edges along an axis between boundaries `lo` and `hi`: overlay — at outer faces, half-overlay — at middles,
-/// inset — at inner faces; minus the gap.
-fn span(lo: &Part, hi: &Part, axis: usize, mount: Mount, gap: f64) -> (f64, f64) {
+/// inset — at inner faces; minus the gap. A boundary part that projects into the front slab (an oversize towards the
+/// front) is not covered: the available span stops at its inner face, so the front never intersects it.
+fn span(lo: &Part, hi: &Part, axis: usize, mount: Mount, gap: f64, slab: (f64, f64)) -> (f64, f64) {
     let (lmin, lmax, hmin, hmax) = (
         lo.origin[axis],
         lo.origin[axis] + lo.size[axis],
         hi.origin[axis],
         hi.origin[axis] + hi.size[axis],
     );
+    let low_intrudes = crosses_front(lo, slab);
+    let high_intrudes = crosses_front(hi, slab);
     let (a, b) = match mount {
-        Mount::Overlay => (lmin, hmax),
-        Mount::Half => ((lmin + lmax) / 2.0, (hmin + hmax) / 2.0),
+        Mount::Overlay => (
+            if low_intrudes { lmax } else { lmin },
+            if high_intrudes { hmin } else { hmax },
+        ),
+        Mount::Half => (
+            if low_intrudes {
+                lmax
+            } else {
+                (lmin + lmax) / 2.0
+            },
+            if high_intrudes {
+                hmin
+            } else {
+                (hmin + hmax) / 2.0
+            },
+        ),
         Mount::Inset => (lmax, hmin),
     };
     (a + gap, b - gap)
@@ -205,15 +228,16 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let [l, r, b, t] = opening(&parts, a.at)?;
     let m = pr.material(&a.material)?.clone();
     let edge = pr.edge(&a.edge)?.cloned();
-    let (x0, x1) = span(l, r, 0, a.mount, a.gap);
-    let (y0, y1) = span(b, t, 1, a.mount, a.gap);
-    occupied(&parts, (x0, x1), (y0, y1))?;
     let front = (l.origin[2] + l.size[2]).min(r.origin[2] + r.size[2]);
     let z = if a.mount == Mount::Inset {
         front - m.thickness
     } else {
         front
     };
+    let slab = (z, z + m.thickness);
+    let (x0, x1) = span(l, r, 0, a.mount, a.gap, slab);
+    let (y0, y1) = span(b, t, 1, a.mount, a.gap, slab);
+    occupied(&parts, (x0, x1), (y0, y1))?;
     let leaves = if a.double { 2 } else { 1 };
     let w = (x1 - x0 - a.gap * (leaves - 1) as f64) / leaves as f64;
     let h = y1 - y0;
@@ -354,8 +378,14 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
         .map(|q| q.origin[2] + q.size[2])
         .fold(z0, f64::max);
     let depth = a.depth.unwrap_or(((z1 - z0 - 10.0) / 50.0).floor() * 50.0);
-    let (fx0, fx1) = span(l, r, 0, a.mount, a.gap);
-    let (fy0, fy1) = span(b, t, 1, a.mount, a.gap);
+    let front_z = if a.mount == Mount::Inset {
+        z1 - m.thickness
+    } else {
+        z1
+    };
+    let slab = (front_z, front_z + m.thickness);
+    let (fx0, fx1) = span(l, r, 0, a.mount, a.gap, slab);
+    let (fy0, fy1) = span(b, t, 1, a.mount, a.gap, slab);
     // Height 0 — "Auto": the auto fronts share what is left of the opening.
     let heights =
         super::front_heights(&a.heights, fy1 - fy0, a.gap * (a.heights.len() - 1) as f64)?;
@@ -374,11 +404,6 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
             z1 - z0
         ));
     }
-    let front_z = if a.mount == Mount::Inset {
-        z1 - m.thickness
-    } else {
-        z1
-    };
     let mut next = pr.next_id();
     let mut children = Vec::new();
     let mut add = |name: &str,

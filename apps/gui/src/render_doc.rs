@@ -347,20 +347,14 @@ impl State {
         ui.heading(crate::i18n::t("Output"));
         let (mut width, mut height) = (self.doc.width, self.doc.height);
         ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("Width"));
-            ui.add(
-                egui::DragValue::new(&mut width)
-                    .range(320..=16384)
-                    .speed(10.0)
-                    .suffix(" px"),
-            );
-            ui.label(crate::i18n::t("Height"));
-            ui.add(
-                egui::DragValue::new(&mut height)
-                    .range(200..=16384)
-                    .speed(10.0)
-                    .suffix(" px"),
-            );
+            crate::editors::field_label(ui, "Width");
+            crate::expr::add(ui, &mut width, |d| {
+                d.range(320..=16384).speed(10.0).suffix(" px")
+            });
+            crate::editors::field_label(ui, "Height");
+            crate::expr::add(ui, &mut height, |d| {
+                d.range(200..=16384).speed(10.0).suffix(" px")
+            });
         });
         if width != self.doc.width || height != self.doc.height {
             self.exec("render.set", json!({"width": width, "height": height}));
@@ -473,10 +467,9 @@ impl State {
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Target"));
             for (axis, value) in ["X", "Y", "Z"].into_iter().zip(target.iter_mut()) {
-                ui.label(axis);
-                target_changed |= ui
-                    .add(egui::DragValue::new(value).speed(10.0).suffix(" mm"))
-                    .changed();
+                crate::editors::field_label(ui, axis);
+                target_changed |=
+                    crate::expr::add(ui, value, |d| d.speed(10.0).suffix(" mm")).changed();
             }
             if ui
                 .button(crate::i18n::t("Origin"))
@@ -679,7 +672,9 @@ impl State {
                     changed |= ui.color_edit_button_srgb(&mut light.color).changed();
                     changed |= ui.checkbox(&mut light.shadows, "").changed();
                     for value in &mut light.at {
-                        changed |= ui.add(egui::DragValue::new(value).speed(10.0)).changed();
+                        crate::editors::forget_caption(ui);
+                        changed |=
+                            crate::expr::add(ui, value, |d| d.speed(10.0).suffix(" mm")).changed();
                     }
                     if ui
                         .button("✕")

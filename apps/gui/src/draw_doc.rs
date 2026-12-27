@@ -629,23 +629,13 @@ impl State {
     fn views_ui(&mut self, ui: &mut egui::Ui, sheet: &Sheet) {
         ui.heading(crate::i18n::t("Views"));
         ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("Position"));
-            ui.add(
-                egui::DragValue::new(&mut self.view_pos[0])
-                    .speed(1.0)
-                    .prefix("x "),
-            );
-            ui.add(
-                egui::DragValue::new(&mut self.view_pos[1])
-                    .speed(1.0)
-                    .prefix("y "),
-            );
-            ui.label(crate::i18n::t("Width"));
-            ui.add(
-                egui::DragValue::new(&mut self.view_width)
-                    .speed(1.0)
-                    .range(20.0..=260.0),
-            );
+            crate::editors::field_label(ui, "Position");
+            crate::expr::add(ui, &mut self.view_pos[0], |d| d.speed(1.0).prefix("x "));
+            crate::expr::add(ui, &mut self.view_pos[1], |d| d.speed(1.0).prefix("y "));
+            crate::editors::field_label(ui, "Width");
+            crate::expr::add(ui, &mut self.view_width, |d| {
+                d.speed(1.0).range(20.0..=260.0)
+            });
         });
         ui.horizontal_wrapped(|ui| {
             for kind in [
@@ -692,9 +682,9 @@ impl State {
                     if kind != view.kind {
                         self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "kind": kind_arg(kind)}));
                     }
-                    ui.label(crate::i18n::t("Width"));
+                    crate::editors::field_label(ui, "Width");
                     let mut width = view.width;
-                    if ui.add(egui::DragValue::new(&mut width).speed(1.0).range(20.0..=260.0)).changed() {
+                    if crate::expr::add(ui, &mut width, |d| d.speed(1.0).range(20.0..=260.0)).changed() {
                         self.exec("view.set", serde_json::json!({"sheet": sheet.id, "id": id, "width": width}));
                     }
                 });
@@ -813,12 +803,10 @@ impl State {
             }
         });
         ui.horizontal(|ui| {
-            ui.label(crate::i18n::t("Offset"));
-            ui.add(
-                egui::DragValue::new(&mut self.dimension_offset)
-                    .speed(0.5)
-                    .range(-80.0..=80.0),
-            );
+            crate::editors::field_label(ui, "Offset");
+            crate::expr::add(ui, &mut self.dimension_offset, |d| {
+                d.speed(0.5).range(-80.0..=80.0)
+            });
             ui.label(crate::i18n::t("Text"));
             ui.add(
                 egui::TextEdit::singleline(&mut self.dimension_text)
