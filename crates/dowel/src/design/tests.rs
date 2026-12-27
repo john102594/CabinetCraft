@@ -5886,6 +5886,75 @@ fn joint_priority_over_back_shrinks_the_back_and_extends_the_panel() {
     assert_eq!(boxes(&s), before, "clearing restores the exact geometry");
 }
 
+/// An oversized top panel that projects into the front plane is discounted from the overlay door's available height.
+#[test]
+fn overlay_door_discounts_an_oversized_top() {
+    let mut s = Session::new(Project::new("Oversized top"));
+    s.execute(
+        "material.add",
+        &json!({"name": "Chipboard 16", "thickness": 16}),
+    )
+    .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600, "height": 720, "depth": 500, "material": "Chipboard 16", "doors": 0}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "oversize.set",
+        &json!({"part": format!("{id}:top"), "reference": format!("{id}:front"), "delta": 20}),
+    )
+    .unwrap();
+    let before = build(&s.project).unwrap();
+    let top = before
+        .iter()
+        .find(|p| p.key == format!("{id}:top"))
+        .unwrap();
+    assert_eq!(
+        top.origin[2] + top.size[2],
+        520.0,
+        "the top projects 20 mm forward"
+    );
+
+    let block = s
+        .execute(
+            "door.add",
+            &json!({"at": [300.0, 360.0], "material": "Chipboard 16", "mount": "overlay", "cabinet": id}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    assert!(block > 0);
+    let door = parts
+        .iter()
+        .find(|p| p.owner == id && p.kind == Kind::Door)
+        .expect("the door attached to the cabinet");
+    assert_eq!(door.origin[1], 2.0);
+    assert_eq!(
+        door.origin[1] + door.size[1],
+        702.0,
+        "the available height stops at the top panel's inner face minus the gap"
+    );
+    assert_eq!(door.origin[2], 500.0);
+    let overlaps = |a: &Part, b: &Part| {
+        (0..3).all(|k| {
+            a.origin[k] < b.origin[k] + b.size[k] - 1e-6
+                && b.origin[k] < a.origin[k] + a.size[k] - 1e-6
+        })
+    };
+    let hits: Vec<&str> = parts
+        .iter()
+        .filter(|p| p.key != door.key && p.owner == id)
+        .filter(|p| overlaps(door, p))
+        .map(|p| p.key.as_str())
+        .collect();
+    assert!(hits.is_empty(), "the door intersects {hits:?}");
+}
+
 /// A negative oversize shrinks a door on the side facing the referenced part, keeping the opposite edge.
 #[test]
 fn oversize_shrinks_a_door_against_its_left_side() {
