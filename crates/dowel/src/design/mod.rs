@@ -820,6 +820,14 @@ pub struct Oversize {
     /// The part whose edge the delta is measured against.
     pub reference: String,
     pub delta: f64,
+    /// Edge axis when the reference overlaps the part in both directions (a front against a side);
+    /// none — the axis that separates the two centres the most.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "opt_axis_name"
+    )]
+    pub axis: Option<usize>,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -848,6 +856,30 @@ mod axis_name {
             .iter()
             .position(|a| a.eq_ignore_ascii_case(&name))
             .ok_or_else(|| D::Error::custom(format!("axis must be x, y or z, not “{name}”")))
+    }
+}
+
+/// Optional axis name ("x", "y" or "z") in the project file.
+mod opt_axis_name {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(axis: &Option<usize>, s: S) -> Result<S::Ok, S::Error> {
+        match axis {
+            Some(a) => super::axis_name::serialize(a, s),
+            None => s.serialize_none(),
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<usize>, D::Error> {
+        let name = Option::<String>::deserialize(d)?;
+        match name {
+            None => Ok(None),
+            Some(name) => ["x", "y", "z"]
+                .iter()
+                .position(|a| a.eq_ignore_ascii_case(&name))
+                .map(Some)
+                .ok_or_else(|| D::Error::custom(format!("axis must be x, y or z, not “{name}”"))),
+        }
     }
 }
 
@@ -1877,6 +1909,14 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
                         edit.key
                     ));
                 }
+                if let Some(ax) = o.axis
+                    && ax != 2
+                {
+                    return Err(format!(
+                        "oversize: “{}” has no edge along axis {ax} towards “{}”",
+                        edit.key, o.reference
+                    ));
+                }
                 (2, front)
             } else {
                 let Some(j) = parts.iter().position(|p| p.key == o.reference) else {
@@ -1887,10 +1927,19 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
                 }
                 let (ro, rs) = (parts[j].origin, parts[j].size);
                 let (pc, rc) = (center(po, ps), center(ro, rs));
-                let axis = axes
-                    .into_iter()
-                    .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
-                    .expect("two axes");
+                let axis = match o.axis {
+                    Some(ax) if axes.contains(&ax) => ax,
+                    Some(ax) => {
+                        return Err(format!(
+                            "oversize: “{}” has no edge along axis {ax} towards “{}”",
+                            edit.key, o.reference
+                        ));
+                    }
+                    None => axes
+                        .into_iter()
+                        .max_by(|&a, &b| (rc[a] - pc[a]).abs().total_cmp(&(rc[b] - pc[b]).abs()))
+                        .expect("two axes"),
+                };
                 if (rc[axis] - pc[axis]).abs() < 1e-9 {
                     return Err(format!(
                         "oversize: “{}” is not beside “{}”",

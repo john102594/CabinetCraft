@@ -136,9 +136,11 @@ edge; a panel over the back extends backwards and shrinks the back at that edge.
 longer exist, and references to them, are pruned after every successful build, so deleting a part also
 deletes its edits; the front group key stays while the cabinet has fronts. Deleting a tree panel or block also
 drops the fasteners that used any of its panels (`prune_fasteners`), so no orphan fastener survives a delete.
-Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference, delta}` moves the edge of
+Signed oversizes (`oversize`) are the second kind: `oversize.set {part, reference, delta, axis?}` moves the edge of
 the part that faces the reference by `delta` mm in the part's own plane — positive grows, negative shrinks,
-`0` removes the edit — and `oversize.clear` drops it. The reference `<owner>:front` or `<owner>:back` of the
+`0` removes the edit — and `oversize.clear` drops it. `axis: x|y|z` picks the edge when the reference
+overlaps the part in both directions (a door or drawer front against a side panel); generated fronts also
+offer oversize rows against the sides, partitions, shelves and neighbouring fronts. The reference `<owner>:front` or `<owner>:back` of the
 part's own owner moves the front or back edge along Z directly, even when no such part exists. The reference
 part never changes, and an oversize never changes the thickness. The same list carries the per-part overrides: `offset` (a
 translation in mm), `material` (a board from the project, with its thickness) and `edges` (the banded

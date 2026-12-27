@@ -1192,6 +1192,84 @@ fn edge_name_for_project(project: &Project, name: Option<&str>, cmds: &mut Cmds)
     Some(name.to_string())
 }
 
+/// Structural parts a generated front can take an oversize against: the sides and nearest partitions
+/// sideways, and the nearest front or horizontal board above and below. Each comes with its edge axis.
+fn front_oversize_refs(parts: &[design::Part], part: &design::Part) -> Vec<(String, usize)> {
+    use design::Kind;
+    let cx = part.origin[0] + part.size[0] / 2.0;
+    let cy = part.origin[1] + part.size[1] / 2.0;
+    let same: Vec<&design::Part> = parts
+        .iter()
+        .filter(|p| p.owner == part.owner && p.key != part.key && p.kind != Kind::Back)
+        .collect();
+    let role = |p: &design::Part| {
+        p.key
+            .split_once(':')
+            .map_or(String::new(), |(_, r)| r.to_string())
+    };
+    let mut out: Vec<(String, usize)> = Vec::new();
+    let mut add = |key: &str, axis: usize| {
+        if !out.iter().any(|(k, _)| k == key) {
+            out.push((key.to_string(), axis));
+        }
+    };
+    for side in ["left-side", "right-side"] {
+        if let Some(p) = same.iter().find(|p| p.key.ends_with(&format!(":{side}"))) {
+            add(&p.key, 0);
+        }
+    }
+    let mut partitions: Vec<&design::Part> = same
+        .iter()
+        .copied()
+        .filter(|p| role(p).starts_with("partition:"))
+        .collect();
+    partitions.sort_by(|a, b| {
+        (a.origin[0] + a.size[0] / 2.0).total_cmp(&(b.origin[0] + b.size[0] / 2.0))
+    });
+    if let Some(p) = partitions
+        .iter()
+        .rev()
+        .find(|p| p.origin[0] + p.size[0] / 2.0 < cx - 1.0)
+    {
+        add(&p.key, 0);
+    }
+    if let Some(p) = partitions
+        .iter()
+        .find(|p| p.origin[0] + p.size[0] / 2.0 > cx + 1.0)
+    {
+        add(&p.key, 0);
+    }
+    let x0 = part.origin[0];
+    let x1 = x0 + part.size[0];
+    let crosses = |p: &design::Part| p.origin[0] < x1 - 1.0 && p.origin[0] + p.size[0] > x0 + 1.0;
+    let is_front = |p: &design::Part| matches!(p.kind, Kind::Door | Kind::Drawer);
+    let board = |p: &design::Part| {
+        let r = role(p);
+        r == "top" || r == "bottom" || r.starts_with("shelf:") || r.starts_with("back-rail")
+    };
+    let vertical: Vec<&design::Part> = same
+        .iter()
+        .copied()
+        .filter(|p| crosses(p) && (is_front(p) || board(p)))
+        .collect();
+    let mid_y = |p: &design::Part| p.origin[1] + p.size[1] / 2.0;
+    if let Some(p) = vertical
+        .iter()
+        .filter(|p| mid_y(p) < cy - 1.0)
+        .max_by(|a, b| mid_y(a).total_cmp(&mid_y(b)))
+    {
+        add(&p.key, 1);
+    }
+    if let Some(p) = vertical
+        .iter()
+        .filter(|p| mid_y(p) > cy + 1.0)
+        .min_by(|a, b| mid_y(a).total_cmp(&mid_y(b)))
+    {
+        add(&p.key, 1);
+    }
+    out
+}
+
 fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Value)>, String> {
     if part.id != 0 {
         return Ok(vec![("object.remove", json!({ "ids": [part.id] }))]);
@@ -5052,7 +5130,8 @@ impl App {
             let has_depth = part.panel.frame.as_ref().is_some_and(|f| {
                 (f.x[2].abs() - 1.0).abs() < 1e-9 || (f.y[2].abs() - 1.0).abs() < 1e-9
             });
-            if !joints.is_empty() || has_depth {
+            let is_front = matches!(part.kind, design::Kind::Door | design::Kind::Drawer);
+            if !joints.is_empty() || has_depth || is_front {
                 let explicit = joints.iter().any(|r| r.explicit)
                     || project
                         .part_edits
@@ -5076,6 +5155,12 @@ impl App {
                         "bottom" => crate::i18n::t("Bottom"),
                         "back" => crate::i18n::t("Back panel"),
                         "front" => crate::i18n::t("Fronts"),
+                        "plinth" => crate::i18n::t("Plinth"),
+                        other if other.starts_with("partition:") => crate::i18n::t("Partition"),
+                        other if other.starts_with("shelf:") => crate::i18n::t("Shelf"),
+                        other if other.starts_with("drawer:") => crate::i18n::t("Drawer front"),
+                        other if other.starts_with("door:") => crate::i18n::t("Door"),
+                        other if other.starts_with("back-rail") => crate::i18n::t("Back rail"),
                         other => other.to_string(),
                     }
                 };
@@ -5140,6 +5225,7 @@ impl App {
                             |ui: &mut egui::Ui,
                              label: String,
                              reference: String,
+                             axis: Option<usize>,
                              cmds: &mut Cmds| {
                                 let delta = oversize_delta(&reference);
                                 let mut d = delta;
@@ -5151,10 +5237,13 @@ impl App {
                                     if (r.drag_stopped() || (r.changed() && !r.dragged()))
                                         && d != delta
                                     {
-                                        cmds.push((
-                                    "oversize.set",
-                                    json!({ "part": part.key, "reference": reference, "delta": d }),
-                                ));
+                                        let mut v = json!({
+                                            "part": part.key, "reference": reference, "delta": d
+                                        });
+                                        if let Some(axis) = axis {
+                                            v["axis"] = json!(["x", "y", "z"][axis]);
+                                        }
+                                        cmds.push(("oversize.set", v));
                                     }
                                 });
                             };
@@ -5169,6 +5258,7 @@ impl App {
                                         ui,
                                         crate::i18n::t(key).to_string(),
                                         reference,
+                                        None,
                                         &mut cmds,
                                     );
                                 }
@@ -5182,6 +5272,19 @@ impl App {
                                     ui,
                                     format!("{} {}", crate::i18n::t("vs"), role_label(&row.b)),
                                     row.b.clone(),
+                                    None,
+                                    &mut cmds,
+                                );
+                            }
+                        }
+                        if is_front {
+                            for (reference, axis) in front_oversize_refs(parts, &part) {
+                                let role = short(&reference);
+                                oversize_row(
+                                    ui,
+                                    format!("{} {}", crate::i18n::t("vs"), role_label(&role)),
+                                    reference,
+                                    Some(axis),
                                     &mut cmds,
                                 );
                             }
@@ -6524,8 +6627,8 @@ mod tests {
     }
 
     use super::{
-        DoorLeaves, DoorMount, DoorSystem, Project, Session, delete_cmds, design, free_name, json,
-        method_updates, render_options, render_path,
+        DoorLeaves, DoorMount, DoorSystem, Project, Session, delete_cmds, design, free_name,
+        front_oversize_refs, json, method_updates, render_options, render_path,
     };
     use crate::settings::{RenderSettings, RenderView};
 
@@ -6702,6 +6805,30 @@ mod tests {
         )
         .unwrap();
         s.project
+    }
+
+    #[test]
+    fn front_oversize_refs_offer_sides_and_boards() {
+        let project = wardrobe_project();
+        let parts = design::build(&project).unwrap();
+        let door = parts
+            .iter()
+            .find(|p| p.key.ends_with(":door:0"))
+            .expect("a door leaf");
+        let refs = front_oversize_refs(&parts, door);
+        assert!(
+            refs.iter()
+                .any(|(k, a)| k.ends_with(":left-side") && *a == 0)
+        );
+        assert!(
+            refs.iter()
+                .any(|(k, a)| k.ends_with(":right-side") && *a == 0)
+        );
+        assert!(refs.iter().any(|(k, a)| k.ends_with(":top") && *a == 1));
+        assert!(
+            refs.iter()
+                .any(|(k, a)| *a == 1 && (k.ends_with(":bottom") || k.contains(":shelf:")))
+        );
     }
 
     #[test]

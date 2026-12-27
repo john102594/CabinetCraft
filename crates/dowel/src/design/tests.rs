@@ -6403,7 +6403,64 @@ fn oversize_grows_and_clears_back_to_the_original() {
     assert_eq!(boxes(&s), before, "clearing restores the door");
 }
 
-/// The oversize survives save and load; an unknown reference is refused.
+/// A drawer front takes a sideways oversize against the side with an explicit axis, whatever the
+/// centre distance would pick; its height stays and the facing edge moves.
+#[test]
+fn oversize_axis_moves_a_drawer_front_sideways() {
+    let mut s = Session::new(Project::new("Drawers"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 300.0, "height": 720.0, "depth": 560.0, "material": "Board", "drawers": [0, 0, 0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let front = parts
+        .iter()
+        .find(|p| p.kind == Kind::Drawer && p.key.ends_with(":front"))
+        .expect("a drawer front");
+    let counter = parts
+        .iter()
+        .find(|p| p.key == format!("{id}:top"))
+        .expect("the top panel");
+    let (fkey, tkey) = (front.key.clone(), counter.key.clone());
+    let before = front.clone();
+    s.execute(
+        "oversize.set",
+        &json!({"part": fkey, "reference": format!("{id}:left-side"), "delta": -10.0, "axis": "x"}),
+    )
+    .unwrap();
+    let after = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == fkey)
+        .unwrap();
+    assert!((after.origin[0] - (before.origin[0] + 10.0)).abs() < 1e-6);
+    assert!((after.size[0] - (before.size[0] - 10.0)).abs() < 1e-6);
+    assert!((after.size[1] - before.size[1]).abs() < 1e-6);
+
+    // Vertical oversize against the top panel grows the top edge only.
+    s.execute(
+        "oversize.set",
+        &json!({"part": fkey, "reference": tkey, "delta": 5.0, "axis": "y"}),
+    )
+    .unwrap();
+    let grown = build(&s.project)
+        .unwrap()
+        .into_iter()
+        .find(|p| p.key == fkey)
+        .unwrap();
+    assert!((grown.size[1] - (before.size[1] + 5.0)).abs() < 1e-6);
+    assert!((grown.origin[1] - before.origin[1]).abs() < 1e-6);
+    assert!((grown.size[0] - after.size[0]).abs() < 1e-6);
+    assert!(matches!(s.project.part_edits[0].oversize[0].axis, Some(0)));
+}
+
+/// The oversize survives save and load; an unknown reference is refused./// The oversize survives save and load; an unknown reference is refused.
 #[test]
 fn oversize_round_trips_and_validates() {
     let mut s = wardrobe();

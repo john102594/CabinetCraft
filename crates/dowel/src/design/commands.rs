@@ -204,7 +204,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "oversize.set",
-        "{part, reference, delta} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit. reference may be a part key or <owner>:front / <owner>:back to move the front or back edge along Z",
+        "{part, reference, delta, axis?: x|y|z} — move the edge of part that faces reference by delta mm (positive grows, negative shrinks); 0 removes the edit. reference may be a part key or <owner>:front / <owner>:back to move the front or back edge along Z; axis picks the edge when the reference overlaps the part both ways (fronts against a side)",
     ),
     (
         "oversize.clear",
@@ -1333,6 +1333,15 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     "a part cannot take its oversize from itself ({part})"
                 ));
             }
+            let axis = match p.get("axis") {
+                None | Some(Value::Null) => None,
+                Some(v) => match v.as_str() {
+                    Some("x") => Some(0),
+                    Some("y") => Some(1),
+                    Some("z") => Some(2),
+                    _ => return Err("axis: “x”, “y” or “z”".into()),
+                },
+            };
             let built = build(pr)?;
             let Some(target) = built.iter().find(|p| p.key == part) else {
                 return Err(format!("no part “{part}”"));
@@ -1363,8 +1372,15 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     }
                 };
                 match e.oversize.iter_mut().find(|o| o.reference == reference) {
-                    Some(o) => o.delta = delta,
-                    None => e.oversize.push(Oversize { reference, delta }),
+                    Some(o) => {
+                        o.delta = delta;
+                        o.axis = axis;
+                    }
+                    None => e.oversize.push(Oversize {
+                        reference,
+                        delta,
+                        axis,
+                    }),
                 }
             }
             pr.part_edits.retain(|e| !e.is_empty());
