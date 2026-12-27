@@ -253,6 +253,36 @@ impl State {
         self.corner_doors = self.door_type != DoorType::None;
     }
 
+    /// Picks a template from the list; zero is Custom and restores the default part fields.
+    fn choose_template(&mut self, index: usize) {
+        if index == 0 {
+            if self.template != 0 {
+                self.template = 0;
+                self.reset_template_fields();
+            }
+        } else if let Some(t) = design::templates::all().get(index - 1) {
+            self.template = index;
+            self.apply_template(t);
+        }
+    }
+
+    /// Restores the fields a template controls to the defaults of the empty part form.
+    fn reset_template_fields(&mut self) {
+        let d = State::default();
+        self.part_kind = d.part_kind;
+        self.width = d.width;
+        self.corner_width_z = d.corner_width_z;
+        self.height = d.height;
+        self.depth = d.depth;
+        self.plinth = d.plinth;
+        self.door_type = d.door_type;
+        self.door_leaves = d.door_leaves;
+        self.corner_doors = d.corner_doors;
+        self.doors = d.doors;
+        self.drawers = d.drawers;
+        self.mount = d.mount;
+    }
+
     /// Snapshot of the configuration shown by the live preview.
     fn preview(&self) -> Preview {
         let method = self
@@ -683,7 +713,7 @@ impl State {
                                                 )
                                                 .clicked()
                                             {
-                                                self.template = 0;
+                                                self.choose_template(0);
                                             }
                                             for (i, t) in templates.iter().enumerate() {
                                                 if ui
@@ -693,8 +723,7 @@ impl State {
                                                     )
                                                     .clicked()
                                                 {
-                                                    self.template = i + 1;
-                                                    self.apply_template(t);
+                                                    self.choose_template(i + 1);
                                                 }
                                             }
                                         });
@@ -2501,6 +2530,69 @@ mod tests {
         let r = RenderDoc::load(&std::fs::read_to_string(&render).unwrap()).unwrap();
         assert_eq!(r.source, part.display().to_string());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn switching_back_to_custom_resets_the_template_fields() {
+        let templates = design::templates::all();
+        let drawers = templates
+            .iter()
+            .position(|t| t.id == "base_drawers")
+            .unwrap()
+            + 1;
+        let mut s = State::default();
+        s.choose_template(drawers);
+        assert_eq!(s.template, drawers);
+        assert_eq!(
+            (s.width, s.height, s.depth, s.plinth),
+            (600.0, 820.0, 560.0, 100.0)
+        );
+        assert_eq!((s.drawers, s.doors, s.door_type), (3, 0, DoorType::None));
+
+        s.choose_template(0);
+        let d = State::default();
+        assert_eq!(s.template, 0);
+        assert_eq!(
+            (
+                s.part_kind,
+                s.width,
+                s.corner_width_z,
+                s.height,
+                s.depth,
+                s.plinth
+            ),
+            (
+                d.part_kind,
+                d.width,
+                d.corner_width_z,
+                d.height,
+                d.depth,
+                d.plinth
+            )
+        );
+        assert_eq!(
+            (
+                s.door_type,
+                s.door_leaves,
+                s.corner_doors,
+                s.doors,
+                s.drawers,
+                s.mount
+            ),
+            (
+                d.door_type,
+                d.door_leaves,
+                d.corner_doors,
+                d.doors,
+                d.drawers,
+                d.mount
+            )
+        );
+
+        // Editing a Custom form and picking Custom again keeps what the user typed.
+        s.width = 750.0;
+        s.choose_template(0);
+        assert_eq!(s.width, 750.0);
     }
 
     #[test]
