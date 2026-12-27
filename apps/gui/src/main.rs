@@ -4144,6 +4144,7 @@ impl App {
         }
         self.selection.clear();
         self.furniture_sel = None;
+        self.object_sel = None;
         if !refused.is_empty() {
             self.error = Some(refused.join("; "));
         }
@@ -4166,6 +4167,7 @@ impl App {
                 self.exec("object.remove", json!({ "ids": ids }));
                 self.selection.clear();
                 self.furniture_sel = None;
+                self.object_sel = None;
             }
             MenuAct::Block => {
                 let ids = self.targets();
@@ -4178,10 +4180,12 @@ impl App {
                     }
                 }
                 self.selection.clear();
+                self.object_sel = None;
             }
             MenuAct::Deselect => {
                 self.selection.clear();
                 self.furniture_sel = None;
+                self.object_sel = None;
             }
             MenuAct::Guide(axis, high) => {
                 let Some((lo, hi)) = self.selection_bounds() else {
@@ -4203,6 +4207,7 @@ impl App {
                     .map(|i| Sel::of(parts, i))
                     .collect();
                 self.furniture_sel = None;
+                self.object_sel = None;
             }
         }
     }
@@ -4242,6 +4247,7 @@ impl App {
                 .filter(|&i| i < parts.len())
                 .map(|i| Sel::of(parts, i))
                 .collect();
+            self.object_sel = None;
         }
         if !open {
             self.problems = None;
