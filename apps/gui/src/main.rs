@@ -966,8 +966,9 @@ enum MenuAct {
 
 /// Commands that delete one selected part. A tree panel goes with its contents; a template part
 /// maps to the parameter that generates it, so its dependants follow and never the whole unit.
-/// Edge-band side checkboxes: the four named edges of a rectangle, or one per contour segment
-/// otherwise, plus all/none shortcuts. Returns the new banded segment set when it changed.
+/// Graphical edge-banding selector: a small panel diagram whose four edges are clickable
+/// (banded edges are thick and colored, the rest thin); for non-rectangular contours, numbered
+/// segment toggles. Returns the new banded set when the user changed it.
 fn edge_sides_ui(ui: &mut egui::Ui, edges: &[panel::Edge], segments: usize) -> Option<Vec<usize>> {
     let mut banded: Vec<usize> = edges
         .iter()
@@ -978,47 +979,120 @@ fn edge_sides_ui(ui: &mut egui::Ui, edges: &[panel::Edge], segments: usize) -> O
     banded.dedup();
     let mut next = banded.clone();
     let mut changed = false;
-    ui.horizontal_wrapped(|ui| {
-        if segments == 4 {
-            for (segment, label) in ["Bottom edge", "Left edge", "Top edge", "Right edge"]
-                .iter()
-                .enumerate()
+    if segments == 4 {
+        use egui::{Align2, Color32, FontId, Pos2, Rect, Sense, Stroke};
+        ui.horizontal(|ui| {
+            let size = egui::vec2(150.0, 70.0);
+            let (resp, painter) = ui.allocate_painter(size, Sense::click());
+            let rect = Rect::from_min_size(
+                resp.rect.min + egui::vec2(8.0, 8.0),
+                egui::vec2(size.x - 16.0, size.y - 16.0),
+            );
+            let accent = crate::theme::current().accent();
+            let wood = Color32::from_rgb(225, 155, 70);
+            let idle = Color32::from_gray(95);
+            painter.rect_filled(
+                rect,
+                2.0,
+                ui.visuals().extreme_bg_color.gamma_multiply(0.65),
+            );
+            let lines: [(usize, Pos2, Pos2, &str); 4] = [
+                (0, rect.left_bottom(), rect.right_bottom(), "Bottom edge"),
+                (1, rect.left_top(), rect.left_bottom(), "Left edge"),
+                (2, rect.left_top(), rect.right_top(), "Top edge"),
+                (3, rect.right_top(), rect.right_bottom(), "Right edge"),
+            ];
+            let mouse = ui
+                .ctx()
+                .pointer_hover_pos()
+                .filter(|p| resp.rect.contains(*p));
+            let dist = |p: Pos2, a: Pos2, b: Pos2| {
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_sq().max(1e-6)).clamp(0.0, 1.0);
+                (a + ab * t - p).length()
+            };
+            let hovered = mouse.and_then(|p| {
+                lines
+                    .iter()
+                    .map(|l| (l.0, dist(p, l.1, l.2)))
+                    .filter(|(_, d)| *d < 12.0)
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(seg, _)| seg)
+            });
+            for &(seg, a, b, _) in &lines {
+                let on = banded.contains(&seg);
+                let hot = hovered == Some(seg);
+                let stroke = if hot {
+                    Stroke::new(6.0, accent)
+                } else if on {
+                    Stroke::new(5.0, wood)
+                } else {
+                    Stroke::new(1.5, idle)
+                };
+                painter.line_segment([a, b], stroke);
+            }
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                format!("{}/4", banded.len()),
+                FontId::proportional(12.0),
+                ui.visuals().weak_text_color(),
+            );
+            if let Some(seg) = hovered {
+                let label = lines.iter().find(|l| l.0 == seg).map_or("", |l| l.3);
+                resp.clone().on_hover_text(crate::i18n::t(label));
+            }
+            if resp.clicked()
+                && let Some(seg) = hovered
             {
-                let mut on = banded.contains(&segment);
-                if ui.checkbox(&mut on, crate::i18n::t(*label)).changed() {
-                    changed = true;
-                    if on {
-                        next.push(segment);
-                    } else {
-                        next.retain(|&s| s != segment);
-                    }
+                changed = true;
+                if banded.contains(&seg) {
+                    next.retain(|&s| s != seg);
+                } else {
+                    next.push(seg);
                 }
             }
-        } else {
+            ui.vertical(|ui| {
+                if ui.small_button(crate::i18n::t("All")).clicked() {
+                    next = (0..segments).collect();
+                    changed = true;
+                }
+                if ui.small_button(crate::i18n::t("None")).clicked() {
+                    next.clear();
+                    changed = true;
+                }
+            });
+        });
+    } else {
+        ui.horizontal_wrapped(|ui| {
             for segment in 0..segments {
-                let mut on = banded.contains(&segment);
+                let on = banded.contains(&segment);
                 let label = crate::i18n::t(format!("Edge {}", segment + 1));
-                if ui.checkbox(&mut on, label).changed() {
+                if ui
+                    .selectable_label(on, format!("{}", segment + 1))
+                    .on_hover_text(label)
+                    .clicked()
+                {
                     changed = true;
                     if on {
-                        next.push(segment);
-                    } else {
                         next.retain(|&s| s != segment);
+                    } else {
+                        next.push(segment);
                     }
                 }
             }
-        }
-    });
-    ui.horizontal(|ui| {
-        if ui.button(crate::i18n::t("All edges")).clicked() {
-            next = (0..segments).collect();
-            changed = true;
-        }
-        if ui.button(crate::i18n::t("Remove from all")).clicked() {
-            next.clear();
-            changed = true;
-        }
-    });
+        });
+        ui.horizontal(|ui| {
+            if ui.small_button(crate::i18n::t("All")).clicked() {
+                next = (0..segments).collect();
+                changed = true;
+            }
+            if ui.small_button(crate::i18n::t("None")).clicked() {
+                next.clear();
+                changed = true;
+            }
+        });
+    }
     next.sort_unstable();
     next.dedup();
     changed.then_some(next)
@@ -4555,15 +4629,6 @@ impl App {
                         *edge = pick.name;
                         picked_edge = true;
                     }
-                    settings_changed |=
-                        ui.checkbox(clip, crate::i18n::t("Trim")).changed();
-                    let r = crate::expr::add(ui, allowance, |d| {
-                        d.range(0.0..=10.0)
-                            .speed(0.1)
-                            .prefix(crate::i18n::t("allowance "))
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                    settings_changed |= r.changed();
                 });
                 if let Some(next) = edge_sides_ui(ui, &part.panel.edges, part.panel.segs.len()) {
                     if let Some(name) =
@@ -4584,6 +4649,29 @@ impl App {
                         json!({ "key": part.key, "edges": { "material": name, "segments": banded, "clip": *clip, "allowance": *allowance } }),
                     ));
                 }
+                egui::CollapsingHeader::new(crate::i18n::t("Cut adjustments"))
+                    .id_salt(("edge_cut_adjust", &part.key))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            settings_changed |= ui
+                                .checkbox(clip, crate::i18n::t("Deduct thickness"))
+                                .on_hover_text(crate::i18n::t(
+                                    "Blank reduced by the banding thickness: the part size is finished size",
+                                ))
+                                .changed();
+                            let r = crate::expr::add(ui, allowance, |d| {
+                                d.range(0.0..=10.0)
+                                    .speed(0.1)
+                                    .prefix(crate::i18n::t("Trimming allowance "))
+                                    .suffix(crate::i18n::t(" mm"))
+                            })
+                            .on_hover_text(crate::i18n::t(
+                                "Extra millimetres for flush-trimming the banding (0 = exact cut)",
+                            ));
+                            settings_changed |= r.changed();
+                        });
+                    });
                 if banded.is_empty()
                     && !project.edges.is_empty()
                 {
@@ -4862,19 +4950,6 @@ impl App {
                         *edge = pick.name;
                         picked_edge = true;
                     }
-                    settings_changed |= ui
-                        .checkbox(clip, crate::i18n::t("Trim"))
-                        .on_hover_text(crate::i18n::t(
-                            "Blank reduced by the banding thickness: the part size is finished size",
-                        ))
-                        .changed();
-                    let r = crate::expr::add(ui, allowance, |d| {
-                        d.range(0.0..=10.0)
-                            .speed(0.1)
-                            .prefix(crate::i18n::t("allowance "))
-                            .suffix(crate::i18n::t(" mm"))
-                    });
-                    settings_changed |= r.changed();
                 });
                 if let Some(next) = edge_sides_ui(ui, &p.edges, fp.segs.len()) {
                     let removed: Vec<usize> =
@@ -4904,6 +4979,29 @@ impl App {
                         json!({ "id": fp.id, "segments": banded, "edge": name, "clip": *clip, "allowance": *allowance }),
                     ));
                 }
+                egui::CollapsingHeader::new(crate::i18n::t("Cut adjustments"))
+                    .id_salt(("edge_cut_adjust_panel", fp.id))
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            settings_changed |= ui
+                                .checkbox(clip, crate::i18n::t("Deduct thickness"))
+                                .on_hover_text(crate::i18n::t(
+                                    "Blank reduced by the banding thickness: the part size is finished size",
+                                ))
+                                .changed();
+                            let r = crate::expr::add(ui, allowance, |d| {
+                                d.range(0.0..=10.0)
+                                    .speed(0.1)
+                                    .prefix(crate::i18n::t("Trimming allowance "))
+                                    .suffix(crate::i18n::t(" mm"))
+                            })
+                            .on_hover_text(crate::i18n::t(
+                                "Extra millimetres for flush-trimming the banding (0 = exact cut)",
+                            ));
+                            settings_changed |= r.changed();
+                        });
+                    });
                 if banded.is_empty() && (!names.is_empty() || !library_edges.is_empty()) {
                     ui.weak(crate::i18n::t(
                         "Choose the banding and mark the edges that carry it",

@@ -1487,3 +1487,8 @@ Choose the banding and mark the edges that carry it	Выберите кромк�
 Grain direction	Направление волокон
 Horizontal grain	Горизонтальные волокна
 Vertical grain	Вертикальные волокна
+Cut adjustments	Настройки раскроя
+Deduct thickness	Учитывать толщину
+Trimming allowance 	Припуск на шлифовку
+Extra millimetres for flush-trimming the banding (0 = exact cut)	Дополнительные мм для запила кромки заподлицо (0 = точный рез)
+All	Все

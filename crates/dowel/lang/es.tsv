@@ -1588,3 +1588,8 @@ Choose the banding and mark the edges that carry it	Elegí el canto y marcá los
 Grain direction	Sentido de la veta
 Horizontal grain	Veta horizontal
 Vertical grain	Veta vertical
+Cut adjustments	Ajustes de corte
+Deduct thickness	Descontar espesor
+Trimming allowance 	Sobrante para lijar
+Extra millimetres for flush-trimming the banding (0 = exact cut)	Milímetros extra para lijar el canto al ras (0 = corte exacto)
+All	Todos
