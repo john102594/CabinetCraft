@@ -54,6 +54,11 @@ pub(super) fn call(shared: &Shared, name: &str, a: &Value) -> Option<ToolResult>
             a,
             Path::new(source_arg(a).unwrap_or_default()),
         )),
+        "render_blood" | "render_blood_video" if source_arg(a).is_some() => Some(render_blood(
+            a,
+            Path::new(source_arg(a).unwrap_or_default()),
+            name == "render_blood_video",
+        )),
         "render_iso" if source_arg(a).is_some() => Some(render_view(name, a)),
         "render_front" if source_arg(a).is_some() => Some(render_view(name, a)),
         "document_pdf" if source_arg(a).is_some() => Some(
@@ -259,6 +264,83 @@ pub(super) fn render_photo(a: &Value, source: &Path) -> ToolResult {
     }
     ensure_parent(&out)?;
     cabinetcraft_cli::render::run_source(source, &out, &options)?;
+    if path_only(a)? {
+        return Ok(text(t(format!("Render: {}", out.display()))));
+    }
+    let png = std::fs::read(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(vec![
+        json!({"type": "image", "data": base64(&png), "mimeType": "image/png"}),
+        json!({"type": "text", "text": t(format!("Render: {}", out.display()))}),
+    ])
+}
+
+/// `render_blood` / `render_blood_video` of the saved file `source` through the external
+/// Bloodshot worker (configured with `CABINETCRAFT_BLOODSHOT` or `render.blood.command`).
+pub(super) fn render_blood(a: &Value, source: &Path, video: bool) -> ToolResult {
+    let out = PathBuf::from(arg(a, "path")?);
+    let defaults = cabinetcraft_core::blood::RenderDefaults::from_source(source)?;
+    let width = a
+        .get("width")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(320, 8192) as u32)
+        .unwrap_or(defaults.width);
+    let height = a
+        .get("height")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(200, 8192) as u32)
+        .unwrap_or(defaults.height);
+    let view = match a.get("view").and_then(Value::as_str) {
+        Some(text) => cabinetcraft_core::blood::BloodView::parse(text)?,
+        None => defaults.view,
+    };
+    let open = a
+        .get("open")
+        .and_then(Value::as_bool)
+        .unwrap_or(defaults.open);
+    let samples = a
+        .get("samples")
+        .and_then(Value::as_u64)
+        .map(|v| v.clamp(1, 4096) as u32);
+    let video_options = if video {
+        let duration = a.get("duration").and_then(Value::as_f64).unwrap_or(5.0);
+        let fps = a
+            .get("fps")
+            .and_then(Value::as_u64)
+            .map(|v| v.clamp(1, 240) as u32)
+            .unwrap_or(30);
+        let movement = match a.get("move").and_then(Value::as_str) {
+            Some(text) => cabinetcraft_core::blood::BloodMove::parse(text)?,
+            None => cabinetcraft_core::blood::BloodMove::Orbit,
+        };
+        Some(cabinetcraft_core::blood::VideoOptions {
+            duration,
+            fps,
+            movement,
+        })
+    } else {
+        None
+    };
+    let request = cabinetcraft_core::blood::RenderRequest {
+        source: defaults.source,
+        output: out.clone(),
+        width,
+        height,
+        view,
+        open,
+        samples,
+        video: video_options,
+    };
+    ensure_parent(&out)?;
+    let result = cabinetcraft_core::blood::render(&request)?;
+    if video {
+        let mut meta = result.metadata();
+        if let Some(v) = &request.video {
+            meta["duration"] = json!(v.duration);
+            meta["fps"] = json!(v.fps);
+            meta["move"] = json!(v.movement.as_str());
+        }
+        return Ok(json_text(meta));
+    }
     if path_only(a)? {
         return Ok(text(t(format!("Render: {}", out.display()))));
     }

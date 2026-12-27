@@ -108,7 +108,7 @@ impl State {
     }
 
     /// The source resolved next to the render document when it is stored as a relative path.
-    fn source_path(&self) -> PathBuf {
+    pub(crate) fn source_path(&self) -> PathBuf {
         resolve_source(&self.path, &self.doc.source)
     }
 

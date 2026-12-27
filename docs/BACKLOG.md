@@ -15,6 +15,7 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | SD-004 | Sliding door validation and tests | P0 | todo | Weight, deflection, clearance, impossible geometry |
 | RD-001 | glTF/OBJ export for the render sidecar | P1 | done | `scene_export.rs` + `gltf.rs` (GLB/gltf, PBR materials, embedded/copied textures, instance hierarchy, room) and `obj.rs` (Material.color, finish, instance groups, relative textures + manifest); CLI `gltf`/`glb`/`obj`, MCP `export`, GUI Export menu; Blender sidecar remains RD-002 |
 | RD-002 | Blender headless render command and studio preset | P1 | todo | External Blender; GPL review |
+| RD-006 | Bloodshot render sidecar (still PNG + video MP4) | P1 | done | `blood.rs`: exports GLB (#7), runs the external Bloodshot worker (`CABINETCRAFT_BLOODSHOT` or `render.blood.command` in settings.json), parses its JSON summary, copies the PNG/MP4 and cleans scratch; MCP `render_blood`/`render_blood_video`, CLI `blood`, GUI dialog with background/cancel; `.cabredr` supplies size, camera view and opening; worker stays in the Bloodshot repo |
 | MCP-001 | High-level MCP tools for cabinet and sliding doors | P1 | todo | See `docs/MCP.md` |
 | MCP-002 | MCP integration tests | P1 | todo | One fixture per tool |
 

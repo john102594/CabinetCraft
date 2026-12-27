@@ -2,6 +2,7 @@
 
 pub mod assembly;
 pub mod b3d;
+pub mod blood;
 pub mod budget;
 pub mod config;
 pub mod contour;

@@ -939,6 +939,19 @@ impl App {
                 ui.weak(crate::i18n::t(
                     "3 views writes <project>-34.png, <project>-front.png and <project>-detail.png next to the project.",
                 ));
+                ui.separator();
+                ui.heading(crate::i18n::t("Bloodshot renderer"));
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Worker command"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut r.blood.command)
+                            .desired_width(340.0)
+                            .hint_text(crate::i18n::t("worker binary or wrapper script (optional)")),
+                    );
+                });
+                ui.weak(crate::i18n::t(
+                    "Saved as render.blood.command in settings.json; CABINETCRAFT_BLOODSHOT overrides it. File → Export has Render with Blood (PNG) and Animar con Blood….",
+                ));
             });
         self.render_settings = open;
         if self.settings.render != before {

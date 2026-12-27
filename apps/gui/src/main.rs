@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod assistant;
 mod assistant_docs;
+mod blood_ui;
 mod catalog;
 mod chrome;
 mod connect;
@@ -871,7 +872,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 15] = [
+const EXPORTS: [(&str, &str); 17] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -890,6 +891,8 @@ const EXPORTS: [(&str, &str); 15] = [
     ("render", "Render image (PNG) beside the project"),
     ("render_views", "Render 3 views: 3/4, front, detail"),
     ("render_settings", "Render settings…"),
+    ("blood", "Render with Blood (PNG)…"),
+    ("blood_video", "Animar con Blood…"),
 ];
 
 /// Output name for a render: <project>-front.png, <project>-detail.png, <project>-34.png.
@@ -1377,6 +1380,8 @@ struct App {
     hardware_ui: hardware_ui::State,
     /// The "Render settings" window is open.
     render_settings: bool,
+    /// Bloodshot render dialog and its background job.
+    blood: Option<blood_ui::State>,
     /// Open project document (.cabprj) window.
     project: Option<project::State>,
     /// Open drawing document (.cabdraw) window.
@@ -1624,6 +1629,7 @@ impl Default for App {
             library_folders: None,
             hardware_ui: hardware_ui::State::default(),
             render_settings: false,
+            blood: None,
             project: None,
             drawing_doc: None,
             render_doc: None,
@@ -2698,6 +2704,14 @@ impl App {
     }
 
     fn export(&mut self, what: &str) {
+        if what == "blood" {
+            self.open_blood_dialog(blood_ui::BloodMode::Still);
+            return;
+        }
+        if what == "blood_video" {
+            self.open_blood_dialog(blood_ui::BloodMode::Video);
+            return;
+        }
         if what == "render" {
             self.render_image();
             return;
@@ -3339,6 +3353,7 @@ impl eframe::App for App {
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
+        self.blood_window(&ctx);
         self.assistant_windows(&ctx);
         if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
             for candidate in &applied.themes {

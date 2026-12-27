@@ -21,13 +21,18 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `render_front` | Front PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |
 | `render_iso` | Isometric PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |
 | `render_photo` | Photorealistic PNG from the native render helper: closed or open doors and drawers. Reads the saved document, so save first. `source` renders a saved file by path; `return: "path"` answers with the path only. |
+| `render_blood` | Path-traced PNG still from the external Bloodshot worker (configure `CABINETCRAFT_BLOODSHOT` or `render.blood.command` in settings.json). Exports the scene to GLB, runs `still` and returns the same shape as `render_photo` (inline image or `return: "path"`); `source` renders a saved `.cabprt`/`.cabprj`/`.cabredr` by path. |
+| `render_blood_video` | Path-traced MP4 video from the external Bloodshot worker: `duration`, `fps`, `move` (`orbit`, `turntable`, `crane`, `static`), `view`, `open`, `samples`, resolution. Returns the output path plus metadata (`renderer`, `width`, `height`, `duration_ms`). |
 | `run_script` | Run a BAZIS-Script on the project. |
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
 The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.). `drawers.add` accepts `0` in `heights` for automatic equal fronts (one entry per drawer), and `front.resize {cabinet, front, height}` changes one drawer front and rescales the other fronts of its space. Its description no longer embeds the full command reference: `help` returns the command names by scope and, with `command`, the parameters of one command — keeping the tool list compact for every turn.
 
 The shared document tools work with either document open. With a `.cabprj` open, `document_pdf`,
-`render_photo`, `render_front` and `render_iso` convert the room to its part project the same way
+`export`, `render_photo`, `render_blood`, `render_blood_video`, `render_front` and `render_iso` work on the whole project.
+Bloodshot tools require a configured worker (`CABINETCRAFT_BLOODSHOT` or `render.blood.command` in
+`settings.json`); without it they fail with an error naming both and never fall back to the native helper.
+`render_photo` and `render_front`/`render_iso` convert the room to its part project the same way
 `Job::open` does for the CLI, so the PDF and the pictures show every placed part. `cut_run`,
 `cut_history`, `cut_select` and `budget` already run on the project document; `assembly_parts` lists
 the parts with their owner.

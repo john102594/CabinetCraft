@@ -326,6 +326,28 @@ fn tools() -> Value {
          "inputSchema": {"type": "object", "properties": {
              "source": {"type": "string", "description": "the script text"},
              "path": {"type": "string", "description": "or a path to a .js file; its folder is the sandbox for the script's files"}}}},
+        {"name": "render_blood", "description": "A path-traced PNG still rendered by the external Bloodshot worker (configured with CABINETCRAFT_BLOODSHOT or render.blood.command in settings.json). The scene is exported to GLB and the worker is called with still --scene ... --out ... --width W --height H --view three_quarter|front [--open] [--samples N]. Same response as render_photo: inline image or return \"path\"; source renders a saved .cabprt/.cabprj/.cabredr by path with no open document.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the PNG"},
+             "source": {"type": "string", "description": "a saved .cabprt, .cabprj or .cabredr to render instead of the open document"},
+             "return": {"type": "string", "enum": ["image", "path"], "description": "image inline (default) or the path only"},
+             "open": {"type": "boolean", "description": "open doors and drawers (closed by default)"},
+             "view": {"type": "string", "enum": ["three_quarter", "front"], "description": "camera preset (three_quarter by default; a .cabredr camera supplies it when present)"},
+             "width": {"type": "integer", "description": "picture width, pixels (1600 by default; a .cabredr supplies it when present)"},
+             "height": {"type": "integer", "description": "picture height, pixels (1000 by default; a .cabredr supplies it when present)"},
+             "samples": {"type": "integer", "description": "path-tracing samples (worker default when omitted)"}}, "required": ["path"]}},
+        {"name": "render_blood_video", "description": "A path-traced MP4 rendered by the external Bloodshot worker (CABINETCRAFT_BLOODSHOT or render.blood.command in settings.json). The scene is exported to GLB and the worker is called with video --scene ... --out ... --width W --height H --duration S --fps N --view ... --move orbit|turntable|crane|static [--open] [--samples N]. Returns the output path and metadata (renderer, dimensions, duration_ms). source renders a saved .cabprt/.cabprj/.cabredr by path with no open document.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the MP4"},
+             "source": {"type": "string", "description": "a saved .cabprt, .cabprj or .cabredr to render instead of the open document"},
+             "open": {"type": "boolean", "description": "open doors and drawers (closed by default)"},
+             "view": {"type": "string", "enum": ["three_quarter", "front"], "description": "camera preset (three_quarter by default)"},
+             "width": {"type": "integer", "description": "frame width, pixels (1600 by default)"},
+             "height": {"type": "integer", "description": "frame height, pixels (1000 by default)"},
+             "duration": {"type": "number", "description": "video length in seconds (5 by default)"},
+             "fps": {"type": "integer", "description": "frames per second (30 by default)"},
+             "move": {"type": "string", "enum": ["orbit", "turntable", "crane", "static"], "description": "camera move (orbit by default)"},
+             "samples": {"type": "integer", "description": "path-tracing samples (worker default when omitted)"}}, "required": ["path"]}},
         {"name": "render_front", "description": "A front view picture (PNG) of the project or a Bazis model: carcass beige, doors light blue and translucent, back panel grey. source reads a .cabprt/.cabprj by path with no open document; path writes the PNG there; return \"path\" answers with the file path only.",
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (800 by default)"},
@@ -824,6 +846,16 @@ impl Server {
                     })?;
                 fast::render_photo(a, &source)
             }
+            "render_blood" | "render_blood_video" => {
+                let source = self
+                    .path
+                    .clone()
+                    .or_else(|| self.assembly_path.clone())
+                    .ok_or_else(|| {
+                        t("save the document first: the render reads the file on disk")
+                    })?;
+                fast::render_blood(a, &source, name == "render_blood_video")
+            }
             "assembly_new" => {
                 if self.live.is_some() {
                     return Err(t("connected to the window: window_disconnect first"));
@@ -1291,6 +1323,8 @@ fn is_shared_tool(name: &str) -> bool {
             | "export"
             | "document_pdf"
             | "render_photo"
+            | "render_blood"
+            | "render_blood_video"
             | "render_front"
             | "render_iso"
     )
