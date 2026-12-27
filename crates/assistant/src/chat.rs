@@ -48,10 +48,41 @@ pub struct ToolDefinition {
     pub parameters: Value,
 }
 
+/// One image attached to a user message (base64 bytes with their MIME type).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    /// MIME type, for example `image/jpeg`.
+    pub mime: String,
+    /// Base64-encoded image bytes.
+    pub data: String,
+}
+
+impl Attachment {
+    /// Builds an attachment from raw image bytes.
+    pub fn from_bytes(mime: impl Into<String>, bytes: &[u8]) -> Self {
+        Attachment {
+            mime: mime.into(),
+            data: b64_encode(bytes),
+        }
+    }
+
+    /// Decoded image bytes.
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        b64_decode(&self.data)
+    }
+
+    /// `data:` URL used by OpenAI-compatible vision endpoints.
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: Role,
     pub content: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_calls: Vec<ToolCall>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -63,6 +94,7 @@ impl ChatMessage {
         ChatMessage {
             role,
             content: content.into(),
+            attachments: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: None,
         }
@@ -76,6 +108,17 @@ impl ChatMessage {
         Self::plain(Role::User, content)
     }
 
+    /// A user message with image attachments (the content may be empty).
+    pub fn user_with_attachments(content: impl Into<String>, attachments: Vec<Attachment>) -> Self {
+        ChatMessage {
+            role: Role::User,
+            content: content.into(),
+            attachments,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+        }
+    }
+
     pub fn assistant(content: impl Into<String>) -> Self {
         Self::plain(Role::Assistant, content)
     }
@@ -84,6 +127,7 @@ impl ChatMessage {
         ChatMessage {
             role: Role::Assistant,
             content: content.into(),
+            attachments: Vec::new(),
             tool_calls,
             tool_call_id: None,
         }
@@ -93,6 +137,7 @@ impl ChatMessage {
         ChatMessage {
             role: Role::Tool,
             content: content.into(),
+            attachments: Vec::new(),
             tool_calls: Vec::new(),
             tool_call_id: Some(tool_call_id.into()),
         }
@@ -124,6 +169,7 @@ fn normalized(messages: &[ChatMessage]) -> Vec<ChatMessage> {
             && message.role != Role::System
             && message.tool_calls.is_empty()
             && message.tool_call_id.is_none()
+            && message.attachments.is_empty()
         {
             continue;
         }
@@ -132,6 +178,8 @@ fn normalized(messages: &[ChatMessage]) -> Vec<ChatMessage> {
             && last.role != Role::Tool
             && last.tool_calls.is_empty()
             && message.tool_calls.is_empty()
+            && last.attachments.is_empty()
+            && message.attachments.is_empty()
         {
             last.content.push_str("\n\n");
             last.content.push_str(&message.content);
@@ -140,6 +188,73 @@ fn normalized(messages: &[ChatMessage]) -> Vec<ChatMessage> {
         }
     }
     out
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+fn b64_encode(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = chunk.get(1).copied().map(u32::from).unwrap_or(0);
+        let b2 = chunk.get(2).copied().map(u32::from).unwrap_or(0);
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64[((n >> 18) & 63) as usize] as char);
+        out.push(B64[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[(n & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+fn b64_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'A'..=b'Z' => Some(byte - b'A'),
+        b'a'..=b'z' => Some(byte - b'a' + 26),
+        b'0'..=b'9' => Some(byte - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+fn b64_decode(text: &str) -> Result<Vec<u8>, String> {
+    let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !bytes.len().is_multiple_of(4) {
+        return Err("invalid base64 length".into());
+    }
+    let chunks = bytes.len() / 4;
+    let mut out = Vec::with_capacity(chunks * 3);
+    for (index, chunk) in bytes.chunks(4).enumerate() {
+        let last = index + 1 == chunks;
+        let pad = chunk.iter().rev().take_while(|&&b| b == b'=').count();
+        if pad > 2 || (!last && pad > 0) {
+            return Err("invalid base64 padding".into());
+        }
+        let mut n = 0u32;
+        for (i, &b) in chunk.iter().enumerate() {
+            let v = if b == b'=' {
+                if i < 4 - pad {
+                    return Err("invalid base64 padding".into());
+                }
+                0
+            } else {
+                u32::from(b64_value(b).ok_or_else(|| "invalid base64 character".to_string())?)
+            };
+            n = (n << 6) | v;
+        }
+        let data = [(n >> 16) as u8, (n >> 8) as u8, n as u8];
+        out.extend_from_slice(&data[..3 - pad]);
+    }
+    Ok(out)
 }
 
 fn send_request(
@@ -428,6 +543,19 @@ fn openai_request_messages(messages: &[ChatMessage]) -> Vec<Value> {
                     "tool_calls": calls,
                 })
             }
+            Role::User if !message.attachments.is_empty() => {
+                let mut parts: Vec<Value> = Vec::new();
+                if !message.content.trim().is_empty() {
+                    parts.push(json!({ "type": "text", "text": message.content }));
+                }
+                for attachment in &message.attachments {
+                    parts.push(json!({
+                        "type": "image_url",
+                        "image_url": { "url": attachment.data_url() },
+                    }));
+                }
+                json!({ "role": "user", "content": parts })
+            }
             _ => json!({ "role": message.role.as_str(), "content": message.content }),
         })
         .collect()
@@ -438,6 +566,26 @@ fn anthropic_request_messages(messages: &[ChatMessage]) -> Vec<Value> {
     for message in messages {
         match message.role {
             Role::System => {}
+            Role::User if !message.attachments.is_empty() => {
+                let mut blocks: Vec<Value> = message
+                    .attachments
+                    .iter()
+                    .map(|attachment| {
+                        json!({
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": attachment.mime,
+                                "data": attachment.data,
+                            },
+                        })
+                    })
+                    .collect();
+                if !message.content.trim().is_empty() {
+                    blocks.push(json!({ "type": "text", "text": message.content }));
+                }
+                out.push(json!({ "role": "user", "content": blocks }));
+            }
             Role::User => out.push(json!({ "role": "user", "content": message.content })),
             Role::Assistant => {
                 if message.tool_calls.is_empty() {
@@ -1131,5 +1279,87 @@ mod tests {
         server.join().unwrap();
         assert!(error.contains("401"), "{error}");
         assert!(error.contains("invalid token"), "{error}");
+    }
+
+    fn jpeg_attachment() -> Attachment {
+        Attachment::from_bytes("image/jpeg", &[0xff, 0xd8, 0xff, 0xd9])
+    }
+
+    #[test]
+    fn base64_round_trips_image_bytes() {
+        assert_eq!(b64_encode(b""), "");
+        assert_eq!(b64_encode(b"f"), "Zg==");
+        assert_eq!(b64_encode(b"fo"), "Zm8=");
+        assert_eq!(b64_encode(b"foo"), "Zm9v");
+        assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
+        let all: Vec<u8> = (0..=255).collect();
+        let attachment = Attachment::from_bytes("image/png", &all);
+        assert_eq!(attachment.bytes().unwrap(), all);
+        assert_eq!(
+            attachment.data_url(),
+            format!("data:image/png;base64,{}", attachment.data)
+        );
+        assert!(b64_decode("not base64!").is_err());
+    }
+
+    #[test]
+    fn openai_request_encodes_image_attachments() {
+        let messages = vec![
+            ChatMessage::user("hola"),
+            ChatMessage::user_with_attachments("usá esta foto", vec![jpeg_attachment()]),
+        ];
+        let out = openai_request_messages(&normalized(&messages));
+        assert_eq!(
+            out.len(),
+            2,
+            "an image message is not merged with a text one"
+        );
+        assert_eq!(
+            out[0]["content"], "hola",
+            "plain messages keep string content"
+        );
+        let parts = out[1]["content"].as_array().expect("content parts");
+        assert_eq!(parts[0]["type"], "text");
+        assert_eq!(parts[0]["text"], "usá esta foto");
+        assert_eq!(parts[1]["type"], "image_url");
+        assert_eq!(parts[1]["image_url"]["url"], jpeg_attachment().data_url());
+    }
+
+    #[test]
+    fn anthropic_request_encodes_image_attachments() {
+        let messages = vec![ChatMessage::user_with_attachments(
+            "referencia",
+            vec![jpeg_attachment()],
+        )];
+        let out = anthropic_request_messages(&normalized(&messages));
+        let blocks = out[0]["content"].as_array().expect("content blocks");
+        assert_eq!(blocks[0]["type"], "image");
+        assert_eq!(blocks[0]["source"]["type"], "base64");
+        assert_eq!(blocks[0]["source"]["media_type"], "image/jpeg");
+        assert_eq!(blocks[0]["source"]["data"], jpeg_attachment().data);
+        assert_eq!(blocks[1]["type"], "text");
+        assert_eq!(blocks[1]["text"], "referencia");
+    }
+
+    #[test]
+    fn plain_user_messages_keep_string_content_in_both_protocols() {
+        let messages = normalized(&[ChatMessage::user("hola")]);
+        assert_eq!(openai_request_messages(&messages)[0]["content"], "hola");
+        assert_eq!(anthropic_request_messages(&messages)[0]["content"], "hola");
+    }
+
+    #[test]
+    fn image_only_message_survives_normalization() {
+        let messages = normalized(&[ChatMessage::user_with_attachments(
+            "",
+            vec![jpeg_attachment()],
+        )]);
+        assert_eq!(messages.len(), 1);
+        let parts = openai_request_messages(&messages)[0]["content"]
+            .as_array()
+            .cloned()
+            .unwrap();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0]["type"], "image_url");
     }
 }
