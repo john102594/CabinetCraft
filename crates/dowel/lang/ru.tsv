@@ -1456,7 +1456,6 @@ Enter sends · Shift+Enter new line	Enter — отправить · Shift+Enter 
 Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Опишите дизайн или задайте вопрос… (Enter — отправить, Shift+Enter — новая строка)
 Effort	Усилие
 Default	По умолчанию
-The assistant used too many tool steps and stopped	Ассистент использовал слишком много шагов инструментов и остановился
 # Priority yes/no and depth oversize
 Has priority	Приоритет
 Yes	Да
@@ -1498,3 +1497,10 @@ From opening front	От передней грани проёма
 From opening back	От задней грани проёма
 Depth: {} mm	Глубина: {} мм
 0 = fill the opening	0 = по размеру проёма
+Attach images	Прикрепить изображения
+Remove image	Удалить изображение
+Arguments	Аргументы
+Result	Результат
+Error	Ошибка
+No result yet	Результата пока нет
+Image unavailable	Изображение недоступно

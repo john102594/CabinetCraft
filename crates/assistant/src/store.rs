@@ -14,6 +14,10 @@ use crate::chat::{ChatMessage, Role};
 pub const CHATS_DIR: &str = "chats";
 /// How many recent messages are sent to the model from a stored conversation.
 pub const HISTORY_LIMIT: usize = 32;
+/// How many recent user turns keep their image attachments in a request.
+pub const ATTACHMENT_TURNS: usize = 3;
+/// Older tool results are cut to this many characters in later requests.
+pub const OLD_TOOL_RESULT_CHARS: usize = 1500;
 
 /// A conversation bound to one document.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -82,13 +86,61 @@ impl Conversation {
         };
         let mut out = all[cut..].to_vec();
         trim_leading_tool_chain(&mut out);
+        compact_for_request(&mut out);
         out
+    }
+}
+
+/// Keeps image attachments on the active turn and the previous turns, and cuts old tool results,
+/// so a long conversation does not grow every request without bound.
+fn compact_for_request(messages: &mut [ChatMessage]) {
+    let last_user = messages.iter().rposition(|m| m.role == Role::User);
+    let mut turns = 0usize;
+    let mut keep_attachments = vec![false; messages.len()];
+    for (index, message) in messages.iter().enumerate().rev() {
+        if message.role == Role::User {
+            turns += 1;
+            keep_attachments[index] = turns <= ATTACHMENT_TURNS;
+        }
+    }
+    for (index, message) in messages.iter_mut().enumerate() {
+        if message.role == Role::User && !message.attachments.is_empty() && !keep_attachments[index]
+        {
+            let kinds: Vec<String> = message
+                .attachments
+                .iter()
+                .map(|attachment| attachment.mime.clone())
+                .collect();
+            message.attachments.clear();
+            if !message.content.trim().is_empty() {
+                message.content.push_str("\n\n");
+            }
+            message.content.push_str(&format!(
+                "[Earlier attachment not sent again: {}]",
+                kinds.join(", ")
+            ));
+        }
+        if message.role == Role::Tool
+            && last_user.is_some_and(|last| index < last)
+            && message.content.chars().count() > OLD_TOOL_RESULT_CHARS
+        {
+            let cut: String = message
+                .content
+                .chars()
+                .take(OLD_TOOL_RESULT_CHARS)
+                .collect();
+            message.content =
+                format!("{cut}\n[…cut from an earlier turn; call the tool again if needed]");
+        }
     }
 }
 
 fn sendable(m: &ChatMessage) -> bool {
     m.role != Role::System
-        && (!m.content.trim().is_empty() || !m.tool_calls.is_empty() || m.tool_call_id.is_some())
+        && (!m.content.trim().is_empty()
+            || !m.attachments.is_empty()
+            || !m.tool_calls.is_empty()
+            || m.tool_call_id.is_some())
 }
 
 /// Drops leading tool results whose call was trimmed away.
@@ -417,5 +469,91 @@ mod tests {
         store.save(&conversation).unwrap();
         assert!(store.file_for(&conversation.key).is_none());
         assert!(store.load(&conversation.key).messages.is_empty());
+    }
+
+    #[test]
+    fn attachments_survive_round_trip_and_history() {
+        let root = temp_root("attachments");
+        let store = Store::with_root(&root);
+        let attachment = crate::chat::Attachment::from_bytes("image/jpeg", &[1, 2, 3]);
+        let mut conversation = Conversation::new("part:/tmp/foto.cabprt");
+        conversation
+            .messages
+            .push(ChatMessage::user_with_attachments(
+                "mirá",
+                vec![attachment.clone()],
+            ));
+        store.save(&conversation).unwrap();
+        let loaded = store.load("part:/tmp/foto.cabprt");
+        assert_eq!(loaded.messages[0].attachments, vec![attachment.clone()]);
+        assert_eq!(
+            loaded.request_history(HISTORY_LIMIT)[0].attachments.len(),
+            1
+        );
+        assert_eq!(loaded.history(1)[0].attachments.len(), 1);
+        let mut only = Conversation::new("part:/tmp/solo.cabprt");
+        only.messages
+            .push(ChatMessage::user_with_attachments("", vec![attachment]));
+        assert_eq!(only.history(HISTORY_LIMIT).len(), 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn request_history_keeps_recent_images_and_cuts_old_tool_results() {
+        let mut conversation = Conversation::new("part:/tmp/img.cabprt");
+        let attachment = crate::chat::Attachment::from_bytes("image/jpeg", &[1, 2, 3]);
+        let long_result = "x".repeat(OLD_TOOL_RESULT_CHARS + 500);
+        for i in 0..4 {
+            conversation
+                .messages
+                .push(ChatMessage::user_with_attachments(
+                    format!("turno {i}"),
+                    vec![attachment.clone()],
+                ));
+            let call = crate::chat::ToolCall {
+                id: format!("call_{i}"),
+                name: "parts".into(),
+                arguments: "{}".into(),
+            };
+            conversation
+                .messages
+                .push(ChatMessage::assistant_tool_calls("", vec![call]));
+            conversation.messages.push(ChatMessage::tool_result(
+                format!("call_{i}"),
+                long_result.clone(),
+            ));
+            conversation.messages.push(ChatMessage::assistant("listo"));
+        }
+        let history = conversation.request_history(HISTORY_LIMIT);
+        let images = history
+            .iter()
+            .filter(|m| m.role == Role::User && !m.attachments.is_empty())
+            .count();
+        assert_eq!(
+            images, ATTACHMENT_TURNS,
+            "only the latest turns carry images"
+        );
+        let old_user = history
+            .iter()
+            .find(|m| m.role == Role::User && m.content.starts_with("turno 0"))
+            .unwrap();
+        assert!(
+            old_user
+                .content
+                .contains("Earlier attachment not sent again")
+        );
+        assert!(old_user.attachments.is_empty());
+        let old_tool = history
+            .iter()
+            .find(|m| m.role == Role::Tool && m.tool_call_id.as_deref() == Some("call_0"))
+            .unwrap();
+        assert!(old_tool.content.contains("cut from an earlier turn"));
+        assert!(old_tool.content.chars().count() < long_result.chars().count());
+        let active_tool = history
+            .iter()
+            .find(|m| m.role == Role::Tool && m.tool_call_id.as_deref() == Some("call_3"))
+            .unwrap();
+        assert_eq!(active_tool.content, long_result);
+        assert_eq!(conversation.messages[0].attachments.len(), 1);
     }
 }

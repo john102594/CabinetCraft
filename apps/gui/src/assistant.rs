@@ -3,14 +3,15 @@
 //! The panel is bound to the active document: a part (.cabprt) or a project (.cabprj). Each
 //! document has its own persisted conversation; switching tabs loads the matching history.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use cabinetcraft_assistant::chat::{
-    self, ChatMessage, ModelInfo, Role, StreamEvent, ToolCall, ToolDefinition,
+    self, Attachment, ChatMessage, ModelInfo, Role, StreamEvent, ToolCall, ToolDefinition,
 };
 use cabinetcraft_assistant::config::{Config, Connector, Protocol, presets};
 use cabinetcraft_assistant::store::{Conversation, HISTORY_LIMIT, Store};
@@ -59,8 +60,23 @@ struct StreamInFlight {
 
 type ModelListRx = Receiver<Result<Vec<ModelInfo>, String>>;
 
-/// Maximum tool-call rounds for one user message.
-const MAX_TOOL_ROUNDS: usize = 32;
+/// Longest edge of an image sent to the model (vision APIs scale larger images down anyway).
+const IMAGE_MAX_EDGE: u32 = 1568;
+/// JPEG quality for normalized attachments.
+const IMAGE_JPEG_QUALITY: u8 = 85;
+/// Largest image file accepted from disk.
+const IMAGE_MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+/// Longest edge of the thumbnails shown in the chat.
+const THUMBNAIL_EDGE: u32 = 320;
+/// Characters of a tool result shown in the chat card before truncating.
+const TOOL_RESULT_DISPLAY_CHARS: usize = 4000;
+
+/// An image attached to the next user message, with its preview texture.
+struct PendingImage {
+    name: String,
+    attachment: Attachment,
+    texture: Option<egui::TextureHandle>,
+}
 
 struct TestInFlight {
     rx: Receiver<Result<String, String>>,
@@ -95,8 +111,10 @@ pub(crate) struct State {
     pending_tools: Vec<ToolCall>,
     /// Tool calls ready to be executed on the UI thread.
     ready_tools: Option<Vec<ToolCall>>,
-    /// Tool rounds used by the current user message.
-    tool_rounds: usize,
+    /// Images attached to the message being composed.
+    pending_images: Vec<PendingImage>,
+    /// Decoded thumbnails for attachments in the conversation, keyed by content hash.
+    textures: HashMap<u64, Option<egui::TextureHandle>>,
 }
 
 impl Default for State {
@@ -131,7 +149,8 @@ impl Default for State {
             focus_token: false,
             pending_tools: Vec::new(),
             ready_tools: None,
-            tool_rounds: 0,
+            pending_images: Vec::new(),
+            textures: HashMap::new(),
         }
     }
 }
@@ -182,11 +201,127 @@ fn send_icon_button(ui: &mut egui::Ui, enabled: bool, accent: Color32) -> egui::
     resp.on_hover_text(crate::i18n::t("Send (Enter)"))
 }
 
-fn chat_bubble(ui: &mut egui::Ui, message: &ChatMessage, accent: Color32) {
+fn shrink_image(image: image::DynamicImage) -> image::DynamicImage {
+    let (width, height) = (image.width(), image.height());
+    if width.max(height) <= IMAGE_MAX_EDGE {
+        return image;
+    }
+    image.resize(
+        IMAGE_MAX_EDGE,
+        IMAGE_MAX_EDGE,
+        image::imageops::FilterType::Lanczos3,
+    )
+}
+
+/// Decodes an image, fits it to the vision limit and encodes it as JPEG.
+fn prepare_attachment(bytes: &[u8]) -> Result<Attachment, String> {
+    let decoded = image::load_from_memory(bytes).map_err(|e| format!("image: {e}"))?;
+    let fitted = shrink_image(decoded).to_rgb8();
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, IMAGE_JPEG_QUALITY)
+        .encode_image(&fitted)
+        .map_err(|e| format!("image: {e}"))?;
+    Ok(Attachment::from_bytes("image/jpeg", out.get_ref()))
+}
+
+fn load_attachment(path: &Path) -> Result<Attachment, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if meta.len() > IMAGE_MAX_FILE_BYTES {
+        return Err(format!("{}: image is too large", path.display()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    prepare_attachment(&bytes).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn attachment_hash(attachment: &Attachment) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in attachment.data.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn attachment_thumbnail(attachment: &Attachment) -> Option<egui::ColorImage> {
+    let bytes = attachment.bytes().ok()?;
+    let decoded = image::load_from_memory(&bytes).ok()?;
+    let thumb = if decoded.width().max(decoded.height()) > THUMBNAIL_EDGE {
+        decoded.resize(
+            THUMBNAIL_EDGE,
+            THUMBNAIL_EDGE,
+            image::imageops::FilterType::Triangle,
+        )
+    } else {
+        decoded
+    };
+    let rgba = thumb.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Some(egui::ColorImage::from_rgba_unmultiplied(
+        [width as usize, height as usize],
+        rgba.as_raw(),
+    ))
+}
+
+fn attachment_texture(
+    ctx: &egui::Context,
+    cache: &mut HashMap<u64, Option<egui::TextureHandle>>,
+    attachment: &Attachment,
+) -> Option<egui::TextureHandle> {
+    let key = attachment_hash(attachment);
+    if let Some(texture) = cache.get(&key) {
+        return texture.clone();
+    }
+    let texture = attachment_thumbnail(attachment).map(|image| {
+        ctx.load_texture(
+            format!("assistant-image-{key:016x}"),
+            image,
+            egui::TextureOptions::LINEAR,
+        )
+    });
+    cache.insert(key, texture.clone());
+    texture
+}
+
+fn thumbnail_size(texture: &egui::TextureHandle, max: f32) -> egui::Vec2 {
+    let size = texture.size_vec2();
+    let longest = size.x.max(size.y).max(1.0);
+    size * (max / longest).min(1.0)
+}
+
+fn compact_arguments(arguments: &str) -> String {
+    let single = arguments.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.chars().count() > 96 {
+        single.chars().take(96).collect::<String>() + "…"
+    } else {
+        single
+    }
+}
+
+fn is_error_result(content: &str) -> bool {
+    match serde_json::from_str::<Value>(content) {
+        Ok(value) => value.get("error").is_some() || value.get("ok") == Some(&Value::Bool(false)),
+        Err(_) => false,
+    }
+}
+
+fn truncate_display(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_string()
+    } else {
+        text.chars().take(max).collect::<String>() + " …"
+    }
+}
+
+fn chat_bubble(
+    ui: &mut egui::Ui,
+    message: &ChatMessage,
+    accent: Color32,
+    textures: &mut HashMap<u64, Option<egui::TextureHandle>>,
+) {
     let t = crate::i18n::t;
     let is_user = message.role == Role::User;
     let max_w = (ui.available_width() * 0.90).max(140.0);
-    let draw = |ui: &mut egui::Ui| {
+    let mut draw = |ui: &mut egui::Ui| {
         let (fill, stroke, label_color) = if is_user {
             (
                 accent.gamma_multiply(0.20),
@@ -215,12 +350,31 @@ fn chat_bubble(ui: &mut egui::Ui, message: &ChatMessage, accent: Color32) {
                         .color(label_color),
                 );
                 ui.add_space(2.0);
-                if message.content.is_empty() && !is_user {
+                if !message.attachments.is_empty() {
+                    ui.horizontal_wrapped(|ui| {
+                        for attachment in &message.attachments {
+                            if let Some(texture) =
+                                attachment_texture(ui.ctx(), textures, attachment)
+                            {
+                                ui.add(egui::Image::new((
+                                    texture.id(),
+                                    thumbnail_size(&texture, 140.0),
+                                )));
+                            } else {
+                                ui.weak(t("Image unavailable"));
+                            }
+                        }
+                    });
+                    if !message.content.is_empty() {
+                        ui.add_space(2.0);
+                    }
+                }
+                if message.content.is_empty() && !is_user && message.attachments.is_empty() {
                     ui.horizontal(|ui| {
                         ui.spinner();
                         ui.weak(t("Thinking…"));
                     });
-                } else {
+                } else if !message.content.is_empty() {
                     ui.add(egui::Label::new(RichText::new(&message.content).size(13.5)).wrap());
                 }
             });
@@ -232,11 +386,97 @@ fn chat_bubble(ui: &mut egui::Ui, message: &ChatMessage, accent: Color32) {
     }
 }
 
+/// The tool calls of one assistant step, each with its arguments and result.
+fn chat_steps(
+    ui: &mut egui::Ui,
+    index: usize,
+    calls: &[ToolCall],
+    results: &HashMap<&str, &ChatMessage>,
+    accent: Color32,
+) {
+    let t = crate::i18n::t;
+    let error_color = Color32::from_rgb(230, 100, 100);
+    for (position, call) in calls.iter().enumerate() {
+        let result = results.get(call.id.as_str()).copied();
+        let error = result.is_some_and(|message| is_error_result(&message.content));
+        let status = match result {
+            Some(_) if error => "✗",
+            Some(_) => "✓",
+            None => "…",
+        };
+        let args = compact_arguments(&call.arguments);
+        let header_text = if args.is_empty() || args == "{}" {
+            format!("{status} {}", call.name)
+        } else {
+            format!("{status} {} — {args}", call.name)
+        };
+        let header = RichText::new(header_text).small().strong().color(if error {
+            error_color
+        } else {
+            accent
+        });
+        egui::CollapsingHeader::new(header)
+            .id_salt(("assistant_tool_step", index, position))
+            .show(ui, |ui| {
+                ui.label(RichText::new(t("Arguments")).small().weak());
+                ui.add(
+                    egui::Label::new(RichText::new(&call.arguments).monospace().size(11.0)).wrap(),
+                );
+                ui.add_space(2.0);
+                match result {
+                    Some(result) => {
+                        ui.label(
+                            RichText::new(if error { t("Error") } else { t("Result") })
+                                .small()
+                                .weak(),
+                        );
+                        let text = truncate_display(&result.content, TOOL_RESULT_DISPLAY_CHARS);
+                        ui.add(egui::Label::new(RichText::new(text).monospace().size(11.0)).wrap());
+                    }
+                    None => {
+                        ui.weak(t("No result yet"));
+                    }
+                }
+            });
+    }
+}
+
 impl State {
     pub(crate) fn open_settings(&mut self) {
         self.settings_open = true;
         if self.settings_selected.is_none() {
             self.settings_selected = self.config.active_connector().map(|c| c.id.clone());
+        }
+    }
+
+    /// Opens the image picker and queues the chosen images for the next message.
+    fn attach_images(&mut self, ctx: &egui::Context) {
+        let Some(paths) = rfd::FileDialog::new()
+            .add_filter(crate::i18n::t("Images"), &["png", "jpg", "jpeg"])
+            .pick_files()
+        else {
+            return;
+        };
+        let mut errors = Vec::new();
+        for path in paths {
+            match load_attachment(&path) {
+                Ok(attachment) => {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().to_string())
+                        .unwrap_or_else(|| path.display().to_string());
+                    let texture = attachment_texture(ctx, &mut self.textures, &attachment);
+                    self.pending_images.push(PendingImage {
+                        name,
+                        attachment,
+                        texture,
+                    });
+                }
+                Err(error) => errors.push(error),
+            }
+        }
+        if !errors.is_empty() {
+            self.error = Some(errors.join(" · "));
         }
     }
 
@@ -316,7 +556,7 @@ impl State {
         self.input.clear();
         self.pending_tools.clear();
         self.ready_tools = None;
-        self.tool_rounds = 0;
+        self.pending_images.clear();
     }
 
     /// Moves the conversation when the part gets a new file path.
@@ -484,6 +724,7 @@ impl State {
         self.error = None;
         self.notice = Some(crate::i18n::t("Chat cleared").to_string());
         self.confirm_new = false;
+        self.pending_images.clear();
     }
 
     fn send(&mut self, doc: Option<&Document>, ctx: &egui::Context) {
@@ -491,7 +732,7 @@ impl State {
             return;
         }
         let text = self.input.trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() && self.pending_images.is_empty() {
             return;
         }
         let Some(connector) = self.config.active_connector().cloned() else {
@@ -518,8 +759,14 @@ impl State {
         self.notice = None;
         self.pending_tools.clear();
         self.ready_tools = None;
-        self.tool_rounds = 0;
-        self.conversation.messages.push(ChatMessage::user(text));
+        let attachments: Vec<Attachment> = self
+            .pending_images
+            .drain(..)
+            .map(|pending| pending.attachment)
+            .collect();
+        self.conversation
+            .messages
+            .push(ChatMessage::user_with_attachments(text, attachments));
         self.input.clear();
         self.conversation.touch();
         self.save_now();
@@ -528,8 +775,11 @@ impl State {
 
     /// Starts one streamed model round with the current conversation and the CabinetCraft tools.
     fn start_stream(&mut self, connector: Connector, doc: Option<&Document>, ctx: &egui::Context) {
-        let mut request = vec![ChatMessage::system(system_prompt(doc))];
-        request.extend(self.conversation.request_history(HISTORY_LIMIT));
+        let mut request = vec![ChatMessage::system(system_prompt())];
+        request.extend(with_document_state(
+            self.conversation.request_history(HISTORY_LIMIT),
+            doc,
+        ));
         self.conversation.messages.push(ChatMessage::assistant(""));
         let (tx, rx) = channel();
         let cancel = Arc::new(AtomicBool::new(false));
@@ -563,7 +813,7 @@ impl State {
         self.ready_tools.take()
     }
 
-    /// Records tool results and asks the model to continue, bounded by `MAX_TOOL_ROUNDS`.
+    /// Records tool results and asks the model to continue until it answers or the user stops it.
     pub(crate) fn finish_tools(
         &mut self,
         doc: Option<&Document>,
@@ -574,15 +824,6 @@ impl State {
             self.conversation
                 .messages
                 .push(ChatMessage::tool_result(call_id, content));
-        }
-        self.tool_rounds += 1;
-        if self.tool_rounds >= MAX_TOOL_ROUNDS {
-            self.error = Some(crate::i18n::t(
-                "The assistant used too many tool steps and stopped",
-            ));
-            self.conversation.touch();
-            self.save_now();
-            return;
         }
         let Some(connector) = self.config.active_connector().cloned() else {
             self.error = Some(crate::i18n::t("Configure an AI connector first"));
@@ -860,13 +1101,22 @@ impl State {
         ui.add_space(6.0);
         let streaming = self.stream.is_some();
         let history_height = (ui.available_height() - 130.0).max(120.0);
+        let results: HashMap<&str, &ChatMessage> = self
+            .conversation
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::Tool)
+            .filter_map(|message| message.tool_call_id.as_deref().map(|id| (id, message)))
+            .collect();
+        let messages = &self.conversation.messages;
+        let mut textures = std::mem::take(&mut self.textures);
         egui::ScrollArea::vertical()
             .id_salt("assistant_messages")
             .stick_to_bottom(true)
             .auto_shrink([false, false])
             .max_height(history_height)
             .show(ui, |ui| {
-                if self.conversation.messages.is_empty() {
+                if messages.is_empty() {
                     ui.add_space(10.0);
                     egui::Frame::new()
                         .fill(ui.visuals().extreme_bg_color.gamma_multiply(0.45))
@@ -883,31 +1133,24 @@ impl State {
                             );
                         });
                 }
-                for message in &self.conversation.messages {
+                for (index, message) in messages.iter().enumerate() {
                     if message.role == Role::Tool {
                         continue;
                     }
-                    if message.role == Role::Assistant
-                        && message.content.trim().is_empty()
-                        && !message.tool_calls.is_empty()
-                    {
-                        let names: Vec<&str> = message
-                            .tool_calls
-                            .iter()
-                            .map(|call| call.name.as_str())
-                            .collect();
-                        ui.label(
-                            RichText::new(format!("🔧 {}", names.join(" · ")))
-                                .small()
-                                .weak(),
-                        );
-                        ui.add_space(4.0);
+                    if message.role == Role::Assistant && !message.tool_calls.is_empty() {
+                        if !message.content.trim().is_empty() {
+                            chat_bubble(ui, message, accent, &mut textures);
+                            ui.add_space(4.0);
+                        }
+                        chat_steps(ui, index, &message.tool_calls, &results, accent);
+                        ui.add_space(6.0);
                         continue;
                     }
-                    chat_bubble(ui, message, accent);
+                    chat_bubble(ui, message, accent, &mut textures);
                     ui.add_space(6.0);
                 }
             });
+        self.textures = textures;
         if let Some(error) = &self.error {
             ui.colored_label(Color32::from_rgb(230, 100, 100), error);
         }
@@ -924,6 +1167,35 @@ impl State {
                 ui.set_width(ui.available_width());
                 let enter =
                     ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                if !self.pending_images.is_empty() {
+                    let mut remove: Option<usize> = None;
+                    ui.horizontal_wrapped(|ui| {
+                        for (index, pending) in self.pending_images.iter().enumerate() {
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&pending.name).small().weak());
+                                    if ui
+                                        .small_button("×")
+                                        .on_hover_text(t("Remove image"))
+                                        .clicked()
+                                    {
+                                        remove = Some(index);
+                                    }
+                                });
+                                if let Some(texture) = &pending.texture {
+                                    ui.add(egui::Image::new((
+                                        texture.id(),
+                                        thumbnail_size(texture, 72.0),
+                                    )));
+                                }
+                            });
+                        }
+                    });
+                    if let Some(index) = remove {
+                        self.pending_images.remove(index);
+                    }
+                    ui.add_space(4.0);
+                }
                 if doc.is_none() {
                     ui.weak(t("Open a part or a project to chat about it."));
                 }
@@ -937,7 +1209,9 @@ impl State {
                         )),
                 );
                 ui.add_space(2.0);
-                let can_send = !self.input.trim().is_empty() && !streaming && doc.is_some();
+                let can_send = (!self.input.trim().is_empty() || !self.pending_images.is_empty())
+                    && !streaming
+                    && doc.is_some();
                 ui.horizontal(|ui| {
                     if streaming {
                         if ui.small_button(t("Stop")).clicked() {
@@ -965,6 +1239,13 @@ impl State {
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             let clicked = send_icon_button(ui, can_send, accent).clicked();
+                            if ui
+                                .small_button("📎")
+                                .on_hover_text(t("Attach images"))
+                                .clicked()
+                            {
+                                self.attach_images(ctx);
+                            }
                             if clicked || (enter && can_send) {
                                 self.send(doc, ctx);
                             }
@@ -1488,24 +1769,13 @@ fn tool_definitions() -> Vec<ToolDefinition> {
             parameters: json!({ "type": "object", "properties": {} }),
         },
         ToolDefinition {
-            name: "help".into(),
-            description: "Command reference on demand, read-only: without arguments returns the command names by scope (design, assembly, drawing, render); with command returns its help and parameters. Call it before using command.".into(),
-            parameters: json!({
-                "type": "object",
-                "properties": {
-                    "command": { "type": "string", "description": "command name, e.g. cabinet.add" },
-                    "scope": { "type": "string", "enum": ["design", "assembly", "drawing", "render"] }
-                }
-            }),
-        },
-        ToolDefinition {
             name: "catalog".into(),
             description: "Every library in one read-only call: board materials, edge bandings, hardware catalogue, manufacturing methods, mount types and furniture templates.".into(),
             parameters: json!({ "type": "object", "properties": {} }),
         },
         ToolDefinition {
             name: "command".into(),
-            description: "Run one CabinetCraft design or assembly command on the currently open document (part or project). Sizes in mm. Each call is an undoable step that changes the document in the window. Call help first for the command names and parameters; batch several command tool calls in one reply for multi-panel work.".into(),
+            description: "Run one CabinetCraft design or assembly command on the currently open document (part or project). Sizes in mm. Each call is an undoable step that changes the document in the window. Command names and parameters are in the built-in CLI reference of the system prompt: use them directly and never invent one. Before creating or resizing a piece, confirm the dimensions, the door method and the carcass priority with the user. Batch several command tool calls in one reply for multi-panel work.".into(),
             parameters: json!({
                 "type": "object",
                 "properties": {
@@ -1515,89 +1785,50 @@ fn tool_definitions() -> Vec<ToolDefinition> {
                 "required": ["command"]
             }),
         },
-        ToolDefinition {
-            name: "skill".into(),
-            description: "Load the CabinetCraft design skill (workflow, templates, library methods and cut lists) when it is installed on this machine.".into(),
-            parameters: json!({ "type": "object", "properties": {} }),
-        },
     ]
 }
 
-fn help_tool(args: &Value) -> Result<Value, String> {
-    use cabinetcraft_core::{assembly, design, drawing_doc, render_doc};
-    let scopes: [(&str, &[(&str, &str)]); 4] = [
-        ("design", design::COMMANDS),
-        ("assembly", assembly::COMMANDS),
-        ("drawing", drawing_doc::COMMANDS),
-        ("render", render_doc::COMMANDS),
-    ];
-    let scope_arg = args.get("scope").and_then(Value::as_str);
-    if let Some(scope) = scope_arg
-        && !scopes.iter().any(|(s, _)| *s == scope)
+/// Fixed system prompt: role, working rules, missing-brief gate and the built-in CLI reference.
+fn system_prompt() -> &'static str {
+    static PROMPT: OnceLock<String> = OnceLock::new();
+    PROMPT.get_or_init(|| {
+        let rules = r#"You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical.
+
+Tools are connected to the document currently open in the window: `parts` reads the complete panel/part list and live document state, `catalog` returns every library in one read-only call (materials, edge bandings, hardware, methods, mounts, templates), and `command` runs one design or assembly command on the open document (each call is undoable in the window). The complete CLI reference and the shop guide are built into this prompt below: use them directly instead of asking for help, and never invent a command name or parameter.
+
+# How to work
+- Look before you act. Call `parts` when asked about panels, dimensions or completeness, and `catalog` once for the libraries.
+- Before creating or resizing a piece, confirm these from the user's messages or the open document:
+  - Dimensions: width × height × depth in mm (for a kitchen, every module).
+  - Doors/fronts: gola, tirador (handle) or push.
+  - Carcass priority: sides (laterales corridos: side panels full height, top and bottom between them) or top-bottom (superior e inferior corridos: top and bottom full width, sides between them).
+  If any of these was not given in the chat and is not already in the open document, ask for the missing ones in one short message and wait for the answer. Do not call `command` to create or resize a piece until the user answers, and never invent dimensions, the door method or the priority.
+- The user may attach images to a message. Treat attached images as visual references for the piece: read their style, layout, proportions, door and drawer count and openings, combine them with the measurements and choices from the chat, and ask for any dimension, door method or priority that is still missing.
+- Work efficiently: batch independent tool calls in the same reply (for example several `command` calls); do not call `project.get` (its output is huge) when `parts` already lists the panels; do not repeat a command that already succeeded or re-check after every single edit.
+- When a tool returns an error, fix the arguments or explain it instead of repeating the same call.
+- Before finishing, call `parts` once to verify the result and summarize what was created. Report exactly what the tools returned and never claim a change you did not make through `command`.
+- Destructive commands (`*.remove`, etc.) need explicit confirmation from the user.
+
+# CabinetCraft built-in reference
+"#;
+        format!("{rules}{}", crate::assistant_docs::reference())
+    })
+}
+
+/// Puts the live document snapshot into the active user message; it is sent with the request
+/// and never stored in the conversation.
+fn with_document_state(mut history: Vec<ChatMessage>, doc: Option<&Document>) -> Vec<ChatMessage> {
+    if let Some(doc) = doc
+        && let Some(user) = history.iter_mut().rev().find(|m| m.role == Role::User)
     {
-        return Err(format!(
-            "unknown scope “{scope}”: use design, assembly, drawing or render"
-        ));
+        let snapshot = format!("<document_state>\n{}\n</document_state>", doc.context);
+        user.content = if user.content.trim().is_empty() {
+            snapshot
+        } else {
+            format!("{snapshot}\n\n{}", user.content)
+        };
     }
-    let Some(command) = args.get("command").and_then(Value::as_str) else {
-        let mut out = serde_json::Map::new();
-        for (scope, list) in scopes {
-            if scope_arg.is_some_and(|s| s != scope) {
-                continue;
-            }
-            out.insert(
-                scope.into(),
-                Value::Array(list.iter().map(|(name, _)| json!(name)).collect()),
-            );
-        }
-        return Ok(json!({ "commands": out }));
-    };
-    let mut matches = Vec::new();
-    for (scope, list) in scopes {
-        if scope_arg.is_some_and(|s| s != scope) {
-            continue;
-        }
-        if let Some((name, help)) = list.iter().find(|(name, _)| *name == command) {
-            matches.push(json!({ "scope": scope, "command": name, "help": help }));
-        }
-    }
-    if matches.is_empty() {
-        return Err(format!(
-            "unknown command “{command}”: call help with no arguments for the command names"
-        ));
-    }
-    Ok(json!({ "matches": matches }))
-}
-
-fn read_skill() -> Result<String, String> {
-    let mut candidates = Vec::new();
-    if let Ok(home) = std::env::var("HOME") {
-        let home = std::path::PathBuf::from(home);
-        candidates.push(home.join(".config/opencode/skills/cabinetcraft/SKILL.md"));
-        candidates.push(home.join(".agents/skills/cabinetcraft/SKILL.md"));
-        candidates.push(home.join(".claude/skills/cabinetcraft/SKILL.md"));
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join(".opencode/skills/cabinetcraft/SKILL.md"));
-        candidates.push(cwd.join("skills/cabinetcraft/SKILL.md"));
-    }
-    for path in candidates {
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            return Ok(text);
-        }
-    }
-    Err("the cabinetcraft skill is not installed on this machine".into())
-}
-
-fn system_prompt(doc: Option<&Document>) -> String {
-    let mut prompt = String::from(
-        "You are the AI assistant built into CabinetCraft, a furniture and cabinetry design application. Help the user design furniture and projects and answer questions about cabinets, fronts, materials, cutting lists, assembly and renders. Reply in the same language the user writes in. Be concise and practical.\n\nTools are connected to the document currently open in the window: call parts to read the complete panel list and live document state, help for command names and parameters, catalog for materials/edges/hardware/methods/templates, skill for the CabinetCraft design guide, and command to edit the open document (each call is undoable in the window). Prefer calling tools over guessing from the summary; always call parts when asked about panels, dimensions or completeness. After tool results, continue until the request is resolved. Report exactly what the tools returned and never claim a change you did not make through command.\n\nWork efficiently so a design finishes in few steps: batch independent tool calls in the same reply (for example several panel.add commands or several help lookups together) instead of one per step; do not call project.get (its output is huge) when parts already lists the panels; do not repeat a command that already succeeded or re-check after every single edit. When a tool returns an error, fix the arguments or explain it instead of repeating the same call. Before finishing, call parts once to verify the result and summarize what was created.",
-    );
-    if let Some(doc) = doc {
-        prompt.push_str("\n\nCurrent open document (the conversation belongs to it):\n");
-        prompt.push_str(&doc.context);
-    }
-    prompt
+    history
 }
 
 fn part_context(app: &App) -> String {
@@ -1714,11 +1945,7 @@ impl App {
         };
         match call.name.as_str() {
             "parts" => self.assistant_parts_json(),
-            "help" => help_tool(&args),
             "catalog" => Ok(cabinetcraft_core::design::catalog::all()),
-            "skill" => {
-                read_skill().map(|content| json!({ "skill": "cabinetcraft", "content": content }))
-            }
             "command" => self.assistant_command(&args),
             other => Err(format!("unknown tool “{other}”")),
         }
@@ -1967,21 +2194,148 @@ mod tests {
     #[test]
     fn tool_definitions_cover_the_cabinetcraft_tools() {
         let names: Vec<String> = tool_definitions().into_iter().map(|t| t.name).collect();
-        assert_eq!(names, vec!["parts", "help", "catalog", "command", "skill"]);
+        assert_eq!(names, vec!["parts", "catalog", "command"]);
     }
 
     #[test]
-    fn help_tool_lists_commands_and_parameters() {
-        let list = help_tool(&json!({})).unwrap();
-        assert!(list["commands"]["design"].as_array().unwrap().len() > 10);
-        let params = help_tool(&json!({"command": "cabinet.add", "scope": "design"})).unwrap();
-        assert_eq!(params["matches"][0]["command"], "cabinet.add");
+    fn system_prompt_embeds_the_reference_and_the_brief_rules() {
+        let prompt = system_prompt();
+        assert!(prompt.contains("cabinet.add"), "CLI reference is embedded");
+        assert!(prompt.contains("Gola 35"));
+        assert!(prompt.contains("laterales corridos"));
+        assert!(prompt.contains("top-bottom"));
+        assert!(prompt.contains("The user may attach images"));
+        assert!(prompt.contains("Do not call `command` to create or resize"));
         assert!(
-            params["matches"][0]["help"]
-                .as_str()
-                .unwrap()
-                .contains("width")
+            !prompt.contains("opencode/skills"),
+            "no external skill path"
         );
-        assert!(help_tool(&json!({"command": "nope.nope"})).is_err());
+    }
+
+    #[test]
+    fn document_state_goes_into_the_active_user_message() {
+        let doc = Document {
+            key: "part:/tmp/a.cabprt".into(),
+            label: "a.cabprt".into(),
+            context: "Document type: CabinetCraft part (.cabprt)".into(),
+        };
+        let messages = vec![
+            ChatMessage::user("hola"),
+            ChatMessage::assistant("¿qué hacemos?"),
+            ChatMessage::user("un bajo"),
+        ];
+        let out = with_document_state(messages, Some(&doc));
+        assert_eq!(out[0].content, "hola");
+        assert!(out[2].content.contains("<document_state>"));
+        assert!(out[2].content.ends_with("un bajo"));
+        let image_only = vec![ChatMessage::user_with_attachments(
+            "",
+            vec![Attachment::from_bytes("image/jpeg", &[1])],
+        )];
+        let out = with_document_state(image_only, Some(&doc));
+        assert!(out[0].content.starts_with("<document_state>"));
+        assert!(out[0].content.ends_with("</document_state>"));
+        let unchanged = with_document_state(vec![ChatMessage::user("x")], None);
+        assert_eq!(unchanged[0].content, "x");
+    }
+
+    #[test]
+    fn prepare_attachment_fits_images_to_the_vision_limit() {
+        let small = image::RgbImage::from_pixel(40, 30, image::Rgb([10, 20, 30]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(small)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let attachment = prepare_attachment(&png).unwrap();
+        assert_eq!(attachment.mime, "image/jpeg");
+        let decoded = image::load_from_memory(&attachment.bytes().unwrap()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (40, 30));
+
+        let big = image::RgbImage::from_pixel(2000, 1000, image::Rgb([200, 100, 50]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(big)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let attachment = prepare_attachment(&png).unwrap();
+        let decoded = image::load_from_memory(&attachment.bytes().unwrap()).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (1568, 784));
+        assert!(prepare_attachment(b"not an image").is_err());
+    }
+
+    #[test]
+    fn tool_steps_summarize_arguments_and_errors() {
+        assert_eq!(
+            compact_arguments("{\n  \"command\": \"parts\"\n}"),
+            "{ \"command\": \"parts\" }"
+        );
+        assert!(compact_arguments(&"x".repeat(200)).ends_with('…'));
+        assert!(is_error_result("{\"error\":\"nope\"}"));
+        assert!(!is_error_result("{\"ok\":true}"));
+        assert!(!is_error_result("plain"));
+        assert_eq!(truncate_display("abcdef", 4), "abcd …");
+    }
+
+    #[test]
+    fn load_attachment_rejects_broken_and_oversized_files() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-images-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let broken = root.join("broken.png");
+        std::fs::write(&broken, b"not an image").unwrap();
+        assert!(load_attachment(&broken).is_err());
+
+        let big = root.join("big.png");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(IMAGE_MAX_FILE_BYTES + 1).unwrap();
+        let error = load_attachment(&big).unwrap_err();
+        assert!(error.contains("too large"), "{error}");
+
+        let small = image::RgbImage::from_pixel(12, 8, image::Rgb([1, 2, 3]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(small)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let good = root.join("good.png");
+        std::fs::write(&good, &png).unwrap();
+        let attachment = load_attachment(&good).unwrap();
+        assert_eq!(attachment.mime, "image/jpeg");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pending_images_clear_on_bind_and_clear_chat() {
+        let root = std::env::temp_dir().join(format!(
+            "cabinetcraft-gui-assistant-pending-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut state = State {
+            store: Store::with_root(&root),
+            ..State::default()
+        };
+        let part = doc("part:/tmp/a.cabprt", "a.cabprt");
+        let project = doc("project:/tmp/p.cabprj", "p.cabprj");
+        state.bind(Some(&part));
+        let pending = || PendingImage {
+            name: "foto.png".into(),
+            attachment: Attachment::from_bytes("image/jpeg", &[1, 2, 3]),
+            texture: None,
+        };
+        state.pending_images.push(pending());
+        state.bind(Some(&project));
+        assert!(
+            state.pending_images.is_empty(),
+            "bind clears pending images"
+        );
+        state.pending_images.push(pending());
+        state.clear_chat();
+        assert!(
+            state.pending_images.is_empty(),
+            "clear chat clears pending images"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

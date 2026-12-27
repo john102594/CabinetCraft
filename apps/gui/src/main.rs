@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 mod assistant;
+mod assistant_docs;
 mod catalog;
 mod chrome;
 mod connect;

@@ -9,10 +9,14 @@ picker and describe the piece or the kitchen.
 1. Reads everything once with the `catalog` tool: board materials, edge
    bandings, hardware, methods, mounts and furniture templates. Command
    parameters are looked up on demand with `help` (`help {command, scope}`).
-2. Interviews the user in Spanish with one `question` form: type, size, carcass,
-   fronts, opening (gola / handle / push), drawers, interior, mount, countertop,
-   client. It proposes the shop defaults for everything the customer does not
-   decide.
+2. Interviews the user in Spanish with one `question` form: type, size, carcass
+   material and priority (laterales corridos `sides` or superior e inferior
+   corridos `top-bottom`), fronts, opening (gola / handle / push), drawers,
+   interior, mount, countertop, client. It proposes the shop defaults for
+   everything the customer does not decide. It asks for missing dimensions,
+   door method and priority before building. Photos the user shares are visual
+   references (style, layout, proportions) combined with explicit sizes; they
+   never replace dimensions, method or priority.
 3. Repeats the brief and waits for an explicit confirmation before any write.
 4. Builds with the CabinetCraft MCP, runs `check` until it is empty, shows two
    pictures (closed and open) and iterates.
