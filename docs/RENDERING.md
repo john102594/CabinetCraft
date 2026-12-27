@@ -177,6 +177,38 @@ The core exporters live in `crates/dowel/src/scene_export.rs`, `gltf.rs` and `ob
 - **Textures and UVs**: mesh UVs are millimetres; both exporters write `vt` / `TEXCOORD_0 = uv_mm / texture_size_mm` (default tile 1000 × 1000 mm) with repeat wrapping. OBJ copies existing textures into `textures/` next to the `.obj` and writes relative `map_Kd textures/<file>`; a `<stem>.materials.json` manifest maps full material name → MTL key, colour (hex + linear), texture, tile size, finish, grain and also lists instances and objects. GLB embeds the texture bytes (and `.gltf` embeds the buffer as a base64 data URI), so moving the export folder keeps every reference working.
 - **Instance survival**: `Job::assembly` keeps the project document alongside the flattened cut/part view, so exports from the CLI, MCP and GUI do not lose instance identity or placement.
 
+## Bloodshot sidecar (still PNG + video MP4)
+
+`crates/dowel/src/blood.rs` is the external path-tracer bridge. It exports the scene with the #7
+GLB exporter (textures embedded) into a per-job scratch folder, runs the configured Bloodshot
+worker, parses its JSON summary, copies the result to the requested output and removes the scratch
+folder on success, failure or cancellation. There is no silent fallback to the three-d helper.
+
+### Configuration
+
+- environment: `CABINETCRAFT_BLOODSHOT` — a worker binary or wrapper script (optional arguments may follow the path in the string);
+- `~/.config/cabinetcraft/settings.json` (or `%APPDATA%\cabinetcraft`, `CABINETCRAFT_CONFIG_DIR`): `{"render": {"blood": {"command": "/path/to/blood-worker"}}}` (the flat key `render.blood.command` is also accepted; the GUI Render settings window edits the nested value).
+The environment variable wins. Missing configuration fails with an error naming both keys.
+
+### Worker CLI contract
+
+```
+<worker> still --scene <file.glb> --out <file.png> --width W --height H --view three_quarter|front [--open] [--samples N]
+<worker> video --scene <file.glb> --out <file.mp4> --width W --height H --duration S --fps N --view ... --move orbit|turntable|crane|static [--open] [--samples N]
+```
+
+The worker writes the picture/video to `--out` and prints a JSON summary on stdout (the last JSON
+object line is used; other log lines may precede it). Recognized fields: `renderer` (default
+`"bloodshot"`), `width`, `height`, `duration_ms`. A non-zero exit fails the render and reports
+the stderr summary. The worker is never bundled or downloaded by this repository.
+
+### Adapters
+
+- CLI: `cabinetcraft blood <model> -o out.png|out.mp4 [--video] [--width W] [--height H] [--view three_quarter|front] [--open] [--samples N] [--duration S] [--fps N] [--move orbit|turntable|crane|static]`. The video mode is inferred from `.mp4` output or `--video`.
+- MCP: `render_blood` (inline PNG or `return: "path"`) and `render_blood_video` (JSON metadata with `path`, `renderer`, `width`, `height`, `duration_ms`, `duration`, `fps`, `move`), both with `source` for a saved file or on the open document.
+- GUI: **File → Export → Render with Blood (PNG)…** and **Animar con Blood…** open a dialog (output path, resolution, view, open doors, samples, duration, fps, camera move). The job runs in the background with progress and Cancel; the output path is reported when done.
+- Reuse of `.cabredr`: its source, width/height, opening state and camera select the defaults. The worker's two view presets are chosen from the camera (straight-on front within 10° of yaw/pitch 0, otherwise three-quarter); the render document's look preset is not a worker argument (Bloodshot uses its own look).
+
 ## Phase 1 — Blender sidecar
 
 1. Export the scene as **glTF/GLB** (preferred) or OBJ + MTL (both exporters are implemented; see Scene export above).

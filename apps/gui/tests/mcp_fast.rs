@@ -15,13 +15,21 @@ struct Client {
 
 impl Client {
     fn start(config: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_cabinetcraft"))
+        Self::start_with(config, &[])
+    }
+
+    fn start_with(config: &Path, envs: &[(&str, &str)]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_cabinetcraft"));
+        command
             .arg("mcp")
             .env("CABINETCRAFT_CONFIG_DIR", config)
+            .env_remove("CABINETCRAFT_BLOODSHOT")
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("the server starts");
+            .stdout(Stdio::piped());
+        for (key, value) in envs {
+            command.env(key, value);
+        }
+        let mut child = command.spawn().expect("the server starts");
         let stdin = child.stdin.take().unwrap();
         let out = BufReader::new(child.stdout.take().unwrap());
         let mut c = Client {
@@ -501,5 +509,134 @@ fn command_batches_dry_run_and_summary() {
     let parts = json_text(&c.ok("assembly_parts", json!({"summary": true})));
     assert_eq!(parts["instances"], 2);
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(unix)]
+fn blood_stub(dir: &Path, log: &Path, copy: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("stub-bloodshot.sh");
+    let script = format!(
+        r#"#!/bin/sh
+printf '%s\n' "$@" > '{}'
+SCENE=''
+OUT=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scene) SCENE="$2"; shift 2 ;;
+    --out) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cp "$SCENE" '{}'
+printf '{{"renderer":"bloodshot-stub","width":640,"height":480,"duration_ms":321}}\n'
+printf 'blood-output' > "$OUT"
+"#,
+        log.display(),
+        copy.display()
+    );
+    std::fs::write(&path, script).unwrap();
+    let mut perms = std::fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&path, perms).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[test]
+fn render_blood_tools_use_the_stub_worker_and_report_missing_configuration() {
+    let dir = scratch("blood");
+    let config = dir.join("config");
+    library(&config);
+    let log = dir.join("args.log");
+    let copy = dir.join("worker.glb");
+    let worker = blood_stub(&dir, &log, &copy);
+
+    let mut c = Client::start_with(
+        &config,
+        &[("CABINETCRAFT_BLOODSHOT", worker.to_str().unwrap())],
+    );
+    let tools = c.tools();
+    assert!(tools.iter().any(|t| t == "render_blood"), "{tools:?}");
+    assert!(tools.iter().any(|t| t == "render_blood_video"), "{tools:?}");
+
+    let part = dir.join("base.cabprt");
+    c.ok(
+        "template_build",
+        json!({"template": "base_doors", "path": part, "material": "Test Board"}),
+    );
+    let png = dir.join("still.png");
+    let text = c.ok(
+        "render_blood",
+        json!({"source": part, "path": png, "width": 800, "height": 500, "view": "front", "open": true, "samples": 32, "return": "path"}),
+    );
+    assert!(text.starts_with("Render:"), "{text}");
+    assert_eq!(std::fs::read(&png).unwrap(), b"blood-output");
+    let args = std::fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(args[0], "still");
+    let value = |flag: &str| {
+        let i = args.iter().position(|a| *a == flag).unwrap();
+        args[i + 1]
+    };
+    assert_eq!(value("--width"), "800");
+    assert_eq!(value("--height"), "500");
+    assert_eq!(value("--view"), "front");
+    assert_eq!(value("--samples"), "32");
+    assert!(args.contains(&"--open"));
+    assert_eq!(&std::fs::read(&copy).unwrap()[..4], b"glTF");
+
+    let mp4 = dir.join("film.mp4");
+    let meta = c.ok(
+        "render_blood_video",
+        json!({"source": part, "path": mp4, "width": 640, "height": 360, "duration": 3.5, "fps": 24, "move": "turntable", "samples": 8}),
+    );
+    let meta = json_text(&meta);
+    assert_eq!(meta["renderer"], "bloodshot-stub");
+    assert_eq!(meta["width"], 640);
+    assert_eq!(meta["height"], 480);
+    assert_eq!(meta["duration_ms"], 321);
+    assert_eq!(meta["duration"], 3.5);
+    assert_eq!(meta["fps"], 24);
+    assert_eq!(meta["move"], "turntable");
+    assert_eq!(meta["path"], mp4.display().to_string());
+    let args = std::fs::read_to_string(&log).unwrap();
+    let args: Vec<&str> = args.lines().collect();
+    assert_eq!(args[0], "video");
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--move").unwrap() + 1],
+        "turntable"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--duration").unwrap() + 1],
+        "3.5"
+    );
+    assert_eq!(
+        args[args.iter().position(|a| *a == "--fps").unwrap() + 1],
+        "24"
+    );
+    assert_eq!(std::fs::read(&mp4).unwrap(), b"blood-output");
+
+    // On an open project document the shared render_blood tool uses its saved path.
+    let prj = dir.join("kitchen.cabprj");
+    c.ok(
+        "project_build",
+        json!({"path": prj, "name": "Kitchen", "items": [{"path": part, "name": "Base"}]}),
+    );
+    c.ok("assembly_open", json!({"path": prj}));
+    let open_png = dir.join("open-project.png");
+    let text = c.ok("render_blood", json!({"path": open_png, "return": "path"}));
+    assert!(text.starts_with("Render:"), "{text}");
+    assert_eq!(std::fs::read(&open_png).unwrap(), b"blood-output");
+
+    // Without configuration the tool fails clearly, naming the env var and setting.
+    let bare = dir.join("bare-config");
+    std::fs::create_dir_all(&bare).unwrap();
+    let mut missing = Client::start(&bare);
+    let err = missing.call("render_blood", json!({"source": part, "path": png}));
+    assert_eq!(err["isError"], true, "{err}");
+    let text = err["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("CABINETCRAFT_BLOODSHOT"), "{text}");
+    assert!(text.contains("render.blood.command"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -98,6 +98,16 @@ pub struct RenderSettings {
     pub custom_angle: bool,
     pub yaw: f32,
     pub pitch: f32,
+    /// External Bloodshot render sidecar (settings.json render.blood.command).
+    pub blood: BloodSettings,
+}
+
+/// Bloodshot sidecar configuration kept in settings.json under render → blood.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct BloodSettings {
+    /// Worker binary or wrapper script command; empty uses CABINETCRAFT_BLOODSHOT.
+    pub command: String,
 }
 
 impl Default for RenderSettings {
@@ -111,6 +121,7 @@ impl Default for RenderSettings {
             custom_angle: false,
             yaw: 38.0,
             pitch: 22.0,
+            blood: BloodSettings::default(),
         }
     }
 }

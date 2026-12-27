@@ -41,6 +41,12 @@ Your own parts:
   cabinetcraft obj <model> [-o model.obj]               3D model for visualisation (OBJ + MTL + textures + manifest, mm)
   cabinetcraft gltf <model> [-o model.glb|model.gltf]   glTF 2.0 scene for PBR rendering (GLB by default; .gltf embeds data)
   cabinetcraft glb <model> [-o model.glb]               binary glTF 2.0 (GLB) scene for PBR rendering
+  cabinetcraft blood <model> -o out.png|out.mp4 [--video] [--width W] [--height H]
+                        [--view three_quarter|front] [--open] [--samples N]
+                        [--duration S] [--fps N] [--move orbit|turntable|crane|static]
+                                                        render with the external Bloodshot worker
+                                                        (CABINETCRAFT_BLOODSHOT or settings.json render.blood.command;
+                                                        a .cabredr supplies source, size, view and opening)
   cabinetcraft render <part.cabprt> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
                                                         PNG render (three-d); the cabinetcraft-render helper sits next to the program
@@ -102,6 +108,7 @@ pub fn is_command(name: &str) -> bool {
             | "obj"
             | "gltf"
             | "glb"
+            | "blood"
             | "render"
             | "script"
             | "check"
@@ -321,6 +328,90 @@ fn run(args: &[String]) -> Result<(), String> {
             let data = cabinetcraft_core::document::pdf(&job, &options)?;
             cabinetcraft_core::write(&out, data).map_err(|e| format!("{}: {e}", out.display()))?;
             println!("→ {}", out.display());
+            return Ok(());
+        }
+        "blood" => {
+            let defaults = cabinetcraft_core::blood::RenderDefaults::from_source(Path::new(path))?;
+            let video_flag = args.iter().any(|a| a == "--video")
+                || opt(args, "-o").is_some_and(|o| {
+                    Path::new(o)
+                        .extension()
+                        .is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+                });
+            let out = opt(args, "-o").map(PathBuf::from).unwrap_or_else(|| {
+                Path::new(path).with_extension(if video_flag { "mp4" } else { "png" })
+            });
+            let width = match opt(args, "--width") {
+                Some(v) => v
+                    .parse::<u32>()
+                    .map_err(|_| t(format!("--width: not a number “{v}”")))?,
+                None => defaults.width,
+            };
+            let height = match opt(args, "--height") {
+                Some(v) => v
+                    .parse::<u32>()
+                    .map_err(|_| t(format!("--height: not a number “{v}”")))?,
+                None => defaults.height,
+            };
+            let view = match opt(args, "--view") {
+                Some(v) => cabinetcraft_core::blood::BloodView::parse(v)
+                    .map_err(|e| t(format!("--view: {e}")))?,
+                None => defaults.view,
+            };
+            let open = defaults.open || args.iter().any(|a| a == "--open");
+            let samples = match opt(args, "--samples") {
+                Some(v) => Some(
+                    v.parse::<u32>()
+                        .map_err(|_| t(format!("--samples: not a number “{v}”")))?,
+                ),
+                None => None,
+            };
+            let video = if video_flag {
+                let duration = match opt(args, "--duration") {
+                    Some(v) => v
+                        .replace(',', ".")
+                        .parse::<f64>()
+                        .map_err(|_| t(format!("--duration: not a number “{v}”")))?,
+                    None => 5.0,
+                };
+                let fps = match opt(args, "--fps") {
+                    Some(v) => v
+                        .parse::<u32>()
+                        .map_err(|_| t(format!("--fps: not a number “{v}”")))?,
+                    None => 30,
+                };
+                let movement = match opt(args, "--move") {
+                    Some(v) => cabinetcraft_core::blood::BloodMove::parse(v)
+                        .map_err(|e| t(format!("--move: {e}")))?,
+                    None => cabinetcraft_core::blood::BloodMove::Orbit,
+                };
+                Some(cabinetcraft_core::blood::VideoOptions {
+                    duration,
+                    fps,
+                    movement,
+                })
+            } else {
+                None
+            };
+            let request = cabinetcraft_core::blood::RenderRequest {
+                source: defaults.source,
+                output: out.clone(),
+                width,
+                height,
+                view,
+                open,
+                samples,
+                video,
+            };
+            let result = cabinetcraft_core::blood::render(&request)?;
+            println!("→ {}", out.display());
+            println!(
+                "{}",
+                t(format!(
+                    "Bloodshot ({}): {} × {}, {} ms",
+                    result.renderer, result.width, result.height, result.duration_ms
+                ))
+            );
             return Ok(());
         }
         "render" => {
