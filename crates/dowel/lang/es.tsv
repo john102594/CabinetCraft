@@ -1616,3 +1616,9 @@ Keep current	Mantener como está
 Preview	Vista previa
 snap corner {} = {}	esquina {} = {}
 Half overlay	Media superpuesta
+Drawers per space	Cajones por espacio
+Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel; the fronts share the space automatically	Cada pila vive en un espacio: desde el piso del cuerpo o un estante hasta el siguiente estante de su sección, o hasta el techo; los frentes se reparten el espacio automáticamente
+Auto heights	Alturas automáticas
+Reset the fronts of this space to equal automatic heights	Restablecer los frentes de este espacio a alturas automáticas iguales
+Changing one drawer front rescales the other fronts of its space	Al cambiar un frente de cajón se reajustan los otros frentes de su espacio
+The drawer fronts share the height of the opening automatically	Los frentes de cajón se reparten el alto del hueco automáticamente

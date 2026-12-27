@@ -318,6 +318,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "{at, material, heights: [fronts, bottom up; 0 — auto, sharing the rest of the opening], mount?: overlay|half|inset, gap?: 2, depth?: runner length, bottom?: bottom material, edge?} → {block id}. Drawers into an opening: boxes, fronts, runners with drilling in the sides",
     ),
     (
+        "front.resize",
+        "{cabinet, front: generated front number (0-based: drawer fronts bottom up, then doors), height} → {heights, space}. A drawer front takes the height and the other fronts of its space are rescaled proportionally so the stack keeps its height; the drawer boxes follow",
+    ),
+    (
         "sliding_door.add",
         "{at?: [x, y] a point in the opening in the front view | position?: [x,y,z] of the opening's bottom-left-front corner, opening_w, opening_h, material, n?: 2, overlap?: 50, tracks?: 2, top_track_h?: 40, bottom_guide_h?: 20, top_clearance?: 10, bottom_clearance?: 10, side_clearance?: 10, edge?, hardware_kit?} → {id, leaf, track_len, warnings}. Sliding leaves in front of an opening; `cabinet` may replace at/opening fields",
     ),
@@ -1504,6 +1508,12 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "door.add" => return fronts::door(pr, p),
         "drawers.add" => return fronts::drawers(pr, p),
+        "front.resize" => {
+            let cabinet = idx(p, "cabinet")? as u32;
+            let front = idx(p, "front")?;
+            let height = f(p, "height")?;
+            return fronts::resize_drawer(pr, cabinet, front, height);
+        }
         "sliding_door.add"
         | "sliding_door.set"
         | "sliding_door.remove"

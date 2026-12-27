@@ -2681,6 +2681,102 @@ fn materials_and_edges_are_replaced() {
     );
 }
 
+/// Resizing one drawer front rescales the other fronts of its space and keeps the stack height;
+/// doors are not drawer fronts and are refused.
+#[test]
+fn resizing_a_drawer_front_reflows_the_other_fronts() {
+    let mut s = Session::new(Project::new("Drawer reflow"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 800, "depth": 560, "material": "Board",
+                "plinth": 0, "drawers": [0.0, 0.0, 0.0]
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let before = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert_eq!(before.len(), 3);
+    assert!(before.iter().all(|f| f.kind == FrontKind::Drawer));
+    let total: f64 = before.iter().map(|f| f.h).sum();
+    let gap_before = before[1].y - (before[0].y + before[0].h);
+    let out = s
+        .execute(
+            "front.resize",
+            &json!({"cabinet": id, "front": 0, "height": 300.0}),
+        )
+        .unwrap();
+    let heights: Vec<f64> = out["heights"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    assert_eq!(heights.len(), 3);
+    assert!((heights[0] - 300.0).abs() < 1e-6);
+    assert!((heights.iter().sum::<f64>() - total).abs() < 1e-6);
+    let after = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert!((after[0].h - 300.0).abs() < 1e-6);
+    assert!(
+        (after.iter().map(|f| f.h).sum::<f64>() - total).abs() < 1e-6,
+        "the stack keeps its height"
+    );
+    let gap_after = after[1].y - (after[0].y + after[0].h);
+    assert!(
+        (gap_before - gap_after).abs() < 1e-6,
+        "same gap between fronts"
+    );
+    assert!(
+        (after[1].h - after[2].h).abs() < 1e-6,
+        "the other two share the rest equally"
+    );
+    assert!(s.project.cabinets[0].drawers.is_empty());
+    assert_eq!(s.project.cabinets[0].drawer_spaces.len(), 1);
+    // Resize the top front down: the other two grow and the stack height stays.
+    s.execute(
+        "front.resize",
+        &json!({"cabinet": id, "front": 2, "height": 180.0}),
+    )
+    .unwrap();
+    let after = fronts::list(&s.project, &s.project.cabinets[0]).unwrap();
+    assert!((after[2].h - 180.0).abs() < 1e-6);
+    assert!((after.iter().map(|f| f.h).sum::<f64>() - total).abs() < 1e-6);
+    // A door is not a drawer front.
+    let door_cab = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 800, "depth": 560, "material": "Board", "doors": 1
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let door_index = fronts::list(
+        &s.project,
+        s.project
+            .cabinets
+            .iter()
+            .find(|c| c.id == door_cab)
+            .unwrap(),
+    )
+    .unwrap()
+    .iter()
+    .position(|f| f.kind == FrontKind::Door)
+    .unwrap();
+    let err = s
+        .execute(
+            "front.resize",
+            &json!({"cabinet": door_cab, "front": door_index, "height": 700.0}),
+        )
+        .unwrap_err();
+    assert!(err.contains("not a drawer front"), "{err}");
+}
+
 /// Drawer fronts with height 0 ("Auto") share the free height in whole mm, the remainder going to the top one.
 #[test]
 fn auto_drawer_fronts() {

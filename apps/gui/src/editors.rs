@@ -1254,17 +1254,18 @@ pub fn cabinet_editor_at(
             }
         }
     });
-    ui.label(crate::i18n::t(
-        "Drawers (front heights from the bottom up, mm):",
-    ))
-    .on_hover_text(crate::i18n::t(
-        "Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel",
-    ));
-    // One stack per space: the drawer list is edited on its own space, not on the whole cabinet.
+    ui.label(crate::i18n::t("Drawers per space")).on_hover_text(
+        crate::i18n::t(
+            "Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel; the fronts share the space automatically",
+        ),
+    );
+    // One stack per space: choose how many drawers it holds; their heights rescale automatically.
     let mut spaces = c.spaces();
     let mut spaces_dirty = false;
     let t = project.material(&c.material).map_or(18.0, |m| m.thickness);
-    for j in 0..spaces.len() {
+    let mut j = 0;
+    while j < spaces.len() {
+        let mut remove_space = false;
         ui.horizontal(|ui| {
             ui.strong(format!("{} {}", crate::i18n::t("Space"), j + 1));
             if !c.partitions.is_empty() {
@@ -1292,67 +1293,45 @@ pub fn cabinet_editor_at(
                 spaces[j].bottom = bottom;
                 spaces_dirty = true;
             }
-            if ui.small_button(crate::i18n::t("delete")).clicked() {
-                spaces.remove(j);
+            crate::editors::field_label(ui, "Drawers");
+            let count = spaces[j].heights.len();
+            let mut next = count as u32;
+            let r = ui.add(egui::DragValue::new(&mut next).range(1..=20).speed(1.0));
+            let r = crate::editors::named(
+                ui,
+                r,
+                format!(
+                    "{} {} {}",
+                    crate::i18n::t("Drawers"),
+                    crate::i18n::t("Space"),
+                    j + 1
+                ),
+            );
+            if r.changed() && next as usize != count {
+                spaces[j].heights = drawer_heights(&spaces[j].heights, next as usize, c.doors > 0);
                 spaces_dirty = true;
             }
+            if ui.small_button(crate::i18n::t("delete")).clicked() {
+                remove_space = true;
+            }
         });
-        if spaces_dirty && j >= spaces.len() {
-            break;
+        if remove_space {
+            spaces.remove(j);
+            spaces_dirty = true;
+            continue;
         }
-        let n = spaces[j].heights.len();
-        for i in 0..n {
-            ui.horizontal(|ui| {
-                // "Auto" (height 0): the auto fronts share the rest of the space.
-                let hf = spaces[j].heights[i];
-                let mut auto = hf == 0.0;
-                if ui
-                    .checkbox(&mut auto, crate::i18n::t("auto"))
-                    .on_hover_text(crate::i18n::t(
-                        "Auto fronts share the rest of the space equally (a cabinet without doors)",
-                    ))
-                    .changed()
-                {
-                    spaces[j].heights[i] = if auto { 0.0 } else { 140.0 };
-                    spaces_dirty = true;
-                }
-                let mut v = hf;
-                if !auto {
-                    let r = crate::expr::add(ui, &mut v, |d| {
-                        d.range(100.0..=1000.0).suffix(crate::i18n::t(" mm"))
-                    });
-                    let r = crate::editors::named(
-                        ui,
-                        r,
-                        format!(
-                            "{} {} {} {}",
-                            crate::i18n::t("Space"),
-                            j + 1,
-                            "frente",
-                            i + 1
-                        ),
-                    );
-                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != hf {
-                        spaces[j].heights[i] = v;
-                        spaces_dirty = true;
-                    }
-                }
-                if ui.small_button(crate::i18n::t("delete")).clicked() {
-                    spaces[j].heights.remove(i);
-                    spaces_dirty = true;
-                }
-            });
-        }
-        let add_front = ui.small_button(crate::i18n::t("+ Front"));
-        let add_front = crate::editors::named(
-            ui,
-            add_front,
-            format!("{} {} {}", crate::i18n::t("+ Front"), "hueco", j + 1),
-        );
-        if add_front.clicked() {
-            spaces[j].heights.push(280.0);
+        if spaces[j].heights.iter().any(|&h| h != 0.0)
+            && ui
+                .small_button(crate::i18n::t("Auto heights"))
+                .on_hover_text(crate::i18n::t(
+                    "Reset the fronts of this space to equal automatic heights",
+                ))
+                .clicked()
+        {
+            spaces[j].heights = vec![0.0; spaces[j].heights.len()];
             spaces_dirty = true;
         }
+        j += 1;
     }
     if ui.button(crate::i18n::t("+ Drawers in a space")).clicked() {
         // A new space goes above the highest shelf of the section, or at the bottom.
@@ -1366,45 +1345,9 @@ pub fn cabinet_editor_at(
         spaces.push(design::DrawerSpace {
             section: 0,
             bottom,
-            heights: vec![140.0],
+            heights: if c.doors > 0 { vec![300.0] } else { vec![0.0] },
         });
         spaces_dirty = true;
-    }
-    // Quick edit: every space on one line, "floor:heights; floor:heights" with heights comma
-    // separated, e.g. "554:150; 0:250,250". Typing a whole layout is faster than the rows above.
-    let text_id = egui::Id::new(("spaces_text", id));
-    let current = spaces
-        .iter()
-        .map(|s| {
-            let heights: Vec<String> = s
-                .heights
-                .iter()
-                .map(|h| format!("{}", h.round() as i64))
-                .collect();
-            format!("{}:{}", s.bottom.round() as i64, heights.join(","))
-        })
-        .collect::<Vec<_>>()
-        .join("; ");
-    let mut draft = ui
-        .data_mut(|d| d.get_temp::<String>(text_id))
-        .unwrap_or_else(|| current.clone());
-    let edit = egui::TextEdit::singleline(&mut draft)
-        .id(text_id.with("edit"))
-        .desired_width(320.0)
-        .hint_text("554x150 0x250x250");
-    let r = ui.add(edit);
-    let r = crate::editors::named(ui, r, "Espacios (piso x alturas)");
-    if r.has_focus() {
-        ui.data_mut(|d| d.insert_temp(text_id, draft.clone()));
-    }
-    if r.lost_focus() {
-        ui.data_mut(|d| d.remove::<String>(text_id));
-        if let Some(next) = parse_spaces(&draft, c) {
-            cmds.push((
-                "cabinet.set",
-                json!({ "id": id, "drawer_spaces": next, "drawers": [] }),
-            ));
-        }
     }
     if spaces_dirty {
         // The explicit spaces replace the legacy single stack.
@@ -1419,39 +1362,20 @@ pub fn cabinet_editor_at(
     }
 }
 
-/// Parses the one-line space layout into spaces of the section 0: groups separated by spaces, the
-/// numbers of a group by "x", the floor first — "554x150 0x250x250". Letters and digits only, so the
-/// line does not depend on the keyboard layout.
-fn parse_spaces(text: &str, c: &design::Cabinet) -> Option<Vec<design::DrawerSpace>> {
-    let mut out = Vec::new();
-    for part in text.split_whitespace() {
-        let mut nums = part
-            .split(['x', 'X'])
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .map(str::parse::<f64>);
-        let bottom = nums.next()?.ok()?;
-        if !(0.0..=c.height).contains(&bottom) {
-            return None;
-        }
-        let mut hs = Vec::new();
-        for h in nums {
-            let v = h.ok()?;
-            if !(0.0..=c.height).contains(&v) {
-                return None;
-            }
-            hs.push(v);
-        }
-        if hs.is_empty() {
-            return None;
-        }
-        out.push(design::DrawerSpace {
-            section: 0,
-            bottom,
-            heights: hs,
-        });
+/// Front heights when a space changes to `count` drawers: automatic equal heights (0) when the
+/// cabinet has no doors; with doors they share the current total (or 300 mm for a new stack), since
+/// auto fronts only fill a cabinet without doors.
+fn drawer_heights(old: &[f64], count: usize, doors: bool) -> Vec<f64> {
+    if !doors {
+        return vec![0.0; count];
     }
-    (!out.is_empty()).then_some(out)
+    let total = if old.is_empty() || old.iter().any(|&h| h <= 0.0) {
+        300.0
+    } else {
+        old.iter().sum::<f64>()
+    };
+    let each = ((total / count as f64) * 10.0).round() / 10.0;
+    vec![each; count]
 }
 
 /// The front shown in the properties panel: a newly selected front from the 3D view wins once, then the row
@@ -1535,6 +1459,7 @@ fn front_section(
             ..Default::default()
         });
     let (mut changed, mut reset) = (false, false);
+    let mut resized_drawer: Option<f64> = None;
     props(ui, ("cab_front", c.id), |ui| {
         caption(ui, "Width");
         ui.horizontal(|ui| {
@@ -1564,31 +1489,45 @@ fn front_section(
         });
         ui.end_row();
         caption(ui, "Height");
-        ui.horizontal(|ui| {
-            let mut on = entry.height.is_some();
-            let resp = ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t(
-                "A height of its own instead of the generated one",
+        if f.kind == design::FrontKind::Drawer {
+            // A drawer height belongs to its stack: the other fronts of the space rescale to fit.
+            let mut v = f.h;
+            let r = crate::expr::add(ui, &mut v, |d| {
+                d.range(100.0..=c.height).suffix(crate::i18n::t(" mm"))
+            });
+            let r = r.on_hover_text(crate::i18n::t(
+                "Changing one drawer front rescales the other fronts of its space",
             ));
-            if labelled(ui, resp).changed() {
-                entry.height = on.then_some(f.h);
-                changed = true;
+            if (r.drag_stopped() || (r.changed() && !r.dragged())) && (v - f.h).abs() > 1e-9 {
+                resized_drawer = Some(v);
             }
-            match entry.height {
-                Some(h) => {
-                    let mut v = h;
-                    let r = crate::expr::add(ui, &mut v, |d| {
-                        d.range(1.0..=c.height).suffix(crate::i18n::t(" mm"))
-                    });
-                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != h {
-                        entry.height = Some(v);
-                        changed = true;
+        } else {
+            ui.horizontal(|ui| {
+                let mut on = entry.height.is_some();
+                let resp = ui.checkbox(&mut on, "").on_hover_text(crate::i18n::t(
+                    "A height of its own instead of the generated one",
+                ));
+                if labelled(ui, resp).changed() {
+                    entry.height = on.then_some(f.h);
+                    changed = true;
+                }
+                match entry.height {
+                    Some(h) => {
+                        let mut v = h;
+                        let r = crate::expr::add(ui, &mut v, |d| {
+                            d.range(1.0..=c.height).suffix(crate::i18n::t(" mm"))
+                        });
+                        if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != h {
+                            entry.height = Some(v);
+                            changed = true;
+                        }
+                    }
+                    None => {
+                        ui.weak(format!("{} mm", crate::num(f.h)));
                     }
                 }
-                None => {
-                    ui.weak(format!("{} mm", crate::num(f.h)));
-                }
-            }
-        });
+            });
+        }
         ui.end_row();
         caption(ui, "Offset X");
         let dx = entry.x.unwrap_or(0.0);
@@ -1619,6 +1558,12 @@ fn front_section(
         }
         list.sort_by_key(|o| o.index);
         cmds.push(("cabinet.set", json!({ "id": c.id, "fronts": list })));
+    }
+    if let Some(height) = resized_drawer {
+        cmds.push((
+            "front.resize",
+            json!({ "cabinet": c.id, "front": next, "height": height }),
+        ));
     }
 }
 
@@ -1809,9 +1754,16 @@ pub fn contour_view(
 
 #[cfg(test)]
 mod tests {
-    use super::remove_drawer;
+    use super::{drawer_heights, remove_drawer};
     use cabinetcraft_core::design::{self, Project, Session};
     use serde_json::json;
+
+    #[test]
+    fn changing_the_drawer_count_rescales_the_heights() {
+        assert_eq!(drawer_heights(&[0.0; 3], 5, false), vec![0.0; 5]);
+        assert_eq!(drawer_heights(&[150.0, 150.0], 3, true), vec![100.0; 3]);
+        assert_eq!(drawer_heights(&[], 2, true), vec![150.0; 2]);
+    }
 
     #[test]
     fn removing_a_drawer_keeps_the_other_drawer_ids() {

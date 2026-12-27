@@ -116,6 +116,7 @@ impl App {
         std::mem::swap(&mut self.card, &mut doc.card);
         std::mem::swap(&mut self.dirty, &mut doc.dirty);
         std::mem::swap(&mut self.hidden, &mut doc.hidden);
+        self.object_sel = None;
     }
 
     /// Make document `i` active (in `docs` the active one is a placeholder in its slot).

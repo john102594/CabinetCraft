@@ -45,7 +45,7 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 - **Several projects.** Each project is a tab under the menu. “+” or “New” opens a new tab, so does opening a file. “*” after the name means unsaved changes; closing the tab or the whole window asks about each unsaved project: save, don't save, or cancel (the window stays open).
 - **Material texture.** “Project” → “Choose…” at a material (or in the new material form): an image library by folders with previews and search. Add your folders with “+ Add folder…”. “by article” finds the Baltlaminat image by the material article. See it in the 3D “Textured” mode.
 - **The grid** in 3D is infinite and its spacing grows when you zoom out. Toggle it with F7 or the grid icon at the bottom right; spacing and major lines — the gear or “Edit → Settings…”, which also has the program language (English by default; Spanish and Russian too) and the **interface scale** (75–200%: the whole window larger or smaller). New parts and cabinets get names in the chosen language.
-- **Drawer front height “auto”:** the “auto” checkbox in a cabinet's drawer list, or `0` / `auto` in the “Drawers into an opening” heights (e.g. `140 auto auto`). Auto fronts share the free height (of the opening, or of a cabinet front without doors) equally in whole mm; the rounding remainder goes to the top one.
+- **Drawers per space:** in Properties → Cabinet, choose how many drawers each space holds; they share the space height automatically (with doors, the stack keeps its total and splits it equally). In the **Fronts** editor, changing one drawer front height rescales the other fronts of its space. In “Drawers into an opening”, the **Drawers** field chooses the count and the fronts share the opening height automatically; `0` / `auto` still means automatic in commands (`front.resize` resizes one front and reflows its stack).
 - **The 3D grid** lies on the floor and moves to a wall only when you look almost level with the floor (the Front and Left views); zooming out goes 10 → 20 → 50 → 100 mm.
 
 ## Libraries
@@ -62,7 +62,7 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 
 ## Model structure
 
-- The item tree: cabinets (inside — “Carcass”, “Back panels”, “Doors”, “Drawers”), groups (blocks) and free panels. Click a part to select it, a group name to select the whole group.
+- The item tree: cabinets (inside — “Carcass”, “Back panels”, “Doors”, “Drawers”), groups (blocks) and free panels. Click a part to select it; click a cabinet, corner unit or countertop name to edit its properties (dimensions, method, shelves, drawers…) in the Properties panel; a block name selects the whole block.
 - **The eye** on a row hides or shows a part or a whole group in 3D (hidden parts stay in the parts table and cutting). “Show hidden” brings everything back.
 - **Moving between groups:** drag the row of a part, group or hardware onto another group's name and it moves there (it stays where it is in space). While dragging, a place at the bottom of the list takes it out to the top level. Cabinet parts don't move — explode the cabinet first. Ctrl+Z undoes it.
 - **Group** puts the selection into a group that moves and copies as one. Right-click a group to rename or ungroup it.

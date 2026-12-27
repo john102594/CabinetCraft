@@ -490,7 +490,7 @@ impl App {
             edge,
             gap: prev.as_ref().map_or(2.0, |f| f.gap),
             mount: prev.as_ref().map_or("overlay", |f| f.mount),
-            heights: prev.map_or_else(|| "140 280 280".into(), |f| f.heights),
+            drawer_count: prev.as_ref().map_or(3, |f| f.drawer_count),
         });
         self.show_3d_front(false);
     }
@@ -1011,11 +1011,14 @@ impl App {
                     }
                 });
                 ui.end_row();
-                crate::editors::caption(ui, "Fronts, mm");
+                crate::editors::caption(ui, "Drawers").on_hover_text(crate::i18n::t(
+                    "The drawer fronts share the height of the opening automatically",
+                ));
                 let field = ui.add(
-                    egui::TextEdit::singleline(&mut t.heights).desired_width(120.0),
-                )
-                .on_hover_text(crate::i18n::t("Front heights from the bottom up, separated by spaces; 0 or “auto” — the auto fronts share the rest of the opening"));
+                    egui::DragValue::new(&mut t.drawer_count)
+                        .range(1..=20)
+                        .speed(1.0),
+                );
                 crate::editors::labelled(ui, field);
                 ui.end_row();
                 return;

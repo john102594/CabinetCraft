@@ -1515,3 +1515,9 @@ Keep current	Оставить как есть
 Preview	Предпросмотр
 snap corner {} = {}	угол {} = {}
 Half overlay	Полунакладная
+Drawers per space	Ящики в отделении
+Each stack lives in a space: from the carcass floor or a shelf up to the next shelf of its section, or to the top panel; the fronts share the space automatically	Каждая стопка занимает отделение: от дна корпуса или полки до следующей полки своей секции или до крышки; фасады делят отделение автоматически
+Auto heights	Автовысоты
+Reset the fronts of this space to equal automatic heights	Сбросить фасады отделения на равные автоматические высоты
+Changing one drawer front rescales the other fronts of its space	Изменение фасада ящика пересчитывает остальные фасады его отделения
+The drawer fronts share the height of the opening automatically	Фасады ящиков автоматически делят высоту проёма

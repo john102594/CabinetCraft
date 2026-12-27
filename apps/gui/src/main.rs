@@ -822,8 +822,8 @@ struct FillTool {
     gap: f64,
     /// Drawers: overlay, half-overlay, inset.
     mount: &'static str,
-    /// Drawer front heights from bottom to top, space-separated.
-    heights: String,
+    /// Drawers into an opening: how many fronts, sharing the opening height automatically.
+    drawer_count: u32,
 }
 
 /// Selection: top-level object, tree panel (0 means a template part) and part number within the object.
@@ -1425,6 +1425,8 @@ struct App {
     textures: textures::TextureLib,
     /// Selected furniture (it has no parts, so it is selected separately).
     furniture_sel: Option<u32>,
+    /// Cabinet, corner unit or countertop chosen by its row in the model tree.
+    object_sel: Option<u32>,
     /// Settings kept between launches (fastener folders, language).
     settings: settings::Settings,
     /// AI chat panel, connectors and per-document conversation memory.
@@ -1652,6 +1654,7 @@ impl Default for App {
             script: None,
             problems: None,
             furniture_sel: None,
+            object_sel: None,
             meshes: Default::default(),
             settings,
             assistant: assistant::State::default(),
@@ -1729,6 +1732,7 @@ impl App {
                 self.dirty = false;
                 self.selection.clear();
                 self.furniture_sel = None;
+                self.object_sel = None;
                 self.status = format!("Opened {}", path.display());
                 chrome::remember(&path);
                 self.start = false;
@@ -3904,6 +3908,7 @@ impl App {
     /// Select a part (or clear the selection). With Ctrl, add it to or remove it from the selection.
     fn select(&mut self, part: Option<usize>) {
         let add = self.ctx_ctrl;
+        self.object_sel = None;
         let Ok(parts) = &self.parts else { return };
         let sel = part.filter(|&i| i < parts.len()).map(|i| Sel::of(parts, i));
         match (sel, add) {
@@ -4565,6 +4570,92 @@ impl App {
         });
     }
 
+    /// Properties of a cabinet, corner unit or countertop chosen by its row in the model tree: its
+    /// full editor (dimensions, method, shelves, drawers, fronts), without selecting a random part first.
+    fn object_properties(&mut self, ui: &mut egui::Ui, id: u32) -> bool {
+        let Some(s) = &self.session else {
+            return false;
+        };
+        let project = s.project.clone();
+        if let Some(c) = project.cabinets.iter().find(|c| c.id == id) {
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Cabinet"),
+                c.name,
+                num(c.width),
+                num(c.height),
+                num(c.depth)
+            );
+            property_header(ui, &crate::i18n::t("Properties"), &title, &[], None);
+            ui.add_space(6.0);
+            let mut cmds: Cmds = Vec::new();
+            let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+            let vars = vec![
+                (["W", bazis("alias.W")], c.width, "width"),
+                (["H", bazis("alias.H")], c.height, "height"),
+                (["D", bazis("alias.D")], c.depth, "depth"),
+                (["P", bazis("alias.P")], c.plinth, "plinth"),
+                (["T", bazis("alias.T")], t, "material thickness"),
+            ];
+            expr::with_vars(vars, || {
+                editors::cabinet_editor_at(ui, &project, c, None, &mut cmds)
+            });
+            ui.add_space(4.0);
+            if ui
+                .button(crate::i18n::t("Explode into panels"))
+                .on_hover_text(crate::i18n::t(
+                    "Parts become separate panels of a block; cabinet parameters stop applying",
+                ))
+                .clicked()
+            {
+                cmds.push(("cabinet.explode", json!({ "id": c.id })));
+            }
+            for (cmd, v) in cmds {
+                self.exec(cmd, v);
+            }
+            return true;
+        }
+        if let Some(c) = project.corners.iter().find(|c| c.id == id) {
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Corner unit"),
+                c.name,
+                num(c.width_x),
+                num(c.height),
+                num(c.width_z)
+            );
+            property_header(ui, &crate::i18n::t("Properties"), &title, &[], None);
+            ui.add_space(6.0);
+            let mut cmds: Cmds = Vec::new();
+            let t = project.material(&c.material).map_or(16.0, |m| m.thickness);
+            let vars = vec![
+                (["W", bazis("alias.W")], c.width_x, "wing X"),
+                (["WZ", bazis("alias.WZ")], c.width_z, "wing Z"),
+                (["H", bazis("alias.H")], c.height, "height"),
+                (["D", bazis("alias.D")], c.depth, "depth"),
+                (["P", bazis("alias.P")], c.plinth, "plinth"),
+                (["T", bazis("alias.T")], t, "material thickness"),
+            ];
+            expr::with_vars(vars, || editors::corner_editor(ui, &project, c, &mut cmds));
+            for (cmd, v) in cmds {
+                self.exec(cmd, v);
+            }
+            return true;
+        }
+        if let Some(c) = project.countertops.iter().find(|c| c.id == id) {
+            let title = format!("{} “{}”", crate::i18n::t("Countertop"), c.name);
+            property_header(ui, &crate::i18n::t("Properties"), &title, &[], None);
+            ui.add_space(6.0);
+            let mut cmds: Cmds = Vec::new();
+            editors::countertop_editor(ui, &project, c, &mut cmds);
+            for (cmd, v) in cmds {
+                self.exec(cmd, v);
+            }
+            return true;
+        }
+        false
+    }
+
     /// "Properties" of the selected part: its dimensions and the editor of the object it belongs to.
     fn properties_panel(&mut self, ui: &mut egui::Ui) {
         // Header as in cadcraft: title and what is selected.
@@ -4587,6 +4678,12 @@ impl App {
             ui.add_space(6.0);
             self.furniture_properties(ui, id);
             return;
+        }
+        if let Some(id) = self.object_sel {
+            if self.object_properties(ui, id) {
+                return;
+            }
+            self.object_sel = None;
         }
         let Some(i) = self.selected() else {
             // Without a selection the properties panel edits the project itself (the former Project pane).
@@ -5478,19 +5575,8 @@ impl App {
                 json!({ "at": at, "material": t.material, "mount": t.door_mount.as_str(), "double": t.door_leaves.double(), "gap": t.gap, "edge": t.edge, "cabinet": cabinet }),
             ),
             "drawers" => {
-                // "auto" (in either language) or 0 — an auto front.
-                let auto = crate::i18n::t("auto").to_lowercase();
-                let heights: Vec<f64> = t
-                    .heights
-                    .split_whitespace()
-                    .filter_map(|v| {
-                        if v.to_lowercase() == "auto" || v.to_lowercase() == auto {
-                            Some(0.0)
-                        } else {
-                            v.replace(',', ".").parse().ok()
-                        }
-                    })
-                    .collect();
+                // Height 0 — auto: the fronts share the opening height equally.
+                let heights = vec![0.0; t.drawer_count.max(1) as usize];
                 (
                     "drawers.add",
                     json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights, "cabinet": cabinet }),
@@ -6814,6 +6900,31 @@ mod tests {
         assert!(app.fill.is_some(), "the tool opens again only by the icon");
         app.toggle_fill("horizontal");
         assert!(app.fill.is_none(), "the icon closes it again");
+    }
+
+    #[test]
+    fn drawer_fill_tool_adds_the_chosen_count_with_automatic_heights() {
+        let mut app = crate::App::default();
+        app.exec("material.add", json!({"name": "Board", "thickness": 18}));
+        app.exec(
+            "cabinet.add",
+            json!({"width": 600, "height": 800, "depth": 560, "material": "Board", "plinth": 0}),
+        );
+        app.toggle_fill("drawers");
+        app.fill.as_mut().unwrap().drawer_count = 4;
+        app.fill_at([300.0, 400.0]);
+        let parts = design::build(&app.session.as_ref().unwrap().project).unwrap();
+        let mut fronts: Vec<f64> = parts
+            .iter()
+            .filter(|p| p.kind == design::Kind::Drawer)
+            .map(|p| p.size[1])
+            .collect();
+        fronts.sort_by(f64::total_cmp);
+        assert_eq!(fronts.len(), 4);
+        assert!(
+            fronts[3] - fronts[0] <= 2.0,
+            "the four auto fronts share the opening: {fronts:?}"
+        );
     }
 
     #[test]

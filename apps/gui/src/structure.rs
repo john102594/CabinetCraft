@@ -13,11 +13,13 @@ use crate::{App, MenuAct, Sel};
 enum Row {
     Part(usize),
     Furniture(u32, String),
-    /// Group: title, key for the expanded state, block number (if it's a project block), contents.
+    /// Group: title, key for the expanded state, block number (if it's a project block),
+    /// cabinet/corner/countertop number (for its properties) and contents.
     Group {
         title: String,
         key: String,
         block: Option<u32>,
+        object: Option<u32>,
         rows: Vec<Row>,
     },
 }
@@ -37,6 +39,8 @@ impl Row {
 #[derive(Default)]
 struct Acts {
     select: Option<Vec<usize>>,
+    /// Object number when the click hit a cabinet, corner unit or countertop row.
+    object: Option<u32>,
     add: bool,
     menu_hit: Option<usize>,
     menu: Option<MenuAct>,
@@ -100,6 +104,7 @@ fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
             title: kind_title(k).into(),
             key: format!("t{owner}{k:?}"),
             block: None,
+            object: None,
             rows: mine
                 .iter()
                 .filter(|&&i| parts[i].kind == k)
@@ -118,6 +123,7 @@ fn object_rows(parts: &[Part], objects: &[Object]) -> Vec<Row> {
                 title: format!("Block: {}", b.name),
                 key: format!("b{}", b.id),
                 block: Some(b.id),
+                object: None,
                 rows: object_rows(parts, &b.children),
             },
             Object::Panel(p) => {
@@ -130,6 +136,7 @@ fn object_rows(parts: &[Part], objects: &[Object]) -> Vec<Row> {
                         title: String::new(),
                         key: String::new(),
                         block: None,
+                        object: None,
                         rows: Vec::new(),
                     })
                 } else {
@@ -137,6 +144,7 @@ fn object_rows(parts: &[Part], objects: &[Object]) -> Vec<Row> {
                         title: format!("Panel: {}", p.name),
                         key: format!("p{}", p.id),
                         block: None,
+                        object: None,
                         rows: mine,
                     }
                 }
@@ -161,6 +169,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
                 title: "Bazis model".into(),
                 key: format!("o{o}"),
                 block: None,
+                object: None,
                 rows: (0..parts.len())
                     .filter(|&i| parts[i].owner == o)
                     .map(Row::Part)
@@ -174,6 +183,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             title: format!("Cabinet: {}", c.name),
             key: format!("c{}", c.id),
             block: None,
+            object: Some(c.id),
             rows: template_rows(parts, c.id),
         });
     }
@@ -182,6 +192,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             title: format!("Corner unit: {}", c.name),
             key: format!("c{}", c.id),
             block: None,
+            object: Some(c.id),
             rows: template_rows(parts, c.id),
         });
     }
@@ -190,6 +201,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             title: format!("Countertop: {}", c.name),
             key: format!("c{}", c.id),
             block: None,
+            object: Some(c.id),
             rows: template_rows(parts, c.id),
         });
     }
@@ -239,6 +251,7 @@ impl App {
                         );
                         if r.clicked() {
                             acts.select = Some(vec![*i]);
+                            acts.object = None;
                             acts.add = ui.input(|i| i.modifiers.command);
                         }
                         if r.secondary_clicked() {
@@ -266,6 +279,7 @@ impl App {
                     title,
                     key,
                     block,
+                    object,
                     rows,
                 } => {
                     let mut idx = Vec::new();
@@ -309,6 +323,7 @@ impl App {
                             }
                             if r.clicked() {
                                 acts.select = Some(idx.clone());
+                                acts.object = *object;
                                 acts.add = ui.input(|i| i.modifiers.command);
                             }
                             if let Some(b) = block {
@@ -406,6 +421,7 @@ impl App {
                         title: String::new(),
                         key: String::new(),
                         block: None,
+                        object: None,
                         rows: object_rows(parts, &b.children),
                     }
                     .parts(&mut idx);
@@ -435,8 +451,10 @@ impl App {
                         self.selection.push(s);
                     }
                 }
+                self.object_sel = None;
             } else {
                 self.selection = sels;
+                self.object_sel = a.object;
             }
             self.furniture_sel = None;
         }
@@ -450,6 +468,7 @@ impl App {
         if let Some(id) = a.furniture {
             self.furniture_sel = Some(id);
             self.selection.clear();
+            self.object_sel = None;
         }
         if let Some(idx) = a.toggle {
             let Ok(parts) = &self.parts else { return };
@@ -529,6 +548,51 @@ mod tests {
         let mut out = Vec::new();
         collect(&rows, &parts, &mut out);
         out
+    }
+
+    /// The cabinet group row carries the cabinet number so the properties panel edits the cabinet itself.
+    #[test]
+    fn cabinet_group_row_selects_the_cabinet_object() {
+        let s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        let parts = build(&s.project).unwrap();
+        let rows = tree(&parts, Some(&s.project));
+        assert!(rows.iter().any(|row| matches!(
+            row,
+            Row::Group { title, object, .. } if title.starts_with("Cabinet:") && *object == Some(id)
+        )));
+    }
+
+    #[test]
+    fn clicking_a_cabinet_group_selects_the_cabinet_object() {
+        let mut app = App::default();
+        app.exec("material.add", json!({"name": "Board 16", "thickness": 16}));
+        app.exec(
+            "cabinet.add",
+            json!({"width": 600, "height": 720, "depth": 560, "material": "Board 16", "plinth": 0}),
+        );
+        let id = app.session.as_ref().unwrap().project.cabinets[0].id;
+        let rows = {
+            let parts = app.parts.as_ref().unwrap();
+            let project = &app.session.as_ref().unwrap().project;
+            tree(parts, Some(project))
+        };
+        let mut idx = Vec::new();
+        rows[0].parts(&mut idx);
+        app.apply_structure(Acts {
+            select: Some(idx),
+            object: Some(id),
+            ..Default::default()
+        });
+        assert_eq!(app.object_sel, Some(id));
+        assert!(app.furniture_sel.is_none());
+        // Clicking a single part clears the cabinet object selection.
+        app.apply_structure(Acts {
+            select: Some(vec![0]),
+            object: None,
+            ..Default::default()
+        });
+        assert_eq!(app.object_sel, None);
     }
 
     /// Panels and fronts drawn into a cabinet opening are children of the cabinet in the model structure.

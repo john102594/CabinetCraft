@@ -814,6 +814,8 @@ pub(super) struct Stack {
     /// First and last front in `drawer_fronts`.
     pub first: usize,
     pub last: usize,
+    /// Extra height the bottom front gets to cover the bottom panel's edge.
+    pub grow: f64,
 }
 
 /// Fronts of a cabinet: the drawer front rectangles of every space, the door leaves and the gola in effect.
@@ -1028,6 +1030,7 @@ pub(super) fn layout(
             top_gola,
             first,
             last,
+            grow,
         });
     }
     let (ex, ey) = match rule.mount {
@@ -1229,6 +1232,107 @@ pub fn list(p: &Project, c: &super::Cabinet) -> Result<Vec<Front>, String> {
         .into_iter()
         .chain(layout.leaves)
         .collect())
+}
+
+/// Changes the height of one drawer front (index in the generated front list) and rescales the other
+/// fronts of its space proportionally so the stack keeps its height. The drawer boxes follow because
+/// the cabinet is still generated from the space heights.
+pub fn resize_drawer(
+    pr: &mut Project,
+    cabinet: u32,
+    front: usize,
+    height: f64,
+) -> Result<Value, String> {
+    if !(height.is_finite() && height > 0.0) {
+        return Err(format!("height {height} mm is not a positive number"));
+    }
+    let (stack_index, visible, first, last, grow) = {
+        let c = pr
+            .cabinets
+            .iter()
+            .find(|c| c.id == cabinet)
+            .ok_or_else(|| format!("no cabinet {cabinet}"))?;
+        let fronts = list(pr, c)?;
+        let Some(target) = fronts.get(front) else {
+            return Err(format!(
+                "front {} does not exist: the cabinet has {} fronts",
+                front + 1,
+                fronts.len()
+            ));
+        };
+        if target.kind != FrontKind::Drawer {
+            return Err(format!("front {} is a door, not a drawer front", front + 1));
+        }
+        let m = pr.material(&c.material)?;
+        let sections = sections(c, m.thickness)?;
+        let layout = layout(pr, c, &sections)?;
+        let stack_index = layout.stack_of[front];
+        let st = &layout.stacks[stack_index];
+        let visible: Vec<f64> = layout.drawer_fronts[st.first..=st.last]
+            .iter()
+            .map(|f| f.h)
+            .collect();
+        (stack_index, visible, st.first, st.last, st.grow)
+    };
+    let k = front - first;
+    let n = visible.len();
+    let mut next = visible.clone();
+    if n == 1 {
+        next[0] = height;
+    } else {
+        let total: f64 = visible.iter().sum();
+        let rest = total - height;
+        if rest <= 0.0 {
+            return Err(format!(
+                "a {height:.0} mm front leaves no height for the other fronts of the space"
+            ));
+        }
+        let others: f64 = visible
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != k)
+            .map(|(_, h)| *h)
+            .sum();
+        for (i, h) in next.iter_mut().enumerate() {
+            if i == k {
+                *h = height;
+            } else if others > 1e-9 {
+                *h = visible[i] / others * rest;
+            } else {
+                *h = rest / (n - 1) as f64;
+            }
+        }
+    }
+    // The bottom front covers the bottom edge: its stored height is smaller than the visible one.
+    let mut stored = next.clone();
+    if let Some(first) = stored.first_mut() {
+        *first -= grow;
+    }
+    if stored.iter().any(|h| !(h.is_finite() && *h > 0.0)) {
+        return Err("the resized fronts do not fit the space".into());
+    }
+    let c = pr
+        .cabinets
+        .iter_mut()
+        .find(|c| c.id == cabinet)
+        .ok_or_else(|| format!("no cabinet {cabinet}"))?;
+    let mut spaces = c.spaces();
+    spaces[stack_index].heights = stored;
+    c.drawer_spaces = spaces;
+    c.drawers.clear();
+    c.drawer_ids.clear();
+    // The space heights now control the whole stack: a stored front height override would fight them.
+    for o in &mut c.fronts {
+        if o.index >= first && o.index <= last {
+            o.height = None;
+        }
+    }
+    c.fronts
+        .retain(|o| o.width.is_some() || o.height.is_some() || o.x.is_some() || o.y.is_some());
+    Ok(json!({
+        "heights": next.iter().map(|h| (h * 10.0).round() / 10.0).collect::<Vec<_>>(),
+        "space": stack_index,
+    }))
 }
 
 /// The front under a point in cabinet coordinates (x to the right, y up, mm from the bottom-left corner of the
