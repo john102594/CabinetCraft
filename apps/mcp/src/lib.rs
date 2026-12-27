@@ -348,6 +348,32 @@ fn tools() -> Value {
              "fps": {"type": "integer", "description": "frames per second (30 by default)"},
              "move": {"type": "string", "enum": ["orbit", "turntable", "crane", "static"], "description": "camera move (orbit by default)"},
              "samples": {"type": "integer", "description": "path-tracing samples (worker default when omitted)"}}, "required": ["path"]}},
+        {"name": "render_blender", "description": "A Cycles path-traced PNG still rendered with the installed Blender sidecar (CABINETCRAFT_BLENDER or render.blender.command in settings.json; auto-detected). The CabinetCraft scene is exported to GLB with its material colours and textures, imported into Blender with bevels and a staged room, and rendered with AgX. preset draft renders a fast 800x500 preview; final (default) uses 1600x1000 at 128 samples. view is three_quarter, front or detail. Same response as render_photo: inline image or return \"path\"; source renders a saved .cabprt/.cabprj/.cabredr by path.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the PNG"},
+             "source": {"type": "string", "description": "a saved .cabprt, .cabprj or .cabredr to render instead of the open document"},
+             "return": {"type": "string", "enum": ["image", "path"], "description": "image inline (default) or the path only"},
+             "preset": {"type": "string", "enum": ["draft", "final"], "description": "quality preset (final by default)"},
+             "open": {"type": "boolean", "description": "open doors and drawers (closed by default; the Blender worker currently renders closed fronts)"},
+             "view": {"type": "string", "enum": ["three_quarter", "front", "detail"], "description": "camera preset (three_quarter by default)"},
+             "width": {"type": "integer", "description": "picture width, pixels (1600 by default, 800 in draft)"},
+             "height": {"type": "integer", "description": "picture height, pixels (1000 by default, 500 in draft)"},
+             "samples": {"type": "integer", "description": "Cycles samples (128 final, 32 draft)"},
+             "staging": {"type": "string", "enum": ["auto", "room", "kitchen", "none"], "description": "room staging mode (auto detects base-cabinet runs and existing Room nodes)"}}, "required": ["path"]}},
+        {"name": "render_blender_video", "description": "An H.264 MP4 orbit video rendered with the installed Blender Cycles sidecar (CABINETCRAFT_BLENDER or render.blender.command; auto-detected). preset draft renders 640x400 at 24 samples, final 1280x720 at 64 samples; duration defaults to 4 seconds at 24 fps. Also writes a poster PNG next to the video and returns metadata including files, renderer, dimensions and duration_ms. source renders a saved .cabprt/.cabprj/.cabredr by path.",
+         "inputSchema": {"type": "object", "properties": {
+             "path": {"type": "string", "description": "where to write the MP4"},
+             "source": {"type": "string", "description": "a saved .cabprt, .cabprj or .cabredr to render instead of the open document"},
+             "preset": {"type": "string", "enum": ["draft", "final"], "description": "quality preset (final by default)"},
+             "open": {"type": "boolean", "description": "open doors and drawers (closed by default)"},
+             "view": {"type": "string", "enum": ["three_quarter", "front", "detail"], "description": "starting camera preset (three_quarter by default)"},
+             "width": {"type": "integer", "description": "frame width, pixels (1280 final, 640 draft)"},
+             "height": {"type": "integer", "description": "frame height, pixels (720 final, 400 draft)"},
+             "duration": {"type": "number", "description": "video length in seconds (4 by default)"},
+             "fps": {"type": "integer", "description": "frames per second (24 by default)"},
+             "move": {"type": "string", "enum": ["orbit", "turntable", "crane", "static"], "description": "camera move (orbit by default)"},
+             "samples": {"type": "integer", "description": "Cycles samples (64 final, 24 draft)"},
+             "staging": {"type": "string", "enum": ["auto", "room", "kitchen", "none"], "description": "room staging mode"}}, "required": ["path"]}},
         {"name": "render_front", "description": "A front view picture (PNG) of the project or a Bazis model: carcass beige, doors light blue and translucent, back panel grey. source reads a .cabprt/.cabprj by path with no open document; path writes the PNG there; return \"path\" answers with the file path only.",
          "inputSchema": {"type": "object", "properties": {
              "width": {"type": "integer", "description": "picture width, pixels (800 by default)"},
@@ -856,6 +882,16 @@ impl Server {
                     })?;
                 fast::render_blood(a, &source, name == "render_blood_video")
             }
+            "render_blender" | "render_blender_video" => {
+                let source = self
+                    .path
+                    .clone()
+                    .or_else(|| self.assembly_path.clone())
+                    .ok_or_else(|| {
+                        t("save the document first: the render reads the file on disk")
+                    })?;
+                fast::render_blender(a, &source, name == "render_blender_video")
+            }
             "assembly_new" => {
                 if self.live.is_some() {
                     return Err(t("connected to the window: window_disconnect first"));
@@ -1325,6 +1361,8 @@ fn is_shared_tool(name: &str) -> bool {
             | "render_photo"
             | "render_blood"
             | "render_blood_video"
+            | "render_blender"
+            | "render_blender_video"
             | "render_front"
             | "render_iso"
     )

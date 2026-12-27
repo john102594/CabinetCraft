@@ -894,6 +894,7 @@ impl App {
         let mut open = self.render_settings;
         let mut render_one = false;
         let mut render_three = false;
+        let mut blender_dialog = false;
         egui::Window::new(crate::i18n::t("Render settings"))
             .id(egui::Id::new("render_settings_window"))
             .open(&mut open)
@@ -944,6 +945,9 @@ impl App {
                     if ui.button(crate::i18n::t("Render 3 views")).clicked() {
                         render_three = true;
                     }
+                    if ui.button(crate::i18n::t("Render with Blender…")).clicked() {
+                        blender_dialog = true;
+                    }
                 });
                 ui.weak(crate::i18n::t(
                     "3 views writes <project>-34.png, <project>-front.png and <project>-detail.png next to the project.",
@@ -961,6 +965,19 @@ impl App {
                 ui.weak(crate::i18n::t(
                     "Saved as render.blood.command in settings.json; CABINETCRAFT_BLOODSHOT overrides it. File → Export has Render with Blood (PNG) and Animar con Blood….",
                 ));
+                ui.separator();
+                ui.heading(crate::i18n::t("Blender renderer"));
+                ui.horizontal(|ui| {
+                    ui.label(crate::i18n::t("Blender executable"));
+                    ui.add(
+                        egui::TextEdit::singleline(&mut r.blender.command)
+                            .desired_width(340.0)
+                            .hint_text(crate::i18n::t("blender executable or command (auto-detected when empty)")),
+                    );
+                });
+                ui.weak(crate::i18n::t(
+                    "Saved as render.blender.command in settings.json; CABINETCRAFT_BLENDER overrides it. File → Export → Render with Blender… opens the Cycles dialog with draft preview, final render and views.",
+                ));
             });
         self.render_settings = open;
         if self.settings.render != before {
@@ -971,6 +988,9 @@ impl App {
         }
         if render_three {
             self.render_three_views();
+        }
+        if blender_dialog {
+            self.open_blender_dialog();
         }
     }
 

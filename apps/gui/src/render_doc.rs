@@ -309,13 +309,17 @@ impl State {
         });
     }
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
+    fn toolbar(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut open_blender = false;
         ui.horizontal(|ui| {
             if ui.button(crate::i18n::t("Save")).clicked() {
                 self.save();
             }
             if ui.button(crate::i18n::t("Render PNG…")).clicked() {
                 self.render(ui.ctx());
+            }
+            if ui.button(crate::i18n::t("Render with Blender…")).clicked() {
+                open_blender = true;
             }
             if self.dirty {
                 ui.colored_label(Color32::from_rgb(220, 160, 60), "*");
@@ -324,6 +328,7 @@ impl State {
                 ui.label(self.path.display().to_string());
             });
         });
+        open_blender
     }
 
     fn source_ui(&mut self, ui: &mut egui::Ui) {
@@ -935,8 +940,8 @@ fn note(ui: &mut egui::Ui, text: impl Into<String>) {
 
 /// Shows the render window; `open` goes false when the user closes it.
 /// Content of the render tab.
-pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
-    state.toolbar(ui);
+pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> bool {
+    let open_blender = state.toolbar(ui);
     if let Some(e) = &state.error {
         ui.colored_label(Color32::from_rgb(230, 100, 100), e.as_str());
     } else if !state.status.is_empty() {
@@ -976,6 +981,7 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
             .show(ui, frame, state.doc.open_doors, state.doc.open_drawers);
         state.sync_camera(camera);
     });
+    open_blender
 }
 
 #[cfg(test)]

@@ -1698,7 +1698,8 @@ impl State {
         });
     }
 
-    fn cut_ui(&mut self, ui: &mut egui::Ui) {
+    fn cut_ui(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut open_blender = false;
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Sheet"));
             let mut l = self.params.sheet.0;
@@ -1725,6 +1726,9 @@ impl State {
                     }
                     Err(e) => self.error = Some(e),
                 }
+            }
+            if ui.button(crate::i18n::t("Render with Blender…")).clicked() {
+                open_blender = true;
             }
         });
         ui.label(crate::i18n::t(format!(
@@ -1853,6 +1857,7 @@ impl State {
                 }
             }
         }
+        open_blender
     }
 
     fn budget_ui(&mut self, ui: &mut egui::Ui) {
@@ -1944,9 +1949,9 @@ fn index_saved(path: &Path) {
     }
 }
 
-/// Shows the project window; returns false when the user closed it.
+/// Shows the project window; returns true when the user asked for a Blender render.
 /// Content of the project tab.
-pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
+pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> bool {
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.tab, Tab::Instances, crate::i18n::t("Instances"));
         ui.selectable_value(&mut state.tab, Tab::Room, crate::i18n::t("Room"));
@@ -1984,15 +1989,28 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) {
     } else if let Some(n) = &state.notice {
         ui.colored_label(Color32::from_rgb(120, 190, 120), n);
     }
-    match state.tab {
-        Tab::Instances => state.instances(ui, frame),
-        Tab::Room => state.room_ui(ui),
+    let open_blender = match state.tab {
+        Tab::Instances => {
+            state.instances(ui, frame);
+            false
+        }
+        Tab::Room => {
+            state.room_ui(ui);
+            false
+        }
         Tab::Cut => state.cut_ui(ui),
-        Tab::Budget => state.budget_ui(ui),
-        Tab::Library => state.library_ui(ui),
-    }
+        Tab::Budget => {
+            state.budget_ui(ui);
+            false
+        }
+        Tab::Library => {
+            state.library_ui(ui);
+            false
+        }
+    };
     let ctx = ui.ctx().clone();
     state.params_window(&ctx);
+    open_blender
 }
 
 #[cfg(test)]

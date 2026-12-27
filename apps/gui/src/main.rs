@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod assistant;
 mod assistant_docs;
+mod blender_ui;
 mod blood_ui;
 mod catalog;
 mod chrome;
@@ -873,7 +874,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 17] = [
+const EXPORTS: [(&str, &str); 18] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -894,6 +895,7 @@ const EXPORTS: [(&str, &str); 17] = [
     ("render_settings", "Render settings…"),
     ("blood", "Render with Blood (PNG)…"),
     ("blood_video", "Animar con Blood…"),
+    ("blender", "Render with Blender Cycles…"),
 ];
 
 /// Output name for a render: <project>-front.png, <project>-detail.png, <project>-34.png.
@@ -1383,6 +1385,8 @@ struct App {
     render_settings: bool,
     /// Bloodshot render dialog and its background job.
     blood: Option<blood_ui::State>,
+    /// Blender Cycles render dialog, preview viewer and background job.
+    blender: Option<blender_ui::State>,
     /// Open project document (.cabprj) window.
     project: Option<project::State>,
     /// Open drawing document (.cabdraw) window.
@@ -1631,6 +1635,7 @@ impl Default for App {
             hardware_ui: hardware_ui::State::default(),
             render_settings: false,
             blood: None,
+            blender: None,
             project: None,
             drawing_doc: None,
             render_doc: None,
@@ -2712,6 +2717,10 @@ impl App {
             self.open_blood_dialog(blood_ui::BloodMode::Video);
             return;
         }
+        if what == "blender" {
+            self.open_blender_dialog();
+            return;
+        }
         if what == "render" {
             self.render_image();
             return;
@@ -3190,6 +3199,7 @@ impl eframe::App for App {
                 .frame(egui::Frame::NONE.fill(theme::current().panel()))
                 .show(ui, |ui| self.assistant.ui(ui, Some(doc), &ctx));
         }
+        let mut open_blender_from_aux = false;
         if self.start {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
@@ -3200,7 +3210,7 @@ impl eframe::App for App {
                 .show(ui, |ui| match kind {
                     AuxKind::Project => {
                         if let Some(p) = &mut self.project {
-                            project::panel(ui, frame, p);
+                            open_blender_from_aux = project::panel(ui, frame, p);
                         }
                     }
                     AuxKind::Drawing => {
@@ -3210,10 +3220,13 @@ impl eframe::App for App {
                     }
                     AuxKind::Render => {
                         if let Some(r) = &mut self.render_doc {
-                            render_doc::panel(ui, frame, r);
+                            open_blender_from_aux = render_doc::panel(ui, frame, r);
                         }
                     }
                 });
+            if open_blender_from_aux {
+                self.open_blender_dialog();
+            }
         } else {
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.fill(theme::current().chrome_dark()))
@@ -3355,6 +3368,7 @@ impl eframe::App for App {
         self.update_opening(&ctx);
         self.help_windows(&ctx);
         self.blood_window(&ctx);
+        self.blender_window(&ctx);
         self.assistant_windows(&ctx);
         if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
             for candidate in &applied.themes {

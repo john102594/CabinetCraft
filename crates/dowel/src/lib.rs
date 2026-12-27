@@ -2,6 +2,8 @@
 
 pub mod assembly;
 pub mod b3d;
+// Render sidecars: Bloodshot worker and Blender Cycles.
+pub mod blender;
 pub mod blood;
 pub mod budget;
 pub mod config;
