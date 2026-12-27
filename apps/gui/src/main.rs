@@ -288,9 +288,38 @@ fn main() -> eframe::Result {
     {
         app.select(Some(i));
     }
+    // For screenshots: open the collapsed property sections and pick the window size.
+    app.expand_props = args.iter().any(|a| a == "--expand-props");
+    app.collapse_part = args.iter().any(|a| a == "--collapse-part");
+    app.shot_details = args.iter().any(|a| a == "--show-details");
+    app.shot_priority = args.iter().any(|a| a == "--show-priority");
+    app.shot_contour = args.iter().any(|a| a == "--show-contour");
+    app.shot_props_scroll = args
+        .iter()
+        .position(|a| a == "--props-scroll")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse::<f32>().ok());
+    if args.iter().any(|a| a == "--props-tall")
+        && let Some(Node::Split { first, .. }) = app.layout.root.as_mut()
+        && let Node::Split { size, .. } = first.as_mut()
+    {
+        *size = SplitSize::Ratio(0.04);
+    }
+    let window_size = args
+        .iter()
+        .position(|a| a == "--window-size")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| {
+            let parts: Vec<f32> = v
+                .split(',')
+                .filter_map(|n| n.trim().parse::<f32>().ok().filter(|n| *n > 0.0))
+                .collect();
+            (parts.len() == 2).then_some([parts[0], parts[1]])
+        })
+        .unwrap_or([1400.0, 900.0]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1400.0, 900.0])
+            .with_inner_size(window_size)
             .with_title("CabinetCraft")
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
@@ -867,20 +896,23 @@ fn render_options(
 }
 
 /// Side panel: margin from the edges and scrolling.
-fn side(ui: &mut egui::Ui, id: &str, body: impl FnOnce(&mut egui::Ui)) {
-    egui::ScrollArea::vertical()
+fn side(ui: &mut egui::Ui, id: &str, scroll: Option<f32>, body: impl FnOnce(&mut egui::Ui)) {
+    let mut area = egui::ScrollArea::vertical()
         .id_salt(id)
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            egui::Frame::new()
-                .inner_margin(egui::Margin {
-                    left: 10,
-                    right: 10,
-                    top: 6,
-                    bottom: 8,
-                })
-                .show(ui, body);
-        });
+        .auto_shrink([false, false]);
+    if let Some(offset) = scroll {
+        area = area.vertical_scroll_offset(offset);
+    }
+    area.show(ui, |ui| {
+        egui::Frame::new()
+            .inner_margin(egui::Margin {
+                left: 10,
+                right: 10,
+                top: 6,
+                bottom: 8,
+            })
+            .show(ui, body);
+    });
 }
 
 /// A state chip in the properties header (modified, inherited, read-only).
@@ -1361,6 +1393,16 @@ struct App {
     /// New groove: width, depth, offset from the edge (mm), on the front face.
     groove: (f64, f64, f64, bool),
     screenshot: Option<PathBuf>,
+    /// For screenshots: open the collapsed property sections so a tall capture shows everything.
+    expand_props: bool,
+    /// For screenshots: keep the Part section collapsed so the cabinet parameters fit.
+    collapse_part: bool,
+    /// For screenshots: open one property section at a time.
+    shot_details: bool,
+    shot_priority: bool,
+    shot_contour: bool,
+    /// For screenshots: initial scroll offset of the Properties pane, px.
+    shot_props_scroll: Option<f32>,
     /// F12: where the next window capture goes, while the frame is being saved.
     pending_shot: Option<PathBuf>,
     frames: u32,
@@ -1509,6 +1551,12 @@ impl Default for App {
             assistant: assistant::State::default(),
             textures,
             screenshot: None,
+            expand_props: false,
+            collapse_part: false,
+            shot_details: false,
+            shot_priority: false,
+            shot_contour: false,
+            shot_props_scroll: None,
             pending_shot: None,
             frames: 0,
             shot_frames: 5,
@@ -3029,8 +3077,13 @@ impl eframe::App for App {
                                 }
                                 _ => self.iso_view(ui, frame),
                             },
-                            Pane::Structure => side(ui, "structure", |ui| self.structure_panel(ui)),
-                            Pane::Properties => side(ui, "props", |ui| self.properties_panel(ui)),
+                            Pane::Structure => {
+                                side(ui, "structure", None, |ui| self.structure_panel(ui))
+                            }
+                            Pane::Properties => {
+                                let scroll = self.shot_props_scroll;
+                                side(ui, "props", scroll, |ui| self.properties_panel(ui))
+                            }
                             Pane::Library => {
                                 egui::Frame::new()
                                     .inner_margin(8)
@@ -4462,7 +4515,7 @@ impl App {
                 .weak(),
         )
         .id_salt("prop_details")
-        .default_open(false)
+        .default_open((self.expand_props || self.shot_details) && !self.collapse_part)
         .show(ui, |ui| {
             editors::props(ui, "part_info", |ui| {
                 editors::caption(ui, "Part");
@@ -4563,7 +4616,7 @@ impl App {
                 .strong(),
             )
             .id_salt("prop_part")
-            .default_open(true)
+            .default_open(!self.collapse_part)
             .show(ui, |ui| {
                 let current_offset = edit.map_or([0.0; 3], |e| e.offset);
                 let mut offset = current_offset;
@@ -4724,7 +4777,7 @@ impl App {
                 };
                 egui::CollapsingHeader::new(egui::RichText::new(title).strong())
                     .id_salt("prop_advanced")
-                    .default_open(false)
+                    .default_open((self.expand_props || self.shot_priority) && !self.collapse_part)
                     .show(ui, |ui| {
                         if !joints.is_empty() {
                             ui.label(egui::RichText::new(crate::i18n::t("Priority")).strong());
@@ -5001,7 +5054,7 @@ impl App {
                 .strong(),
             )
             .id_salt("prop_contour")
-            .default_open(false)
+            .default_open((self.expand_props || self.shot_contour) && !self.collapse_part)
             .show(ui, |ui| {
                 let edge = &mut self.edging.0;
                 let (tool, size) = &mut self.contour_tool;
