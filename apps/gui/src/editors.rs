@@ -883,9 +883,9 @@ pub fn cabinet_editor_at(
             }
             ui.end_row();
         }
-        if c.doors > 0 || !c.drawers.is_empty() {
-            caption(ui, "Handle").on_hover_text(crate::i18n::t(
-                "A bar or a knob on the doors and drawer fronts, or the handleless gola profile",
+        if c.doors > 0 || !c.spaces().is_empty() {
+            caption(ui, "Opening").on_hover_text(crate::i18n::t(
+                "How the fronts open: push (no handle), a bar, a knob or the handleless gola profile",
             ));
             let mut handle = c.handle_kind();
             let resp = egui::ComboBox::from_id_salt(("cab_handle", id))
@@ -1320,6 +1320,37 @@ pub fn cabinet_editor_at(
             spaces_dirty = true;
             continue;
         }
+        ui.horizontal(|ui| {
+            crate::editors::field_label(ui, "Opening");
+            let current = spaces[j].opening;
+            let mut chosen = current;
+            let shown = match current {
+                None => crate::i18n::t("Like the cabinet"),
+                Some(design::HandleKind::None) => crate::i18n::t("Push (no handle)"),
+                Some(kind) => crate::i18n::t(crate::editors::handle_label(kind)),
+            };
+            let resp = egui::ComboBox::from_id_salt(("space_opening", id, j))
+                .width(VALUE_W)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen, None, crate::i18n::t("Like the cabinet"));
+                    for kind in design::HandleKind::ALL {
+                        let label = match kind {
+                            design::HandleKind::None => "Push (no handle)",
+                            other => crate::editors::handle_label(other),
+                        };
+                        ui.selectable_value(&mut chosen, Some(kind), crate::i18n::t(label));
+                    }
+                });
+            let resp = crate::editors::labelled(ui, resp.response).on_hover_text(crate::i18n::t(
+                "How this stack opens: like the cabinet, gola, bar handle, knob or push",
+            ));
+            let _ = resp;
+            if chosen != current {
+                spaces[j].opening = chosen;
+                spaces_dirty = true;
+            }
+        });
         if spaces[j].heights.iter().any(|&h| h != 0.0)
             && ui
                 .small_button(crate::i18n::t("Auto heights"))
@@ -1346,6 +1377,7 @@ pub fn cabinet_editor_at(
             section: 0,
             bottom,
             heights: if c.doors > 0 { vec![300.0] } else { vec![0.0] },
+            opening: None,
         });
         spaces_dirty = true;
     }

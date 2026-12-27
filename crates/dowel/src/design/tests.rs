@@ -2681,6 +2681,66 @@ fn materials_and_edges_are_replaced() {
     );
 }
 
+/// A drawer space may choose its own opening: gola profile strips on one stack while another uses
+/// handles, overriding the cabinet's default.
+#[test]
+fn drawer_space_opening_overrides_the_cabinet() {
+    let mut s = Session::new(Project::new("Drawer openings"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18}))
+        .unwrap();
+    s.project.methods.push(Method {
+        name: "Gola 25".into(),
+        gola: Some(Gola {
+            strip: 70.0,
+            lip: 10.0,
+            setback: 30.0,
+            gap: 25.0,
+        }),
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({
+                "width": 600, "height": 800, "depth": 560, "material": "Board",
+                "method": "Gola 25", "handle": "none", "gola": false,
+                "shelves": [{"section": 0, "height": 400.0, "null": true}],
+                "drawer_spaces": [
+                    {"section": 0, "bottom": 0.0, "heights": [0.0, 0.0], "opening": "gola"},
+                    {"section": 0, "bottom": 400.0, "heights": [0.0], "opening": "bar"}
+                ]
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.spaces()[0].opening, Some(HandleKind::Gola));
+    assert_eq!(c.spaces()[1].opening, Some(HandleKind::Bar));
+    let fronts = fronts::list(&s.project, c).unwrap();
+    assert_eq!(fronts.len(), 3);
+    assert!(
+        (fronts[1].y - (fronts[0].y + fronts[0].h) - 25.0).abs() < 1e-6,
+        "the gola space keeps the profile gap"
+    );
+    let parts = build(&s.project).unwrap();
+    let gola: Vec<_> = parts
+        .iter()
+        .filter(|p| p.owner == id && p.panel.name == "Gola")
+        .collect();
+    assert_eq!(
+        gola.len(),
+        2,
+        "one profile (two strips) between the gola fronts"
+    );
+    let handle_kind = crate::i18n::t("Handle");
+    let handles: Vec<_> = crate::design::furniture(&s.project)
+        .into_iter()
+        .filter(|(f, _)| f.kind == handle_kind)
+        .collect();
+    assert_eq!(handles.len(), 1, "only the bar space gets a handle");
+}
+
 /// Resizing one drawer front rescales the other fronts of its space and keeps the stack height;
 /// doors are not drawer fronts and are refused.
 #[test]

@@ -816,6 +816,10 @@ pub(super) struct Stack {
     pub last: usize,
     /// Extra height the bottom front gets to cover the bottom panel's edge.
     pub grow: f64,
+    /// Opening mode of this stack's fronts (resolved from the space or the cabinet).
+    pub handle: HandleKind,
+    /// Gola profile in effect for this stack, if its opening uses one.
+    pub gola: Option<super::Gola>,
 }
 
 /// Fronts of a cabinet: the drawer front rectangles of every space, the door leaves and the gola in effect.
@@ -852,7 +856,6 @@ pub(super) fn layout(
         .then(|| method.and_then(|m| m.gola).unwrap_or_default());
     // An open carcass has no top panel to fit the profile under.
     let top_thickness = method.map_or(t, |m| if m.carcass.top { t } else { 0.0 });
-    let dg = go.map_or(g, |go| go.gap);
     let dm = match &c.door_material {
         Some(n) => p.material(n)?,
         None => m,
@@ -884,7 +887,7 @@ pub(super) fn layout(
     let mut stacks: Vec<Stack> = Vec::new();
     let mut drawer_fronts: Vec<Front> = Vec::new();
     let mut stack_of: Vec<usize> = Vec::new();
-    let mut front_top = c.plinth + if spaces.is_empty() { g } else { dg };
+    let mut front_top = c.plinth + g;
     for sp in &spaces {
         let &(dsx, dsw) = sections.get(sp.section).ok_or_else(|| {
             format!(
@@ -893,6 +896,11 @@ pub(super) fn layout(
                 sections.len()
             )
         })?;
+        // Each space may choose its own opening; without one it follows the cabinet.
+        let stack_handle = sp.opening.unwrap_or_else(|| c.handle_kind());
+        let stack_go = matches!(stack_handle, HandleKind::Gola)
+            .then(|| method.and_then(|m| m.gola).unwrap_or_default());
+        let dg = stack_go.map_or(g, |go| go.gap);
         let floor = c.plinth + t + sp.bottom;
         // The space ends at the next shelf of its section, or at the top panel.
         let shelf_above = c
@@ -906,9 +914,10 @@ pub(super) fn layout(
         let top = shelf_above.map_or(h, |y| y + t);
         // With a gola the top front also leaves the door-like opening under the top panel for its profile,
         // unless the cabinet asks for the profile between the fronts only.
-        let top_gola = c.gola_top && shelf_above.is_none() && go.is_some();
+        let top_gola = c.gola_top && shelf_above.is_none() && stack_go.is_some();
         let limit = if top_gola {
-            h - top_thickness - go.map_or(0.0, |go| go.strip) + go.map_or(0.0, |go| go.lip)
+            h - top_thickness - stack_go.map_or(0.0, |go| go.strip)
+                + stack_go.map_or(0.0, |go| go.lip)
         } else {
             top
         };
@@ -1031,6 +1040,8 @@ pub(super) fn layout(
             first,
             last,
             grow,
+            handle: stack_handle,
+            gola: stack_go,
         });
     }
     let (ex, ey) = match rule.mount {
@@ -1538,27 +1549,10 @@ fn handle(
     )
 }
 
-/// 3D hardware of the handles: a bar or a knob on every door leaf and drawer front. The gola profile has no handles.
+/// 3D hardware of the handles: a bar or a knob on every door leaf and drawer front whose opening
+/// uses one. Gola profile fronts have no handles; a drawer space may choose its own opening.
 pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)> {
-    let kind = c.handle_kind();
-    if !matches!(kind, HandleKind::Bar | HandleKind::Knob) {
-        return Vec::new();
-    }
-    // A chosen model, or the built-in bar/knob that matches the handle kind.
-    let model = match &c.handle_hardware {
-        Some(name) => p.hardware_entry(name).unwrap_or_default(),
-        None => super::hardware_catalog::builtin()
-            .into_iter()
-            .find(|h| {
-                h.name
-                    == if kind == HandleKind::Knob {
-                        "Knob"
-                    } else {
-                        "Bar handle"
-                    }
-            })
-            .unwrap_or_default(),
-    };
+    let cabinet_kind = c.handle_kind();
     let Ok(m) = p.material(&c.material) else {
         return Vec::new();
     };
@@ -1568,6 +1562,14 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
     let Ok(fronts) = layout(p, c, &sections) else {
         return Vec::new();
     };
+    let any_handle = matches!(cabinet_kind, HandleKind::Bar | HandleKind::Knob)
+        || fronts
+            .stacks
+            .iter()
+            .any(|st| matches!(st.handle, HandleKind::Bar | HandleKind::Knob));
+    if !any_handle {
+        return Vec::new();
+    }
     let thickness = match &c.door_material {
         Some(n) => match p.material(n) {
             Ok(dm) => dm.thickness,
@@ -1577,44 +1579,70 @@ pub(super) fn handles(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame)
     };
     let o = c.position;
     let mut out = Vec::new();
-    let mut place = |front: &Front, x: f64, y: f64, length: f64, vertical: bool| {
-        out.push(handle(
-            kind,
-            c.id,
-            [o[0] + x, o[1] + y, o[2] + front.z + thickness],
-            length,
-            vertical,
-            &model,
-        ));
+    let model = |kind: HandleKind| -> super::Hardware {
+        match &c.handle_hardware {
+            Some(name) => p.hardware_entry(name).unwrap_or_default(),
+            None => super::hardware_catalog::builtin()
+                .into_iter()
+                .find(|h| {
+                    h.name
+                        == if kind == HandleKind::Knob {
+                            "Knob"
+                        } else {
+                            "Bar handle"
+                        }
+                })
+                .unwrap_or_default(),
+        }
     };
-    // Doors: the handle sits by the edge that opens, at the chosen height.
-    let centre = c.width / 2.0;
-    for f in &fronts.leaves {
-        let x = if f.x + f.w / 2.0 < centre {
-            f.x + f.w - HANDLE_EDGE
-        } else {
-            f.x + HANDLE_EDGE
+    let mut place =
+        |kind: HandleKind, front: &Front, x: f64, y: f64, length: f64, vertical: bool| {
+            let model = model(kind);
+            out.push(handle(
+                kind,
+                c.id,
+                [o[0] + x, o[1] + y, o[2] + front.z + thickness],
+                length,
+                vertical,
+                &model,
+            ));
         };
-        let clearance = if kind == HandleKind::Bar {
-            c.handle_length / 2.0 + 10.0
-        } else {
-            20.0
-        };
-        place(
-            f,
-            x,
-            handle_y(c.handle_position, f, clearance),
-            c.handle_length,
-            true,
-        );
+    if matches!(cabinet_kind, HandleKind::Bar | HandleKind::Knob) {
+        // Doors: the handle sits by the edge that opens, at the chosen height.
+        let centre = c.width / 2.0;
+        for f in &fronts.leaves {
+            let x = if f.x + f.w / 2.0 < centre {
+                f.x + f.w - HANDLE_EDGE
+            } else {
+                f.x + HANDLE_EDGE
+            };
+            let clearance = if cabinet_kind == HandleKind::Bar {
+                c.handle_length / 2.0 + 10.0
+            } else {
+                20.0
+            };
+            place(
+                cabinet_kind,
+                f,
+                x,
+                handle_y(c.handle_position, f, clearance),
+                c.handle_length,
+                true,
+            );
+        }
     }
-    // Drawer fronts: a bar lies across the front, shortened to the front width.
-    for f in &fronts.drawer_fronts {
+    // Drawer fronts: each space opens with its own mode; a bar lies across the front, shortened to its width.
+    for (i, f) in fronts.drawer_fronts.iter().enumerate() {
+        let kind = fronts.stacks[fronts.stack_of[i]].handle;
+        if !matches!(kind, HandleKind::Bar | HandleKind::Knob) {
+            continue;
+        }
         let length = c.handle_length.min(f.w - 2.0 * HANDLE_EDGE);
         if kind == HandleKind::Bar && length < 60.0 {
             continue;
         }
         place(
+            kind,
             f,
             f.x + f.w / 2.0,
             handle_y(c.handle_position, f, 20.0),
@@ -1880,9 +1908,6 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
             .as_ref()
             .and_then(|name| p.methods.iter().find(|m| &m.name == name));
         let dr = method.map_or_else(super::DrawerRule::default, |m| m.drawers);
-        let go = c
-            .gola
-            .then(|| method.and_then(|m| m.gola).unwrap_or_default());
         let g = c.door_gap;
         let back_t = c
             .back
@@ -1906,10 +1931,10 @@ pub(super) fn fittings(p: &Project, c: &super::Cabinet) -> Vec<(Furniture, Frame
             let st = &fronts.stacks[fronts.stack_of[i]];
             let (dsx, dsw) = (st.dx, st.dw);
             let floor = if i == st.first { st.floor } else { front.y - g };
-            let gola_below = go.is_some() && i != st.first;
+            let gola_below = st.gola.is_some() && i != st.first;
             let lift = (floor + dr.bottom + bm.thickness - (front.y + 20.0)).max(0.0)
                 + if gola_below {
-                    go.map_or(0.0, |go| go.strip - go.gap - go.lip)
+                    st.gola.map_or(0.0, |go| go.strip - go.gap - go.lip)
                 } else {
                     0.0
                 };

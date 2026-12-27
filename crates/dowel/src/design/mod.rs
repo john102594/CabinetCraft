@@ -195,6 +195,9 @@ pub struct DrawerSpace {
     pub bottom: f64,
     /// Front heights bottom to top, mm; 0 — auto, sharing the rest of the space; empty — no drawers.
     pub heights: Vec<f64>,
+    /// Opening mode of this stack's fronts; none — like the cabinet (`gola` / `handle`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opening: Option<HandleKind>,
 }
 
 /// Shelf: which section (between partitions, left to right from 0) and at what height
@@ -387,6 +390,7 @@ impl Cabinet {
             section: self.drawer_section,
             bottom: 0.0,
             heights: self.drawers.clone(),
+            opening: None,
         }]
     }
 }
@@ -2728,16 +2732,16 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         // The box hangs from the front and must clear the space floor or the drawer below.
         let floor = if i == st.first { st.floor } else { front_y - g };
         // The profile in the gap below/above: the box below clears its floor, the box above its vertical strip.
-        let gola_below = go.is_some() && i != st.first;
+        let gola_below = st.gola.is_some() && i != st.first;
         let lift = (floor + dr.bottom - (front_y + 20.0)).max(0.0)
             + if gola_below {
-                go.map_or(0.0, |go| go.strip - go.gap - go.lip)
+                st.gola.map_or(0.0, |go| go.strip - go.gap - go.lip)
             } else {
                 0.0
             };
         // Every front has a profile above it: in the gap, or the one under the top panel. A per-front override
         // moves and resizes the facade and the box that hangs on it.
-        let bh = front.h - dr.top - lift - go.map_or(0.0, |go| go.lip);
+        let bh = front.h - dr.top - lift - st.gola.map_or(0.0, |go| go.lip);
         if !(front.h > 0.0
             && front.w > 0.0
             && bw > 2.0 * t
@@ -2817,7 +2821,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         )?;
         // Gola between fronts, the same profile as the doors: a horizontal floor 10 mm below the front edge and
         // the vertical back standing on it, behind the gap.
-        if let Some(go) = go.filter(|_| i != st.last) {
+        if let Some(go) = st.gola.filter(|_| i != st.last) {
             let lip = front.y + front.h - go.lip;
             add(
                 Kind::Body,
@@ -2836,11 +2840,14 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
         }
     }
     // The same profile above the top drawer of every space that reaches the top panel.
-    if let Some(go) = go {
+    {
         for (k, st) in fronts.stacks.iter().enumerate() {
             if !st.top_gola {
                 continue;
             }
+            let Some(go) = st.gola else {
+                continue;
+            };
             let front = &fronts.drawer_fronts[st.last];
             let lip = front.y + front.h - go.lip;
             add(
