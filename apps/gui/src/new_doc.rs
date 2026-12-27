@@ -121,6 +121,8 @@ pub struct State {
     method: Option<String>,
     /// Names of the library methods offered in the form, loaded once when the part form opens.
     methods: Vec<String>,
+    /// Full definitions of the library methods, so the preview shows the selected one.
+    method_defs: Vec<design::Method>,
     methods_loaded: bool,
     /// Index of the applied template: 0 is Custom, then `design::templates::all()`.
     template: usize,
@@ -164,6 +166,7 @@ impl Default for State {
             material: String::new(),
             method: None,
             methods: Vec::new(),
+            method_defs: Vec::new(),
             methods_loaded: false,
             template: 0,
             mount: MountKind::Standing,
@@ -252,6 +255,55 @@ impl State {
 
     /// Snapshot of the configuration shown by the live preview.
     fn preview(&self) -> Preview {
+        let method = self
+            .method
+            .as_deref()
+            .and_then(|name| self.method_defs.iter().find(|m| m.name == name));
+        let thickness = if self.new_material {
+            self.thickness
+        } else {
+            self.materials
+                .iter()
+                .find(|m| m.name == self.material)
+                .map_or(self.thickness.max(1.0), |m| m.thickness)
+        };
+        let (
+            method_name,
+            priority,
+            carcass_top,
+            carcass_back,
+            rear_rail,
+            gola,
+            door_mount,
+            door_bottom,
+            door_top,
+            door_side,
+        ) = match method {
+            Some(m) => (
+                Some(m.name.clone()),
+                m.priority,
+                m.carcass.top,
+                m.carcass.back,
+                m.carcass.rear_rail,
+                m.gola,
+                m.doors.mount,
+                m.doors.bottom,
+                m.doors.top,
+                m.doors.side,
+            ),
+            None => (
+                None,
+                design::Priority::Sides,
+                true,
+                true,
+                0.0,
+                None,
+                design::Mount::Overlay,
+                0.0,
+                0.0,
+                0.0,
+            ),
+        };
         Preview {
             part_kind: self.part_kind,
             width: self.width,
@@ -266,6 +318,19 @@ impl State {
             corner_doors: self.corner_doors,
             back: self.back,
             mount: self.mount,
+            thickness,
+            door_style: self.door_style,
+            handle: self.handle,
+            method_name,
+            priority,
+            carcass_top,
+            carcass_back,
+            rear_rail,
+            gola,
+            door_mount,
+            door_bottom,
+            door_top,
+            door_side,
         }
     }
 
@@ -340,10 +405,8 @@ impl State {
         if self.methods_loaded {
             return;
         }
-        self.methods = design::methods::load()
-            .into_iter()
-            .map(|m| m.name)
-            .collect();
+        self.method_defs = design::methods::load();
+        self.methods = self.method_defs.iter().map(|m| m.name.clone()).collect();
         self.method = design::methods::default_name();
         self.methods_loaded = true;
     }
@@ -967,7 +1030,17 @@ impl State {
                             parameters(ui);
                         });
                         ui.add_space(8.0);
-                        ui.separator();
+                        // A fixed-height rule: a horizontal-layout separator stretches to the
+                        // modal's previous height, which makes an auto-sized modal grow every frame.
+                        let (line, _) =
+                            ui.allocate_exact_size(Vec2::new(8.0, 316.0), Sense::hover());
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(line.center().x, line.top()),
+                                Pos2::new(line.center().x, line.bottom()),
+                            ],
+                            Stroke::new(1.0, crate::theme::current().border()),
+                        );
                         preview_panel(ui, preview);
                     });
                 } else {
@@ -1016,15 +1089,105 @@ struct Preview {
     corner_doors: bool,
     back: bool,
     mount: MountKind,
+    thickness: f64,
+    door_style: design::DoorStyle,
+    handle: design::HandleKind,
+    /// Manufacturing method selected, with the rules the preview shows.
+    method_name: Option<String>,
+    priority: design::Priority,
+    carcass_top: bool,
+    carcass_back: bool,
+    rear_rail: f64,
+    gola: Option<design::Gola>,
+    door_mount: design::Mount,
+    door_bottom: f64,
+    door_top: f64,
+    door_side: f64,
 }
 
-/// Live preview of the part the wizard will create: front elevation for cabinets, plan for corner
-/// units and countertops. Mounting, plinth, doors and drawers all change what is drawn.
+struct Wire {
+    line: Color32,
+    faint: Color32,
+    front: Color32,
+    accent: Color32,
+    text: Color32,
+}
+
+fn wire() -> Wire {
+    let t = crate::theme::current();
+    Wire {
+        line: t.text_dim(),
+        faint: t.text_dim().gamma_multiply(0.55),
+        front: Color32::from_rgb(135, 175, 230),
+        accent: t.accent(),
+        text: t.text(),
+    }
+}
+
+fn dashed_line(painter: &egui::Painter, a: Pos2, b: Pos2, dash: f32, gap: f32, stroke: Stroke) {
+    let d = b - a;
+    let len = d.length();
+    if len <= 0.0 {
+        return;
+    }
+    let dir = d / len;
+    let mut x = 0.0;
+    while x < len {
+        let e = (x + dash).min(len);
+        painter.line_segment([a + dir * x, a + dir * e], stroke);
+        x += dash + gap;
+    }
+}
+
+fn dashed_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
+    dashed_line(painter, rect.left_top(), rect.right_top(), 3.0, 3.0, stroke);
+    dashed_line(
+        painter,
+        rect.left_bottom(),
+        rect.right_bottom(),
+        3.0,
+        3.0,
+        stroke,
+    );
+    dashed_line(
+        painter,
+        rect.left_top(),
+        rect.left_bottom(),
+        3.0,
+        3.0,
+        stroke,
+    );
+    dashed_line(
+        painter,
+        rect.right_top(),
+        rect.right_bottom(),
+        3.0,
+        3.0,
+        stroke,
+    );
+}
+
+fn wire_rect(painter: &egui::Painter, rect: Rect, stroke: Stroke) {
+    painter.rect_stroke(rect, 0.0, stroke, egui::StrokeKind::Inside);
+}
+
+fn poly_line(painter: &egui::Painter, points: &[Pos2], stroke: Stroke) {
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        painter.line_segment([a, b], stroke);
+    }
+}
+
+/// Live preview of the part the wizard will create: a wireframe front elevation for cabinets,
+/// plan for corner units and countertops. Doors, drawers, mounting, plinth, carcass priority,
+/// open top/back, rear rails, gola and door mounting/overhang all change what is drawn.
 fn preview_panel(ui: &mut egui::Ui, p: &Preview) {
     let t = crate::theme::current();
+    let w = wire();
     ui.vertical(|ui| {
         ui.label(RichText::new(crate::i18n::t("Preview")).strong());
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(244.0, 316.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(244.0, 330.0), Sense::hover());
         let painter = ui.painter().with_clip_rect(rect);
         painter.rect_filled(rect, 4.0, t.panel());
         painter.rect_stroke(
@@ -1035,28 +1198,18 @@ fn preview_panel(ui: &mut egui::Ui, p: &Preview) {
         );
         let area = Rect::from_min_max(
             Pos2::new(rect.left() + 14.0, rect.top() + 14.0),
-            Pos2::new(rect.right() - 14.0, rect.bottom() - 54.0),
+            Pos2::new(rect.right() - 14.0, rect.bottom() - 62.0),
         );
-        let wood = Color32::from_rgb(196, 174, 140);
-        let front = Color32::from_rgb(120, 150, 190);
-        let dark = Color32::from_rgb(55, 70, 95);
-        let accent = t.accent();
         match p.part_kind {
             PartKind::Countertop => {
                 let scale = ((area.width() as f64 - 16.0) / p.width.max(1.0))
                     .min((area.height() as f64 - 16.0) / p.depth.max(1.0))
                     as f32;
-                let w = ((p.width * scale as f64) as f32).max(10.0);
-                let d = ((p.depth * scale as f64) as f32).max(10.0);
-                let r = Rect::from_center_size(area.center(), Vec2::new(w, d));
-                painter.rect_filled(r, 2.0, wood);
-                painter.rect_stroke(r, 2.0, Stroke::new(1.3, dark), egui::StrokeKind::Inside);
-                painter.rect_stroke(
-                    r.shrink(3.0),
-                    1.0,
-                    Stroke::new(0.8, dark),
-                    egui::StrokeKind::Inside,
-                );
+                let cw = ((p.width * scale as f64) as f32).max(10.0);
+                let cd = ((p.depth * scale as f64) as f32).max(10.0);
+                let r = Rect::from_center_size(area.center(), Vec2::new(cw, cd));
+                wire_rect(&painter, r, Stroke::new(1.3, w.line));
+                wire_rect(&painter, r.shrink(3.0), Stroke::new(0.8, w.front));
             }
             PartKind::Corner => {
                 let scale = ((area.width() as f64 - 8.0) / p.width.max(1.0))
@@ -1075,40 +1228,74 @@ fn preview_panel(ui: &mut egui::Ui, p: &Preview) {
                 let horizontal = Rect::from_min_size(top_left, Vec2::new(overall_w, arm));
                 let vertical = Rect::from_min_size(top_left, Vec2::new(arm, overall_z));
                 for r in [horizontal, vertical] {
-                    painter.rect_filled(r, 0.0, wood);
-                    painter.rect_stroke(r, 0.0, Stroke::new(1.2, dark), egui::StrokeKind::Inside);
+                    wire_rect(&painter, r, Stroke::new(1.3, w.line));
                 }
                 if p.corner_doors {
-                    let leaf = front;
-                    painter.rect_filled(horizontal.shrink(1.5), 0.0, leaf);
-                    painter.rect_filled(vertical.shrink(1.5), 0.0, leaf);
-                    painter.rect_stroke(
-                        horizontal.shrink(1.5),
-                        0.0,
-                        Stroke::new(0.8, dark),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.rect_stroke(
-                        vertical.shrink(1.5),
-                        0.0,
-                        Stroke::new(0.8, dark),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.circle_filled(
-                        horizontal.center_bottom() - Vec2::new(0.0, 6.0),
+                    let hi = horizontal.shrink(1.5);
+                    let vi = vertical.shrink(1.5);
+                    wire_rect(&painter, hi, Stroke::new(1.0, w.front));
+                    wire_rect(&painter, vi, Stroke::new(1.0, w.front));
+                    painter.circle_stroke(
+                        Pos2::new(horizontal.center().x, horizontal.bottom() - 6.0),
                         1.6,
-                        accent,
+                        Stroke::new(1.0, w.accent),
                     );
-                    painter.circle_filled(
+                    painter.circle_stroke(
                         Pos2::new(vertical.right() - 6.0, vertical.center().y),
                         1.6,
-                        accent,
+                        Stroke::new(1.0, w.accent),
+                    );
+                }
+                if p.gola.is_some() {
+                    let go = p.gola.unwrap_or_default();
+                    let strip = ((go.strip * scale as f64) as f32).max(2.0);
+                    let floor = horizontal.top() + strip;
+                    painter.line_segment(
+                        [
+                            Pos2::new(horizontal.left(), floor),
+                            Pos2::new(horizontal.right(), floor),
+                        ],
+                        Stroke::new(1.5, w.accent),
+                    );
+                    let x = vertical.left() + strip;
+                    painter.line_segment(
+                        [
+                            Pos2::new(x, vertical.top()),
+                            Pos2::new(x, vertical.bottom()),
+                        ],
+                        Stroke::new(1.5, w.accent),
                     );
                 }
             }
-            PartKind::Basic | PartKind::WithDoors => {
-                draw_cabinet_preview(&painter, area, p, wood, front, dark, accent);
-            }
+            PartKind::Basic | PartKind::WithDoors => draw_cabinet_preview(&painter, area, p),
+        }
+        let mut y = rect.bottom() - 12.0;
+        if let Some(name) = &p.method_name
+            && p.part_kind != PartKind::Countertop
+        {
+            painter.text(
+                Pos2::new(rect.center().x, y),
+                Align2::CENTER_CENTER,
+                format!("{}: {name}", crate::i18n::t("Method")),
+                FontId::proportional(10.0),
+                w.text,
+            );
+            y -= 15.0;
+        }
+        if matches!(p.part_kind, PartKind::Basic | PartKind::WithDoors) {
+            let label = format!(
+                "{} · {}",
+                crate::i18n::t(p.part_kind.label()),
+                crate::i18n::t(crate::editors::mount_label(p.mount))
+            );
+            painter.text(
+                Pos2::new(rect.center().x, y),
+                Align2::CENTER_CENTER,
+                label,
+                FontId::proportional(10.5),
+                t.text_dim(),
+            );
+            y -= 15.0;
         }
         let dims = match p.part_kind {
             PartKind::Countertop => format!("{:.0} × {:.0} mm", p.width, p.depth),
@@ -1121,38 +1308,17 @@ fn preview_panel(ui: &mut egui::Ui, p: &Preview) {
             }
         };
         painter.text(
-            Pos2::new(rect.center().x, rect.bottom() - 36.0),
+            Pos2::new(rect.center().x, y),
             Align2::CENTER_CENTER,
             dims,
             FontId::proportional(12.0),
             t.text(),
         );
-        if matches!(p.part_kind, PartKind::Basic | PartKind::WithDoors) {
-            let label = format!(
-                "{} · {}",
-                crate::i18n::t(p.part_kind.label()),
-                crate::i18n::t(crate::editors::mount_label(p.mount))
-            );
-            painter.text(
-                Pos2::new(rect.center().x, rect.bottom() - 18.0),
-                Align2::CENTER_CENTER,
-                label,
-                FontId::proportional(11.0),
-                t.text_dim(),
-            );
-        }
     });
 }
 
-fn draw_cabinet_preview(
-    painter: &egui::Painter,
-    area: Rect,
-    p: &Preview,
-    wood: Color32,
-    front: Color32,
-    dark: Color32,
-    accent: Color32,
-) {
+fn draw_cabinet_preview(painter: &egui::Painter, area: Rect, p: &Preview) {
+    let w = wire();
     let wall = matches!(
         p.mount,
         MountKind::Anchored
@@ -1173,12 +1339,16 @@ fn draw_cabinet_preview(
     let fw = ((p.width * scale as f64) as f32).max(8.0);
     let fh = ((p.height * scale as f64) as f32).max(8.0);
     let x0 = area.center().x - fw / 2.0;
+    let x1 = x0 + fw;
     let y1 = bottom_limit;
     let y0 = y1 - fh;
-    let body = Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x0 + fw, y1));
-    let line = Stroke::new(1.2, dark);
+    let th = ((p.thickness.max(1.0) * scale as f64) as f32).clamp(1.5, (fw * 0.22).max(2.0));
+    let gap = ((2.0 * scale as f64) as f32).clamp(1.0, 6.0);
+    let ink = Stroke::new(1.0, w.line);
+    let soft = Stroke::new(0.8, w.faint);
 
-    // Mounting cues behind the cabinet.
+    // Mounting cues behind the cabinet (wireframe).
+    let mount_stroke = Stroke::new(1.4, w.accent);
     match p.mount {
         MountKind::Suspended => {
             painter.line_segment(
@@ -1186,14 +1356,12 @@ fn draw_cabinet_preview(
                     Pos2::new(area.left(), area.top()),
                     Pos2::new(area.right(), area.top()),
                 ],
-                Stroke::new(1.0, dark),
+                Stroke::new(1.0, w.line),
             );
             for k in [0.22, 0.78] {
                 let x = x0 + fw * k;
-                painter.line_segment(
-                    [Pos2::new(x, area.top()), Pos2::new(x, y0)],
-                    Stroke::new(1.4, accent),
-                );
+                painter.line_segment([Pos2::new(x, area.top()), Pos2::new(x, y0)], mount_stroke);
+                painter.circle_stroke(Pos2::new(x, area.top()), 2.0, Stroke::new(1.0, w.accent));
             }
         }
         MountKind::HangingRail => {
@@ -1201,21 +1369,27 @@ fn draw_cabinet_preview(
                 Pos2::new(x0 + fw * 0.12, y0 - 7.0),
                 Vec2::new(fw * 0.76, 5.0),
             );
-            painter.rect_filled(rail, 1.0, accent.gamma_multiply(0.7));
-            painter.rect_stroke(rail, 1.0, Stroke::new(0.8, dark), egui::StrokeKind::Inside);
+            wire_rect(painter, rail, Stroke::new(1.2, w.accent));
+            for k in [0.25, 0.75] {
+                let x = x0 + fw * k;
+                painter.line_segment(
+                    [Pos2::new(x, y0 - 7.0), Pos2::new(x, y0)],
+                    Stroke::new(1.0, w.accent),
+                );
+            }
         }
         MountKind::FrenchCleat => {
             let cx = x0 + fw / 2.0;
-            painter.add(egui::Shape::convex_polygon(
-                vec![
+            poly_line(
+                painter,
+                &[
                     Pos2::new(cx - fw * 0.35, y0 - 2.0),
                     Pos2::new(cx + fw * 0.35, y0 - 2.0),
                     Pos2::new(cx + fw * 0.35, y0 - 7.0),
                     Pos2::new(cx - fw * 0.18, y0 - 7.0),
                 ],
-                accent.gamma_multiply(0.65),
-                Stroke::new(0.8, dark),
-            ));
+                Stroke::new(1.1, w.accent),
+            );
         }
         MountKind::Anchored => {
             painter.line_segment(
@@ -1223,17 +1397,21 @@ fn draw_cabinet_preview(
                     Pos2::new(area.left(), y0 - 3.0),
                     Pos2::new(area.right(), y0 - 3.0),
                 ],
-                Stroke::new(1.4, dark),
+                Stroke::new(1.2, w.line),
             );
             for k in [0.2, 0.5, 0.8] {
-                painter.circle_filled(Pos2::new(x0 + fw * k, y0 + 5.0), 2.0, accent);
+                painter.circle_stroke(
+                    Pos2::new(x0 + fw * k, y0 + 5.0),
+                    2.0,
+                    Stroke::new(1.0, w.accent),
+                );
             }
         }
         MountKind::BuiltIn => {
             for x in [x0 - 5.0, x0 + fw + 5.0] {
                 painter.line_segment(
                     [Pos2::new(x, y0 - 4.0), Pos2::new(x, y1)],
-                    Stroke::new(2.0, accent.gamma_multiply(0.7)),
+                    Stroke::new(2.0, w.accent.gamma_multiply(0.7)),
                 );
             }
         }
@@ -1245,28 +1423,23 @@ fn draw_cabinet_preview(
                 Pos2::new(area.left(), floor_y),
                 Pos2::new(area.right(), floor_y),
             ],
-            Stroke::new(1.4, dark),
+            Stroke::new(1.4, w.line),
         );
     } else {
-        // A light floor line shows how far the cabinet is lifted off the ground.
-        let dashed = Stroke::new(0.8, dark.gamma_multiply(0.5));
-        let mut x = area.left();
-        while x < area.right() {
-            painter.line_segment(
-                [
-                    Pos2::new(x, floor_y),
-                    Pos2::new((x + 5.0).min(area.right()), floor_y),
-                ],
-                dashed,
-            );
-            x += 9.0;
-        }
+        dashed_line(
+            painter,
+            Pos2::new(area.left(), floor_y),
+            Pos2::new(area.right(), floor_y),
+            5.0,
+            4.0,
+            soft,
+        );
     }
     if p.mount == MountKind::Island {
         for x in [area.left() + 3.0, area.right() - 3.0] {
             painter.line_segment(
                 [Pos2::new(x, y0 + 4.0), Pos2::new(x, y1 - 4.0)],
-                Stroke::new(1.0, accent.gamma_multiply(0.6)),
+                Stroke::new(1.0, w.accent.gamma_multiply(0.6)),
             );
         }
     }
@@ -1274,149 +1447,420 @@ fn draw_cabinet_preview(
         let lw = (fw * 0.07).clamp(3.0, 7.0);
         for x in [x0 + fw * 0.18, x0 + fw * 0.82 - lw] {
             let leg = Rect::from_min_max(Pos2::new(x, y1), Pos2::new(x + lw, floor_y));
-            painter.rect_filled(leg, 0.0, dark);
+            wire_rect(painter, leg, Stroke::new(1.0, w.line));
+            painter.line_segment(
+                [leg.left_top(), leg.right_bottom()],
+                Stroke::new(0.7, w.faint),
+            );
         }
     }
 
-    // Carcass and plinth.
-    painter.rect_filled(body, 0.0, wood);
-    painter.rect_stroke(body, 0.0, line, egui::StrokeKind::Inside);
+    // Carcass: panels in wireframe, with the method's priority and open carcass rules.
     let plinth_px = if p.plinth > 0.0 {
         ((p.plinth * scale as f64) as f32).min(fh * 0.35)
     } else {
         0.0
     };
-    let front_bottom = y1 - plinth_px;
-    if plinth_px > 0.0 {
-        let plinth = Rect::from_min_max(Pos2::new(x0, y1 - plinth_px), Pos2::new(x0 + fw, y1));
-        painter.rect_filled(plinth, 0.0, dark);
+    let body_bottom = y1 - plinth_px;
+    let top_bottom = p.priority == design::Priority::TopBottom;
+    let inner_top = if top_bottom && p.carcass_top {
+        y0 + th
+    } else {
+        y0
+    };
+    let panel_bottom = body_bottom - th;
+    if top_bottom {
+        if panel_bottom > inner_top + 1.0 {
+            wire_rect(
+                painter,
+                Rect::from_min_max(Pos2::new(x0, inner_top), Pos2::new(x0 + th, panel_bottom)),
+                ink,
+            );
+            wire_rect(
+                painter,
+                Rect::from_min_max(Pos2::new(x1 - th, inner_top), Pos2::new(x1, panel_bottom)),
+                ink,
+            );
+        }
+    } else {
+        wire_rect(
+            painter,
+            Rect::from_min_max(Pos2::new(x0, y0), Pos2::new(x0 + th, body_bottom)),
+            ink,
+        );
+        wire_rect(
+            painter,
+            Rect::from_min_max(Pos2::new(x1 - th, y0), Pos2::new(x1, body_bottom)),
+            ink,
+        );
     }
-    let front_rect = Rect::from_min_max(
-        Pos2::new(x0 + 1.5, y0 + 1.5),
-        Pos2::new(x0 + fw - 1.5, front_bottom - 0.5),
+    let (inner_x0, inner_x1) = if top_bottom {
+        (x0, x1)
+    } else {
+        (x0 + th, x1 - th)
+    };
+    if p.carcass_top {
+        wire_rect(
+            painter,
+            Rect::from_min_max(Pos2::new(inner_x0, y0), Pos2::new(inner_x1, y0 + th)),
+            ink,
+        );
+    } else {
+        dashed_line(
+            painter,
+            Pos2::new(inner_x0, y0),
+            Pos2::new(inner_x1, y0),
+            3.0,
+            3.0,
+            soft,
+        );
+    }
+    wire_rect(
+        painter,
+        Rect::from_min_max(
+            Pos2::new(inner_x0, panel_bottom),
+            Pos2::new(inner_x1, body_bottom),
+        ),
+        ink,
     );
-    if front_rect.width() <= 2.0 || front_rect.height() <= 2.0 {
-        return;
+    if plinth_px > 0.0 {
+        wire_rect(
+            painter,
+            Rect::from_min_max(Pos2::new(x0 + th, body_bottom), Pos2::new(x1 - th, y1)),
+            soft,
+        );
     }
 
-    let hinged_with_doors =
-        p.part_kind == PartKind::WithDoors && p.door_type == DoorType::Hinged && p.doors > 0;
-    let mut drawer_rect = front_rect;
-    if hinged_with_doors && p.drawers > 0 {
-        let drawer_h = front_rect.height() * 0.4;
-        let doors_rect = Rect::from_min_max(
-            front_rect.left_top(),
-            Pos2::new(front_rect.right(), front_rect.bottom() - drawer_h),
+    let cavity_left = x0 + th;
+    let cavity_right = x1 - th;
+    let cavity_top = if p.carcass_top { y0 + th } else { y0 };
+    let cavity_bottom = panel_bottom;
+    let cavity_h = (cavity_bottom - cavity_top).max(1.0);
+
+    // Back panel (dashed inner plane) and rear rails.
+    if p.carcass_back && cavity_right > cavity_left + 4.0 && cavity_bottom > cavity_top + 4.0 {
+        let back = Rect::from_min_max(
+            Pos2::new(cavity_left + 2.0, cavity_top + 2.0),
+            Pos2::new(cavity_right - 2.0, cavity_bottom - 2.0),
         );
-        paint_hinged_leaves(painter, doors_rect, p.doors, front, dark, accent);
+        dashed_rect(painter, back, soft);
+    }
+    if p.rear_rail > 0.0 && cavity_right > cavity_left + 4.0 {
+        let rail_h = ((p.rear_rail * scale as f64) as f32).clamp(2.0, cavity_h * 0.25);
+        for y in [cavity_top, cavity_bottom - rail_h] {
+            let rail = Rect::from_min_max(
+                Pos2::new(cavity_left, y),
+                Pos2::new(cavity_right, y + rail_h),
+            );
+            wire_rect(
+                painter,
+                rail,
+                Stroke::new(1.0, w.accent.gamma_multiply(0.75)),
+            );
+        }
+    }
+
+    let has_hinged =
+        p.part_kind == PartKind::WithDoors && p.door_type == DoorType::Hinged && p.doors > 0;
+    let has_sliding = p.part_kind == PartKind::WithDoors && p.door_type == DoorType::Sliding;
+    let has_drawers = p.drawers > 0;
+    let style_gola = p.door_style == design::DoorStyle::Gola;
+    let handle_gola = p.handle == design::HandleKind::Gola;
+    let gola_active = p.gola.is_some() || style_gola || handle_gola;
+    let go = p.gola.unwrap_or_default();
+    let handle_kind = if gola_active {
+        design::HandleKind::Gola
+    } else {
+        p.handle
+    };
+    let top_thickness = if p.carcass_top { p.thickness } else { 0.0 };
+    let gola_top_px = if gola_active {
+        ((top_thickness + go.strip - go.lip).max(0.0) * scale as f64) as f32
+    } else {
+        0.0
+    };
+    let gola_top_y = y0 + gola_top_px;
+
+    let edge = match p.door_mount {
+        design::Mount::Overlay => 0.0,
+        design::Mount::Half => th / 2.0,
+        design::Mount::Inset => th,
+    };
+    let over_side = ((p.door_side * scale as f64) as f32).max(0.0);
+    let over_bottom = ((p.door_bottom * scale as f64) as f32).max(0.0);
+    let over_top = ((p.door_top * scale as f64) as f32).max(0.0);
+    let mut door_rect = Rect::from_min_max(
+        Pos2::new(
+            (x0 + edge + gap - over_side).max(area.left()),
+            (y0 + edge + gap - over_top).max(area.top()),
+        ),
+        Pos2::new(
+            (x1 - edge - gap + over_side).min(area.right()),
+            (body_bottom - edge - gap + over_bottom).min(area.bottom()),
+        ),
+    );
+    let mut drawer_rect = Rect::from_min_max(
+        Pos2::new(x0 + gap, (y0 + gap).max(area.top())),
+        Pos2::new(x1 - gap, (body_bottom - gap).min(area.bottom())),
+    );
+    if gola_active && (has_hinged || has_drawers) && !has_sliding {
+        door_rect.min.y = door_rect.min.y.max(gola_top_y);
+        drawer_rect.min.y = drawer_rect.min.y.max(gola_top_y);
+        let band = Rect::from_min_max(
+            Pos2::new(cavity_left, y0 + if p.carcass_top { th } else { 0.0 }),
+            Pos2::new(cavity_right, gola_top_y),
+        );
+        if band.height() > 1.0 {
+            wire_rect(painter, band, Stroke::new(1.2, w.accent));
+        }
+    }
+
+    if has_hinged && has_drawers {
+        let drawer_h = drawer_rect.height() * 0.4;
+        let doors_rect = Rect::from_min_max(
+            door_rect.left_top(),
+            Pos2::new(door_rect.right(), door_rect.bottom() - drawer_h),
+        );
+        wire_hinged_leaves(
+            painter,
+            doors_rect,
+            p,
+            scale,
+            stroke_front(),
+            handle_kind,
+            w.accent,
+        );
         drawer_rect = Rect::from_min_max(
-            Pos2::new(front_rect.left(), doors_rect.bottom()),
-            front_rect.right_bottom(),
+            Pos2::new(drawer_rect.left(), doors_rect.bottom()),
+            drawer_rect.right_bottom(),
+        );
+        wire_drawers(
+            painter,
+            drawer_rect,
+            p,
+            scale,
+            handle_kind,
+            gola_active,
+            &go,
         );
     } else if p.part_kind == PartKind::WithDoors {
         match p.door_type {
             DoorType::Hinged => {
-                paint_hinged_leaves(painter, front_rect, p.doors, front, dark, accent)
+                if has_hinged {
+                    wire_hinged_leaves(
+                        painter,
+                        door_rect,
+                        p,
+                        scale,
+                        stroke_front(),
+                        handle_kind,
+                        w.accent,
+                    );
+                }
             }
-            DoorType::Sliding => {
-                paint_sliding_leaves(painter, front_rect, p.door_leaves, front, dark)
-            }
+            DoorType::Sliding => wire_sliding_leaves(painter, door_rect, p.door_leaves.max(2)),
             DoorType::None => {}
         }
-    }
-    if p.drawers > 0 {
-        paint_drawers(painter, drawer_rect, p.drawers, front, dark, accent);
+        if has_drawers {
+            wire_drawers(
+                painter,
+                drawer_rect,
+                p,
+                scale,
+                handle_kind,
+                gola_active,
+                &go,
+            );
+        }
+    } else if has_drawers {
+        wire_drawers(
+            painter,
+            drawer_rect,
+            p,
+            scale,
+            handle_kind,
+            gola_active,
+            &go,
+        );
     }
 }
 
-fn paint_hinged_leaves(
+fn stroke_front() -> Stroke {
+    Stroke::new(1.1, wire().front)
+}
+
+fn wire_hinged_leaves(
     painter: &egui::Painter,
     rect: Rect,
-    doors: u32,
-    fill: Color32,
-    dark: Color32,
+    p: &Preview,
+    scale: f32,
+    stroke: Stroke,
+    handle: design::HandleKind,
     accent: Color32,
 ) {
-    let leaves = doors.max(1) as f32;
+    if rect.width() <= 2.0 || rect.height() <= 2.0 {
+        return;
+    }
+    let leaves = p.doors.max(1) as f32;
     let gap = 1.5;
-    let w = (rect.width() - gap * (leaves - 1.0)) / leaves;
-    for i in 0..doors.max(1) {
-        let x = rect.left() + i as f32 * (w + gap);
-        let leaf = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, rect.height()));
-        painter.rect_filled(leaf, 0.0, fill);
-        painter.rect_stroke(leaf, 0.0, Stroke::new(0.9, dark), egui::StrokeKind::Inside);
-        let handle_x = if i == 0 || doors.max(1) == 1 {
+    let lw = (rect.width() - gap * (leaves - 1.0)) / leaves;
+    let style = p.door_style;
+    for i in 0..p.doors.max(1) {
+        let x = rect.left() + i as f32 * (lw + gap);
+        let leaf = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(lw, rect.height()));
+        wire_rect(painter, leaf, stroke);
+        if matches!(style, design::DoorStyle::Frame | design::DoorStyle::Glass)
+            && leaf.width() > 12.0
+            && leaf.height() > 12.0
+        {
+            let frame = (60.0 * scale).min(leaf.width() * 0.25);
+            let inner = leaf.shrink(frame);
+            wire_rect(
+                painter,
+                inner,
+                Stroke::new(0.8, stroke.color.gamma_multiply(0.8)),
+            );
+            if style == design::DoorStyle::Glass {
+                painter.line_segment(
+                    [inner.left_top(), inner.right_bottom()],
+                    Stroke::new(0.6, stroke.color.gamma_multiply(0.5)),
+                );
+                painter.line_segment(
+                    [inner.right_top(), inner.left_bottom()],
+                    Stroke::new(0.6, stroke.color.gamma_multiply(0.5)),
+                );
+            }
+        }
+        let opening_left = i == 0 && p.doors.max(1) > 1;
+        let hx = if opening_left {
             leaf.right() - 4.0
         } else {
             leaf.left() + 4.0
         };
-        if doors.max(1) > 1 && i == 0 {
-            painter.line_segment(
-                [
-                    Pos2::new(leaf.right() - 4.0, rect.top() + rect.height() * 0.42),
-                    Pos2::new(leaf.right() - 4.0, rect.top() + rect.height() * 0.58),
-                ],
-                Stroke::new(1.4, accent),
-            );
-        } else {
-            painter.line_segment(
-                [
-                    Pos2::new(handle_x, rect.top() + rect.height() * 0.42),
-                    Pos2::new(handle_x, rect.top() + rect.height() * 0.58),
-                ],
-                Stroke::new(1.4, accent),
-            );
+        match handle {
+            design::HandleKind::Bar => {
+                painter.line_segment(
+                    [
+                        Pos2::new(hx, leaf.top() + leaf.height() * 0.40),
+                        Pos2::new(hx, leaf.top() + leaf.height() * 0.60),
+                    ],
+                    Stroke::new(1.5, accent),
+                );
+            }
+            design::HandleKind::Knob => {
+                painter.circle_stroke(
+                    Pos2::new(hx, leaf.center().y),
+                    2.0,
+                    Stroke::new(1.1, accent),
+                );
+            }
+            design::HandleKind::None | design::HandleKind::Gola => {}
         }
     }
 }
 
-fn paint_sliding_leaves(
-    painter: &egui::Painter,
-    rect: Rect,
-    leaves: u32,
-    fill: Color32,
-    dark: Color32,
-) {
+fn wire_sliding_leaves(painter: &egui::Painter, rect: Rect, leaves: u32) {
+    if rect.width() <= 2.0 || rect.height() <= 2.0 {
+        return;
+    }
+    let w = wire();
     let n = leaves.max(2) as f32;
     let overlap = 2.0;
-    let w = (rect.width() + overlap * (n - 1.0)) / n;
+    let lw = (rect.width() + overlap * (n - 1.0)) / n;
+    let track = Stroke::new(1.2, w.accent);
+    painter.line_segment(
+        [
+            Pos2::new(rect.left(), rect.top() - 2.5),
+            Pos2::new(rect.right(), rect.top() - 2.5),
+        ],
+        track,
+    );
+    painter.line_segment(
+        [
+            Pos2::new(rect.left(), rect.bottom() + 2.5),
+            Pos2::new(rect.right(), rect.bottom() + 2.5),
+        ],
+        track,
+    );
     for i in 0..leaves.max(2) {
-        let x = rect.left() + i as f32 * (w - overlap);
-        let leaf = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(w, rect.height()));
-        let leaf = leaf.intersect(rect);
-        painter.rect_filled(
-            leaf,
-            0.0,
-            fill.gamma_multiply(if i % 2 == 0 { 1.0 } else { 0.85 }),
-        );
-        painter.rect_stroke(leaf, 0.0, Stroke::new(0.9, dark), egui::StrokeKind::Inside);
+        let x = rect.left() + i as f32 * (lw - overlap);
+        let leaf = Rect::from_min_size(Pos2::new(x, rect.top()), Vec2::new(lw, rect.height()))
+            .intersect(rect);
+        wire_rect(painter, leaf, Stroke::new(1.1, w.front));
+        if i % 2 == 1 {
+            let inner = leaf.shrink(2.0);
+            if inner.width() > 2.0 && inner.height() > 2.0 {
+                dashed_rect(
+                    painter,
+                    inner,
+                    Stroke::new(0.7, w.front.gamma_multiply(0.55)),
+                );
+            }
+        }
     }
 }
 
-fn paint_drawers(
+fn wire_drawers(
     painter: &egui::Painter,
     rect: Rect,
-    drawers: u32,
-    fill: Color32,
-    dark: Color32,
-    accent: Color32,
+    p: &Preview,
+    scale: f32,
+    handle: design::HandleKind,
+    gola_active: bool,
+    go: &design::Gola,
 ) {
-    let n = drawers.max(1) as f32;
-    let gap = 1.5;
-    let h = (rect.height() - gap * (n - 1.0)) / n;
-    for i in 0..drawers.max(1) {
+    if rect.width() <= 2.0 || rect.height() <= 2.0 || p.drawers == 0 {
+        return;
+    }
+    let w = wire();
+    let n = p.drawers.max(1) as f32;
+    let gap = if gola_active {
+        ((go.gap * scale as f64) as f32).clamp(2.0, rect.height() * 0.3)
+    } else {
+        1.5
+    };
+    let h = ((rect.height() - gap * (n - 1.0)) / n).max(1.0);
+    for i in 0..p.drawers.max(1) {
         let y = rect.top() + i as f32 * (h + gap);
         let front = Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), h));
-        painter.rect_filled(front, 0.0, fill.gamma_multiply(0.92));
-        painter.rect_stroke(front, 0.0, Stroke::new(0.9, dark), egui::StrokeKind::Inside);
+        wire_rect(painter, front, stroke_front());
+        if gola_active && i + 1 < p.drawers {
+            let band = Rect::from_min_max(
+                Pos2::new(front.left() + 2.0, front.bottom() + 0.5),
+                Pos2::new(front.right() - 2.0, front.bottom() + gap - 0.5),
+            );
+            if band.height() > 0.4 {
+                wire_rect(painter, band, Stroke::new(1.0, w.accent));
+            }
+            painter.line_segment(
+                [
+                    Pos2::new(front.left(), front.bottom() + gap / 2.0),
+                    Pos2::new(front.right(), front.bottom() + gap / 2.0),
+                ],
+                Stroke::new(1.3, w.accent),
+            );
+        }
         let cx = front.center().x;
-        painter.line_segment(
-            [
-                Pos2::new(cx - front.width() * 0.12, front.center().y),
-                Pos2::new(cx + front.width() * 0.12, front.center().y),
-            ],
-            Stroke::new(1.4, accent),
-        );
+        match handle {
+            design::HandleKind::Bar => {
+                let half = (front.width() * 0.18).max(7.0);
+                painter.line_segment(
+                    [
+                        Pos2::new(cx - half, front.top() + h * 0.35),
+                        Pos2::new(cx + half, front.top() + h * 0.35),
+                    ],
+                    Stroke::new(1.5, w.accent),
+                );
+            }
+            design::HandleKind::Knob => {
+                painter.circle_stroke(
+                    Pos2::new(cx, front.top() + h * 0.35),
+                    2.0,
+                    Stroke::new(1.1, w.accent),
+                );
+            }
+            design::HandleKind::None | design::HandleKind::Gola => {}
+        }
     }
 }
 
@@ -1747,6 +2191,119 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn render_modal_frames(
+        ctx: &egui::Context,
+        state: &mut State,
+        frames: usize,
+    ) -> Vec<egui::Rect> {
+        let id = egui::Id::new("new_document_modal_test");
+        let mut rects = Vec::new();
+        for _ in 0..frames {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let _ = egui::Modal::new(id).show(ui.ctx(), |ui| state.body(ui));
+            });
+            out.textures_delta.clear();
+            rects.push(
+                ctx.memory(|m| m.area_rect(id))
+                    .unwrap_or(egui::Rect::NOTHING),
+            );
+        }
+        rects
+    }
+
+    fn assert_modal_size_stable(rects: &[egui::Rect], label: &str) {
+        for w in rects[1..].windows(2) {
+            assert!(
+                (w[0].width() - w[1].width()).abs() < 0.5
+                    && (w[0].height() - w[1].height()).abs() < 0.5,
+                "{label}: the modal grows between frames: {rects:?}"
+            );
+        }
+    }
+
+    /// The auto-sized New modal must keep its size: a horizontal-layout separator stretches
+    /// to the previous height and grows the modal every frame.
+    #[test]
+    fn new_document_modal_does_not_grow() {
+        let ctx = egui::Context::default();
+        let mut state = State::default();
+        let choose = render_modal_frames(&ctx, &mut state, 4);
+        assert_modal_size_stable(&choose, "choose step");
+        assert!(choose.last().is_some_and(|r| r.is_positive()), "{choose:?}");
+        state.select(Kind::Part);
+        state.next();
+        let parameters = render_modal_frames(&ctx, &mut state, 6);
+        assert_modal_size_stable(&parameters, "parameters step");
+        assert!(
+            parameters.last().is_some_and(|r| r.height() < 800.0),
+            "the parameters modal fits the window: {parameters:?}"
+        );
+    }
+
+    #[test]
+    fn preview_reflects_the_selected_method() {
+        let gola = design::Method {
+            name: "Gola 25".into(),
+            priority: design::Priority::TopBottom,
+            gola: Some(design::Gola {
+                gap: 25.0,
+                ..Default::default()
+            }),
+            carcass: design::CarcassRule {
+                top: false,
+                back: false,
+                rear_rail: 70.0,
+            },
+            doors: design::DoorRule {
+                mount: design::Mount::Inset,
+                bottom: 10.0,
+                top: 5.0,
+                side: 5.0,
+            },
+            ..Default::default()
+        };
+        let standard = design::Method {
+            name: "Estándar".into(),
+            ..Default::default()
+        };
+        let mut state = State {
+            part_kind: PartKind::WithDoors,
+            doors: 2,
+            drawers: 3,
+            method: Some("Gola 25".into()),
+            method_defs: vec![gola.clone(), standard.clone()],
+            methods_loaded: true,
+            ..State::default()
+        };
+        let first = state.preview();
+        assert_eq!(first.method_name.as_deref(), Some("Gola 25"));
+        assert_eq!(first.priority, design::Priority::TopBottom);
+        assert!(!first.carcass_top && !first.carcass_back);
+        assert_eq!(first.rear_rail, 70.0);
+        assert!(first.gola.is_some());
+        assert_eq!(first.door_mount, design::Mount::Inset);
+        assert_eq!(
+            (first.door_bottom, first.door_top, first.door_side),
+            (10.0, 5.0, 5.0)
+        );
+        state.method = Some("Estándar".into());
+        let second = state.preview();
+        assert_eq!(second.method_name.as_deref(), Some("Estándar"));
+        assert_eq!(second.priority, design::Priority::Sides);
+        assert!(second.carcass_top && second.carcass_back);
+        assert_eq!(second.rear_rail, 0.0);
+        assert!(second.gola.is_none());
+        assert_eq!(second.door_mount, design::Mount::Overlay);
+        assert_ne!(first, second);
     }
 
     #[test]
