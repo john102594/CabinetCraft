@@ -24,3 +24,4 @@ En los parámetros de la herramienta, para horizontal/vertical: casilla `Posici�
 ## Log
 
 L1 (2026-12-26): «como podemos hacer para que el posicionamiento de esas piezas sea mas fácil…»; usuario elige implementar 1 (medidas exactas y referencia en el fantasma) y 2 (entrada numérica antes de insertar).
+L2 (2026-12-26): al capturar los pasos con la app se detectó que el fantasma se pintaba antes de la imagen 3D y quedaba tapado por el render; se movió el dibujo a `draw_fill_overlay` después de `ui.painter().image` y se mantiene solo la detección del clic en `fill_ghost`. Se agregaron flags de captura `--fill-exact`, `--fill-reference`, `--fill-hover` y `--fill-apply` (modo `--screenshot`), con `fill_preview` solo para capturas.

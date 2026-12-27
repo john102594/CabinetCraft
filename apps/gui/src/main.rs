@@ -228,6 +228,46 @@ fn main() -> eframe::Result {
         }
         _ => {}
     }
+    // For screenshots: exact placement parameters and a synthetic pointer over the front view.
+    if let Some(i) = args.iter().position(|a| a == "--fill-exact") {
+        let value = args
+            .get(i + 1)
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(0.0);
+        if let Some(t) = app.fill.as_mut() {
+            t.exact = true;
+            t.value = value;
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--fill-reference") {
+        let reference = match args.get(i + 1).map(String::as_str) {
+            Some("opening") => design::fill::FillReference::Opening,
+            _ => design::fill::FillReference::Cabinet,
+        };
+        if let Some(t) = app.fill.as_mut() {
+            t.reference = reference;
+        }
+    }
+    if let Some(i) = args.iter().position(|a| a == "--fill-hover")
+        && let Some(raw) = args.get(i + 1)
+    {
+        let nums: Vec<f64> = raw
+            .split(',')
+            .filter_map(|n| n.trim().parse().ok())
+            .collect();
+        if nums.len() == 2 {
+            app.viewport.fill_preview = Some([nums[0], nums[1]]);
+            app.viewport.fill_hover = Some([nums[0], nums[1]]);
+        }
+    }
+    if args.iter().any(|a| a == "--fill-apply")
+        && let Some(at) = app.viewport.fill_hover.or(app.viewport.fill_preview)
+    {
+        app.fill_at(at);
+        app.fill = None;
+        app.viewport.fill_preview = None;
+        app.viewport.fill_hover = None;
+    }
     // For screenshots: select a part by number.
     if let Some(i) = args
         .iter()

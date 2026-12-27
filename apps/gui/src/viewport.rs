@@ -708,6 +708,10 @@ pub struct Viewport {
     pub fill: Option<FillGhost>,
     /// Last point in the front view under the pointer while the "into opening" tool is active, mm.
     pub fill_hover: Option<[f64; 2]>,
+    /// For screenshots: draw the "into opening" ghost at this front-view point (mm) without the pointer.
+    pub fill_preview: Option<[f64; 2]>,
+    /// Pointer and front-view point of the "into opening" ghost drawn over the 3D image this frame.
+    fill_cursor: Option<(Pos2, [f64; 2])>,
     /// Overall boxes of cabinets (lo, hi), mm: their width and height are written in the front view.
     pub dims: Vec<([f64; 3], [f64; 3])>,
     /// The panel tool is on: in a front, left or top view two clicks draw a panel's rectangle.
@@ -745,6 +749,8 @@ impl Default for Viewport {
             placing: None,
             fill: None,
             fill_hover: None,
+            fill_preview: None,
+            fill_cursor: None,
             dims: Vec::new(),
             drawing: false,
             draw_from: None,
@@ -1665,7 +1671,6 @@ impl Viewport {
     /// a click gives the point in the opening.
     fn fill_ghost(
         &mut self,
-        ui: &egui::Ui,
         resp: &egui::Response,
         rect: egui::Rect,
         parts: &[Part],
@@ -1674,12 +1679,58 @@ impl Viewport {
         let Some(t) = self.fill.clone() else {
             return Click::None;
         };
-        let painter = ui.painter_at(rect);
         let at = [
             self.mm_at(rect, [0, 1], 0, m).round(),
             self.mm_at(rect, [0, 1], 1, m).round(),
         ];
         self.fill_hover = Some(at);
+        self.fill_cursor = Some((m, at));
+        if matches!(t.plane, "door" | "drawers") {
+            return if resp.clicked() {
+                Click::Fill(at)
+            } else {
+                Click::None
+            };
+        }
+        let Ok(pl) =
+            serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane))
+        else {
+            return Click::None;
+        };
+        let cabinet = t
+            .cabinets
+            .iter()
+            .find(|c| {
+                at[0] >= c.position[0]
+                    && at[0] <= c.position[0] + c.width
+                    && at[1] >= c.position[1]
+                    && at[1] <= c.position[1] + c.height
+            })
+            .copied();
+        let exact = (matches!(t.plane, "horizontal" | "vertical"))
+            .then_some(t.exact)
+            .flatten()
+            .map(|v| (v, t.reference));
+        match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
+            Ok(_) if resp.clicked() => Click::Fill(at),
+            _ => Click::None,
+        }
+    }
+
+    /// Paints the "into opening" ghost and its readout over the 3D image (drawn after the image so
+    /// it is not covered by the render target).
+    fn draw_fill_overlay(
+        &self,
+        ui: &egui::Ui,
+        rect: egui::Rect,
+        parts: &[Part],
+        m: Pos2,
+        at: [f64; 2],
+    ) {
+        let Some(t) = self.fill.as_ref() else {
+            return;
+        };
+        let painter = ui.painter_at(rect);
         let ink = Color32::from_rgb(230, 140, 40);
         let boundary_ink = Color32::from_rgb(70, 165, 225);
         if matches!(t.plane, "door" | "drawers") {
@@ -1695,111 +1746,108 @@ impl Viewport {
                 egui::FontId::proportional(12.0),
                 ink,
             );
-        } else if let Ok(pl) =
+            return;
+        }
+        let Ok(pl) =
             serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane))
-        {
-            let cabinet = t
-                .cabinets
-                .iter()
-                .find(|c| {
-                    at[0] >= c.position[0]
-                        && at[0] <= c.position[0] + c.width
-                        && at[1] >= c.position[1]
-                        && at[1] <= c.position[1] + c.height
-                })
-                .copied();
-            let exact = (matches!(t.plane, "horizontal" | "vertical"))
-                .then_some(t.exact)
-                .flatten()
-                .map(|v| (v, t.reference));
-            match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
-                Ok(f) => {
-                    if let Some((a, b)) = fill::boundaries(parts, pl, at) {
-                        for part in [a, b] {
-                            let p0 = self.front_pos(rect, part.origin[0], part.origin[1]);
-                            let p1 = self.front_pos(
-                                rect,
-                                part.origin[0] + part.size[0],
-                                part.origin[1] + part.size[1],
-                            );
-                            painter.rect_stroke(
-                                egui::Rect::from_two_pos(p0, p1),
-                                0.0,
-                                egui::Stroke::new(1.5, boundary_ink),
-                                egui::StrokeKind::Inside,
-                            );
-                        }
-                    }
-                    let (w, h) = match pl {
-                        cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
-                        cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
-                        cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
-                    };
-                    let r = egui::Rect::from_two_pos(
-                        self.front_pos(rect, f.position[0], f.position[1]),
-                        self.front_pos(rect, f.position[0] + w, f.position[1] + h),
-                    );
-                    painter.rect(
-                        r,
-                        0.0,
-                        Color32::from_rgba_unmultiplied(255, 170, 70, 90),
-                        egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
-                        egui::StrokeKind::Inside,
-                    );
-                    painter.text(
-                        r.center_top() - Vec2::new(0.0, 4.0),
-                        egui::Align2::CENTER_BOTTOM,
-                        format!("{} × {}", crate::num(f.size[0]), crate::num(f.size[1])),
-                        egui::FontId::proportional(13.0),
-                        ink,
-                    );
-                    let axis = match pl {
-                        cabinetcraft_core::design::Plane::Horizontal => Some((1usize, "Y")),
-                        cabinetcraft_core::design::Plane::Vertical => Some((0usize, "X")),
-                        cabinetcraft_core::design::Plane::Front => None,
-                    };
-                    if let Some((axis, label)) = axis {
-                        let world = f.position[axis];
-                        let coord = cabinet.map_or(world, |c| world - c.position[axis]);
-                        let mut text = format!("{label} = {} mm", crate::num(coord));
-                        if let Some((low, high)) = fill::opening_range(parts, pl, at) {
-                            let (low, high) = cabinet.map_or((low, high), |c| {
-                                (low - c.position[axis], high - c.position[axis])
-                            });
-                            text.push_str(&format!(
-                                " · {}",
-                                crate::i18n::t(format!(
-                                    "Opening: {}–{} mm",
-                                    crate::num(low),
-                                    crate::num(high)
-                                ))
-                            ));
-                        }
-                        painter.text(
-                            r.center_bottom() + Vec2::new(0.0, 4.0),
-                            egui::Align2::CENTER_TOP,
-                            text,
-                            egui::FontId::proportional(12.0),
-                            ink,
+        else {
+            return;
+        };
+        let cabinet = t
+            .cabinets
+            .iter()
+            .find(|c| {
+                at[0] >= c.position[0]
+                    && at[0] <= c.position[0] + c.width
+                    && at[1] >= c.position[1]
+                    && at[1] <= c.position[1] + c.height
+            })
+            .copied();
+        let exact = (matches!(t.plane, "horizontal" | "vertical"))
+            .then_some(t.exact)
+            .flatten()
+            .map(|v| (v, t.reference));
+        match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
+            Ok(f) => {
+                if let Some((a, b)) = fill::boundaries(parts, pl, at) {
+                    for part in [a, b] {
+                        let p0 = self.front_pos(rect, part.origin[0], part.origin[1]);
+                        let p1 = self.front_pos(
+                            rect,
+                            part.origin[0] + part.size[0],
+                            part.origin[1] + part.size[1],
+                        );
+                        painter.rect_stroke(
+                            egui::Rect::from_two_pos(p0, p1),
+                            0.0,
+                            egui::Stroke::new(1.5, boundary_ink),
+                            egui::StrokeKind::Inside,
                         );
                     }
                 }
-                Err(e) => {
+                let (w, h) = match pl {
+                    cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
+                    cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
+                    cabinetcraft_core::design::Plane::Front => (f.size[0], f.size[1]),
+                };
+                let r = egui::Rect::from_two_pos(
+                    self.front_pos(rect, f.position[0], f.position[1]),
+                    self.front_pos(rect, f.position[0] + w, f.position[1] + h),
+                );
+                painter.rect(
+                    r,
+                    0.0,
+                    Color32::from_rgba_unmultiplied(255, 170, 70, 90),
+                    egui::Stroke::new(1.5, Color32::from_rgb(220, 110, 0)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.text(
+                    r.center_top() - Vec2::new(0.0, 4.0),
+                    egui::Align2::CENTER_BOTTOM,
+                    format!("{} × {}", crate::num(f.size[0]), crate::num(f.size[1])),
+                    egui::FontId::proportional(13.0),
+                    ink,
+                );
+                let axis = match pl {
+                    cabinetcraft_core::design::Plane::Horizontal => Some((1usize, "Y")),
+                    cabinetcraft_core::design::Plane::Vertical => Some((0usize, "X")),
+                    cabinetcraft_core::design::Plane::Front => None,
+                };
+                if let Some((axis, label)) = axis {
+                    let world = f.position[axis];
+                    let coord = cabinet.map_or(world, |c| world - c.position[axis]);
+                    let mut text = format!("{label} = {} mm", crate::num(coord));
+                    if let Some((low, high)) = fill::opening_range(parts, pl, at) {
+                        let (low, high) = cabinet.map_or((low, high), |c| {
+                            (low - c.position[axis], high - c.position[axis])
+                        });
+                        text.push_str(&format!(
+                            " · {}",
+                            crate::i18n::t(format!(
+                                "Opening: {}–{} mm",
+                                crate::num(low),
+                                crate::num(high)
+                            ))
+                        ));
+                    }
                     painter.text(
-                        m + Vec2::new(12.0, 12.0),
-                        egui::Align2::LEFT_TOP,
-                        e,
+                        r.center_bottom() + Vec2::new(0.0, 4.0),
+                        egui::Align2::CENTER_TOP,
+                        text,
                         egui::FontId::proportional(12.0),
-                        Color32::from_rgb(220, 60, 60),
+                        ink,
                     );
-                    return Click::None;
                 }
             }
-        }
-        if resp.clicked() {
-            Click::Fill(at)
-        } else {
-            Click::None
+            Err(e) => {
+                painter.text(
+                    m + Vec2::new(12.0, 12.0),
+                    egui::Align2::LEFT_TOP,
+                    e,
+                    egui::FontId::proportional(12.0),
+                    Color32::from_rgb(220, 60, 60),
+                );
+            }
         }
     }
 
@@ -2126,6 +2174,7 @@ impl Viewport {
         }
         // LMB — rotate, RMB — pan, wheel — zoom about the point under the cursor.
         let mut click = Click::None;
+        self.fill_cursor = None;
         if !self.guiding {
             self.guide_drag = None;
         }
@@ -2269,11 +2318,14 @@ impl Viewport {
                     .filter(|p| rect.contains(*p))
             })
             .and_then(|h| self.snap_vertex(h - rect.center(), 10.0));
-        if filling
+        if filling && let Some(at) = self.fill_preview {
+            let m = self.front_pos(rect, at[0], at[1]);
+            click = self.fill_ghost(&resp, rect, parts, m);
+        } else if filling
             && resp.hovered()
             && let Some(m) = ui.ctx().pointer_hover_pos()
         {
-            click = self.fill_ghost(ui, &resp, rect, parts, m);
+            click = self.fill_ghost(&resp, rect, parts, m);
         } else if let Some(axes) = draw_axes
             && resp.hovered()
             && let Some(m) = ui.ctx().pointer_hover_pos()
@@ -2721,6 +2773,9 @@ impl Viewport {
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+        if let Some((m, at)) = self.fill_cursor {
+            self.draw_fill_overlay(ui, rect, parts, m, at);
+        }
         if self.dragging.is_some() {
             let mv = self.drag_offset();
             let text = ["X", "Y", "Z"]
