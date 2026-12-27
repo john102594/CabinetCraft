@@ -518,6 +518,7 @@ pub fn panel_editor(
     fp: &design::FreePanel,
     size: (f64, f64, f64),
     in_cabinet: bool,
+    box_position: Option<[f64; 3]>,
     cmds: &mut Cmds,
 ) {
     let id = fp.id;
@@ -588,7 +589,16 @@ pub fn panel_editor(
         } else {
             "Contour corner (0, 0) on the back face; thickness runs along the panel Z axis"
         }));
-        if let Some(origin) = position_editor(ui, fp.frame.origin) {
+        // Inside a cabinet the field shows the bounding-box corner from the cabinet corner (the same
+        // coordinate used when inserting: bottom face height / left face X); translating the box
+        // moves the frame origin by the same delta. Root panels keep the raw frame origin.
+        let shown = box_position.unwrap_or(fp.frame.origin);
+        if let Some(next) = position_editor(ui, shown) {
+            let origin = if box_position.is_some() {
+                std::array::from_fn(|k| fp.frame.origin[k] + (next[k] - shown[k]))
+            } else {
+                next
+            };
             set(
                 "frame",
                 json!(cabinetcraft_core::geom::Frame { origin, ..fp.frame }),

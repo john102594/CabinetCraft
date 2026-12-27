@@ -2,6 +2,7 @@
 //! "Wireframe", "Transparent"; front, left, top and axonometric views; LMB rotates, RMB pans,
 //! the wheel zooms. Renders into its own texture (with antialiasing and depth) and is shown as an image.
 
+use cabinetcraft_core::design::fill::{self, CabinetFrame, FillReference};
 use cabinetcraft_core::design::{Guide, Kind, Part};
 use cabinetcraft_core::mesh::{self, Mesh};
 
@@ -245,6 +246,11 @@ pub struct FillGhost {
     pub plane: &'static str,
     pub thickness: f64,
     pub gaps: [f64; 4],
+    /// Exact coordinate along the placement axis (horizontal: Y, vertical: X), if enabled.
+    pub exact: Option<f64>,
+    pub reference: FillReference,
+    /// Cabinets to measure the exact coordinate and the opening from their corner.
+    pub cabinets: Vec<CabinetFrame>,
 }
 
 /// Colour of guide lines (front view and 3D).
@@ -700,6 +706,8 @@ pub struct Viewport {
     pub placing: Option<Placing>,
     /// The "into opening" tool is on: in the front view a ghost of the panel follows the mouse, a click places it.
     pub fill: Option<FillGhost>,
+    /// Last point in the front view under the pointer while the "into opening" tool is active, mm.
+    pub fill_hover: Option<[f64; 2]>,
     /// Overall boxes of cabinets (lo, hi), mm: their width and height are written in the front view.
     pub dims: Vec<([f64; 3], [f64; 3])>,
     /// The panel tool is on: in a front, left or top view two clicks draw a panel's rectangle.
@@ -736,6 +744,7 @@ impl Default for Viewport {
             guiding: false,
             placing: None,
             fill: None,
+            fill_hover: None,
             dims: Vec::new(),
             drawing: false,
             draw_from: None,
@@ -1655,14 +1664,14 @@ impl Viewport {
     /// The "into opening" tool under the mouse at `m` in the front view: a ghost of what goes in, or a hint;
     /// a click gives the point in the opening.
     fn fill_ghost(
-        &self,
+        &mut self,
         ui: &egui::Ui,
         resp: &egui::Response,
         rect: egui::Rect,
         parts: &[Part],
         m: Pos2,
     ) -> Click {
-        let Some(t) = &self.fill else {
+        let Some(t) = self.fill.clone() else {
             return Click::None;
         };
         let painter = ui.painter_at(rect);
@@ -1670,7 +1679,9 @@ impl Viewport {
             self.mm_at(rect, [0, 1], 0, m).round(),
             self.mm_at(rect, [0, 1], 1, m).round(),
         ];
+        self.fill_hover = Some(at);
         let ink = Color32::from_rgb(230, 140, 40);
+        let boundary_ink = Color32::from_rgb(70, 165, 225);
         if matches!(t.plane, "door" | "drawers") {
             let hint = if t.plane == "door" {
                 "click — a door in this opening"
@@ -1687,8 +1698,38 @@ impl Viewport {
         } else if let Ok(pl) =
             serde_json::from_value::<cabinetcraft_core::design::Plane>(serde_json::json!(t.plane))
         {
-            match cabinetcraft_core::design::fill::fill(parts, pl, at, t.thickness, t.gaps) {
+            let cabinet = t
+                .cabinets
+                .iter()
+                .find(|c| {
+                    at[0] >= c.position[0]
+                        && at[0] <= c.position[0] + c.width
+                        && at[1] >= c.position[1]
+                        && at[1] <= c.position[1] + c.height
+                })
+                .copied();
+            let exact = (matches!(t.plane, "horizontal" | "vertical"))
+                .then_some(t.exact)
+                .flatten()
+                .map(|v| (v, t.reference));
+            match fill::fill_positioned(parts, pl, at, t.thickness, t.gaps, exact, cabinet) {
                 Ok(f) => {
+                    if let Some((a, b)) = fill::boundaries(parts, pl, at) {
+                        for part in [a, b] {
+                            let p0 = self.front_pos(rect, part.origin[0], part.origin[1]);
+                            let p1 = self.front_pos(
+                                rect,
+                                part.origin[0] + part.size[0],
+                                part.origin[1] + part.size[1],
+                            );
+                            painter.rect_stroke(
+                                egui::Rect::from_two_pos(p0, p1),
+                                0.0,
+                                egui::Stroke::new(1.5, boundary_ink),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
                     let (w, h) = match pl {
                         cabinetcraft_core::design::Plane::Horizontal => (f.size[0], t.thickness),
                         cabinetcraft_core::design::Plane::Vertical => (t.thickness, f.size[1]),
@@ -1712,6 +1753,36 @@ impl Viewport {
                         egui::FontId::proportional(13.0),
                         ink,
                     );
+                    let axis = match pl {
+                        cabinetcraft_core::design::Plane::Horizontal => Some((1usize, "Y")),
+                        cabinetcraft_core::design::Plane::Vertical => Some((0usize, "X")),
+                        cabinetcraft_core::design::Plane::Front => None,
+                    };
+                    if let Some((axis, label)) = axis {
+                        let world = f.position[axis];
+                        let coord = cabinet.map_or(world, |c| world - c.position[axis]);
+                        let mut text = format!("{label} = {} mm", crate::num(coord));
+                        if let Some((low, high)) = fill::opening_range(parts, pl, at) {
+                            let (low, high) = cabinet.map_or((low, high), |c| {
+                                (low - c.position[axis], high - c.position[axis])
+                            });
+                            text.push_str(&format!(
+                                " · {}",
+                                crate::i18n::t(format!(
+                                    "Opening: {}–{} mm",
+                                    crate::num(low),
+                                    crate::num(high)
+                                ))
+                            ));
+                        }
+                        painter.text(
+                            r.center_bottom() + Vec2::new(0.0, 4.0),
+                            egui::Align2::CENTER_TOP,
+                            text,
+                            egui::FontId::proportional(12.0),
+                            ink,
+                        );
+                    }
                 }
                 Err(e) => {
                     painter.text(
@@ -2067,6 +2138,9 @@ impl Viewport {
         // The "into opening" tool works in the front view; there the mouse belongs to it.
         let front = self.screen_axes() == Some([0, 1]);
         let filling = self.fill.is_some() && front;
+        if self.fill.is_none() {
+            self.fill_hover = None;
+        }
         let draw_axes = if self.drawing {
             self.screen_axes()
         } else {

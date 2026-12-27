@@ -763,6 +763,149 @@ fn panel_fill_takes_the_opening() {
     );
 }
 
+/// Exact placement into an opening: coordinate measured from the cabinet corner or from the
+/// opening boundary, plus the opening range and boundary parts used by the ghost.
+#[test]
+fn fill_exact_position_uses_cabinet_or_opening_reference() {
+    let mut s = Session::new(Project::new("Kitchen"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 550.0, "material": "Board", "position": [1000.0, 50.0, 0.0]}),
+    )
+    .unwrap();
+    let cid = s.project.cabinets[0].id;
+    let parts = build(&s.project).unwrap();
+    let c = &s.project.cabinets[0];
+    let frame = fill::CabinetFrame {
+        position: c.position,
+        width: c.width,
+        height: c.height,
+    };
+    let at = [1300.0, 450.0];
+    let (low, high) =
+        fill::opening_range(&parts, Plane::Horizontal, at).expect("horizontal opening");
+    assert!(
+        low > 50.0 && high < 850.0,
+        "opening inside the cabinet: {low}–{high}"
+    );
+    let bounds = fill::boundaries(&parts, Plane::Horizontal, at).expect("boundary parts");
+    assert_eq!(bounds.0.size[1] + bounds.0.origin[1], low);
+    assert_eq!(bounds.1.origin[1], high);
+
+    // Horizontal: from the cabinet corner and from the opening bottom.
+    let from_cabinet = fill::fill_positioned(
+        &parts,
+        Plane::Horizontal,
+        at,
+        18.0,
+        [0.0; 4],
+        Some((300.0, fill::FillReference::Cabinet)),
+        Some(frame),
+    )
+    .unwrap();
+    assert!((from_cabinet.position[1] - 350.0).abs() < 1e-6);
+    let from_opening = fill::fill_positioned(
+        &parts,
+        Plane::Horizontal,
+        at,
+        18.0,
+        [0.0; 4],
+        Some((100.0, fill::FillReference::Opening)),
+        Some(frame),
+    )
+    .unwrap();
+    assert!((from_opening.position[1] - (low + 100.0)).abs() < 1e-6);
+    assert!(
+        fill::fill_positioned(
+            &parts,
+            Plane::Horizontal,
+            at,
+            18.0,
+            [0.0; 4],
+            Some((0.0, fill::FillReference::Cabinet)),
+            Some(frame),
+        )
+        .unwrap_err()
+        .contains("does not fit")
+    );
+
+    // Vertical: from the cabinet corner and from the opening left edge.
+    let (vlow, vhigh) = fill::opening_range(&parts, Plane::Vertical, at).expect("vertical opening");
+    assert!(
+        vlow > 1000.0 && vhigh < 1600.0,
+        "opening inside the cabinet: {vlow}–{vhigh}"
+    );
+    let vcab = fill::fill_positioned(
+        &parts,
+        Plane::Vertical,
+        at,
+        18.0,
+        [0.0; 4],
+        Some((250.0, fill::FillReference::Cabinet)),
+        Some(frame),
+    )
+    .unwrap();
+    assert!((vcab.position[0] - 1250.0).abs() < 1e-6);
+    let vopen = fill::fill_positioned(
+        &parts,
+        Plane::Vertical,
+        at,
+        18.0,
+        [0.0; 4],
+        Some((100.0, fill::FillReference::Opening)),
+        Some(frame),
+    )
+    .unwrap();
+    assert!((vopen.position[0] - (vlow + 100.0)).abs() < 1e-6);
+
+    // The same exact placement through the `panel.fill` command, stored in the cabinet.
+    let id = s
+        .execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "horizontal", "at": at,
+                "gaps": [0.0, 0.0, 0.0, 0.0], "cabinet": cid,
+                "coordinate": 300.0, "reference": "cabinet"
+            }),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let placed = parts.iter().find(|p| p.id == id).unwrap();
+    assert!(
+        (placed.origin[1] - 350.0).abs() < 1e-6,
+        "y from cabinet base: {:?}",
+        placed.origin
+    );
+    assert!(
+        s.project.panel(id).is_some(),
+        "panel hangs from the cabinet"
+    );
+    assert!(
+        s.execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "horizontal", "at": at,
+                "cabinet": cid, "coordinate": 5000.0, "reference": "cabinet"
+            }),
+        )
+        .is_err()
+    );
+    assert!(
+        s.execute(
+            "panel.fill",
+            &json!({
+                "material": "Board", "plane": "horizontal", "at": at,
+                "cabinet": cid, "coordinate": 100.0, "reference": "weird"
+            }),
+        )
+        .is_err()
+    );
+}
+
 /// Edge banding on panel edges: applied, trims the blank, removed; errors are clear.
 #[test]
 fn panel_edges_by_segment() {

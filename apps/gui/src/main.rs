@@ -658,12 +658,20 @@ impl DoorType {
 }
 
 /// Mode for placing a panel into an opening (like "~" in Bazis).
+#[derive(Clone)]
 struct FillTool {
     /// horizontal | vertical | front: a panel; door: a door; drawers: drawers.
     plane: &'static str,
     material: String,
     /// Gaps from the boundaries in contour axes (see the `panel.fill` command).
     gaps: [f64; 4],
+    /// Exact placement mode for horizontal/vertical panels: use `value` instead of the click
+    /// coordinate along the placement axis.
+    exact: bool,
+    /// Reference of `value`: the cabinet corner or the opening boundary.
+    reference: design::fill::FillReference,
+    /// Height Y (horizontal) or position X (vertical), mm from `reference`.
+    value: f64,
     /// Door type: simple, double, overlay, inset or sliding.
     door: DoorType,
     /// Door edge banding; none — a raw edge.
@@ -2750,6 +2758,19 @@ impl eframe::App for App {
                 .and_then(|s| s.project.material(&t.material).ok())
                 .map_or(16.0, |m| m.thickness),
             gaps: t.gaps,
+            exact: (t.exact && matches!(t.plane, "horizontal" | "vertical")).then_some(t.value),
+            reference: t.reference,
+            cabinets: self.session.as_ref().map_or_else(Vec::new, |s| {
+                s.project
+                    .cabinets
+                    .iter()
+                    .map(|c| design::fill::CabinetFrame {
+                        position: c.position,
+                        width: c.width,
+                        height: c.height,
+                    })
+                    .collect()
+            }),
         });
         let dims: Vec<([f64; 3], [f64; 3])> = self.session.as_ref().map_or(Vec::new(), |s| {
             s.project
@@ -4522,6 +4543,10 @@ impl App {
                         (["W", bazis("alias.W")], p.size.1, "width"),
                         (["T", bazis("alias.T")], p.thickness, "thickness"),
                     ];
+                    let box_position = nested_panel
+                        .then(|| project.cabinets.iter().find(|c| c.id == part.owner))
+                        .flatten()
+                        .map(|c| std::array::from_fn(|k| part.origin[k] - c.position[k]));
                     expr::with_vars(vars, || {
                         editors::panel_editor(
                             ui,
@@ -4529,6 +4554,7 @@ impl App {
                             fp,
                             (p.size.0, p.size.1, p.thickness),
                             nested_panel,
+                            box_position,
                             &mut cmds,
                         )
                     });
@@ -4851,10 +4877,17 @@ impl App {
     }
 
     /// The "into opening" mode panel: toggle, plane, material, gaps.
+    /// Last point under the pointer in the front view while the "into opening" tool is active.
+    fn fill_hover(&self) -> Option<[f64; 2]> {
+        self.viewport
+            .fill_hover
+            .or_else(|| self.views.iter().find_map(|v| v.fill_hover))
+    }
+
     /// The "into opening" tool clicked at `at` (mm in the front view): a shelf, partition or front panel, a door or drawers.
     fn fill_at(&mut self, at: [f64; 2]) {
         let cabinet = self.cabinet_at(at);
-        let Some(t) = &self.fill else { return };
+        let Some(t) = self.fill.clone() else { return };
         let (cmd, args) = match t.plane {
             // Sliding doors are a separate system in front of the opening, not a hinged leaf.
             "door" if t.door == DoorType::Sliding => (
@@ -4886,12 +4919,35 @@ impl App {
                     json!({ "at": at, "material": t.material, "mount": t.mount, "heights": heights, "cabinet": cabinet }),
                 )
             }
-            plane => (
-                "panel.fill",
-                json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps, "cabinet": cabinet }),
-            ),
+            plane => {
+                let mut args = json!({ "material": t.material, "plane": plane, "at": at, "gaps": t.gaps, "cabinet": cabinet });
+                if t.exact && matches!(plane, "horizontal" | "vertical") {
+                    args["coordinate"] = json!(t.value);
+                    args["reference"] = json!(t.reference.as_str());
+                }
+                ("panel.fill", args)
+            }
         };
-        self.exec(cmd, args);
+        let result = self.exec_ret(cmd, args);
+        // Keep the inserted panel selected so its properties (and exact position) show at once.
+        if cmd == "panel.fill"
+            && let Some(id) = result
+                .as_ref()
+                .and_then(|v| v.get("id"))
+                .and_then(Value::as_u64)
+        {
+            let id = id as u32;
+            let picked = self.parts.as_ref().ok().and_then(|parts| {
+                parts
+                    .iter()
+                    .position(|p| p.id == id)
+                    .map(|i| Sel::of(parts, i))
+            });
+            if let Some(sel) = picked {
+                self.selection = vec![sel];
+                self.furniture_sel = None;
+            }
+        }
     }
 
     /// The "Open doors and drawers" icon (O): they swing and slide out smoothly; what they hit turns red.

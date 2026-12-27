@@ -232,7 +232,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.fill",
-        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], name?, kind?} → {id}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]",
+        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X), reference?: cabinet|opening (where coordinate is measured from; cabinet by default), name?, kind?, cabinet?} → {id}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening, gaps [left, right, bottom, top]",
     ),
     (
         "panel.edge",
@@ -1974,8 +1974,42 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
         Some(g) => serde_json::from_value(g.clone()).map_err(|e| format!("gaps: {e}"))?,
         None => [0.0; 4],
     };
+    let coordinate = match p.get("coordinate") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().ok_or("coordinate: a number in mm is required")?),
+    };
+    let reference = match p.get("reference").and_then(Value::as_str) {
+        None | Some("cabinet") => fill::FillReference::Cabinet,
+        Some("opening") => fill::FillReference::Opening,
+        Some(other) => {
+            return Err(format!("reference: “cabinet” or “opening”, not “{other}”"));
+        }
+    };
     let t = pr.material(s(p, "material")?)?.thickness;
-    let f = fill::fill(&build(pr)?, plane, at, t, gaps)?;
+    let cabinet_frame = if coordinate.is_some() {
+        let by_id = p
+            .get("cabinet")
+            .and_then(Value::as_u64)
+            .and_then(|id| pr.cabinets.iter().find(|c| c.id == id as u32));
+        by_id
+            .or_else(|| {
+                pr.cabinets.iter().find(|c| {
+                    at[0] >= c.position[0]
+                        && at[0] <= c.position[0] + c.width
+                        && at[1] >= c.position[1]
+                        && at[1] <= c.position[1] + c.height
+                })
+            })
+            .map(|c| fill::CabinetFrame {
+                position: c.position,
+                width: c.width,
+                height: c.height,
+            })
+    } else {
+        None
+    };
+    let exact = coordinate.map(|value| (value, reference));
+    let f = fill::fill_positioned(&build(pr)?, plane, at, t, gaps, exact, cabinet_frame)?;
     let mut args = p.clone();
     let obj = args
         .as_object_mut()

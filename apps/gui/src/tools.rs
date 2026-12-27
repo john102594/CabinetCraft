@@ -432,6 +432,10 @@ impl App {
                 None => return,
             },
         };
+        self.viewport.fill_hover = None;
+        for v in &mut self.views {
+            v.fill_hover = None;
+        }
         let prev = self.fill.take();
         // The last edge banding or the project's first one; none — a raw edge.
         let edge = prev.as_ref().and_then(|f| f.edge.clone()).or_else(|| {
@@ -439,10 +443,18 @@ impl App {
                 .as_ref()
                 .and_then(|s| s.project.edges.first().map(|e| e.name.clone()))
         });
+        let exact = prev.as_ref().is_some_and(|f| f.exact);
+        let reference = prev
+            .as_ref()
+            .map_or(design::fill::FillReference::Cabinet, |f| f.reference);
+        let value = prev.as_ref().map_or(0.0, |f| f.value);
         self.fill = Some(FillTool {
             plane,
             material,
             gaps: prev.as_ref().map_or([0.0; 4], |f| f.gaps),
+            exact,
+            reference,
+            value,
             door: prev.as_ref().map_or(DoorType::Simple, |f| f.door),
             edge,
             gap: prev.as_ref().map_or(2.0, |f| f.gap),
@@ -867,8 +879,10 @@ impl App {
     fn fill_params(&mut self, ui: &mut egui::Ui) {
         let Some(s) = &self.session else { return };
         let project = &s.project;
+        let hover = self.fill_hover();
         let Some(t) = &mut self.fill else { return };
         let (mut import, mut import_edge) = (None, None);
+        let mut insert_at: Option<[f64; 2]> = None;
         let title = match t.plane {
             "horizontal" => "Shelf into an opening",
             "vertical" => "Partition into an opening",
@@ -958,6 +972,70 @@ impl App {
                 });
                 ui.end_row();
             }
+            if matches!(t.plane, "horizontal" | "vertical") {
+                use cabinetcraft_core::design::fill::FillReference;
+                crate::editors::caption(ui, "Exact position");
+                let resp = ui.checkbox(&mut t.exact, "");
+                crate::editors::labelled(ui, resp);
+                ui.end_row();
+                if t.exact {
+                    crate::editors::caption(ui, "Reference");
+                    let (cab_label, open_label) = if t.plane == "horizontal" {
+                        ("From cabinet bottom", "From opening bottom")
+                    } else {
+                        ("From cabinet left", "From opening left")
+                    };
+                    let field = egui::ComboBox::from_id_salt("fill_reference")
+                        .width(120.0)
+                        .selected_text(crate::i18n::t(match t.reference {
+                            FillReference::Cabinet => cab_label,
+                            FillReference::Opening => open_label,
+                        }))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(
+                                &mut t.reference,
+                                FillReference::Cabinet,
+                                crate::i18n::t(cab_label),
+                            );
+                            ui.selectable_value(
+                                &mut t.reference,
+                                FillReference::Opening,
+                                crate::i18n::t(open_label),
+                            );
+                        });
+                    crate::editors::labelled(ui, field.response);
+                    ui.end_row();
+                    crate::editors::caption(
+                        ui,
+                        if t.plane == "horizontal" {
+                            "Height Y"
+                        } else {
+                            "Position X"
+                        },
+                    );
+                    crate::expr::add(ui, &mut t.value, |d| {
+                        d.range(-1000.0..=6000.0)
+                            .speed(1.0)
+                            .suffix(crate::i18n::t(" mm"))
+                    });
+                    ui.end_row();
+                    crate::editors::caption(ui, "Place");
+                    let resp = ui
+                        .add_enabled(hover.is_some(), egui::Button::new(crate::i18n::t("Insert")))
+                        .on_disabled_hover_text(crate::i18n::t(
+                            "Hover an opening in the front view, then press Insert",
+                        ));
+                    if resp.clicked() {
+                        insert_at = hover;
+                    }
+                    crate::editors::forget_caption(ui);
+                    ui.end_row();
+                    ui.weak(crate::i18n::t(
+                        "Click in the front view or press Insert: this exact position is used",
+                    ));
+                    ui.end_row();
+                }
+            }
         });
         // The panel is placed by a later click: a library entry has to be in the project by then.
         if let Some(name) = import {
@@ -965,6 +1043,9 @@ impl App {
         }
         if let Some(name) = import_edge {
             self.exec("edge.use", json!({ "name": name }));
+        }
+        if let Some(at) = insert_at {
+            self.fill_at(at);
         }
     }
 

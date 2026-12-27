@@ -1465,3 +1465,14 @@ Toward front	К передней кромке
 Toward back	К задней кромке
 Position in cabinet	Позиция в шкафу
 From the cabinet's bottom-left-back corner, mm	От нижнего левого заднего угла шкафа, мм
+Exact position	Точная позиция
+Reference	Отсчёт
+From cabinet bottom	От дна шкафа
+From opening bottom	От низа проёма
+From cabinet left	От левого края шкафа
+From opening left	От левого края проёма
+Height Y	Высота Y
+Position X	Позиция X
+Hover an opening in the front view, then press Insert	Наведите на проём в виде спереди и нажмите «Вставить»
+Click in the front view or press Insert: this exact position is used	Щёлкните в виде спереди или нажмите «Вставить»: используется эта точная позиция
+Opening: {}–{} mm	Проём: {}–{} мм

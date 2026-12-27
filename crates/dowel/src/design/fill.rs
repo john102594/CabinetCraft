@@ -55,6 +55,117 @@ fn need<'a>(b: Option<&'a Part>, side: &str, at: [f64; 2]) -> Result<&'a Part, S
     b.ok_or_else(|| format!("no opening bound {side} of point {at:?}"))
 }
 
+/// Where an exact position along the placement axis is measured from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillReference {
+    /// The cabinet's bottom (horizontal) or left (vertical) corner.
+    Cabinet,
+    /// The lower/left boundary of the opening at the pointer.
+    Opening,
+}
+
+impl FillReference {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FillReference::Cabinet => "cabinet",
+            FillReference::Opening => "opening",
+        }
+    }
+}
+
+/// Cabinet bounds needed to measure an exact position from its corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CabinetFrame {
+    pub position: [f64; 3],
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Nearest boundaries of the opening at `at` along the placement axis:
+/// horizontal — parts below and above (Y); vertical — parts left and right (X).
+pub fn boundaries(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(&Part, &Part)> {
+    match plane {
+        Plane::Horizontal => {
+            let (below, above) = bounds(parts, at, 1);
+            Some((below?, above?))
+        }
+        Plane::Vertical => {
+            let (left, right) = bounds(parts, at, 0);
+            Some((left?, right?))
+        }
+        Plane::Front => None,
+    }
+}
+
+/// Opening range along the placement axis at `at`: horizontal — Y (bottom face to top),
+/// vertical — X (left face to right), mm in project coordinates.
+pub fn opening_range(parts: &[Part], plane: Plane, at: [f64; 2]) -> Option<(f64, f64)> {
+    match plane {
+        Plane::Horizontal => {
+            let (below, above) = bounds(parts, at, 1);
+            Some((below?.origin[1] + below?.size[1], above?.origin[1]))
+        }
+        Plane::Vertical => {
+            let (left, right) = bounds(parts, at, 0);
+            Some((left?.origin[0] + left?.size[0], right?.origin[0]))
+        }
+        Plane::Front => None,
+    }
+}
+
+/// Like [`fill`], optionally fixing the coordinate along the placement axis (Y for horizontal,
+/// X for vertical) in mm from the cabinet corner or from the opening's lower/left edge. The panel
+/// still fills the section selected by `at` on the other axis; the exact coordinate must stay
+/// inside the opening under `at`.
+pub fn fill_positioned(
+    parts: &[Part],
+    plane: Plane,
+    at: [f64; 2],
+    thickness: f64,
+    gaps: [f64; 4],
+    exact: Option<(f64, FillReference)>,
+    cabinet: Option<CabinetFrame>,
+) -> Result<Fill, String> {
+    let Some((value, reference)) = exact else {
+        return fill(parts, plane, at, thickness, gaps);
+    };
+    let axis = match plane {
+        Plane::Horizontal => 1,
+        Plane::Vertical => 0,
+        Plane::Front => return fill(parts, plane, at, thickness, gaps),
+    };
+    let (low, high) = opening_range(parts, plane, at)
+        .ok_or_else(|| format!("no opening boundaries for the exact position at {at:?}"))?;
+    let base = match reference {
+        FillReference::Opening => low,
+        FillReference::Cabinet => {
+            let c = cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+            c.position[axis]
+        }
+    };
+    let world = base + value;
+    let (min, max) = match reference {
+        FillReference::Opening => (0.0, high - low - thickness),
+        FillReference::Cabinet => {
+            let c = cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+            (low - c.position[axis], high - c.position[axis] - thickness)
+        }
+    };
+    let eps = 1e-6;
+    if value < min - eps || value > max + eps {
+        let from = match reference {
+            FillReference::Cabinet => "the cabinet corner",
+            FillReference::Opening => "the opening edge",
+        };
+        return Err(format!(
+            "position {value:.1} mm does not fit the opening: use {min:.1}–{max:.1} mm from {from}"
+        ));
+    }
+    let mut point = at;
+    point[axis] = world;
+    fill(parts, plane, point, thickness, gaps)
+}
+
 /// Panel in the opening at point `at` (X, Y on the front view, mm). `gaps` are offsets from the boundaries in contour axes:
 /// horizontal — [left, right, back, front], vertical — [back, front, bottom, top],
 /// front — [left, right, bottom, top]. A horizontal panel rests its bottom face at height `at.y`,
