@@ -13,7 +13,7 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | SD-002 | Two-track layout with overlap and clearances | P0 | todo | 2 leaves, 50 mm overlap, top/bottom clearances |
 | SD-003 | Generate leaves, tracks, rollers and guides | P0 | todo | Tracks as parts/linear items; hardware BOM |
 | SD-004 | Sliding door validation and tests | P0 | todo | Weight, deflection, clearance, impossible geometry |
-| RD-001 | glTF/OBJ export for the render sidecar | P1 | todo | glTF preferred; OBJ fallback |
+| RD-001 | glTF/OBJ export for the render sidecar | P1 | done | `scene_export.rs` + `gltf.rs` (GLB/gltf, PBR materials, embedded/copied textures, instance hierarchy, room) and `obj.rs` (Material.color, finish, instance groups, relative textures + manifest); CLI `gltf`/`glb`/`obj`, MCP `export`, GUI Export menu; Blender sidecar remains RD-002 |
 | RD-002 | Blender headless render command and studio preset | P1 | todo | External Blender; GPL review |
 | MCP-001 | High-level MCP tools for cabinet and sliding doors | P1 | todo | See `docs/MCP.md` |
 | MCP-002 | MCP integration tests | P1 | todo | One fixture per tool |

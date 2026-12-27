@@ -166,9 +166,20 @@ render setting.
 - With the ceiling on, tall rooms get a lower camera so the slab cannot block the
   view. Use `--no-ceiling` (or the dialog switch) to keep a high orbit.
 
+### Scene export (glTF/GLB and OBJ/MTL)
+
+The core exporters live in `crates/dowel/src/scene_export.rs`, `gltf.rs` and `obj.rs`; the CLI (`cabinetcraft gltf|glb|obj`), MCP `export` (`kind: "gltf" | "glb" | "obj"`) and the GUI File → Export menu all call them.
+
+- **Coordinates and units**: the project uses X right, Y up, Z front, millimetres. OBJ keeps millimetres. glTF 2.0 / GLB uses metres (the glTF convention): positions and instance translations are divided by 1000, with the same Y-up rotations.
+- **Hierarchy**: a `.cabprj` exports one glTF node per instance with its translation in metres and a quaternion around Y from its rotation; every part is a child node named `<position> <name>` whose `extras.cabinetcraft` carries the instance id, part key, owner, kind and full material name. Walls, floors, the ceiling and generated run parts sit under a `Room` node. A `.cabprt` exports its parts as root nodes. In OBJ, `g instance_<id>_<slug>` groups each instance (its object names are prefixed `<instance name>: `), `g parts` marks a part document and `g room` the room geometry.
+- **Material colour**: `Material.color` is authoritative. OBJ/MTL writes `Kd` as the sRGB components 0..1; glTF writes `baseColorFactor` converted from sRGB to linear. The viewport role colour is only the fallback when `color` is unset.
+- **Finish**: `gloss` (0–100) maps to glTF `roughnessFactor = 1 - gloss/100` (metallic 0) and to MTL `Pr = 1 - gloss/100`, `Ns = gloss * 9` (0–900). `transparency` maps to glTF `baseColorFactor` alpha + `alphaMode: "BLEND"` and `KHR_materials_transmission` when above 0; in MTL it is `d = 1 - transparency/100`. `grain` and `texture_size` are stored in the glTF material extras and in the OBJ manifest; the panel texture orientation is already baked into the mesh UVs.
+- **Textures and UVs**: mesh UVs are millimetres; both exporters write `vt` / `TEXCOORD_0 = uv_mm / texture_size_mm` (default tile 1000 × 1000 mm) with repeat wrapping. OBJ copies existing textures into `textures/` next to the `.obj` and writes relative `map_Kd textures/<file>`; a `<stem>.materials.json` manifest maps full material name → MTL key, colour (hex + linear), texture, tile size, finish, grain and also lists instances and objects. GLB embeds the texture bytes (and `.gltf` embeds the buffer as a base64 data URI), so moving the export folder keeps every reference working.
+- **Instance survival**: `Job::assembly` keeps the project document alongside the flattened cut/part view, so exports from the CLI, MCP and GUI do not lose instance identity or placement.
+
 ## Phase 1 — Blender sidecar
 
-1. Export the scene as **glTF/GLB** (preferred) or OBJ + MTL.
+1. Export the scene as **glTF/GLB** (preferred) or OBJ + MTL (both exporters are implemented; see Scene export above).
 2. Write a Blender Python scene from a template:
    - import the file;
    - apply materials from the catalog;

@@ -299,9 +299,9 @@ fn tools() -> Value {
              "pages": {"type": "string", "description": "comma separated: portada, renders, planos; the cutting maps are always printed (all by default)"},
              "renders": {"type": "array", "items": {"type": "string"}, "description": "closed and open PNG pictures for the views sheet"},
              "source": {"type": "string", "description": ".cabprt or .cabprj to print instead of the open document; needs no open document"}}, "required": ["path"]}},
-        {"name": "export", "description": "Save a document: cards_html (cutting maps and “Panels for production”), raskroy_xml (a BAZIS-Raskroy project), spec_csv, smeta_csv, b3d (a Bazis-Mebelshchik model from your project), drawings_html (assembly and part drawings with holes), obj (a 3D model for visualisation, with a .mtl next to it).",
+        {"name": "export", "description": "Save a document: cards_html (cutting maps and “Panels for production”), raskroy_xml (a BAZIS-Raskroy project), spec_csv, smeta_csv, b3d (a Bazis-Mebelshchik model from your project), drawings_html (assembly and part drawings with holes), obj (OBJ + MTL + copied textures + materials manifest, mm), gltf or glb (glTF 2.0 scene with PBR materials and instance hierarchy, metres).",
          "inputSchema": {"type": "object", "properties": {
-             "kind": {"type": "string", "enum": ["cards_html", "raskroy_xml", "spec_csv", "smeta_csv", "b3d", "drawings_html", "obj"]},
+             "kind": {"type": "string", "enum": ["cards_html", "raskroy_xml", "spec_csv", "smeta_csv", "b3d", "drawings_html", "obj", "gltf", "glb"]},
              "path": {"type": "string"},
              "engine": {"type": "string", "enum": ["optimizer", "greedy"], "description": "nesting engine of the cutting maps in cards_html (default: optimizer)"},
              "source": {"type": "string", "description": ".cabprt or .cabprj to export instead of the open document; needs no open document"}}, "required": ["kind", "path"]}},
@@ -386,12 +386,7 @@ impl Server {
     /// (parts, cut, document, renders) see the whole room and not the last part.
     fn current_job(&self) -> Result<Job, String> {
         if let Some(asm) = &self.assembly {
-            let name = if asm.name.is_empty() {
-                "Project".to_string()
-            } else {
-                asm.name.clone()
-            };
-            return Ok(Job::from_project(asm.to_part_project(&name)?));
+            return Job::from_assembly(asm.clone());
         }
         Ok(self.job.clone())
     }
@@ -1293,6 +1288,7 @@ fn is_shared_tool(name: &str) -> bool {
             | "cut_run"
             | "cut_select"
             | "budget"
+            | "export"
             | "document_pdf"
             | "render_photo"
             | "render_front"
@@ -1824,6 +1820,75 @@ mod tests {
         assert!(list.as_array().unwrap().iter().any(|t| t["name"] == "help"));
         // The project document is still open: the file tools changed no document state.
         assert!(server.assembly.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_glb_and_obj_offer_scene_formats_and_keep_project_instances() {
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-mcp-export-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Session::new(Project::new("Base 600"));
+        s.execute(
+            "material.add",
+            &json!({"name": "Blanco 18 mm", "thickness": 18.0, "color": [242, 242, 240]}),
+        )
+        .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0, "material": "Blanco 18 mm", "doors": 1}),
+        )
+        .unwrap();
+        let part = dir.join("base.cabprt");
+        cabinetcraft_core::write(&part, s.project.save()).unwrap();
+        let mut asm = Assembly::new("Kitchen", "John");
+        asm.add(&part, Some("Left"), [0.0, 0.0, 0.0], 0.0).unwrap();
+        asm.add(&part, Some("Right"), [1000.0, 0.0, 0.0], 90.0)
+            .unwrap();
+        let project = dir.join("kitchen.cabprj");
+        cabinetcraft_core::write(&project, asm.save()).unwrap();
+
+        let mut server = Server::default();
+        server
+            .call(
+                "assembly_open",
+                &json!({"path": project.display().to_string()}),
+            )
+            .unwrap();
+        let glb = dir.join("kitchen.glb");
+        server
+            .call(
+                "export",
+                &json!({"kind": "glb", "path": glb.display().to_string()}),
+            )
+            .unwrap();
+        let bytes = std::fs::read(&glb).unwrap();
+        assert_eq!(&bytes[0..4], b"glTF");
+        let obj = dir.join("kitchen.obj");
+        server
+            .call(
+                "export",
+                &json!({"kind": "obj", "path": obj.display().to_string()}),
+            )
+            .unwrap();
+        let manifest: Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("kitchen.materials.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["instances"].as_array().unwrap().len(), 2);
+        assert_eq!(manifest["materials"][0]["color"], "#F2F2F0");
+        let list = tools();
+        let kinds = list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "export")
+            .unwrap()["inputSchema"]["properties"]["kind"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(kinds.contains(&json!("gltf")));
+        assert!(kinds.contains(&json!("glb")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

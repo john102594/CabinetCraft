@@ -16,7 +16,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `parts` | Parts list with the stable part key, material, cut size and thickness. `summary: true` returns the counts and the parts per material only. |
 | `smeta` | Material and hardware estimate. |
 | `cut` | Nest parts on sheets; returns sheets and waste. `engine` picks `optimizer` (default) or `greedy`. |
-| `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html` or `obj`. `source` reads a `.cabprt`/`.cabprj` by path instead of the open document. |
+| `export` | Write `cards_html`, `raskroy_xml`, `spec_csv`, `smeta_csv`, `b3d`, `drawings_html`, `obj` (OBJ + MTL + copied textures + manifest, mm) or `gltf`/`glb` (glTF 2.0 PBR scene with instance hierarchy, metres; GLB embeds geometry and textures). `source` reads a `.cabprt`/`.cabprj` by path instead of the open document. |
 | `document_pdf` | The printable document as PDF: cover with the client, the two views (closed and open), the cutting maps (always), the illustrated despiece and the cut list. `pages` picks `portada`, `renders` and `planos`. `source` prints a `.cabprt`/`.cabprj` by path instead of the open document. |
 | `render_front` | Front PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |
 | `render_iso` | Isometric PNG (bounding-box preview). `source`, `path` and `return: "path"` work on a file on disk. |

@@ -342,12 +342,15 @@ pub(super) fn export(a: &Value, job: &Job) -> ToolResult {
                 .ok_or_else(|| t("b3d is written from your own project: open or import one"))?,
         )?,
         "obj" => {
-            cabinetcraft_core::obj::save(
-                &path,
-                &job::parts(job)?,
-                job.project.as_ref(),
-                &job.name,
-            )?;
+            let scene = cabinetcraft_core::scene_export::Scene::from_job(job)?;
+            ensure_parent(&path)?;
+            cabinetcraft_core::obj::save_scene(&path, &scene)?;
+            return Ok(text(t(format!("Saved: {}", path.display()))));
+        }
+        "gltf" | "glb" => {
+            let scene = cabinetcraft_core::scene_export::Scene::from_job(job)?;
+            ensure_parent(&path)?;
+            cabinetcraft_core::gltf::save(&path, &scene)?;
             return Ok(text(t(format!("Saved: {}", path.display()))));
         }
         k => return Err(t(format!("unknown document kind “{k}”"))),
