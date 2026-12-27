@@ -1456,7 +1456,6 @@ Enter sends · Shift+Enter new line	Enter — отправить · Shift+Enter 
 Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Опишите дизайн или задайте вопрос… (Enter — отправить, Shift+Enter — новая строка)
 Effort	Усилие
 Default	По умолчанию
-The assistant used too many tool steps and stopped	Ассистент использовал слишком много шагов инструментов и остановился
 # Priority yes/no and depth oversize
 Has priority	Приоритет
 Yes	Да
@@ -1494,3 +1493,10 @@ Extra millimetres for flush-trimming the banding (0 = exact cut)	Дополни�
 All	Все
 Deduct from part	Вычитать из детали
 Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Вычитает толщину кромки из размера заготовки; иначе кромка наклеивается на размер реза
+Attach images	Прикрепить изображения
+Remove image	Удалить изображение
+Arguments	Аргументы
+Result	Результат
+Error	Ошибка
+No result yet	Результата пока нет
+Image unavailable	Изображение недоступно

@@ -4,10 +4,11 @@ CabinetCraft includes an in-app AI chat panel on the right side of the window. I
 active document: a part (`.cabprt`, a mueble) or a project (`.cabprj`). Each document keeps its own
 conversation history, so switching tabs or reopening a file restores the chat that belongs to it.
 
-The chat covers connectors, streaming chat, reasoning effort, per-document memory and tool calling
-over the open document. It does not spawn the external MCP server process: the same CabinetCraft
-commands, catalog and skill are wired directly as chat tools that run on the GUI thread in the
-active tab, with undo, document refresh and the window's “*” dirty mark.
+The chat covers connectors, streaming chat, reasoning effort, per-document memory, reference
+images and tool calling over the open document. It does not spawn the external MCP server process:
+the same CabinetCraft commands and catalog are wired directly as chat tools that run on the GUI
+thread in the active tab, with undo, document refresh and the window's “*” dirty mark. The full CLI
+reference and shop guide are compiled into the binary and included in the system prompt.
 
 ## Connectors and tokens
 
@@ -59,33 +60,60 @@ Streaming uses Server-Sent Events for both wire protocols:
   be refreshed with `↻`), the `Effort` selector, the gear for AI settings and the document memory label.
 - Messages stream live; **Stop** cancels the request (the partial answer, if any, stays in the
   conversation). `Enter` sends and `Shift+Enter` inserts a new line; the send button is an arrow icon.
+- The composer's paperclip (**Attach images**) opens a multi-select PNG/JPEG picker. Each image is
+  normalized to JPEG (quality 85, longest edge at most 1568 px); files over 25 MB or broken images
+  show an inline error and are not attached. Pending images appear as thumbnails with `×`
+  (**Remove image**) above the input, and a message can be sent with images and no text. Attached
+  images show as thumbnails in the user bubble too.
 - **New chat** clears only the conversation of the active document after an inline confirmation.
-- The request includes the full real panel/part list of the active document (name, position,
+- Each request starts with the full real panel/part list of the active document (name, position,
   designation, cut size, thickness, material, edges, holes and grooves; for projects every resolved
-  part with owner and origin) plus counts, materials and cabinet/instance lists, followed by the most
-  most recent `HISTORY_LIMIT` (32) messages before the active turn plus the whole active turn (from
-  the last user message on, including every tool call and tool result), so a long tool loop keeps
-  the user's request; orphan tool results without their call are never sent.
+  part with owner and origin) plus counts, materials and cabinet/instance lists, injected as a
+  document snapshot into the active user message (it is sent with the request and never stored).
+  The rest of the request is the most recent `HISTORY_LIMIT` (32) messages before the active turn
+  plus the whole active turn (from the last user message on, including every tool call and tool
+  result), so a long tool loop keeps the user's request; orphan tool results without their call are
+  never sent.
+- Images are re-sent to the model only in the active user turn and the previous two user turns
+  (three user turns total); older attachments are replaced by a short text note in the request,
+  while the stored message keeps its images. Tool results from earlier turns are truncated to 1500
+  characters when the context is resent; the active turn keeps them complete.
 
-## Tools and design skill
+## Tools and built-in reference
 
-With every chat request the assistant receives five function tools (OpenAI `tools` /
+With every chat request the assistant receives three function tools (OpenAI `tools` /
 Anthropic `tools`):
 
 | Tool | What it does |
 | --- | --- |
 | `parts` | Structured list of the built panels/parts of the open document (part or project) |
-| `help` | Command names by scope or the parameters of one command (`command`, `scope`) |
 | `catalog` | Materials, edge bandings, hardware, methods, mounts and templates in one call |
 | `command` | Runs one design/assembly command on the open document with undo and refresh |
-| `skill` | Returns the installed `cabinetcraft` skill file (`~/.config/opencode/skills/cabinetcraft/SKILL.md`, project `.opencode/skills/...` or other standard skill folders) |
+
+There is no `help` or `skill` tool and no external `SKILL.md` is read. The full CLI usage, every
+design, assembly, drawing and render command with its parameters, and the shop guide (units,
+vocabulary, construction rules, method and material choices and workflow) are compiled into the
+binary from `cabinetcraft_cli::USAGE`, the core `COMMANDS` tables and a constant guide
+(`apps/gui/src/assistant_docs.rs`), then included in the fixed system prompt. The prompt is static
+and cacheable; only the active user message changes per request.
+
+The assistant asks for missing brief data before creating or resizing a piece: dimensions
+(width × height × depth in mm; per module in a kitchen), door/front method (gola, tirador or push)
+and carcass priority (laterales corridos `sides` or superior e inferior corridos `top-bottom`).
+It waits for the answer instead of inventing values. Attached images are treated as visual
+references (style, layout, proportions, openings) combined with the measurements and choices from
+the chat.
 
 The stream finishes with the tool calls, the GUI executes them on the UI thread, appends the results
 as `tool` / `tool_result` messages and sends the conversation back to the model until it answers
-without tool calls. One user message allows at most 32 tool rounds. Read-only Bazis models can use
-`parts`, `help`, `catalog` and `skill`; `command` refuses edits on them and on drawing/render tabs.
-In the conversation UI tool results are hidden and tool-only assistant steps show as a compact
-`🔧 tool` line.
+without tool calls. There is no fixed tool-round limit; **Stop** cancels the loop. Read-only Bazis
+models can use `parts` and `catalog`; `command` refuses edits on them and on drawing/render tabs.
+
+In the conversation UI each tool call renders in execution order as an expandable step card built
+from the persisted `tool_calls` and `tool` messages (`✓` success, `✗` error, `…` pending). The
+header shows the compact arguments; expanding it shows the full arguments and the result or error
+(truncated to 4000 characters in the view, or **No result yet** while pending). Cards stay visible
+after reopening the chat and alongside assistant text.
 
 ## Memory per mueble or proyecto
 
@@ -99,9 +127,14 @@ Document keys are:
 
 Conversations are stored as JSON in `~/.config/cabinetcraft/chats/<hash>.json`, where the file name is
 a 64-bit FNV-1a hash of the key (owner-only permissions on Unix). Each conversation stores its key,
-a stable session id, the messages and the update timestamp. When an unsaved part is saved or
-“Save as” moves it to a new path, the conversation is migrated from the old key to the new one.
-Drawing and render documents do not show the chat panel in this phase.
+a stable session id, the messages and the update timestamp. User messages can carry image
+attachments as MIME type plus base64 data, so they survive reloads and older chats load unchanged.
+Requests send attached images in OpenAI-compatible format as content parts (`text` if present,
+then `image_url` with a `data:<mime>;base64,...` URL) and in Anthropic format as `image` blocks
+(`source.type = "base64"`, `media_type`, `data`) plus a `text` block if present; messages without
+attachments keep a plain string content. When an unsaved part is saved or “Save as” moves it to a
+new path, the conversation is migrated from the old key to the new one. Drawing and render documents
+do not show the chat panel in this phase.
 
 ## Layout
 
@@ -111,6 +144,7 @@ crates/assistant        cabinetcraft-assistant: config, provider streaming, conv
   src/chat.rs           OpenAI-compatible and Anthropic SSE clients, test_connection
   src/store.rs          per-document conversations, hashing, migration
 apps/gui/src/assistant.rs  right-side panel, AI settings window, document keys and summaries
+apps/gui/src/assistant_docs.rs  built-in CLI reference and shop guide for the system prompt
 ```
 
 The crate is independent of egui/CLI/MCP and depends only on `cabinetcraft-core` (for the config

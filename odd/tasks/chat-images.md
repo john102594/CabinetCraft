@@ -1,0 +1,55 @@
+# Chat IA: imágenes de referencia y entrevista de datos faltantes
+
+Objetivo: permitir adjuntar imágenes en el chat de la app para que el modelo las use como referencia al construir el mueble, y hacer que el asistente pida dimensiones, método de puertas (gola u otro) y prioridad del cuerpo (laterales o superior/inferior) cuando el usuario no las dio por el chat. Rama: `feat/chat-images`. Runner: `cargo test --workspace --exclude guillotine`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo fmt --all --check`.
+
+## Specs
+
+**S1 — Adjuntar imágenes en el chat.**
+El panel derecho de chat agrega un botón para adjuntar imágenes PNG/JPEG (selección múltiple). Cada imagen se normaliza a JPEG (calidad 85) con borde máximo 1568 px; los archivos rotos o de más de 25 MB muestran un error y no se adjuntan. Las imágenes pendientes se ven como miniaturas en la tarjeta de entrada y se pueden quitar con `×`. Se puede enviar con imágenes aunque el texto esté vacío. La burbuja del usuario muestra las miniaturas adjuntas. Los adjuntos quedan en la conversación del documento.
+Cita: «permite que en el chay de la app se piuedan subir imagenes para que el modelo las use como referencia para la contruccion del mueble».
+
+**S2 — Envío de imágenes al modelo.**
+`ChatMessage` gana `attachments: Vec<Attachment>` (`mime` + base64, opcional y compatible con chats guardados). En protocolo OpenAI-compatible el mensaje de usuario con adjuntos se envía como arreglo de partes: texto (si hay) e `image_url` con data URL `data:<mime>;base64,...`. En Anthropic se envía como bloques `image` (`source.type = "base64"`, `media_type`, `data`) más bloque de texto (si hay). Los mensajes sin adjuntos conservan el contenido como string.
+
+**S3 — Memoria por documento.**
+Los adjuntos sobreviven el round-trip del store JSON, la ventana de historial y el loop de herramientas (la imagen del turno activo se reenvía en cada ronda). Un mensaje solo con imagen no se descarta como vacío y no se fusiona con otro mensaje del mismo rol. Al pedir al modelo, las imágenes se reenvían solo en el turno activo y los dos turnos de usuario anteriores; las más viejas se reemplazan por una nota de texto para no inflar el request (el mensaje guardado conserva la imagen).
+
+**S4 — Entrevista: pedir lo que falta.**
+El prompt de sistema y la descripción de la herramienta `command` exigen confirmar, desde el chat o el documento abierto: dimensiones (ancho × alto × profundidad en mm; en cocina, cada módulo), método de puertas/frentes (gola, tirador o push) y prioridad del cuerpo (laterales corridos `sides` o superior e inferior corridos `top-bottom`). Si alguno no fue dado por el chat ni está en el documento, el asistente pregunta por lo faltante en un mensaje corto y espera; no inventa valores ni construye/redimensiona hasta la respuesta. Las imágenes adjuntas se usan como referencia visual (estilo, disposición, proporciones, aperturas) combinadas con los datos del chat. También se agrega la prioridad y la referencia visual a la entrevista de `.opencode/agents/disenador-muebles.md` y `docs/AGENTS.md`.
+Cita: «igual el agente debe pedir las dimensiones si no se las dan por elchat y el metodo de puertas si es gola o e incluso si el panel lateral es prioritario o el superior».
+
+**S6 — Tools visibles en el chat.**
+El panel de chat muestra cada tool call del agente en el orden en que se ejecutó: nombre, argumentos y resultado o error, dentro de un desplegable (el resultado largo se trunca solo en la vista; al expandir se ve el argumento completo). Se dibuja a partir de los mensajes persistidos (`tool_calls` del asistente y mensajes `tool` por `tool_call_id`), así que sigue visible al reabrir el chat y cuando el asistente escribe texto además de llamar tools. Se quita la línea compacta `🔧 tools` que ocultaba las llamadas.
+Cita: «dejame en el chat ver las tools usadas por el agente».
+
+**S7 — Documentación del CLI incrustada, sin skill externa.**
+El asistente in-app lleva compilada en el binario la documentación completa del CLI (uso del CLI + todos los comandos y parámetros de design/assembly/drawing/render + guía de diseño del taller: reglas, vocabulario, unidades, decisión de métodos/materiales y flujo de trabajo) y la incluye en su prompt de sistema. Se eliminan la tool `skill` y la lectura de `~/.config/opencode/skills/cabinetcraft/SKILL.md`; la tool `help` deja de existir porque la referencia ya está en el prompt. Las tools del chat quedan: `parts`, `catalog` y `command`. La guía y la referencia se generan desde las tablas de comandos del core y un texto constante del sistema, sin archivos externos.
+Cita: «incrustale toda la documentacion del cli para que no sea una skill como tal si no algo propio del sistema».
+
+**S8 — Agente al estilo Parametric (rápido y verificado).**
+Tomado del asistente de HeyPuter/everything `src/parametric`: sin tope arbitrario de rondas de herramientas (el agente sigue hasta responder o hasta Detener; se elimina `MAX_TOOL_ROUNDS`); prompt fijo y cacheable con reglas de trabajo (mirar antes de actuar, exactitud en mm, llamadas bien formadas y agrupadas, verificar con `parts`/`check`); resultados de tools de turnos anteriores truncados a ~1500 caracteres al reenviar el contexto, dejando completo el turno activo; el prompt indica usar la referencia CLI como propia del sistema y no inventar comandos o parámetros.
+Cita: «quiero que el agente sea como el de este proyecto https://github.com/HeyPuter/everything/tree/main/src/parametric que me parece muy rapido y bueno».
+
+**S5 — Compatibilidad, docs, i18n y verificación.**
+Formatos `.cabprt`/`.cabprj` sin cambios; chats viejos se cargan igual. Traducciones es/ru de textos nuevos, `docs/AI.md` actualizado, tests de request/store/imagen/prompt en verde, `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace --exclude guillotine`.
+
+## Tasks
+
+| ID | Spec | Qué | Ruta | Estado | Evidencia |
+|---|---|---|---|---|---|
+| T1 | S2 | `Attachment` base64 y `ChatMessage.attachments`; encoding OpenAI/Anthropic con imagen | inline | hecho | `crates/assistant/src/chat.rs`: `Attachment` base64, `ChatMessage.attachments` y payloads de imagen OpenAI/Anthropic. Tests: `base64_round_trips_image_bytes`, `openai_request_encodes_image_attachments`, `anthropic_request_encodes_image_attachments`, `plain_user_messages_keep_string_content_in_both_protocols`, `image_only_message_survives_normalization`. |
+| T2 | S3 | Store/historial conservan adjuntos; mensajes sin imagen siguen como string | inline | hecho | `crates/assistant/src/store.rs`: store sendable/history y compactación (`ATTACHMENT_TURNS=3`, `OLD_TOOL_RESULT_CHARS=1500`). Tests: `attachments_survive_round_trip_and_history`, `request_history_keeps_recent_images_and_cuts_old_tool_results`. |
+| T3 | S1 | GUI: adjuntar, normalizar imagen, miniaturas, envío y burbuja | inline | hecho | `apps/gui/src/assistant.rs`: selector 📎 PNG/JPEG, JPEG q85 borde máximo 1568 px, límite 25 MB, miniaturas pendientes con ×, envío solo-imagen, miniaturas en burbuja, limpieza al enviar/vincular/limpiar. Tests: `prepare_attachment_fits_images_to_the_vision_limit`, `load_attachment_rejects_broken_and_oversized_files`, `pending_images_clear_on_bind_and_clear_chat`. |
+| T4 | S4 | Prompt y descripción de `command`; entrevista del agente OpenCode | inline | hecho | Gate de datos faltantes (dimensiones ancho × alto × profundidad mm; gola/tirador/push; laterales corridos vs superior e inferior corridos), regla de referencia visual, descripción de `command`, entrevista en `.opencode/agents/disenador-muebles.md` y `docs/AGENTS.md`. Test: `system_prompt_embeds_the_reference_and_the_brief_rules`. |
+| T5 | S5 | i18n es/ru, `docs/AI.md`, `docs/AGENTS.md` y verificación final | inline | hecho | Traducciones es/ru de las 7 claves nuevas, `docs/AI.md` y `docs/AGENTS.md`; `cargo fmt --all --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK, `cargo test --workspace --exclude guillotine` OK (474 tests). |
+| T6 | S6 | Tools visibles en el chat (desplegables con argumentos y resultado) | inline | hecho | `apps/gui/src/assistant.rs`: tarjetas desplegables de tool steps (nombre, args compactos, ✓/✗/…, args completos + resultado truncado a 4000 chars solo en la vista, emparejado por `tool_call_id`, `Role::Tool` omitido, se quita la línea 🔧). Test: `tool_steps_summarize_arguments_and_errors`. |
+| T7 | S7 | Documentación CLI + guía incrustada en el binario; quitar `skill` y `help` | inline | hecho | `apps/gui/src/assistant_docs.rs`: referencia CLI incrustada (USAGE + todos los comandos de design/assembly/drawing/render + guía del taller); tools exactamente `parts`/`catalog`/`command`, sin `help`/`skill`/`read_skill`/`help_tool`. Tests: `tool_definitions_cover_the_cabinetcraft_tools`, `assistant_docs::tests::reference_includes_the_usage_and_every_command`, `reference_embeds_the_shop_guide`, `system_prompt_embeds_the_reference_and_the_brief_rules`. |
+| T8 | S8 | Sin tope de rondas, contexto acotado y prompt estilo Parametric | inline | hecho | Sin `MAX_TOOL_ROUNDS`/`tool_rounds`; `system_prompt` estático con `OnceLock`; `with_document_state` inyecta el snapshot del documento en el mensaje de usuario activo solo del request (no se guarda); compactación del store. Tests: `document_state_goes_into_the_active_user_message`, `request_history_keeps_recent_images_and_cuts_old_tool_results`; verificador independiente PASS S1–S8. |
+
+## Log
+
+L1 (2026-12-27): «permite que en el chay de la app se piuedan subir imagenes para que el modelo las use como referencia para la contruccion del mueble igual el agente debe pedir las dimensiones si no se las dan por elchat y el metodo de puertas si es gola o e incluso si el panel lateral es prioritario o el superior».
+L2 (2026-12-27): «dejame en el chat ver las tools usadas por el agente, incrustale toda la documentacion del cli para que no sea una skill como tal si no algo propio del sistema quiero que el agente sea como el de este proyecto https://github.com/HeyPuter/everything/tree/main/src/parametric que me parece muy rapido y bueno».
+L3 (2026-12-27): se explora el asistente de referencia (HeyPuter/everything `src/parametric/src/assistant`): prompt fijo, tools con descripciones ricas, pasos visibles con estado y resumen, archivos adjuntos con límites de la API de visión (1568 px), turnos de adjuntos acotados, truncado de resultados viejos y sin tope de rondas. Se agregan S6–S8 y T6–T8.
+L4 (2026-12-27): implementación con subagentes (writer de código + writer de docs/i18n); checks: `cargo check -p cabinetcraft` OK; `cargo test -p cabinetcraft-assistant` 29 OK; `cargo test -p cabinetcraft` 94+5+1 OK; `fmt --check` y `clippy -D warnings` OK.
+L5 (2026-12-27): verificación independiente read-only sobre diff `94af20a`: PASS S1–S8 sin blockers; `cargo test --workspace --exclude guillotine` OK (474 tests), `cargo fmt --all --check` OK, `cargo clippy --workspace --all-targets -- -D warnings` OK. Limitaciones: smoke test manual de GUI y llamada real a proveedor de visión no ejecutados.

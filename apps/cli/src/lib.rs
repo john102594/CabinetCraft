@@ -16,7 +16,8 @@ use cabinetcraft_core::render_doc;
 use cabinetcraft_core::render_doc::Projection;
 use cabinetcraft_core::report;
 
-const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
+/// CLI usage text shown by `cabinetcraft --help`; also embedded in the in-app assistant reference.
+pub const USAGE: &str = "cabinetcraft — cabinet furniture design and sheet cutting; reads Bazis-Mebelshchik models
 
   cabinetcraft [file]                                   the window (with a file — open it)
   cabinetcraft mcp                                      MCP server for AI (stdio)

@@ -97,7 +97,10 @@ the rest and list them in the summary.
    the wall length(s).
 3. Size: width × height × depth in mm. Mount height for wall and tall units.
    For a kitchen: the module breakdown (type and width of each).
-4. Carcass material from `material.library`, with its thickness.
+4. Carcass material from `material.library`, with its thickness, and carcass
+   priority: sides (laterales corridos: sides full height, top and bottom between
+   them) or top-bottom (superior e inferior corridos: top and bottom full width,
+   sides between them).
 5. Fronts: material/colour, flat, gola, glass or frame.
 6. Opening: gola 25/35, handle (bar or knob, length, top/middle/bottom) or push.
 7. Drawers: count and heights, runner from `hardware.library`.
@@ -107,6 +110,14 @@ the rest and list them in the summary.
 11. Client and name for the PDF cover.
 12. Kitchen only: sink, cooktop, oven, hood and fridge positions; gaps to
     reserve; wall or ceiling restrictions.
+
+When the user did not give the dimensions (width × height × depth in mm, per
+module in a kitchen), the door opening/method (gola, handle or push) or the
+carcass priority (sides or top-bottom), ask for them before building or resizing;
+never invent them.
+
+User-shared photos are visual references (style, layout, proportions); combine
+them with the explicit sizes, method and priority and ask for anything missing.
 
 After the answers, repeat the brief in a compact table, list the defaults you
 will use (method, edge, hardware, door gap, back panel), and ask for an explicit

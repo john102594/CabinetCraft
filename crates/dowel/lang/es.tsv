@@ -1557,7 +1557,6 @@ Enter sends · Shift+Enter new line	Enter envía · Shift+Enter nueva línea
 Ask for a design or a question… (Enter to send, Shift+Enter for a new line)	Pedí un diseño o hacé una pregunta… (Enter envía, Shift+Enter nueva línea)
 Effort	Esfuerzo
 Default	Predeterminado
-The assistant used too many tool steps and stopped	El asistente usó demasiados pasos de herramientas y se detuvo
 # Priority yes/no and depth oversize
 Has priority	Prioritario
 Yes	Sí
@@ -1595,3 +1594,10 @@ Extra millimetres for flush-trimming the banding (0 = exact cut)	Milímetros ext
 All	Todos
 Deduct from part	Descontar de la pieza
 Deduct the banding thickness from the blank cut size; otherwise the banding is applied over the cut size	Descuenta el espesor del canto del tamaño de corte; si no, el canto se aplica sobre la medida de corte
+Attach images	Adjuntar imágenes
+Remove image	Quitar imagen
+Arguments	Argumentos
+Result	Resultado
+Error	Error
+No result yet	Sin resultado todavía
+Image unavailable	Imagen no disponible
