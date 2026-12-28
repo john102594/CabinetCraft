@@ -3701,7 +3701,95 @@ fn panel_anchor_edge_follows_the_top_panel_face() {
     assert!((p.origin[1] + p.size[1] - 812.0).abs() < 1e-6);
 }
 
-/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
+/// A door added into a parametric cabinet follows the method's door mount, extra overhang and gap.
+#[test]
+fn door_added_to_a_method_cabinet_follows_the_method_rules() {
+    let mut s = Session::new(Project::new("Method door"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "material.add",
+        &json!({"name": "Door Board", "thickness": 20.0}),
+    )
+    .unwrap();
+    s.execute(
+        "edge.add",
+        &json!({"name": "Door Edge", "thickness": 0.4, "width": 19.0}),
+    )
+    .unwrap();
+    s.project.methods.push(Method {
+        name: "Puerta bajo +10".into(),
+        doors: DoorRule {
+            mount: Mount::Overlay,
+            bottom: 10.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board",
+                "door_material": "Door Board", "door_edge": "Door Edge",
+                "method": "Puerta bajo +10"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "door.add",
+        &json!({"at": [300.0, 400.0], "material": "Board", "mount": "inset",
+            "gap": 5.0, "double": true, "cabinet": id}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let leaves: Vec<_> = parts.iter().filter(|p| p.kind == Kind::Door).collect();
+    assert_eq!(leaves.len(), 2);
+    // Overlay from the method (not inset), cabinet gap 2, extra below 10: y 0+2-10 = -8, top 798.
+    for (i, leaf) in leaves.iter().enumerate() {
+        assert!(
+            (leaf.origin[0] - (2.0 + i as f64 * 299.0)).abs() < 1e-6,
+            "{:?}",
+            leaf.origin
+        );
+        assert!((leaf.origin[1] + 8.0).abs() < 1e-6, "{:?}", leaf.origin);
+        assert!((leaf.size[1] - 806.0).abs() < 1e-6, "{:?}", leaf.size);
+        assert!((leaf.size[0] - 297.0).abs() < 1e-6, "{:?}", leaf.size);
+        assert!(
+            (leaf.origin[2]).abs() < 1e-6,
+            "overlay front plane: {:?}",
+            leaf.origin
+        );
+        assert!(
+            leaf.panel.material.contains("Door Board"),
+            "{}",
+            leaf.panel.material
+        );
+        assert_eq!(leaf.panel.thickness, 20.0);
+        assert_eq!(leaf.panel.edges.len(), 4);
+        assert!(
+            leaf.panel
+                .edges
+                .iter()
+                .all(|e| e.material.contains("Door Edge")),
+            "door edge banding: {:?}",
+            leaf.panel.edges
+        );
+    }
+    let leaf_key = leaves[0].key.clone();
+    let before = leaves[0].clone();
+    s.execute(
+        "oversize.set",
+        &json!({"part": leaf_key, "reference": format!("{id}:left-side"), "delta": -10.0, "axis": "x"}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let after = parts.iter().find(|p| p.key == leaf_key).unwrap();
+    assert!((after.size[0] - (before.size[0] - 10.0)).abs() < 1e-6);
+    assert!((after.size[1] - before.size[1]).abs() < 1e-6);
+}
+
+/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]
 fn method_rules_build_the_cabinet() {

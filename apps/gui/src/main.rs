@@ -5371,6 +5371,19 @@ impl App {
                     (q.key.clone(), name)
                 })
                 .collect();
+            let free_refs = front_oversize_refs(parts, &part);
+            let free_labels: Vec<(String, String)> = parts
+                .iter()
+                .map(|q| {
+                    (
+                        q.key.clone(),
+                        format!("{} {}", q.panel.pos, q.panel.name)
+                            .trim()
+                            .to_string(),
+                    )
+                })
+                .collect();
+            let free_edit = project.part_edits.iter().find(|e| e.key == part.key);
             egui::CollapsingHeader::new(egui::RichText::new(panel_title).strong())
                 .id_salt("prop_panel")
                 .default_open(true)
@@ -5400,6 +5413,78 @@ impl App {
                         )
                     });
                 });
+            if !free_refs.is_empty() || free_edit.is_some_and(|e| !e.oversize.is_empty()) {
+                let explicit = free_edit.is_some_and(|e| !e.oversize.is_empty());
+                let title = if explicit {
+                    format!(
+                        "● {} · {}",
+                        crate::i18n::t("Priority and oversize"),
+                        crate::i18n::t("Modified")
+                    )
+                } else {
+                    crate::i18n::t("Priority and oversize").to_string()
+                };
+                let mut seen: Vec<String> = Vec::new();
+                egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+                    .id_salt(("prop_free_advanced", part.id))
+                    .default_open((self.expand_props || self.shot_priority) && !self.collapse_part)
+                    .show(ui, |ui| {
+                        let oversize_delta = |reference: &str| {
+                            project
+                                .part_edits
+                                .iter()
+                                .find(|e| e.key == part.key)
+                                .and_then(|e| e.oversize.iter().find(|o| o.reference == reference))
+                                .map_or(0.0, |o| o.delta)
+                        };
+                        let label_of = |reference: &str| {
+                            free_labels
+                                .iter()
+                                .find(|(k, _)| k == reference)
+                                .map(|(_, name)| name.clone())
+                                .unwrap_or_else(|| reference.to_string())
+                        };
+                        ui.label(egui::RichText::new(crate::i18n::t("Oversize")).strong());
+                        let mut rows: Vec<(String, Option<usize>)> = free_refs
+                            .iter()
+                            .map(|(r, ax)| (r.clone(), Some(*ax)))
+                            .collect();
+                        if let Some(e) = free_edit {
+                            for o in &e.oversize {
+                                if !rows.iter().any(|(r, _)| r == &o.reference) {
+                                    rows.push((o.reference.clone(), None));
+                                }
+                            }
+                        }
+                        for (reference, axis) in rows {
+                            if !seen.contains(&reference) {
+                                seen.push(reference.clone());
+                            }
+                            let delta = oversize_delta(&reference);
+                            let mut d = delta;
+                            ui.horizontal(|ui| {
+                                crate::editors::field_label(
+                                    ui,
+                                    &format!("{} {}", crate::i18n::t("vs"), label_of(&reference)),
+                                );
+                                let r = crate::expr::add(ui, &mut d, |d| {
+                                    d.speed(0.1).range(-100.0..=100.0).suffix(" mm")
+                                });
+                                if (r.drag_stopped() || (r.changed() && !r.dragged())) && d != delta
+                                {
+                                    let mut v = json!({
+                                        "part": part.key, "reference": reference, "delta": d
+                                    });
+                                    if let Some(ax) = axis {
+                                        v["axis"] = json!(["x", "y", "z"][ax]);
+                                    }
+                                    cmds.push(("oversize.set", v));
+                                }
+                            });
+                        }
+                        let _ = seen;
+                    });
+            }
             // Keep the edge choice ready for the contour tools even when the edge section is closed.
             {
                 let names: Vec<String> = project.edges.iter().map(|e| e.name.clone()).collect();

@@ -213,7 +213,7 @@ fn shift(objects: &mut [Object], d: [f64; 3]) {
     }
 }
 
-/// `door.add {at, material, mount?, double?, gap?, edge?, hinges?: "left"|"right"|"none", cabinet?, block?}` → {block id}.
+/// `door.add {at, material, mount?, double?, gap?, edge?, hinges?: "left"|"right"|"none", cabinet?, block?}` → {block id}. With cabinet and a method, its door mount, door extra and the cabinet door gap rule.
 pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
     #[derive(Deserialize)]
     struct A {
@@ -244,22 +244,61 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
         "left".into()
     }
     let a: A = serde_json::from_value(p.clone()).map_err(|e| format!("door: {e}"))?;
+    // A door added into a parametric cabinet follows its method's door rules: mounting, extra
+    // below/above/sides and the cabinet door gap. A free opening keeps the tool options.
+    let cabinet = a
+        .cabinet
+        .and_then(|cid| pr.cabinets.iter().find(|c| c.id == cid));
+    let method_rule = cabinet.and_then(|cabinet| {
+        let method = cabinet
+            .method
+            .as_deref()
+            .and_then(|name| pr.methods.iter().find(|m| m.name == name))?;
+        let mount = match method.doors.mount {
+            super::Mount::Overlay => Mount::Overlay,
+            super::Mount::Half => Mount::Half,
+            super::Mount::Inset => Mount::Inset,
+        };
+        Some((method.doors, mount, cabinet.door_gap))
+    });
+    let (mount, gap, rule) = match &method_rule {
+        Some((rule, mount, gap)) => (*mount, *gap, Some(*rule)),
+        None => (a.mount, a.gap, None),
+    };
+    // The cabinet's door material (falling back to its board) and door edge banding win over
+    // the generic tool choice, like the generated doors do.
+    let material_name = cabinet
+        .map(|c| {
+            c.door_material
+                .clone()
+                .unwrap_or_else(|| c.material.clone())
+        })
+        .unwrap_or_else(|| a.material.clone());
+    let edge_name = cabinet
+        .and_then(|c| c.door_edge.clone().or_else(|| c.edge.clone()))
+        .or_else(|| a.edge.clone());
     let parts = build(pr)?;
     let [l, r, b, t] = opening(&parts, a.at)?;
-    let m = pr.material(&a.material)?.clone();
-    let edge = pr.edge(&a.edge)?.cloned();
+    let m = pr.material(&material_name)?.clone();
+    let edge = pr.edge(&edge_name)?.cloned();
     let front = (l.origin[2] + l.size[2]).min(r.origin[2] + r.size[2]);
-    let z = if a.mount == Mount::Inset {
+    let z = if mount == Mount::Inset {
         front - m.thickness
     } else {
         front
     };
     let slab = (z, z + m.thickness);
-    let (x0, x1) = span(&l, &r, 0, a.mount, a.gap, slab);
-    let (y0, y1) = span(&b, &t, 1, a.mount, a.gap, slab);
+    let (mut x0, mut x1) = span(&l, &r, 0, mount, gap, slab);
+    let (mut y0, mut y1) = span(&b, &t, 1, mount, gap, slab);
+    if let Some(rule) = rule {
+        x0 -= rule.side;
+        x1 += rule.side;
+        y0 -= rule.bottom;
+        y1 += rule.top;
+    }
     occupied(&parts, (x0, x1), (y0, y1))?;
     let leaves = if a.double { 2 } else { 1 };
-    let w = (x1 - x0 - a.gap * (leaves - 1) as f64) / leaves as f64;
+    let w = (x1 - x0 - gap * (leaves - 1) as f64) / leaves as f64;
     let h = y1 - y0;
     if !(w > 50.0 && h > 50.0) {
         return Err(format!("door {w:.1}×{h:.1} mm is too small"));
@@ -267,7 +306,7 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let mut next = pr.next_id();
     let mut children = Vec::new();
     for i in 0..leaves {
-        let x = x0 + i as f64 * (w + a.gap);
+        let x = x0 + i as f64 * (w + gap);
         let panel = rect(
             "Door",
             &m,
