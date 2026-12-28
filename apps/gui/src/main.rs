@@ -2203,9 +2203,34 @@ impl App {
             {
                 p.set_extension(design::PART_EXT);
             }
+            if ask
+                && let Some(stem) = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                self.adopt_document_name(stem);
+            }
             if let Err(e) = self.save_to(p.clone()) {
                 self.error = Some(e);
             }
+        }
+    }
+
+    /// When a part is saved with a new file name, default placeholder document and single-cabinet
+    /// names follow that name instead of keeping Cabinet 600.
+    fn adopt_document_name(&mut self, stem: &str) {
+        let Some(s) = &mut self.session else { return };
+        let old = s.project.name.clone();
+        let project_default = new_doc::is_placeholder_name(&old);
+        if project_default {
+            s.project.name = stem.to_string();
+        }
+        if s.project.cabinets.len() == 1
+            && (project_default || new_doc::is_placeholder_name(&s.project.cabinets[0].name))
+        {
+            s.project.cabinets[0].name = stem.to_string();
         }
     }
 

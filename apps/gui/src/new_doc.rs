@@ -103,6 +103,35 @@ impl PartKind {
     }
 }
 
+/// Placeholder names the wizard fills in before the user chooses a real name.
+pub(crate) fn is_placeholder_name(name: &str) -> bool {
+    let t = name.trim();
+    if t.is_empty() || matches!(t, "Kitchen" | "Base 600") {
+        return true;
+    }
+    for prefix in ["Cabinet ", "Mueble ", "Корпус "] {
+        if let Some(rest) = t.strip_prefix(prefix)
+            && rest.parse::<u32>().is_ok()
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Keeps a custom wizard name; when the name is still the placeholder, takes the chosen file stem.
+pub(crate) fn name_from_path(name: &str, path: &std::path::Path) -> String {
+    if !is_placeholder_name(name) {
+        return name.to_string();
+    }
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| name.to_string())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Choose,
@@ -417,6 +446,7 @@ impl State {
             return Ok(None);
         };
         path.set_extension(kind.ext());
+        self.name = name_from_path(&self.name, &path);
         match kind {
             Kind::Part => self.create_part(&path)?,
             Kind::Project => self.create_project(&path)?,
@@ -2226,6 +2256,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_default_name_follows_the_saved_file_name() {
+        assert_eq!(
+            name_from_path(
+                "Cabinet 600",
+                std::path::Path::new("/tmp/Mueble cocina.cabprt")
+            ),
+            "Mueble cocina"
+        );
+        assert_eq!(
+            name_from_path("Nuevo nombre", std::path::Path::new("/tmp/archivo.cabprt")),
+            "Nuevo nombre"
+        );
+        assert!(is_placeholder_name("Cabinet 600"));
+        assert!(is_placeholder_name("Cabinet 3"));
+        assert!(is_placeholder_name("Mueble 2"));
+        assert!(!is_placeholder_name("Mueble cocina"));
     }
 
     #[test]
