@@ -1045,6 +1045,8 @@ enum MenuAct {
     Block,
     Explode,
     Deselect,
+    /// Ask the AI chat to comment on or change the selected part.
+    AskAi,
     /// Select every part of the same material as the clicked one.
     SameMaterial,
     /// A guide line at an edge of the selection: axis and which side (false — the low one).
@@ -1423,6 +1425,8 @@ struct App {
     layout: Layout<Pane>,
     /// Selected parts; the last one is the primary (its properties are shown).
     selection: Vec<Sel>,
+    /// Part index under the open context menu, so it can differ from the primary selection.
+    menu_part: Option<usize>,
     /// Parameters of actions on the selection: move/copy (dx, dy, dz), axis, angle, number of copies.
     actions: ([f64; 3], char, f64, u32),
     /// Ctrl is held (this frame): a click adds to the selection.
@@ -1678,6 +1682,7 @@ impl Default for App {
             unsaved_id: docs::next_unsaved_id(),
             layout: default_layout(),
             selection: Vec::new(),
+            menu_part: None,
             actions: ([0.0; 3], 'x', 90.0, 1),
             ctx_ctrl: false,
             params: Params {
@@ -3443,7 +3448,7 @@ impl eframe::App for App {
         self.help_windows(&ctx);
         self.blood_window(&ctx);
         self.blender_window(&ctx);
-        self.assistant_windows(&ctx);
+        self.assistant_windows(&ctx, assistant_doc.as_ref());
         if let Some(applied) = theme_store::show(&ctx, &mut self.theme_store) {
             for candidate in &applied.themes {
                 let id = format!("installed:{}", candidate.name);
@@ -4065,6 +4070,15 @@ impl App {
             .and_then(|s| s.find(self.parts.as_ref().ok()?))
     }
 
+    /// The part targeted by the context menu: the right-clicked part when it still exists,
+    /// otherwise the primary selection.
+    fn menu_part_index(&self) -> Option<usize> {
+        let parts = self.parts.as_ref().ok()?;
+        self.menu_part
+            .filter(|&i| i < parts.len())
+            .or_else(|| self.selected())
+    }
+
     fn selected_all(&self) -> Vec<usize> {
         let Ok(parts) = &self.parts else {
             return Vec::new();
@@ -4219,6 +4233,15 @@ impl App {
         });
         ui.separator();
         if ui
+            .add_enabled(
+                self.selected().is_some(),
+                egui::Button::new(crate::i18n::t("Comment with the chat…")),
+            )
+            .clicked()
+        {
+            act = Some(MenuAct::AskAi);
+        }
+        if ui
             .button(crate::i18n::t("Select the same material"))
             .on_hover_text(crate::i18n::t(
                 "Every part made of the material of the clicked one",
@@ -4278,7 +4301,7 @@ impl App {
     }
 
     fn menu_apply(&mut self, act: MenuAct) {
-        if self.session.is_none() && act != MenuAct::Deselect {
+        if self.session.is_none() && !matches!(act, MenuAct::Deselect | MenuAct::AskAi) {
             return;
         }
         match act {
@@ -4324,6 +4347,23 @@ impl App {
                     json!({ "axis": (["x", "y", "z"][axis]), "at": (at * 10.0).round() / 10.0 }),
                 );
             }
+            MenuAct::AskAi => {
+                let target = {
+                    let Ok(parts) = &self.parts else { return };
+                    let Some(i) = self.menu_part_index() else {
+                        return;
+                    };
+                    let part = &parts[i];
+                    let name = part.panel.name.trim();
+                    let title = if name.is_empty() {
+                        part.key.clone()
+                    } else {
+                        name.to_string()
+                    };
+                    (title, crate::assistant::part_note(part))
+                };
+                self.assistant.open_ask(target.0, target.1);
+            }
             MenuAct::SameMaterial => {
                 let Ok(parts) = &self.parts else { return };
                 let Some(m) = self.selected().map(|i| parts[i].panel.material.clone()) else {
@@ -4339,9 +4379,11 @@ impl App {
         }
     }
 
-    /// Right-click on part `hit`: if it isn't selected, select only it (as in Bazis).
+    /// Right-click on part `hit`: record it for the menu; if it isn't selected, select only it (as in Bazis).
     fn menu_pick(&mut self, hit: Option<usize>) {
-        if let Some(i) = hit
+        let valid = hit.filter(|&i| self.parts.as_ref().is_ok_and(|parts| i < parts.len()));
+        self.menu_part = valid;
+        if let Some(i) = valid
             && !self.selected_all().contains(&i)
         {
             self.selection.clear();

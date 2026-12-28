@@ -15,6 +15,8 @@ use cabinetcraft_assistant::chat::{
 };
 use cabinetcraft_assistant::config::{Config, Connector, Protocol, presets};
 use cabinetcraft_assistant::store::{Conversation, HISTORY_LIMIT, Store};
+use cabinetcraft_core::design::Part;
+use cabinetcraft_core::panel::Edge;
 use eframe::egui::{self, Color32, RichText};
 use serde_json::{Value, json};
 
@@ -83,6 +85,12 @@ struct TestInFlight {
     connector: String,
 }
 
+struct AskDialog {
+    title: String,
+    note: String,
+    input: String,
+}
+
 pub(crate) struct State {
     pub open: bool,
     pub settings_open: bool,
@@ -91,6 +99,7 @@ pub(crate) struct State {
     doc_key: Option<String>,
     conversation: Conversation,
     input: String,
+    ask: Option<AskDialog>,
     error: Option<String>,
     notice: Option<String>,
     stream: Option<StreamInFlight>,
@@ -133,6 +142,7 @@ impl Default for State {
             doc_key: None,
             conversation: Conversation::new(""),
             input: String::new(),
+            ask: None,
             error: None,
             notice: None,
             stream: None,
@@ -620,6 +630,16 @@ impl State {
         }
     }
 
+    /// Opens the comment dialog for a selected part and shows the chat panel.
+    pub(crate) fn open_ask(&mut self, title: String, note: String) {
+        self.open = true;
+        self.ask = Some(AskDialog {
+            title,
+            note,
+            input: String::new(),
+        });
+    }
+
     /// Opens the image picker and queues the chosen images for the next message.
     fn attach_images(&mut self, ctx: &egui::Context) {
         let Some(paths) = rfd::FileDialog::new()
@@ -725,6 +745,7 @@ impl State {
         self.notice = None;
         self.confirm_new = false;
         self.input.clear();
+        self.ask = None;
         self.pending_tools.clear();
         self.ready_tools = None;
         self.pending_images.clear();
@@ -742,6 +763,7 @@ impl State {
             self.notice = None;
             self.confirm_new = false;
             self.input.clear();
+            self.ask = None;
             self.pending_tools.clear();
             self.ready_tools = None;
             self.pending_images.clear();
@@ -769,6 +791,7 @@ impl State {
             self.notice = None;
             self.confirm_new = false;
             self.input.clear();
+            self.ask = None;
             self.pending_tools.clear();
             self.ready_tools = None;
             self.pending_images.clear();
@@ -928,18 +951,12 @@ impl State {
         self.pending_images.clear();
     }
 
-    fn send(&mut self, doc: Option<&Document>, ctx: &egui::Context) {
-        if self.stream.is_some() {
-            return;
-        }
-        let text = self.input.trim().to_string();
-        if text.is_empty() && self.pending_images.is_empty() {
-            return;
-        }
+    /// The active connector after validation, setting the matching error and settings state.
+    fn ready_connector(&mut self) -> Option<Connector> {
         let Some(connector) = self.config.active_connector().cloned() else {
             self.error = Some(crate::i18n::t("Configure an AI connector first"));
             self.open_settings();
-            return;
+            return None;
         };
         if connector.missing_token() {
             self.error = Some(crate::i18n::t(format!(
@@ -949,13 +966,27 @@ impl State {
             self.settings_selected = Some(connector.id.clone());
             self.focus_token = true;
             self.open_settings();
-            return;
+            return None;
         }
         if let Err(e) = connector.validate() {
             self.error = Some(e);
             self.open_settings();
+            return None;
+        }
+        Some(connector)
+    }
+
+    fn send(&mut self, doc: Option<&Document>, ctx: &egui::Context) {
+        if self.stream.is_some() {
             return;
         }
+        let text = self.input.trim().to_string();
+        if text.is_empty() && self.pending_images.is_empty() {
+            return;
+        }
+        let Some(connector) = self.ready_connector() else {
+            return;
+        };
         self.error = None;
         self.notice = None;
         self.pending_tools.clear();
@@ -972,6 +1003,38 @@ impl State {
         self.conversation.touch();
         self.save_now();
         self.start_stream(connector, doc, ctx);
+    }
+
+    /// Sends a comment about a selected part as a new user message, keeping the composer draft.
+    pub(crate) fn ask_about(
+        &mut self,
+        doc: Option<&Document>,
+        ctx: &egui::Context,
+        note: &str,
+        request: &str,
+    ) -> bool {
+        let request = request.trim();
+        if self.stream.is_some() || request.is_empty() || doc.is_none() {
+            return false;
+        }
+        self.open = true;
+        let Some(connector) = self.ready_connector() else {
+            return false;
+        };
+        self.error = None;
+        self.notice = None;
+        self.pending_tools.clear();
+        self.ready_tools = None;
+        self.conversation
+            .messages
+            .push(ChatMessage::user_with_attachments(
+                comment_message(note, request),
+                Vec::new(),
+            ));
+        self.conversation.touch();
+        self.save_now();
+        self.start_stream(connector, doc, ctx);
+        true
     }
 
     /// Starts one streamed model round with the current conversation and the CabinetCraft tools.
@@ -1956,6 +2019,58 @@ impl State {
             self.confirm_remove = None;
         }
     }
+
+    /// The dialog opened from a part's context menu: sends a comment with the part's context.
+    fn ask_window(&mut self, ctx: &egui::Context, doc: Option<&Document>) {
+        let Some(mut ask) = self.ask.take() else {
+            return;
+        };
+        let t = crate::i18n::t;
+        let mut open = true;
+        let mut send = false;
+        let mut cancel = false;
+        let streaming = self.stream.is_some();
+        egui::Window::new(t("Comment with the chat…"))
+            .id(egui::Id::new("assistant_ask"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(420.0)
+            .show(ctx, |ui| {
+                if !ask.title.trim().is_empty() {
+                    ui.label(RichText::new(&ask.title).strong());
+                }
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(&ask.note).monospace().size(11.0)).wrap());
+                ui.add_space(8.0);
+                ui.add(
+                    egui::TextEdit::multiline(&mut ask.input)
+                        .desired_width(f32::INFINITY)
+                        .desired_rows(3)
+                        .hint_text(t("Write what you want to change or ask about this part…")),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let can_send = !ask.input.trim().is_empty() && !streaming;
+                    if ui
+                        .add_enabled(can_send, egui::Button::new(t("Send")))
+                        .clicked()
+                    {
+                        send = true;
+                    }
+                    if ui.button(t("Cancel")).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if send {
+            if !self.ask_about(doc, ctx, &ask.note, &ask.input) {
+                self.ask = Some(ask);
+            }
+        } else if open && !cancel {
+            self.ask = Some(ask);
+        }
+    }
 }
 
 fn canonical(path: &Path) -> String {
@@ -2025,6 +2140,7 @@ Tools are connected to the document currently open in the window: `parts` reads 
 - When in doubt, ask first. If anything needed for a change is missing or ambiguous (which cabinet or part, dimensions, material, door style or opening, carcass priority, whether to replace or remove something), ask a short question and wait for the answer before calling any `command` that modifies the document. Never guess if a wrong assumption would change the furniture; read-only tools (`parts`, `catalog`) may be used first.
 - Modifying `command` calls update the open document and the 3D view immediately. After running them, briefly summarize what changed in the user's language.
 - The user may attach images to a message. Treat attached images as visual references for the piece: read their style, layout, proportions, door and drawer count and openings, combine them with the measurements and choices from the chat, and ask for any dimension, door method or priority that is still missing.
+- A comment made on a selected part arrives with that part's context (stable `key`, name, material, cut size and current edge banding per segment) and the user's request. Treat that part as the target and edit it with `part.set {key, ...}`. `part.set` replaces the banding on every segment listed in `edges`, so include all segments you want to keep. If the requested material or edge banding is not in the project yet, add it first with `material.use` or `edge.use`.
 - Work efficiently: batch independent tool calls in the same reply (for example several `command` calls); do not call `project.get` (its output is huge) when `parts` already lists the panels; do not repeat a command that already succeeded or re-check after every single edit.
 - When a tool returns an error, fix the arguments or explain it instead of repeating the same call.
 - Before finishing, call `parts` once to verify the result and summarize what was created. Report exactly what the tools returned and never claim a change you did not make through `command`.
@@ -2052,6 +2168,128 @@ fn with_document_state(mut history: Vec<ChatMessage>, doc: Option<&Document>) ->
     history
 }
 
+/// Current edge banding grouped by material with the contour segments each one covers.
+fn edge_segments_summary(edges: &[Edge]) -> String {
+    if edges.is_empty() {
+        return "none".to_string();
+    }
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for edge in edges {
+        let name = cabinetcraft_core::panel::material_name(&edge.material)
+            .trim()
+            .to_string();
+        if let Some((_, segments)) = groups.iter_mut().find(|(n, _)| *n == name) {
+            if !segments.contains(&edge.segment) {
+                segments.push(edge.segment);
+            }
+        } else {
+            groups.push((name, vec![edge.segment]));
+        }
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    for (_, segments) in &mut groups {
+        segments.sort_unstable();
+    }
+    groups
+        .iter()
+        .map(|(name, segments)| {
+            format!(
+                "{name} segments {}",
+                segments
+                    .iter()
+                    .map(usize::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn edge_segments_json(edges: &[Edge]) -> Value {
+    let mut entries: Vec<(usize, String, f64)> = edges
+        .iter()
+        .map(|edge| {
+            (
+                edge.segment,
+                cabinetcraft_core::panel::material_name(&edge.material)
+                    .trim()
+                    .to_string(),
+                edge.thickness,
+            )
+        })
+        .collect();
+    entries.sort_by_key(|(segment, _, _)| *segment);
+    Value::Array(
+        entries
+            .into_iter()
+            .map(|(segment, material, thickness)| {
+                json!({
+                    "segment": segment,
+                    "material": material,
+                    "thickness": thickness,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// Deterministic description of a selected part for the AI chat comment dialog.
+pub(crate) fn part_note(part: &Part) -> String {
+    let panel = &part.panel;
+    let (length, width) = panel.cut_size();
+    format!(
+        "key: {}\nname: {}\nmaterial: {} ({} mm)\ncut: {} × {} mm\nedges: {}",
+        part.key,
+        panel.name,
+        cabinetcraft_core::panel::material_name(&panel.material),
+        crate::num(panel.thickness),
+        crate::num(length),
+        crate::num(width),
+        edge_segments_summary(&panel.edges),
+    )
+}
+
+/// The user-visible message sent from the comment dialog.
+pub(crate) fn comment_message(note: &str, request: &str) -> String {
+    format!(
+        "{}\n{}\n\n{} {}",
+        crate::i18n::t("Selected part:"),
+        note,
+        crate::i18n::t("Request:"),
+        request,
+    )
+}
+
+fn panel_context_line(
+    idx: usize,
+    key: Option<&str>,
+    panel: &cabinetcraft_core::panel::Panel,
+) -> String {
+    let (length, width) = panel.cut_size();
+    let designation = if panel.designation.trim().is_empty() {
+        String::new()
+    } else {
+        format!(" designation: {}", panel.designation.trim())
+    };
+    let key = key.map_or_else(String::new, |key| format!(" | key: {key}"));
+    format!(
+        "{}. {} [{}]{}{} | cut {}×{}×{} mm | material: {} | edges: {} | holes: {} | grooves: {}\n",
+        idx + 1,
+        panel.name,
+        panel.pos,
+        designation,
+        key,
+        crate::num(length),
+        crate::num(width),
+        crate::num(panel.thickness),
+        cabinetcraft_core::panel::material_name(&panel.material),
+        edge_segments_summary(&panel.edges),
+        panel.holes.len(),
+        panel.grooves.len(),
+    )
+}
+
 fn part_context(app: &App) -> String {
     let project = app.session.as_ref().map(|s| &s.project);
     let name = project
@@ -2060,44 +2298,24 @@ fn part_context(app: &App) -> String {
     let mut out = String::new();
     out.push_str("Document type: CabinetCraft part (.cabprt)\n");
     out.push_str(&format!("Name: {name}\n"));
-    out.push_str(&format!("Built panels: {}\n", app.job.panels.len()));
+    let built = app.parts.as_ref().ok();
+    let count = built.map_or_else(|| app.job.panels.len(), |parts| parts.len());
+    out.push_str(&format!("Built panels: {count}\n"));
     out.push_str("Panels (all built parts, mm):\n");
-    if app.job.panels.is_empty() {
+    if count == 0 {
         out.push_str("- (none)\n");
     }
-    for (idx, panel) in app.job.panels.iter().enumerate() {
-        let (length, width) = panel.cut_size();
-        let mut edges: Vec<String> = panel
-            .edges
-            .iter()
-            .map(|edge| cabinetcraft_core::panel::material_name(&edge.material).to_string())
-            .collect();
-        edges.sort();
-        edges.dedup();
-        let edges = if edges.is_empty() {
-            "none".to_string()
-        } else {
-            edges.join(", ")
-        };
-        let designation = if panel.designation.trim().is_empty() {
-            String::new()
-        } else {
-            format!(" designation: {}", panel.designation.trim())
-        };
-        out.push_str(&format!(
-            "{}. {} [{}]{} | cut {}×{}×{} mm | material: {} | edges: {} | holes: {} | grooves: {}\n",
-            idx + 1,
-            panel.name,
-            panel.pos,
-            designation,
-            length,
-            width,
-            panel.thickness,
-            cabinetcraft_core::panel::material_name(&panel.material),
-            edges,
-            panel.holes.len(),
-            panel.grooves.len(),
-        ));
+    match built {
+        Some(parts) => {
+            for (idx, part) in parts.iter().enumerate() {
+                out.push_str(&panel_context_line(idx, Some(&part.key), &part.panel));
+            }
+        }
+        None => {
+            for (idx, panel) in app.job.panels.iter().enumerate() {
+                out.push_str(&panel_context_line(idx, None, panel));
+            }
+        }
     }
     if let Some(project) = project {
         out.push_str(&format!("Cabinets: {}\n", project.cabinets.len()));
@@ -2153,6 +2371,32 @@ fn project_context(state: &crate::project::State) -> String {
         },
         state.parts_list_summary()
     )
+}
+
+fn panel_json(idx: usize, key: Option<&str>, panel: &cabinetcraft_core::panel::Panel) -> Value {
+    let (length, width) = panel.cut_size();
+    let mut edges: Vec<String> = panel
+        .edges
+        .iter()
+        .map(|edge| cabinetcraft_core::panel::material_name(&edge.material).to_string())
+        .collect();
+    edges.sort();
+    edges.dedup();
+    json!({
+        "no": idx + 1,
+        "key": key,
+        "name": panel.name,
+        "pos": panel.pos,
+        "designation": panel.designation,
+        "length": length,
+        "width": width,
+        "thickness": panel.thickness,
+        "material": cabinetcraft_core::panel::material_name(&panel.material),
+        "edges": edges,
+        "edge_segments": edge_segments_json(&panel.edges),
+        "holes": panel.holes.len(),
+        "grooves": panel.grooves.len(),
+    })
 }
 
 impl App {
@@ -2228,35 +2472,20 @@ impl App {
         let name = project
             .map(|p| p.name.clone())
             .unwrap_or_else(|| self.job.name.clone());
-        let panels: Vec<Value> = self
-            .job
-            .panels
-            .iter()
-            .enumerate()
-            .map(|(idx, panel)| {
-                let (length, width) = panel.cut_size();
-                let mut edges: Vec<String> = panel
-                    .edges
-                    .iter()
-                    .map(|edge| cabinetcraft_core::panel::material_name(&edge.material).to_string())
-                    .collect();
-                edges.sort();
-                edges.dedup();
-                json!({
-                    "no": idx + 1,
-                    "name": panel.name,
-                    "pos": panel.pos,
-                    "designation": panel.designation,
-                    "length": length,
-                    "width": width,
-                    "thickness": panel.thickness,
-                    "material": cabinetcraft_core::panel::material_name(&panel.material),
-                    "edges": edges,
-                    "holes": panel.holes.len(),
-                    "grooves": panel.grooves.len(),
-                })
-            })
-            .collect();
+        let panels: Vec<Value> = match self.parts.as_ref() {
+            Ok(parts) => parts
+                .iter()
+                .enumerate()
+                .map(|(idx, part)| panel_json(idx, Some(&part.key), &part.panel))
+                .collect(),
+            Err(_) => self
+                .job
+                .panels
+                .iter()
+                .enumerate()
+                .map(|(idx, panel)| panel_json(idx, None, panel))
+                .collect(),
+        };
         let mut out = json!({
             "document": "part",
             "name": name,
@@ -2335,8 +2564,9 @@ impl App {
         }
     }
 
-    pub(crate) fn assistant_windows(&mut self, ctx: &egui::Context) {
+    pub(crate) fn assistant_windows(&mut self, ctx: &egui::Context, doc: Option<&Document>) {
         self.assistant.settings_window(ctx);
+        self.assistant.ask_window(ctx, doc);
     }
 }
 
@@ -2349,6 +2579,44 @@ mod tests {
             key: key.into(),
             label: label.into(),
             context: String::new(),
+        }
+    }
+
+    fn sample_part() -> Part {
+        use cabinetcraft_core::design::Kind;
+        use cabinetcraft_core::panel::{Panel, Texture};
+        let edges = [0, 1, 2]
+            .into_iter()
+            .map(|segment| Edge {
+                material: "PVC 0.4\rART".into(),
+                thickness: 0.4,
+                width: 19.0,
+                allowance: 0.0,
+                clip: false,
+                segment,
+            })
+            .collect();
+        Part {
+            owner: 1,
+            id: 0,
+            key: "1:left-side".into(),
+            kind: Kind::Body,
+            panel: Panel {
+                name: "Lateral izq".into(),
+                pos: "1".into(),
+                designation: String::new(),
+                material: "Blanco 15\rW980".into(),
+                thickness: 15.0,
+                segs: Vec::new(),
+                size: (550.0, 450.0),
+                texture: Texture::Default,
+                edges,
+                frame: None,
+                holes: Vec::new(),
+                grooves: Vec::new(),
+            },
+            origin: [0.0; 3],
+            size: [550.0, 450.0, 15.0],
         }
     }
 
@@ -2434,6 +2702,11 @@ mod tests {
         assert!(prompt.contains("laterales corridos"));
         assert!(prompt.contains("top-bottom"));
         assert!(prompt.contains("The user may attach images"));
+        assert!(prompt.contains("comment made on a selected part"));
+        assert!(prompt.contains("cut size"));
+        assert!(prompt.contains("edge banding per segment"));
+        assert!(prompt.contains("part.set"));
+        assert!(prompt.contains("material.use"));
         assert!(prompt.contains("Do not call `command` to create or resize"));
         assert!(prompt.contains("When in doubt, ask first"));
         assert!(prompt.contains("update the open document and the 3D view immediately"));
@@ -2983,5 +3256,203 @@ mod tests {
         );
         assert!(app.assistant.conversation.messages.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn comment_message_labels_the_part_note_and_request() {
+        let message = comment_message("key: 1:left-side", "cambia el material a taupe 15");
+        let expected = format!(
+            "{}\nkey: 1:left-side\n\n{} cambia el material a taupe 15",
+            crate::i18n::t("Selected part:"),
+            crate::i18n::t("Request:"),
+        );
+        assert_eq!(message, expected);
+    }
+
+    #[test]
+    fn part_note_lists_key_material_cut_and_edge_segments() {
+        let part = sample_part();
+        assert_eq!(
+            part_note(&part),
+            "key: 1:left-side\nname: Lateral izq\nmaterial: Blanco 15 (15 mm)\ncut: 550 × 450 mm\nedges: PVC 0.4 segments 0, 1, 2"
+        );
+        let mut bare = part;
+        bare.panel.edges.clear();
+        assert!(part_note(&bare).ends_with("edges: none"));
+    }
+
+    #[test]
+    fn open_ask_shows_the_chat_and_clears_the_dialog_on_doc_change() {
+        let mut state = State {
+            open: false,
+            ..State::default()
+        };
+        state.open_ask("Lateral izq".into(), "key: 1:left-side".into());
+        assert!(state.open);
+        let ask = state.ask.as_ref().expect("comment dialog");
+        assert_eq!(ask.title, "Lateral izq");
+        assert_eq!(ask.note, "key: 1:left-side");
+        assert!(ask.input.is_empty());
+        state.bind(Some(&doc("part:/tmp/a.cabprt", "a.cabprt")));
+        assert!(state.ask.is_none());
+    }
+
+    #[test]
+    fn ask_about_rejects_invalid_requests_and_validates_the_connector() {
+        let mut state = State::default();
+        let part_doc = doc("part:/tmp/a.cabprt", "a.cabprt");
+        state.bind(Some(&part_doc));
+        let ctx = egui::Context::default();
+        let note = "key: 1:left-side";
+        assert!(!state.ask_about(Some(&part_doc), &ctx, note, "   "));
+        assert!(state.conversation.messages.is_empty());
+        assert!(!state.ask_about(None, &ctx, note, "cambia el material"));
+        assert!(state.conversation.messages.is_empty());
+
+        let (_tx, rx) = channel();
+        state.stream = Some(StreamInFlight {
+            rx,
+            cancel: Arc::new(AtomicBool::new(false)),
+            streaming: false,
+        });
+        assert!(!state.ask_about(Some(&part_doc), &ctx, note, "cambia el material"));
+        assert!(state.conversation.messages.is_empty());
+        assert!(!state.settings_open);
+        assert!(state.error.is_none());
+        state.stream = None;
+
+        state.open = false;
+        assert!(!state.ask_about(Some(&part_doc), &ctx, note, "cambia el material"));
+        assert!(state.conversation.messages.is_empty());
+        assert!(state.error.is_some());
+        assert!(state.settings_open);
+        assert!(state.open);
+    }
+
+    #[test]
+    fn menu_ask_ai_opens_the_dialog_for_the_selected_part() {
+        let mut app = crate::App::default();
+        app.exec(
+            "material.add",
+            json!({"name": "Blanco 15", "thickness": 15}),
+        );
+        app.exec(
+            "cabinet.add",
+            json!({
+                "width": 600,
+                "height": 720,
+                "depth": 500,
+                "material": "Blanco 15",
+                "doors": 0
+            }),
+        );
+        let idx = app
+            .parts
+            .as_ref()
+            .unwrap()
+            .iter()
+            .position(|p| p.key.ends_with(":left-side"))
+            .expect("left side part");
+        app.select(Some(idx));
+        app.menu_apply(crate::MenuAct::AskAi);
+        let ask = app.assistant.ask.as_ref().expect("comment dialog");
+        assert!(app.assistant.open);
+        assert!(ask.note.contains("key: "));
+        assert!(ask.note.contains(":left-side"));
+        assert!(ask.input.is_empty());
+    }
+
+    #[test]
+    fn menu_ask_ai_targets_the_right_clicked_part_in_a_multi_selection() {
+        let mut app = crate::App::default();
+        app.exec(
+            "material.add",
+            json!({"name": "Blanco 15", "thickness": 15}),
+        );
+        app.exec(
+            "cabinet.add",
+            json!({
+                "width": 600,
+                "height": 720,
+                "depth": 500,
+                "material": "Blanco 15",
+                "doors": 0
+            }),
+        );
+        let parts = app.parts.as_ref().unwrap();
+        let left_idx = parts
+            .iter()
+            .position(|p| p.key.ends_with(":left-side"))
+            .expect("left side part");
+        let right_idx = parts
+            .iter()
+            .position(|p| p.key.ends_with(":right-side"))
+            .expect("right side part");
+        let left_key = parts[left_idx].key.clone();
+        let right_key = parts[right_idx].key.clone();
+        let left = crate::Sel::of(parts, left_idx);
+        let right = crate::Sel::of(parts, right_idx);
+        app.selection = vec![left, right];
+        app.menu_pick(Some(left_idx));
+        assert_eq!(app.selection.len(), 2, "multi-selection is preserved");
+        assert_eq!(
+            app.selected(),
+            Some(right_idx),
+            "the primary selection stays on the right side"
+        );
+        assert_eq!(app.menu_part_index(), Some(left_idx));
+        app.menu_apply(crate::MenuAct::AskAi);
+        let ask = app.assistant.ask.as_ref().expect("comment dialog");
+        assert!(ask.note.contains(&format!("key: {left_key}")));
+        assert!(!ask.note.contains(&right_key));
+
+        // Without a valid right-click target, the primary selection is used.
+        app.menu_pick(Some(usize::MAX));
+        assert_eq!(app.menu_part_index(), Some(right_idx));
+        app.menu_apply(crate::MenuAct::AskAi);
+        let ask = app.assistant.ask.as_ref().expect("comment dialog");
+        assert!(ask.note.contains(&format!("key: {right_key}")));
+    }
+
+    #[test]
+    fn parts_json_exposes_keys_and_edge_segments() {
+        let mut app = crate::App::default();
+        app.exec(
+            "material.add",
+            json!({"name": "Blanco 15", "thickness": 15}),
+        );
+        app.exec(
+            "edge.add",
+            json!({"name": "PVC 0.4", "thickness": 0.4, "width": 19}),
+        );
+        app.exec(
+            "cabinet.add",
+            json!({
+                "width": 600,
+                "height": 720,
+                "depth": 500,
+                "material": "Blanco 15",
+                "edge": "PVC 0.4",
+                "doors": 0
+            }),
+        );
+        let json = app.assistant_parts_json().unwrap();
+        let panels = json["panels"].as_array().unwrap();
+        assert!(!panels.is_empty());
+        let left = panels
+            .iter()
+            .find(|p| p["key"].as_str().is_some_and(|k| k.ends_with(":left-side")))
+            .expect("left side panel carries its key");
+        assert!(left["edges"].is_array());
+        let segments = left["edge_segments"].as_array().expect("edge segments");
+        assert!(!segments.is_empty());
+        assert!(
+            segments
+                .iter()
+                .all(|e| e["segment"].is_u64() && e["material"] == "PVC 0.4")
+        );
+        let context = app.assistant_doc().unwrap().context;
+        assert!(context.contains(&format!("key: {}", left["key"].as_str().unwrap())));
+        assert!(context.contains("PVC 0.4 segments"));
     }
 }
