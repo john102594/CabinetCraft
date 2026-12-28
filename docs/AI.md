@@ -73,6 +73,8 @@ Streaming uses Server-Sent Events for both wire protocols:
   designation, cut size, thickness, material, edges, holes and grooves; for projects every resolved
   part with owner and origin) plus counts, materials and cabinet/instance lists, injected as a
   document snapshot into the active user message (it is sent with the request and never stored).
+  In the part editor (`.cabprt`) each part also carries its stable `key` and edge banding per
+  segment; projects keep the list above without keys or per-segment edges.
   The rest of the request is the most recent `HISTORY_LIMIT` (32) messages before the active turn
   plus the whole active turn (from the last user message on, including every tool call and tool
   result), so a long tool loop keeps the user's request; orphan tool results without their call are
@@ -82,6 +84,22 @@ Streaming uses Server-Sent Events for both wire protocols:
   while the stored message keeps its images. Tool results from earlier turns are truncated to 1500
   characters when the context is resent; the active turn keeps them complete.
 
+## Commenting on a part
+
+In the part editor, right-click a piece or panel in the 3D viewport or in the model structure tree
+and choose **Comment with the chat…**. A dialog shows the selected part and a field for the request
+(for example “change the material to taupe 15” or “change the edge banding to 1”). Sending it opens
+the chat panel and posts a message with the selected part's context — exact key, name, material,
+thickness, cut size and current edge banding per segment — plus the user request; the usual tool
+loop then runs.
+
+The assistant uses the part's exact key with `part.set` to change its material or edge banding.
+`part.set` replaces the part's whole edge banding with the listed segments — unlisted segments lose
+their banding, so the prompt asks for every segment to keep; `material.use` and `edge.use` copy the
+library entries into the project first. In the part editor, the `parts` tool and the document
+context sent with every request include each part's stable `key` and edge banding per segment;
+projects keep their existing list without keys or per-segment edges.
+
 ## Tools and built-in reference
 
 With every chat request the assistant receives three function tools (OpenAI `tools` /
@@ -89,7 +107,7 @@ Anthropic `tools`):
 
 | Tool | What it does |
 | --- | --- |
-| `parts` | Structured list of the built panels/parts of the open document (part or project) |
+| `parts` | Structured list of the built panels/parts of the open document (part or project); part-editor parts include their stable `key` and edge banding per segment |
 | `catalog` | Materials, edge bandings, hardware, methods, mounts and templates in one call |
 | `command` | Runs one design/assembly command on the open document with undo and refresh |
 
