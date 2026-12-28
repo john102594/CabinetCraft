@@ -157,6 +157,10 @@ fn need(b: Option<Bound>, side: &str, at: [f64; 2]) -> Result<Bound, String> {
 pub enum FillReference {
     /// The cabinet's bottom (horizontal) or left (vertical) corner.
     Cabinet,
+    /// The cabinet's top edge (horizontal) or right edge (vertical), measured from the outer edge
+    /// to the far face of the new panel.
+    Top,
+    Right,
     /// The lower/left boundary of the opening at the pointer.
     Opening,
     /// The front edge of the opening (front panel depth).
@@ -169,6 +173,8 @@ impl FillReference {
     pub fn as_str(self) -> &'static str {
         match self {
             FillReference::Cabinet => "cabinet",
+            FillReference::Top => "top",
+            FillReference::Right => "right",
             FillReference::Opening => "opening",
             FillReference::Front => "front",
             FillReference::Back => "back",
@@ -424,7 +430,13 @@ pub fn plan_fills(
     let spec = exact.expect("checked count == 1 with an exact position");
     let c = match spec.reference {
         FillReference::Opening => None,
-        FillReference::Cabinet => {
+        FillReference::Cabinet | FillReference::Top | FillReference::Right => {
+            if spec.reference == FillReference::Top && plane != Plane::Horizontal {
+                return Err("reference “top” applies to horizontal panels".into());
+            }
+            if spec.reference == FillReference::Right && plane != Plane::Vertical {
+                return Err("reference “right” applies to vertical panels".into());
+            }
             Some(cabinet.ok_or("the “cabinet” reference needs a cabinet under the pointer")?)
         }
         FillReference::Front | FillReference::Back => {
@@ -436,6 +448,11 @@ pub fn plan_fills(
     let world = match (spec.unit, spec.reference) {
         (FillUnit::Mm, FillReference::Opening) => low + spec.value,
         (FillUnit::Mm, FillReference::Cabinet) => c.map_or(0.0, |c| c.position[axis]) + spec.value,
+        (FillUnit::Mm, FillReference::Top | FillReference::Right) => {
+            let c = c.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+            let size = if axis == 1 { c.height } else { c.width };
+            c.position[axis] + size - spec.value - thickness
+        }
         (FillUnit::Percent, FillReference::Opening) => {
             if !(0.0..=100.0).contains(&spec.value) {
                 return Err(format!("position {:.1}% outside 0…100%", spec.value));
@@ -450,12 +467,22 @@ pub fn plan_fills(
             let size = if axis == 1 { c.height } else { c.width };
             c.position[axis] + spec.value / 100.0 * (size - thickness)
         }
+        (FillUnit::Percent, FillReference::Top | FillReference::Right) => {
+            if !(0.0..=100.0).contains(&spec.value) {
+                return Err(format!("position {:.1}% outside 0…100%", spec.value));
+            }
+            let c = c.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+            let size = if axis == 1 { c.height } else { c.width };
+            c.position[axis] + size - spec.value / 100.0 * (size - thickness) - thickness
+        }
         _ => unreachable!(),
     };
     let fits = world >= low - eps && world + thickness <= high + eps;
     if !fits {
         let from = match spec.reference {
             FillReference::Cabinet => "the cabinet corner",
+            FillReference::Top => "the cabinet top",
+            FillReference::Right => "the cabinet right side",
             FillReference::Opening => "the opening edge",
             FillReference::Front | FillReference::Back => unreachable!(),
         };
@@ -473,6 +500,24 @@ pub fn plan_fills(
                 let size = if axis == 1 { c.height } else { c.width };
                 let lo = low - base;
                 let hi = high - thickness - base;
+                match spec.unit {
+                    FillUnit::Mm => (lo, hi),
+                    FillUnit::Percent => {
+                        let span = size - thickness;
+                        if span > eps {
+                            (lo / span * 100.0, hi / span * 100.0)
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    }
+                }
+            }
+            FillReference::Top | FillReference::Right => {
+                let c = c.ok_or("the “cabinet” reference needs a cabinet under the pointer")?;
+                let size = if axis == 1 { c.height } else { c.width };
+                let edge = c.position[axis] + size;
+                let lo = edge - high;
+                let hi = edge - low - thickness;
                 match spec.unit {
                     FillUnit::Mm => (lo, hi),
                     FillUnit::Percent => {

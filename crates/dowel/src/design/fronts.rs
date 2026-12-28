@@ -766,7 +766,7 @@ impl super::Corner {
 
 /// Section spans of a cabinet between its side panels: left face and width, left to right.
 pub(super) fn sections(c: &super::Cabinet, t: f64) -> Result<Vec<(f64, f64)>, String> {
-    let mut xs = c.partitions.clone();
+    let mut xs = c.partition_faces(t);
     xs.sort_by(f64::total_cmp);
     let mut out = Vec::new();
     let mut left = t;
@@ -922,8 +922,9 @@ pub(super) fn layout(
         let shelf_above = c
             .shelves
             .iter()
-            .filter(|s| s.section == sp.section && s.height > sp.bottom + 1e-9)
-            .map(|s| c.plinth + t + s.height)
+            .map(|s| (s, s.height_in(h, c.plinth, t, if s.null { 0.0 } else { t })))
+            .filter(|(s, height)| s.section == sp.section && *height > sp.bottom + 1e-9)
+            .map(|(_, height)| c.plinth + t + height)
             .min_by(f64::total_cmp);
         // The fronts overlay the carcass: a front may cover the front edge of the shelf above, up to
         // its top face; with no shelf the limit is the carcass top.

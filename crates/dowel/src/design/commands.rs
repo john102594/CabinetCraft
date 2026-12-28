@@ -186,9 +186,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "template.list",
         "the eight furniture presets as wizard fields: part kind, width, height, depth, plinth, doors, drawers and mount, each with the add command it creates",
     ),
-    ("shelf.add", "{cabinet, height, section?}"),
+    (
+        "shelf.add",
+        "{cabinet, height, section?, from?: bottom|top — top measures the gap from the cabinet top edge to the shelf top face}",
+    ),
     ("shelf.remove", "{cabinet, index}"),
-    ("partition.add", "{cabinet, x}"),
+    (
+        "partition.add",
+        "{cabinet, x, from?: left|right — right measures from the cabinet right edge to the partition right face}",
+    ),
     ("partition.remove", "{cabinet, index}"),
     (
         "joint.set",
@@ -236,7 +242,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.fill",
-        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|opening for horizontal/vertical, front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?, block? — cabinet or exploded block to hang the panel in} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
+        "{material, plane, at: [x, y] a point in the opening in the front view, gaps?: [4 offsets], count?: number of panels (1 by default; more than 1 are spread evenly in the opening with equal gaps), size?: [width, height] for a front panel (0 keeps the opening size; the panel stays anchored at the opening left/bottom), coordinate?: exact position along the placement axis (horizontal: bottom face Y; vertical: left face X; front: depth Z) when count is 1, unit?: mm|percent (percent of the reference span), reference?: cabinet|top|opening for horizontal (top — measured from the cabinet top to the shelf top), cabinet|right|opening for vertical (right — measured from the cabinet right side to the partition right face), front|back for a front panel (depth measured from the opening front or back), name?, kind?, cabinet?, block? — cabinet or exploded block to hang the panel in} → {id, ids?}. A panel filling the opening between the nearest parts (doors don't count), like “~” in Bazis. horizontal — bottom face at height y, gaps [left, right, back, front]; vertical — left face at x, gaps [back, front, bottom, top]; front — flush with the front of the opening by default, gaps [left, right, bottom, top]",
     ),
     (
         "panel.anchor",
@@ -1230,6 +1236,10 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let gola_given = p.get("gola").is_some();
             let c = cabinet_mut(pr, p, "id")?;
             *c = patch(&*c, p, "id")?;
+            if p.get("partitions").is_some() && p.get("partitions_from_right").is_none() {
+                c.partitions_from_right.clear();
+            }
+            c.partitions_from_right.resize(c.partitions.len(), false);
             c.apply_fronts(p);
             let name = c.method.clone();
             let (hinge, runner, handle) =
@@ -1257,11 +1267,20 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
         }
         "shelf.add" => {
+            let value = f(p, "height")?;
+            let from_top = match p.get("from").and_then(Value::as_str) {
+                None | Some("bottom") => false,
+                Some("top") => true,
+                Some(other) => {
+                    return Err(format!("from: “bottom” or “top”, not “{other}”"));
+                }
+            };
             let shelf = Shelf {
                 id: 0,
                 section: p.get("section").and_then(Value::as_u64).unwrap_or(0) as usize,
-                height: f(p, "height")?,
+                height: value,
                 null: p.get("null").and_then(Value::as_bool).unwrap_or(false),
+                top_gap: from_top.then_some(value),
             };
             cabinet_mut(pr, p, "cabinet")?.shelves.push(shelf);
         }
@@ -1275,7 +1294,19 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "partition.add" => {
             let x = f(p, "x")?;
-            cabinet_mut(pr, p, "cabinet")?.partitions.push(x);
+            let from_right = match p.get("from").and_then(Value::as_str) {
+                None | Some("left") => false,
+                Some("right") => true,
+                Some(other) => {
+                    return Err(format!("from: “left” or “right”, not “{other}”"));
+                }
+            };
+            let c = cabinet_mut(pr, p, "cabinet")?;
+            c.partitions.push(x);
+            c.partitions_from_right.resize(c.partitions.len(), false);
+            if let Some(last) = c.partitions_from_right.last_mut() {
+                *last = from_right;
+            }
         }
         "partition.remove" => {
             let i = idx(p, "index")?;
@@ -1284,6 +1315,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 return Err(format!("no partition {i}"));
             }
             c.partitions.remove(i);
+            c.partitions_from_right.resize(c.partitions.len(), false);
             if i < c.partition_ids.len() {
                 c.partition_ids.remove(i);
             }
@@ -1639,15 +1671,36 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if offset.iter().any(|v| !v.is_finite()) {
                 return Err("offset: finite millimetres are required".into());
             }
+            let edges: [bool; 3] = match p.get("edges") {
+                None | Some(Value::Null) => [false; 3],
+                Some(v) => {
+                    let list: Vec<String> =
+                        serde_json::from_value(v.clone()).map_err(|e| format!("edges: {e}"))?;
+                    let mut out = [false; 3];
+                    if list.len() != 3 {
+                        return Err("edges: three values are required (x, y, z)".into());
+                    }
+                    for (i, name) in list.iter().enumerate() {
+                        out[i] = match name.as_str() {
+                            "low" => false,
+                            "high" => true,
+                            other => {
+                                return Err(format!("edges: “low” or “high”, not “{other}”"));
+                            }
+                        };
+                    }
+                    out
+                }
+            };
             pr.panel_anchors.retain(|a| a.panel != panel);
-            for (axis, offset) in offset.into_iter().enumerate() {
+            for axis in 0..3 {
                 pr.panel_anchors.push(super::PanelAnchor {
                     panel,
                     axis,
-                    edge: false,
+                    edge: edges[axis],
                     reference: reference.clone(),
                     reference_edge,
-                    offset,
+                    offset: offset[axis],
                 });
             }
         }
@@ -2173,11 +2226,13 @@ fn panel_fill(pr: &mut Project, p: &Value) -> Result<Value, String> {
     let reference = match p.get("reference").and_then(Value::as_str) {
         None | Some("cabinet") => fill::FillReference::Cabinet,
         Some("opening") => fill::FillReference::Opening,
+        Some("top") => fill::FillReference::Top,
+        Some("right") => fill::FillReference::Right,
         Some("front") => fill::FillReference::Front,
         Some("back") => fill::FillReference::Back,
         Some(other) => {
             return Err(format!(
-                "reference: “cabinet”, “opening”, “front” or “back”, not “{other}”"
+                "reference: “cabinet”, “top”, “right”, “opening”, “front” or “back”, not “{other}”"
             ));
         }
     };

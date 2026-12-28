@@ -258,6 +258,8 @@ fn main() -> eframe::Result {
     if let Some(i) = args.iter().position(|a| a == "--fill-reference") {
         let reference = match args.get(i + 1).map(String::as_str) {
             Some("opening") => design::fill::FillReference::Opening,
+            Some("top") => design::fill::FillReference::Top,
+            Some("right") => design::fill::FillReference::Right,
             _ => design::fill::FillReference::Cabinet,
         };
         if let Some(t) = app.fill.as_mut() {

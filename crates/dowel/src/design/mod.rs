@@ -217,6 +217,21 @@ pub struct Shelf {
     /// null panel in a cabinet program. The space above starts at the same line.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub null: bool,
+    /// Distance from the cabinet's outer top edge down to the shelf's top face, mm; none — the height
+    /// is measured from the top face of the bottom panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_gap: Option<f64>,
+}
+
+impl Shelf {
+    /// Bottom face of the shelf above the top face of the bottom panel, mm. A shelf measured from the
+    /// top edge (top_gap) is resolved from the cabinet height and board thickness.
+    pub fn height_in(&self, height: f64, plinth: f64, board: f64, thick: f64) -> f64 {
+        match self.top_gap {
+            Some(gap) => height - gap - thick - plinth - board,
+            None => self.height,
+        }
+    }
 }
 
 /// Override of a generated cabinet front: an absolute size and a shift from where the generator put it.
@@ -302,6 +317,10 @@ pub struct Cabinet {
     /// Persistent ids parallel to `partitions`; assigned on load and kept in sync by the commands.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub partition_ids: Vec<u32>,
+    /// Parallel to partitions: true — the value is measured from the right outer edge to the
+    /// partition's right face; false — the left face from the left edge.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub partitions_from_right: Vec<bool>,
     #[serde(default)]
     pub shelves: Vec<Shelf>,
     /// Parts drawn by hand inside the cabinet (panels, doors, drawers): they hang from it in the
@@ -387,6 +406,24 @@ impl Cabinet {
             self.position[1],
             self.position[2] - self.depth,
         ]
+    }
+
+    /// Left face of partition i from the cabinet's left edge, resolving partitions measured from
+    /// the right outer edge.
+    pub fn partition_left(&self, i: usize, board: f64) -> f64 {
+        let value = self.partitions[i];
+        if self.partitions_from_right.get(i).copied().unwrap_or(false) {
+            self.width - value - board
+        } else {
+            value
+        }
+    }
+
+    /// Left faces of all partitions, in the stored order.
+    pub fn partition_faces(&self, board: f64) -> Vec<f64> {
+        (0..self.partitions.len())
+            .map(|i| self.partition_left(i, board))
+            .collect()
     }
 
     /// The drawer stacks in effect: the spaces of the file, or one stack at the bottom of
@@ -1185,6 +1222,7 @@ impl Project {
                 .max()
                 .unwrap_or(0);
             sync_ids(&mut c.partition_ids, c.partitions.len(), &mut next);
+            c.partitions_from_right.resize(c.partitions.len(), false);
             sync_ids(&mut c.drawer_ids, c.drawers.len(), &mut next);
             for s in &mut c.shelves {
                 if s.id == 0 {
@@ -2816,9 +2854,8 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
     let inner_top = inner_h - if gola_top > 0.0 { gola_top + t } else { 0.0 };
     // Partitions and the sections between them.
     let mut xs: Vec<(f64, u32)> = c
-        .partitions
-        .iter()
-        .copied()
+        .partition_faces(t)
+        .into_iter()
         .zip(element_ids(&c.partition_ids, c.partitions.len()))
         .collect();
     xs.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -2860,10 +2897,11 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             .get(s.section)
             .ok_or_else(|| format!("no section {} (there are {})", s.section, sections.len()))?;
         let thick = if s.null { 0.0 } else { t };
-        if s.height < 0.0 || s.height + thick > inner_top {
+        let height = s.height_in(h, c.plinth, t, thick);
+        if height < 0.0 || height + thick > inner_top {
             return Err(format!(
                 "a shelf at {} mm does not fit (inside is {} mm)",
-                s.height, inner_top
+                height, inner_top
             ));
         }
         if s.null {
@@ -2874,7 +2912,7 @@ fn cabinet(p: &Project, c: &Cabinet, out: &mut Vec<Part>) -> Result<(), String> 
             Kind::Body,
             &format!("shelf:{}", uid_or(s.id, si)),
             horizontal("Shelf", sw),
-            [sx, c.plinth + t + s.height, back_z],
+            [sx, c.plinth + t + height, back_z],
             [sw, t, inner_d],
         )?;
     }

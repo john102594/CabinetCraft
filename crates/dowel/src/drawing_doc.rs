@@ -660,9 +660,19 @@ fn cabinets_of(
             shelves: c
                 .shelves
                 .iter()
-                .map(|s| bottom + c.plinth + thickness + s.height)
+                .map(|s| {
+                    let thick = if s.null { 0.0 } else { thickness };
+                    bottom
+                        + c.plinth
+                        + thickness
+                        + s.height_in(c.height, c.plinth, thickness, thick)
+                })
                 .collect(),
-            partitions: c.partitions.iter().map(|x| left + x).collect(),
+            partitions: c
+                .partition_faces(thickness)
+                .into_iter()
+                .map(|x| left + x)
+                .collect(),
         });
     }
     Ok(out)

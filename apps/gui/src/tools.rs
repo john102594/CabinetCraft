@@ -462,6 +462,12 @@ impl App {
                         design::fill::FillReference::Opening => {
                             design::fill::FillReference::Opening
                         }
+                        design::fill::FillReference::Top if plane == "horizontal" => {
+                            design::fill::FillReference::Top
+                        }
+                        design::fill::FillReference::Right if plane == "vertical" => {
+                            design::fill::FillReference::Right
+                        }
                         _ => design::fill::FillReference::Cabinet,
                     }
                 }),
@@ -1129,15 +1135,28 @@ impl App {
                     ui.end_row();
                     if t.exact {
                         crate::editors::caption(ui, "Reference");
-                        let (cab_label, open_label) = if t.plane == "horizontal" {
-                            ("From cabinet bottom", "From opening bottom")
-                        } else {
-                            ("From cabinet left", "From opening left")
-                        };
+                        let (cab_label, open_label, edge_label, edge_ref) =
+                            if t.plane == "horizontal" {
+                                (
+                                    "From cabinet bottom",
+                                    "From opening bottom",
+                                    "From cabinet top",
+                                    FillReference::Top,
+                                )
+                            } else {
+                                (
+                                    "From cabinet left",
+                                    "From opening left",
+                                    "From cabinet right",
+                                    FillReference::Right,
+                                )
+                            };
                         let field = egui::ComboBox::from_id_salt("fill_reference")
-                            .width(120.0)
+                            .width(140.0)
                             .selected_text(crate::i18n::t(match t.reference {
                                 FillReference::Opening => open_label,
+                                FillReference::Top => edge_label,
+                                FillReference::Right => edge_label,
                                 _ => cab_label,
                             }))
                             .show_ui(ui, |ui| {
@@ -1145,6 +1164,11 @@ impl App {
                                     &mut t.reference,
                                     FillReference::Cabinet,
                                     crate::i18n::t(cab_label),
+                                );
+                                ui.selectable_value(
+                                    &mut t.reference,
+                                    edge_ref,
+                                    crate::i18n::t(edge_label),
                                 );
                                 ui.selectable_value(
                                     &mut t.reference,

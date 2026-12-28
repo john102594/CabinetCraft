@@ -3519,6 +3519,188 @@ fn old_cabinet_positions_migrate_to_the_front_origin() {
     assert_eq!(bodies(&again), before);
 }
 
+/// Position references measured from the cabinet's top edge or right side put the shelf top face
+/// or the partition right face at the requested distance.
+#[test]
+fn fill_reference_top_and_right_measure_from_outer_edges() {
+    let mut s = Session::new(Project::new("Refs"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    s.execute(
+        "cabinet.add",
+        &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+    )
+    .unwrap();
+    let shelf = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": [300.0, 400.0],
+                "coordinate": 70.0, "reference": "top", "unit": "mm"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == shelf).unwrap();
+    assert!((p.origin[1] + p.size[1] - 730.0).abs() < 1e-6);
+    let post = s
+        .execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "vertical", "at": [300.0, 400.0],
+                "coordinate": 70.0, "reference": "right", "unit": "mm"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == post).unwrap();
+    assert!((p.origin[0] + p.size[0] - 530.0).abs() < 1e-6);
+    assert!(
+        s.execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "vertical", "at": [300.0, 400.0],
+                "coordinate": 70.0, "reference": "top"}),
+        )
+        .unwrap_err()
+        .contains("horizontal")
+    );
+    assert!(
+        s.execute(
+            "panel.fill",
+            &json!({"material": "Board", "plane": "horizontal", "at": [300.0, 400.0],
+                "coordinate": 70.0, "reference": "right"}),
+        )
+        .unwrap_err()
+        .contains("vertical")
+    );
+}
+
+/// Shelves measured from the top edge and partitions measured from the right side follow the
+/// cabinet's height and width changes.
+#[test]
+fn shelves_from_top_and_partitions_from_right_follow_cabinet_size() {
+    let mut s = Session::new(Project::new("Top shelves"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "shelf.add",
+        &json!({"cabinet": id, "section": 0, "height": 70.0, "from": "top"}),
+    )
+    .unwrap();
+    s.execute(
+        "partition.add",
+        &json!({"cabinet": id, "x": 70.0, "from": "right"}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let shelf = parts
+        .iter()
+        .find(|q| q.key.starts_with(&format!("{id}:shelf:")))
+        .unwrap();
+    assert!(
+        (shelf.origin[1] + shelf.size[1] - 730.0).abs() < 1e-6,
+        "{:?}",
+        shelf.origin
+    );
+    let partition = parts
+        .iter()
+        .find(|q| q.key.starts_with(&format!("{id}:partition:")))
+        .unwrap();
+    assert!(
+        (partition.origin[0] - 512.0).abs() < 1e-6,
+        "{:?}",
+        partition.origin
+    );
+
+    s.execute(
+        "cabinet.set",
+        &json!({"id": id, "height": 900.0, "width": 800.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let shelf = parts
+        .iter()
+        .find(|q| q.key.starts_with(&format!("{id}:shelf:")))
+        .unwrap();
+    assert!(
+        (shelf.origin[1] + shelf.size[1] - 830.0).abs() < 1e-6,
+        "{:?}",
+        shelf.origin
+    );
+    let partition = parts
+        .iter()
+        .find(|q| q.key.starts_with(&format!("{id}:partition:")))
+        .unwrap();
+    assert!(
+        (partition.origin[0] - 712.0).abs() < 1e-6,
+        "{:?}",
+        partition.origin
+    );
+    assert!((shelf.size[0] - 694.0).abs() < 1e-6, "{:?}", shelf.size);
+    let loaded = Project::load(&s.project.save()).unwrap();
+    assert_eq!(loaded.cabinets[0].partitions_from_right, vec![true]);
+    assert_eq!(loaded.cabinets[0].shelves[0].top_gap, Some(70.0));
+}
+
+/// A panel anchored by its high edge to the top panel's low face keeps that distance when the
+/// cabinet height changes; the edges array round-trips.
+#[test]
+fn panel_anchor_edge_follows_the_top_panel_face() {
+    let mut s = Session::new(Project::new("Edge anchor"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [300.0, 400.0], "position": [50.0, 300.0, 100.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "panel.anchor",
+        &json!({"panel": panel, "reference": format!("{id}:top"), "edges": ["low", "high", "low"], "offset": [0.0, -70.0, 0.0]}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 712.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    assert!(s.project.panel_anchors[1].edge);
+    s.execute("cabinet.set", &json!({"id": id, "height": 900.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 812.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    let loaded = Project::load(&s.project.save()).unwrap();
+    let parts = build(&loaded).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!((p.origin[1] + p.size[1] - 812.0).abs() < 1e-6);
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the/// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]

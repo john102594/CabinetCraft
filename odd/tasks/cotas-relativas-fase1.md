@@ -14,11 +14,13 @@ Objetivo: ubicar estantes, divisiones y paneles por referencias relativas (borde
 
 ## Tasks
 
-| T1 | S1 | inline | pendiente | Referencias top/right en fill y herramienta |
-| T2 | S2 | inline | pendiente | Estantes/divisiones paramétricos relativos |
-| T3 | S3 | inline | pendiente | Anclaje por borde en paneles libres |
-| T4 | S4 | inline | pendiente | Tests y docs |
+| T1 | S1 | inline | hecho | `FillReference::{Top,Right}`, parser y selector en la herramienta |
+| T2 | S2 | inline | hecho | `Shelf.top_gap`, `Cabinet.partitions_from_right`, UI y comandos `from` |
+| T3 | S3 | inline | hecho | `panel.anchor edges` y selector de borde por eje en Posición relativa |
+| T4 | S4 | inline | hecho | Tests top/right, estante desde techo, división desde derecha, anclaje por borde; docs y MCP |
 
 ## Log
 
 L1 (2026-12-28): el usuario aprueba implementar la Fase 1 de cotas relativas: referencias desde borde superior/derecho y anclaje por borde de paneles.
+
+L2 (2026-12-28): implementado. `FillReference::Top`/`Right` miden desde el borde exterior a la cara superior del estante o derecha de la división; `Shelf.top_gap` y `Cabinet.partitions_from_right` guardan referencias relativas que se recalculan al cambiar alto/ancho; `panel.anchor` acepta `edges` y la UI muestra borde bajo/alto por eje.

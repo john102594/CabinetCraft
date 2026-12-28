@@ -637,26 +637,29 @@ pub fn panel_editor(
             .collect();
         // A simple relative placement: the three low edges follow one reference corner.
         let simple = if anchors.len() == 3
-            && anchors
-                .iter()
-                .all(|a| !a.edge && a.reference == anchors[0].reference)
+            && anchors.iter().all(|a| a.reference == anchors[0].reference)
             && anchors
                 .iter()
                 .all(|a| a.reference_edge == anchors[0].reference_edge)
         {
             let mut offset = [0.0; 3];
+            let mut edges = [false; 3];
+            let mut seen = [false; 3];
             let mut ok = true;
             for a in &anchors {
-                if a.axis > 2 {
+                if a.axis > 2 || seen[a.axis] {
                     ok = false;
                 } else {
+                    seen[a.axis] = true;
                     offset[a.axis] = a.offset;
+                    edges[a.axis] = a.edge;
                 }
             }
             ok.then(|| {
                 (
                     anchors[0].reference.clone(),
                     anchors[0].reference_edge,
+                    edges,
                     offset,
                 )
             })
@@ -698,9 +701,10 @@ pub fn panel_editor(
             "Follow another part: the panel corner keeps this offset from the reference corner",
         ));
         if anchors.is_empty() || simple.is_some() {
-            let mut reference = simple.as_ref().map(|(r, _, _)| r.clone());
-            let mut edge = simple.as_ref().is_some_and(|(_, e, _)| *e);
-            let mut offset = simple.as_ref().map_or([0.0; 3], |(_, _, o)| *o);
+            let mut reference = simple.as_ref().map(|(r, _, _, _)| r.clone());
+            let mut edge = simple.as_ref().is_some_and(|(_, e, _, _)| *e);
+            let mut edges = simple.as_ref().map_or([false; 3], |(_, _, e, _)| *e);
+            let mut offset = simple.as_ref().map_or([0.0; 3], |(_, _, _, o)| *o);
             let (mut ref_changed, mut off_changed) = (false, false);
             ui.horizontal(|ui| {
                 let selected = reference
@@ -750,17 +754,31 @@ pub fn panel_editor(
                 });
                 ui.end_row();
                 for (k, label) in ["Offset, X", "Offset, Y", "Offset, Z"].iter().enumerate() {
-                    caption(ui, label);
-                    let mut v = offset[k];
-                    let r = crate::expr::add(ui, &mut v, |d| {
-                        d.speed(1.0)
-                            .range(-5000.0..=5000.0)
-                            .suffix(crate::i18n::t(" mm"))
+                    caption(ui, label).on_hover_text(crate::i18n::t(
+                        "Edge of the panel the offset is measured to: low (left, back or bottom) or high (right, front or top)",
+                    ));
+                    ui.horizontal(|ui| {
+                        for (high, text) in [(false, "low edge"), (true, "high edge")] {
+                            if ui
+                                .selectable_label(edges[k] == high, crate::i18n::t(text))
+                                .clicked()
+                                && edges[k] != high
+                            {
+                                edges[k] = high;
+                                ref_changed = true;
+                            }
+                        }
+                        let mut v = offset[k];
+                        let r = crate::expr::add(ui, &mut v, |d| {
+                            d.speed(1.0)
+                                .range(-5000.0..=5000.0)
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != offset[k] {
+                            offset[k] = v;
+                            off_changed = true;
+                        }
                     });
-                    if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != offset[k] {
-                        offset[k] = v;
-                        off_changed = true;
-                    }
                     ui.end_row();
                 }
             }
@@ -770,7 +788,8 @@ pub fn panel_editor(
                         "panel.anchor",
                         json!({
                             "panel": id, "reference": r,
-                            "edge": if edge { "high" } else { "low" }, "offset": offset
+                            "edge": if edge { "high" } else { "low" }, "offset": offset,
+                            "edges": edges.map(|high| if high { "high" } else { "low" })
                         }),
                     ));
                 } else if !anchors.is_empty() {
@@ -1302,19 +1321,50 @@ pub fn cabinet_editor_at(
         }
     });
 
-    ui.label(crate::i18n::t(
-        "Partitions (left face from the left edge, mm):",
-    ));
-    for (i, &x) in c.partitions.iter().enumerate() {
+    let board = project.material(&c.material).map_or(16.0, |m| m.thickness);
+    ui.label(crate::i18n::t("Partitions (from left or right, mm):"));
+    for (i, &stored) in c.partitions.iter().enumerate() {
         ui.horizontal(|ui| {
-            let mut v = x;
+            let mut from_right = c.partitions_from_right.get(i).copied().unwrap_or(false);
+            let was_right = from_right;
+            let mut v = stored;
+            egui::ComboBox::from_id_salt(("partition_from", id, i))
+                .width(90.0)
+                .selected_text(crate::i18n::t(if from_right {
+                    "From right"
+                } else {
+                    "From left"
+                }))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut from_right, false, crate::i18n::t("From left"));
+                    ui.selectable_value(&mut from_right, true, crate::i18n::t("From right"));
+                });
+            let mut changed = from_right != was_right;
+            if changed {
+                let left_face = if was_right { c.width - v - board } else { v };
+                v = if from_right {
+                    c.width - left_face - board
+                } else {
+                    left_face
+                };
+            }
+            let before = v;
             let r = crate::expr::add(ui, &mut v, |d| {
                 d.range(0.0..=c.width).suffix(crate::i18n::t(" mm"))
             });
-            if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != x {
+            if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != before {
+                changed = true;
+            }
+            if changed {
                 let mut xs = c.partitions.clone();
                 xs[i] = v;
-                cmds.push(("cabinet.set", json!({ "id": id, "partitions": xs })));
+                let mut flags = c.partitions_from_right.clone();
+                flags.resize(c.partitions.len(), false);
+                flags[i] = from_right;
+                cmds.push((
+                    "cabinet.set",
+                    json!({ "id": id, "partitions": xs, "partitions_from_right": flags }),
+                ));
             }
             if ui.small_button(crate::i18n::t("delete")).clicked() {
                 cmds.push(("partition.remove", json!({ "cabinet": id, "index": i })));
@@ -1332,17 +1382,39 @@ pub fn cabinet_editor_at(
         ));
     }
 
-    ui.label(crate::i18n::t(
-        "Shelves (section, height from the bottom, mm):",
-    ));
+    ui.label(crate::i18n::t("Shelves (section, from bottom or top, mm):"));
     for (i, sh) in c.shelves.iter().enumerate() {
         ui.horizontal(|ui| {
-            let (mut sec, mut h) = (sh.section, sh.height);
+            let mut sec = sh.section;
+            let mut from_top = sh.top_gap.is_some();
+            let was_top = from_top;
+            let mut v = sh.top_gap.unwrap_or(sh.height);
+            let thick = if sh.null { 0.0 } else { board };
             let r1 = crate::expr::add(ui, &mut sec, |d| {
                 d.range(0..=c.partitions.len()).prefix("section")
             });
             let r1 = crate::editors::named(ui, r1, format!("Estante {} sección", i + 1));
-            let r2 = crate::expr::add(ui, &mut h, |d| {
+            egui::ComboBox::from_id_salt(("shelf_from", id, i))
+                .width(90.0)
+                .selected_text(crate::i18n::t(if from_top {
+                    "From top"
+                } else {
+                    "From bottom"
+                }))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut from_top, false, crate::i18n::t("From bottom"));
+                    ui.selectable_value(&mut from_top, true, crate::i18n::t("From top"));
+                });
+            if from_top != was_top {
+                if from_top {
+                    v = (c.height - (c.plinth + board + sh.height + thick)).max(0.0);
+                } else {
+                    let gap = sh.top_gap.unwrap_or(0.0);
+                    v = (c.height - gap - thick - c.plinth - board).max(0.0);
+                }
+            }
+            let before_v = v;
+            let r2 = crate::expr::add(ui, &mut v, |d| {
                 d.range(0.0..=c.height).suffix(crate::i18n::t(" mm"))
             });
             let r2 = crate::editors::named(ui, r2, format!("Estante {} altura", i + 1));
@@ -1358,16 +1430,21 @@ pub fn cabinet_editor_at(
                 format!("Estante {} panel nulo", i + 1),
             );
             let done = |r: &egui::Response| r.drag_stopped() || (r.changed() && !r.dragged());
-            if (done(&r1) || done(&r2) || null_resp.changed())
-                && (sec != sh.section || h != sh.height || null != sh.null)
-            {
+            let value_changed = (done(&r2) && v != before_v) || from_top != was_top;
+            if done(&r1) || value_changed || null_resp.changed() {
+                let bottom_height = if from_top {
+                    (c.height - v - thick - c.plinth - board).max(0.0)
+                } else {
+                    v
+                };
                 let mut shelves = c.shelves.clone();
                 // Keep the persistent id: editing a shelf must not change the identity of its part.
                 shelves[i] = design::Shelf {
                     id: shelves[i].id,
                     section: sec,
-                    height: h,
+                    height: bottom_height,
                     null,
+                    top_gap: from_top.then_some(v),
                 };
                 cmds.push(("cabinet.set", json!({ "id": id, "shelves": shelves })));
             }
@@ -1386,7 +1463,9 @@ pub fn cabinet_editor_at(
                     .shelves
                     .iter()
                     .filter(|s| s.section == sec)
-                    .map(|s| s.height)
+                    .map(|s| {
+                        s.height_in(c.height, c.plinth, board, if s.null { 0.0 } else { board })
+                    })
                     .fold(0.0, f64::max);
                 cmds.push((
                     "shelf.add",
@@ -1511,7 +1590,7 @@ pub fn cabinet_editor_at(
             .shelves
             .iter()
             .filter(|s| s.section == 0)
-            .map(|s| s.height)
+            .map(|s| s.height_in(c.height, c.plinth, board, if s.null { 0.0 } else { board }))
             .fold(0.0, f64::max);
         let bottom = if above > 0.0 { above + t } else { 0.0 };
         spaces.push(design::DrawerSpace {

@@ -1713,3 +1713,14 @@ Offset, Y	Desplazamiento, Y
 Offset, Z	Desplazamiento, Z
 Linked to the opening	Vinculado al hueco
 Remove link	Quitar vínculo
+From cabinet top	Desde tapa superior
+From cabinet right	Desde lateral derecho
+Partitions (from left or right, mm):	Divisiones (desde izquierda o derecha, mm):
+Shelves (section, from bottom or top, mm):	Estantes (sección, desde piso o techo, mm):
+From bottom	Desde piso
+From top	Desde techo
+From left	Desde izquierda
+From right	Desde derecha
+low edge	borde bajo
+high edge	borde alto
+Edge of the panel the offset is measured to: low (left, back or bottom) or high (right, front or top)	Borde del panel al que se mide el desplazamiento: bajo (izquierda, fondo o piso) o alto (derecha, frente o techo)
