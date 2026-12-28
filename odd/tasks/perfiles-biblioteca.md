@@ -1,0 +1,24 @@
+# Perfiles: biblioteca y guardar desde panel libre
+
+Objetivo: guardar el contorno de un panel libre como perfil extruido en la biblioteca global, con vista previa de prisma 3D, como base para insertarlos luego en muebles. Rama: `feat/profiles-library`.
+
+## Specs
+
+**S1 — Biblioteca de perfiles.** `~/.config/cabinetcraft/profiles.json` guarda perfiles con nombre, nota, contorno 2D normalizado al origen (caja mínima en 0,0), espesor del panel, material y color opcional. Comandos `profile.add` (desde panel libre o datos), `profile.list` y `profile.remove`.
+
+**S2 — Guardar desde panel libre.** En Propiedades → Panel, un botón **Guardar como perfil…** abre un diálogo con nombre, nota, vista previa 3D del prisma extruido y Guardar; al guardar, el perfil queda en la biblioteca global.
+
+**S3 — Biblioteca y vista previa.** Bibliotecas → **Perfiles…** lista los perfiles guardados, muestra la vista previa 3D del prisma seleccionado y permite eliminarlos.
+
+**S4 — Tests y docs.** Test de guardado normalizado, persistencia y comandos; documentación MCP/ayuda; fmt/clippy/tests verdes.
+
+## Tasks
+
+| T1 | S1 | inline | pendiente | Módulo `profiles` en core, comandos y persistencia |
+| T2 | S2 | inline | pendiente | Diálogo Guardar como perfil con vista previa |
+| T3 | S3 | inline | pendiente | Ventana Perfiles en Bibliotecas |
+| T4 | S4 | inline | pendiente | Tests y docs |
+
+## Log
+
+L1 (2026-12-28): el usuario aprueba arrancar con «dibujar el perfil con paneles libres en el área de trabajo y usar “Guardar como perfil...”, tomando el contorno/espesor y llevando el pivote al origen; se previsualiza como prisma extruido en 3D y se guarda en la biblioteca».
