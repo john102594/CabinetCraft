@@ -879,7 +879,7 @@ fn num(v: f64) -> String {
 }
 
 /// Export kinds: (what, menu item).
-const EXPORTS: [(&str, &str); 18] = [
+const EXPORTS: [(&str, &str); 17] = [
     ("html", "Cutting maps and production list (HTML)…"),
     ("xml", "BAZIS-Cutting project (XML)…"),
     ("spec", "Specification (CSV)…"),
@@ -891,10 +891,6 @@ const EXPORTS: [(&str, &str); 18] = [
     ("drawings", "Drawings: assembly and parts (printable HTML)…"),
     ("drawings_pdf", "Drawings (PDF)…"),
     ("cards_pdf", "Cutting maps (PDF)…"),
-    (
-        "document_pdf",
-        "Document: cover, views, maps, drawings (PDF)…",
-    ),
     ("render", "Render image (PNG) beside the project"),
     ("render_views", "Render 3 views: 3/4, front, detail"),
     ("render_settings", "Render settings…"),
@@ -2862,18 +2858,60 @@ impl App {
         };
     }
 
-    /// Closed and open pictures of the part for the document, rendered next to the file. The part is
-    /// saved first, so the pictures match what is on screen; an unavailable helper leaves the views out.
+    /// Job and client name of the active document (part, Bazis model or project document).
+    fn document_job(&self) -> Result<(Job, String), String> {
+        if self.aux_tab == Some(AuxKind::Project) {
+            let state = self.project.as_ref().ok_or("no project document is open")?;
+            let job = Job::from_assembly(state.doc.clone())?;
+            return Ok((job, state.doc.client.clone()));
+        }
+        if self.start {
+            return Err(crate::i18n::t("No document is open"));
+        }
+        Ok((self.job.clone(), String::new()))
+    }
+
+    /// Closed and open pictures of the active document for the printable PDF, rendered from the
+    /// saved file (the active project or part is saved first when dirty). An unavailable helper
+    /// leaves the views out, as MCP and the CLI do.
     fn document_renders(&mut self) -> Vec<PathBuf> {
-        let Some(path) = self.path.clone().filter(|p| design::is_part_file(p)) else {
+        let mut temp_source: Option<PathBuf> = None;
+        let source = if self.aux_tab == Some(AuxKind::Project) {
+            let Some(state) = &mut self.project else {
+                return Vec::new();
+            };
+            if state.dirty {
+                if let Err(e) = cabinetcraft_core::write(&state.path, state.doc.save()) {
+                    self.error = Some(format!("{}: {e}", state.path.display()));
+                    return Vec::new();
+                }
+                state.dirty = false;
+            }
+            state.path.clone()
+        } else if let Some(path) = self.path.clone().filter(|p| design::is_part_file(p)) {
+            if self.dirty
+                && let Err(e) = self.save_to(path.clone())
+            {
+                self.error = Some(e);
+                return Vec::new();
+            }
+            path
+        } else if let Some(session) = &self.session {
+            let tmp = std::env::temp_dir().join(format!(
+                "cabinetcraft-document-{}-source.cabprt",
+                std::process::id()
+            ));
+            if let Err(e) = cabinetcraft_core::write(&tmp, session.project.save()) {
+                self.error = Some(format!("{}: {e}", tmp.display()));
+                return Vec::new();
+            }
+            temp_source = Some(tmp.clone());
+            tmp
+        } else if let Some(path) = self.path.clone() {
+            path
+        } else {
             return Vec::new();
         };
-        if self.dirty
-            && let Err(e) = self.save_to(path.clone())
-        {
-            self.error = Some(e);
-            return Vec::new();
-        }
         let dir = std::env::temp_dir();
         let stem = std::process::id();
         let closed = dir.join(format!("cabinetcraft-document-{stem}-closed.png"));
@@ -2884,15 +2922,62 @@ impl App {
             ..Default::default()
         };
         let opened = cabinetcraft_cli::render::RenderOptions {
+            open_doors: 1.0,
             open_drawers: 1.0,
             ..base.clone()
         };
-        if cabinetcraft_cli::render::run(&path, &closed, &base).is_ok()
-            && cabinetcraft_cli::render::run(&path, &open, &opened).is_ok()
-        {
-            vec![closed, open]
-        } else {
-            Vec::new()
+        let done = cabinetcraft_cli::render::run_source(&source, &closed, &base).is_ok()
+            && cabinetcraft_cli::render::run_source(&source, &open, &opened).is_ok();
+        if let Some(tmp) = temp_source {
+            let _ = std::fs::remove_file(tmp);
+        }
+        if done { vec![closed, open] } else { Vec::new() }
+    }
+
+    /// Bytes of the printable document of the active part or project: the same structure MCP
+    /// `document_pdf` writes — cover, closed/open views, assembly sheets, despiece, cut list and
+    /// cutting maps.
+    fn document_pdf_bytes(&mut self) -> Result<Vec<u8>, String> {
+        let (job, client) = self.document_job()?;
+        let renders = self.document_renders();
+        let options = cabinetcraft_core::document::Options {
+            client,
+            pages: cabinetcraft_core::document::Pages::default(),
+            renders,
+        };
+        cabinetcraft_core::document::pdf(&job, &options)
+    }
+
+    /// Saves the printable PDF of the active part or project (top-bar PDF button).
+    fn export_document_pdf(&mut self) {
+        let base_name = match self.document_job() {
+            Ok((job, _)) if !job.name.trim().is_empty() => job.name,
+            Ok(_) => "document".to_string(),
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        let Some(mut p) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .set_file_name(format!("{} {}.pdf", base_name, crate::i18n::t("document")))
+            .save_file()
+        else {
+            return;
+        };
+        if p.extension().is_none_or(|e| !e.eq_ignore_ascii_case("pdf")) {
+            p.set_extension("pdf");
+        }
+        let data = match self.document_pdf_bytes() {
+            Ok(data) => data,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        match cabinetcraft_core::write(&p, data) {
+            Ok(()) => self.status = format!("Saved: {}", p.display()),
+            Err(e) => self.error = Some(format!("{}: {e}", p.display())),
         }
     }
 
@@ -2930,14 +3015,13 @@ impl App {
             "glb" => ("glb", "glTF binary 3D model"),
             "gltf" => ("gltf", "glTF 3D model"),
             "drawings" => ("html", "Drawings"),
-            "drawings_pdf" | "cards_pdf" | "document_pdf" => ("pdf", "PDF"),
+            "drawings_pdf" | "cards_pdf" => ("pdf", "PDF"),
             _ => return,
         };
         let suffix = match what {
             "spec" => " specification",
             "drawings" | "drawings_pdf" => " drawings",
             "cards_pdf" => " cutting maps",
-            "document_pdf" => " document",
             "smeta" => " estimate",
             _ => "",
         };
@@ -2983,12 +3067,6 @@ impl App {
         if matches!(what, "html" | "cards_pdf") && self.cuts_stale {
             self.optimise();
         }
-        // The document pictures are rendered before the job is borrowed: the helper needs the saved file.
-        let document_renders = if what == "document_pdf" {
-            self.document_renders()
-        } else {
-            Vec::new()
-        };
         let job = &self.job;
         let sheet = self.params.sheet;
         let bytes = match what {
@@ -3007,22 +3085,6 @@ impl App {
             },
             "cards_pdf" => {
                 match cabinetcraft_core::pdf::from_svg_pages(&job::cards(job, &self.cuts)) {
-                    Ok(b) => b,
-                    Err(e) => return self.error = Some(e),
-                }
-            }
-            "document_pdf" => {
-                let client = self
-                    .project
-                    .as_ref()
-                    .map(|state| state.doc.client.clone())
-                    .unwrap_or_default();
-                let options = cabinetcraft_core::document::Options {
-                    client,
-                    pages: cabinetcraft_core::document::Pages::default(),
-                    renders: document_renders,
-                };
-                match cabinetcraft_core::document::pdf(job, &options) {
                     Ok(b) => b,
                     Err(e) => return self.error = Some(e),
                 }
@@ -3675,6 +3737,20 @@ impl App {
                         }
                     }
                 });
+                let document_ready = self.aux_tab == Some(AuxKind::Project)
+                    || (self.aux_tab.is_none() && !self.start);
+                if labeled_if(
+                    ui,
+                    document_ready,
+                    Icon::Pdf,
+                    "PDF",
+                    "Printable PDF: cover, views, assembly drawings, despiece and cut list",
+                    false,
+                )
+                .clicked()
+                {
+                    self.export_document_pdf();
+                }
                 if labeled(ui, Icon::Analyze, "Analyze", "Model analysis", false).clicked() {
                     self.analyze();
                 }
@@ -7810,5 +7886,52 @@ mod tests {
         assert!(has(bottom, crate::Pane::Library));
         assert!(has(second, crate::Pane::Model));
         assert!(!has(first, crate::Pane::Model));
+    }
+
+    /// The printable document is a top-bar button, not an Export menu entry.
+    #[test]
+    fn printable_pdf_is_not_in_the_export_menu() {
+        assert!(
+            crate::EXPORTS
+                .iter()
+                .all(|(what, _)| !what.starts_with("document_pdf"))
+        );
+    }
+
+    /// The top-bar PDF builds the same document for a part and for an active project document.
+    #[test]
+    fn printable_pdf_works_for_a_part_and_for_a_project() {
+        let mut app = crate::App::default();
+        app.exec("material.add", json!({"name": "Board 15", "thickness": 15}));
+        app.exec(
+            "cabinet.add",
+            json!({"width": 600, "height": 720, "depth": 560, "material": "Board 15", "plinth": 0}),
+        );
+        let part_pdf = app.document_pdf_bytes().expect("part PDF");
+        assert!(part_pdf.starts_with(b"%PDF-"), "part document is a PDF");
+
+        let dir =
+            std::env::temp_dir().join(format!("cabinetcraft-project-pdf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("room.cabprj");
+        let mut assembly = cabinetcraft_core::assembly::Assembly::new("Kitchen room", "Client");
+        assembly.client = "Client".into();
+        cabinetcraft_core::write(&path, assembly.save()).unwrap();
+        app.project = Some(crate::project::State::open(&path).unwrap());
+        app.aux_tab = Some(crate::AuxKind::Project);
+        let (job, client) = app.document_job().expect("project job");
+        assert_eq!(job.name, "Kitchen room");
+        assert!(
+            job.assembly.is_some(),
+            "the active project is printed, not the old part job"
+        );
+        assert_eq!(client, "Client");
+        let project_pdf = app.document_pdf_bytes().expect("project PDF");
+        assert!(
+            project_pdf.starts_with(b"%PDF-"),
+            "project document is a PDF"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

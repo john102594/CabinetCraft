@@ -14,6 +14,7 @@ pub enum Icon {
     Undo,
     Redo,
     Export,
+    Pdf,
     Analyze,
     Script,
     Unlock,
@@ -254,6 +255,23 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
             );
             pen.la(11.0, 13.0, 21.0, 13.0);
             pen.arrow_tip(23.0, 13.0, 1.0, 0.0, a);
+        }
+        Pdf => {
+            pen.poly(
+                &[
+                    (5.0, 2.5),
+                    (14.0, 2.5),
+                    (19.0, 7.5),
+                    (19.0, 21.5),
+                    (5.0, 21.5),
+                ],
+                true,
+                b,
+            );
+            pen.poly(&[(14.0, 2.5), (14.0, 7.5), (19.0, 7.5)], false, b);
+            pen.la(8.0, 11.0, 16.0, 11.0);
+            pen.la(8.0, 14.0, 16.0, 14.0);
+            pen.la(8.0, 17.0, 13.0, 17.0);
         }
         Analyze => {
             pen.c(10.0, 10.0, 6.0, b);
