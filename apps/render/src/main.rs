@@ -1,11 +1,12 @@
 //! Command line entry point: cabinetcraft-render <part.cabprt> -o out.png.
+//! With --viewer it opens the interactive Bevy "3D realista" window instead.
 
 use std::path::PathBuf;
 
 use cabinetcraft_core::render_doc::Projection;
-use cabinetcraft_render::{Options, Preset, View, render};
+use cabinetcraft_render::{Options, Preset, View, render, view};
 
-const USAGE: &str = "usage: cabinetcraft-render <part.cabprt> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 3] [--open-doors 0..1] [--open-drawers 0..1] [--exposure -5..5] [--white-balance 2000..12000] [--environment path] [--environment-intensity 0..4] [--safe-frame] [--orthographic] [--no-shadows] [--no-ceiling]";
+const USAGE: &str = "usage: cabinetcraft-render <part.cabprt|project.cabprj> -o out.png [--width 2400] [--height 1500] [--view yaw,pitch] [--front] [--detail] [--target x,y,z] [--zoom 2] [--ss 1] [--open-doors 0..1] [--open-drawers 0..1] [--exposure -5..5] [--white-balance 2000..12000] [--environment path] [--environment-intensity 0..4] [--safe-frame] [--orthographic] [--no-shadows] [--no-ceiling]\n       cabinetcraft-render <part.cabprt|project.cabprj> --viewer [--cleanup-source]   open the interactive Bevy realistic 3D view";
 
 /// Flags whose next argument is a value, so it is never taken for the project path.
 const VALUE_FLAGS: [&str; 13] = [
@@ -29,6 +30,8 @@ struct Invocation {
     project: PathBuf,
     output: PathBuf,
     options: Options,
+    viewer: bool,
+    cleanup_source: bool,
 }
 
 fn main() {
@@ -41,6 +44,12 @@ fn main() {
         Ok(invocation) => invocation,
         Err(message) => fail(&message),
     };
+    if invocation.viewer {
+        if let Err(e) = view(&invocation.project, invocation.cleanup_source) {
+            fail(&e);
+        }
+        return;
+    }
     match render(&invocation.project, &invocation.output, &invocation.options) {
         Ok(report) => {
             eprintln!(
@@ -108,7 +117,7 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
     if front && detail {
         return Err("--front and --detail are mutually exclusive".into());
     }
-    let view = match value(args, "--view") {
+    let view_angles = match value(args, "--view") {
         Some(v) => {
             let mut parts = v.split(',');
             let yaw = parts.next().and_then(|n| n.trim().parse::<f32>().ok());
@@ -146,7 +155,6 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
         },
         None => cabinetcraft_render::DEFAULT_ZOOM,
     };
-    // Tone: exposure in EV and white balance in kelvin, exactly as the render document stores them.
     let exposure = match value(args, "--exposure") {
         Some(v) => match v.trim().parse::<f32>() {
             Ok(ev) if (-5.0..=5.0).contains(&ev) => ev,
@@ -165,7 +173,6 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
         },
         None => 6500,
     };
-    // Environment: an equirectangular image that replaces the studio dome when the file is set.
     let environment = value(args, "--environment").map(PathBuf::from);
     let environment_intensity = match value(args, "--environment-intensity") {
         Some(v) => match v.trim().parse::<f32>() {
@@ -184,7 +191,7 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
     let options = Options {
         width,
         height,
-        view,
+        view: view_angles,
         shadows: !args.iter().any(|a| a == "--no-shadows"),
         ceiling: !args.iter().any(|a| a == "--no-ceiling"),
         supersample: value(args, "--ss")
@@ -210,6 +217,8 @@ fn parse(args: &[String]) -> Result<Invocation, String> {
         project: PathBuf::from(project),
         output,
         options,
+        viewer: args.iter().any(|a| a == "--viewer"),
+        cleanup_source: args.iter().any(|a| a == "--cleanup-source"),
     })
 }
 
@@ -228,7 +237,6 @@ mod tests {
 
     #[test]
     fn environment_flags_reach_the_options_and_never_the_project() {
-        // The environment path follows its flag, so it must not be taken for the project.
         let invocation = parse(&args(&[
             "--environment",
             "studio panorama.png",
@@ -245,13 +253,11 @@ mod tests {
         );
         assert!((invocation.options.environment_intensity - 0.6).abs() < 1e-6);
 
-        // The defaults keep the procedural studio dome.
         let plain = parse(&args(&["part.cabprt"])).unwrap();
         assert_eq!(plain.options.environment, None);
         assert!((plain.options.environment_intensity - 1.0).abs() < 1e-6);
         assert_eq!(plain.output, PathBuf::from("part.png"));
 
-        // The range is checked at both edges and for non-numbers.
         assert!(parse(&args(&["part.cabprt", "--environment-intensity", "4"])).is_ok());
         for broken in ["4.1", "-1", "bright"] {
             assert!(
@@ -293,5 +299,14 @@ mod tests {
         assert!(!invocation.options.ceiling);
         assert!(invocation.options.shadows);
         assert!(parse(&args(&[])).is_err(), "a missing project is an error");
+    }
+
+    #[test]
+    fn viewer_flag_keeps_the_source_and_cleanup() {
+        let invocation = parse(&args(&["project.cabprj", "--viewer", "--cleanup-source"])).unwrap();
+        assert!(invocation.viewer);
+        assert!(invocation.cleanup_source);
+        assert_eq!(invocation.project, PathBuf::from("project.cabprj"));
+        assert!(!parse(&args(&["part.cabprt"])).unwrap().viewer);
     }
 }

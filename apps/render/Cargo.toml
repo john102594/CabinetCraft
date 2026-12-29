@@ -13,8 +13,23 @@ workspace = true
 
 [dependencies]
 cabinetcraft-core = { workspace = true }
-three-d = { version = "0.19", default-features = false, features = ["window"] }
-winit = "0.28"
+serde_json = { workspace = true }
+half = "2"
+bevy = { version = "0.20.1", default-features = false, features = [
+  "default_app",
+  "3d_bevy_render",
+  "3d_api",
+  "scene",
+  "bevy_winit",
+  "x11",
+  "wayland",
+  "png",
+  "jpeg",
+  "multi_threaded",
+  "area_light_luts",
+  "mouse",
+  "keyboard",
+] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 
 [dev-dependencies]
