@@ -89,6 +89,7 @@ struct AskDialog {
     title: String,
     note: String,
     input: String,
+    focus: bool,
 }
 
 pub(crate) struct State {
@@ -637,6 +638,7 @@ impl State {
             title,
             note,
             input: String::new(),
+            focus: true,
         });
     }
 
@@ -2037,29 +2039,39 @@ impl State {
             .resizable(false)
             .default_width(420.0)
             .show(ctx, |ui| {
+                let accent = crate::theme::current().accent();
                 if !ask.title.trim().is_empty() {
                     ui.label(RichText::new(&ask.title).strong());
                 }
                 ui.add_space(4.0);
                 ui.add(egui::Label::new(RichText::new(&ask.note).monospace().size(11.0)).wrap());
                 ui.add_space(8.0);
-                ui.add(
+                let enter =
+                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+                let text = ui.add(
                     egui::TextEdit::multiline(&mut ask.input)
                         .desired_width(f32::INFINITY)
                         .desired_rows(3)
                         .hint_text(t("Write what you want to change or ask about this part…")),
                 );
+                if ask.focus {
+                    text.request_focus();
+                    ask.focus = false;
+                }
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let can_send = !ask.input.trim().is_empty() && !streaming;
-                    if ui
-                        .add_enabled(can_send, egui::Button::new(t("Send")))
-                        .clicked()
-                    {
-                        send = true;
-                    }
                     if ui.button(t("Cancel")).clicked() {
                         cancel = true;
+                    }
+                    ui.weak(RichText::new(t("Enter sends · Shift+Enter new line")).small());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if send_icon_button(ui, can_send, accent).clicked() {
+                            send = true;
+                        }
+                    });
+                    if enter && can_send {
+                        send = true;
                     }
                 });
             });
