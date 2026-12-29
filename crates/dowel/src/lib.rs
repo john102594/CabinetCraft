@@ -22,6 +22,7 @@ pub mod job;
 pub mod library;
 pub mod live;
 pub mod mesh;
+pub mod model3d;
 pub mod nest;
 pub mod nest_opt;
 pub mod obj;

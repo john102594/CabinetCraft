@@ -24,6 +24,24 @@ pub struct ModelInfo {
 }
 
 pub fn read(path: &Path) -> Result<ModelInfo, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if matches!(ext.as_str(), "glb" | "gltf" | "obj") {
+        let model = crate::model3d::read(path)?;
+        return Ok(ModelInfo {
+            path: path.to_path_buf(),
+            name: model.name,
+            kind: "3D model".into(),
+            thumbnail: None,
+            holes: Vec::new(),
+            lo: model.lo,
+            hi: model.hi,
+            mesh: model.triangles,
+        });
+    }
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let file = crate::b3d::parse(&data).map_err(|e| format!("{}: {e}", path.display()))?;
     let article = file.section("Header").and_then(|h| h.get("Article"));

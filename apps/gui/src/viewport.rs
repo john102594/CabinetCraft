@@ -689,6 +689,8 @@ pub struct Viewport {
     pub guides: Vec<Guide>,
     /// Fronts opening: each part's motion, how far open (0…1) and the parts that hit something.
     pub opening: Option<Opening>,
+    /// Furniture/component ids selected as instances (a component has no parts to drag by).
+    pub selected_furniture: Vec<u32>,
     /// Drag a selected part on the floor plane (X/Z) instead of the dominant screen axis.
     pub floor_drag: bool,
     /// Connection assistant: boxes the dragged instance can snap to, the dragged box before the
@@ -771,6 +773,7 @@ impl Default for Viewport {
             guides: Vec::new(),
             opening: None,
             opening_built: None,
+            selected_furniture: Vec::new(),
             floor_drag: false,
             connect_targets: Vec::new(),
             drag_box: None,
@@ -2617,7 +2620,8 @@ impl Viewport {
             && self.opening.is_none()
             && resp.drag_started_by(egui::PointerButton::Primary)
             && let Some(o) = ui.input(|i| i.pointer.press_origin())
-            && matches!(self.pick(o - rect.center()), Some(Ok(i)) if selected.contains(&i))
+            && (matches!(self.pick(o - rect.center()), Some(Ok(i)) if selected.contains(&i))
+                || matches!(self.pick(o - rect.center()), Some(Err(id)) if self.selected_furniture.contains(&id)))
         {
             // The movement of this first frame too (the top of `show` ran before the drag was known).
             self.dragging = Some(resp.drag_delta());

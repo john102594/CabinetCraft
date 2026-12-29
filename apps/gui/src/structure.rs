@@ -18,7 +18,7 @@ fn group_selection_object(block: Option<u32>, object: Option<u32>) -> Option<u32
 
 enum Row {
     Part(usize),
-    Furniture(u32, String),
+    Furniture(u32, String, bool),
     /// Group: title, key for the expanded state, block number (if it's a project block),
     /// cabinet/corner/countertop number (for its properties) and contents.
     Group {
@@ -159,7 +159,18 @@ fn object_rows(parts: &[Part], objects: &[Object]) -> Vec<Row> {
                     }
                 }
             }
-            Object::Furniture(f) => Row::Furniture(f.id, f.name.clone()),
+            Object::Furniture(f) => Row::Furniture(
+                f.id,
+                f.name.clone(),
+                matches!(
+                    std::path::Path::new(&f.source)
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .as_deref(),
+                    Some("glb" | "gltf" | "obj")
+                ),
+            ),
         })
         .collect()
 }
@@ -270,17 +281,15 @@ impl App {
                         r.context_menu(|ui| acts.menu = self.menu_items(ui).or(acts.menu));
                     });
                 }
-                Row::Furniture(id, name) => {
+                Row::Furniture(id, name, component) => {
                     ui.horizontal(|ui| {
                         ui.add_space(22.0);
-                        if row_label(
-                            ui,
-                            self.furniture_sel == Some(*id),
-                            crate::i18n::t(format!("Hardware: {name}")),
-                            *id,
-                        )
-                        .clicked()
-                        {
+                        let title = if *component {
+                            crate::i18n::t(format!("Component: {}", name))
+                        } else {
+                            crate::i18n::t(format!("Hardware: {name}"))
+                        };
+                        if row_label(ui, self.furniture_sel == Some(*id), title, *id).clicked() {
                             acts.furniture = Some(*id);
                         }
                     });
@@ -552,7 +561,7 @@ mod tests {
         for row in rows {
             match row {
                 Row::Part(i) => out.push(parts[*i].panel.name.clone()),
-                Row::Furniture(id, _) => out.push(format!("furniture {id}")),
+                Row::Furniture(id, _, _) => out.push(format!("furniture {id}")),
                 Row::Group { title, rows, .. } => {
                     out.push(title.clone());
                     collect(rows, parts, out);

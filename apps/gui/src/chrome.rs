@@ -198,6 +198,15 @@ impl App {
                     }
                 }
                 ui.separator();
+                if ui
+                    .button(crate::i18n::t("3D components…"))
+                    .on_hover_text(crate::i18n::t(
+                        "Appliances and other 3D component models: import GLB/glTF/OBJ and place them in a part or project",
+                    ))
+                    .clicked()
+                {
+                    self.components_open = true;
+                }
                 if ui.button(crate::i18n::t("Profiles…")).clicked() {
                     self.profiles_ui.open_library();
                 }

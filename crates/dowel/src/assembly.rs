@@ -164,13 +164,23 @@ impl Instance {
         Ok(parts)
     }
 
-    /// Overall bounding box of the instance, from its built parts.
+    /// Overall bounding box of the instance: its built parts and its 3D component models.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(
-            self.parts()?
-                .iter()
-                .map(|p| (p.origin, add(p.origin, p.size))),
-        ))
+        let resolved = self.resolved()?;
+        let mut parts = design::build(&resolved).map_err(|e| format!("“{}”: {e}", self.name))?;
+        for part in &mut parts {
+            transform(part, self.position, self.rotation);
+            part.owner = self.id;
+        }
+        let mut boxes: Vec<Bounds> = parts
+            .iter()
+            .map(|p| (p.origin, add(p.origin, p.size)))
+            .collect();
+        for (f, frame) in design::furniture(&resolved) {
+            let world = transform_frame(frame, self.position, self.rotation);
+            boxes.push(furniture_box(&f, &world));
+        }
+        Ok(union(boxes.into_iter()))
     }
 
     /// Materials this instance can use for component overrides (the snapshot's copies).
@@ -537,13 +547,36 @@ impl Assembly {
         any.then_some((lo, hi))
     }
 
-    /// Bounding box of everything in the project.
+    /// Bounding box of everything in the project, including the 3D components placed as instances.
     pub fn bounds(&self) -> Result<Option<Bounds>, String> {
-        Ok(union(
-            self.parts()?
-                .iter()
-                .map(|p| (p.origin, add(p.origin, p.size))),
-        ))
+        let mut boxes: Vec<Bounds> = self
+            .parts()?
+            .iter()
+            .map(|p| (p.origin, add(p.origin, p.size)))
+            .collect();
+        for i in &self.instances {
+            if let Some(b) = i.bounds()? {
+                boxes.push(b);
+            }
+        }
+        Ok(union(boxes.into_iter()))
+    }
+
+    /// 3D hardware and component models of the visible instances in project coordinates.
+    pub fn furniture(&self) -> Vec<(u32, design::Furniture, Frame)> {
+        let mut out = Vec::new();
+        for i in &self.instances {
+            if !i.visible {
+                continue;
+            }
+            let Ok(resolved) = i.resolved() else {
+                continue;
+            };
+            for (f, frame) in design::furniture(&resolved) {
+                out.push((i.id, f, transform_frame(frame, i.position, i.rotation)));
+            }
+        }
+        out
     }
 
     /// Compares each embedded snapshot with its source file.
@@ -704,6 +737,25 @@ impl Assembly {
                 null: false,
                 frame,
             }));
+        }
+        for i in &self.instances {
+            if !i.visible {
+                continue;
+            }
+            let resolved = i.resolved()?;
+            for (f, frame) in design::furniture(&resolved) {
+                let id = p.next_id();
+                p.objects.push(design::Object::Furniture(design::Furniture {
+                    id,
+                    name: f.name,
+                    kind: f.kind,
+                    source: f.source,
+                    frame: transform_frame(frame, i.position, i.rotation),
+                    holes: f.holes,
+                    lo: f.lo,
+                    hi: f.hi,
+                }));
+            }
         }
         design::build(&p)?;
         Ok(p)
@@ -1348,6 +1400,35 @@ fn transform(part: &mut Part, origin: [f64; 3], degrees: f64) {
     part.reposition();
 }
 
+/// Moves and rotates a furniture frame around Y, matching the instance transform.
+fn transform_frame(frame: Frame, origin: [f64; 3], degrees: f64) -> Frame {
+    let a = degrees.to_radians();
+    let (s, c) = (a.sin(), a.cos());
+    let rot = |v: [f64; 3]| [v[0] * c + v[2] * s, v[1], -v[0] * s + v[2] * c];
+    Frame {
+        origin: add(rot(frame.origin), origin),
+        x: rot(frame.x),
+        y: rot(frame.y),
+        z: rot(frame.z),
+    }
+}
+
+/// Axis-aligned box of a furniture model placed with its frame.
+fn furniture_box(f: &design::Furniture, frame: &Frame) -> Bounds {
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    for i in 0..8 {
+        let local: [f64; 3] =
+            std::array::from_fn(|k| if i >> k & 1 == 0 { f.lo[k] } else { f.hi[k] });
+        let p = frame.apply(local);
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    (lo, hi)
+}
+
 /// Runs a project command with JSON parameters. Every adapter uses this entry point.
 pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, String> {
     match command {
@@ -1412,6 +1493,48 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                 )?;
             }
             let position = p.instance(id)?.position;
+            Ok(json!({"id": id, "position": position}))
+        }
+        "component.add" => {
+            let name = args
+                .get("name")
+                .and_then(Value::as_str)
+                .ok_or("name is required")?;
+            let component = design::components::load()
+                .into_iter()
+                .find(|c| c.name == name)
+                .ok_or_else(|| format!("no component “{name}” in the library"))?;
+            let path = design::components::model_path(&component)
+                .ok_or("no config directory for components")?;
+            let model = crate::library::read(&path)?;
+            let position = vec3(args.get("position")).unwrap_or([0.0; 3]);
+            let rotation = args.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
+            let mut snapshot = Project::new(&component.name);
+            snapshot.ensure_uid();
+            let fid = snapshot.next_id();
+            snapshot
+                .objects
+                .push(design::Object::Furniture(design::Furniture {
+                    id: fid,
+                    name: component.name.clone(),
+                    kind: if component.category.is_empty() {
+                        crate::i18n::t("Component")
+                    } else {
+                        component.category.clone()
+                    },
+                    source: path.display().to_string(),
+                    frame: Frame::IDENTITY,
+                    holes: Vec::new(),
+                    lo: model.lo,
+                    hi: model.hi,
+                }));
+            let id = p.add_snapshot(
+                snapshot,
+                Source::default(),
+                Some(&component.name),
+                position,
+                rotation,
+            );
             Ok(json!({"id": id, "position": position}))
         }
         "instance.set" => {
@@ -2577,6 +2700,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (
         "instance.set",
         "{id, name?, position?, rotation?, cabinet?, width?, height?, depth?, material?, door_material?, back_material?, edge?} — instance overrides; null clears one",
+    ),
+    (
+        "component.add",
+        "{name, position?: [x,y,z], rotation?: degrees} → {id} — place a 3D component from the global component library in the room as an instance",
     ),
     ("instance.reset", "{id} — drop every override"),
     (
@@ -4264,5 +4391,58 @@ mod add_tests {
             "the override applies to the placed instance only"
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn component_instance_carries_furniture_bounds_and_export() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/appliances/microwave.glb");
+        if !src.is_file() {
+            return;
+        }
+        let name = "Assembly microwave test";
+        let _ = design::components::remove(name);
+        design::components::import(&src, Some(name), Some("Microwave")).unwrap();
+        let mut a = Assembly::new("Kitchen", "");
+        let out = execute(
+            &mut a,
+            "component.add",
+            &json!({"name": name, "position": [100.0, 0.0, 300.0], "rotation": 90.0}),
+        )
+        .unwrap();
+        let id = out["id"].as_u64().unwrap() as u32;
+        let (lo, hi) = a.instance(id).unwrap().bounds().unwrap().unwrap();
+        assert!(
+            lo[0] < 100.0 && hi[0] > 100.0,
+            "placed around X: {lo:?} {hi:?}"
+        );
+        assert!(lo[1].abs() < 1e-6, "on the floor: {lo:?}");
+        assert!(
+            lo[2] < 300.0 && hi[2] > 300.0,
+            "placed around Z: {lo:?} {hi:?}"
+        );
+        let furniture = a.furniture();
+        assert!(
+            furniture
+                .iter()
+                .any(|(owner, f, _)| *owner == id && f.name == name)
+        );
+        let copied = a.to_part_project("Copy").unwrap();
+        assert!(
+            design::furniture(&copied)
+                .iter()
+                .any(|(f, _)| f.name == name)
+        );
+        let scene = crate::scene_export::Scene::from_assembly(&a).unwrap();
+        assert!(scene.nodes.iter().any(|n| !n.hardware.is_empty()));
+        let budget = a.budget().unwrap();
+        assert!(
+            budget
+                .rows
+                .iter()
+                .any(|r| r.kind == crate::budget::Kind::Hardware && r.name == name),
+            "the component appears in the estimate"
+        );
+        let _ = design::components::remove(name);
     }
 }

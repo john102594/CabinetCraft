@@ -12,6 +12,7 @@ mod blender_ui;
 mod blood_ui;
 mod catalog;
 mod chrome;
+mod components_ui;
 mod connect;
 mod dimension;
 mod docs;
@@ -1587,6 +1588,9 @@ struct App {
     problems: Option<Vec<design::analysis::Problem>>,
     /// Reusable profile library dialogs (save as profile, browse profiles).
     profiles_ui: profiles::State,
+    /// "3D components" library window is open and its selected component name.
+    components_open: bool,
+    components_sel: Option<String>,
     /// The running Bazis script and its windows.
     script: Option<ScriptWin>,
     /// Texture folder (like "File paths → Textures" in Bazis).
@@ -1824,6 +1828,8 @@ impl Default for App {
             script: None,
             problems: None,
             profiles_ui: profiles::State::default(),
+            components_open: false,
+            components_sel: None,
             furniture_sel: None,
             object_sel: None,
             menu_point: None,
@@ -3585,6 +3591,7 @@ impl eframe::App for App {
         self.methods_window(&ctx);
         self.method_update_window(&ctx);
         self.catalog_windows(&ctx);
+        self.components_window(&ctx);
         let profile_cmds = self.profiles_ui.windows(&ctx);
         for (cmd, value) in profile_cmds {
             self.exec(cmd, value);
@@ -4789,7 +4796,17 @@ impl App {
             .find(|(n, _)| *n == f.name)
             .map_or(0, |x| x.1);
         let mut cmds: Cmds = Vec::new();
-        ui.heading(crate::i18n::t(format!("Hardware “{}”", f.name)));
+        let is_component = std::path::Path::new(&f.source)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .is_some_and(|e| matches!(e.as_str(), "glb" | "gltf" | "obj"));
+        let heading = if is_component {
+            crate::i18n::t(format!("Component “{}”", f.name))
+        } else {
+            crate::i18n::t(format!("Hardware “{}”", f.name))
+        };
+        ui.heading(heading);
         editors::props(ui, "furn", |ui| {
             editors::caption(ui, "Type");
             editors::value_box(
@@ -4797,7 +4814,7 @@ impl App {
                 if f.kind.is_empty() {
                     "—".to_string()
                 } else {
-                    f.kind.clone()
+                    crate::i18n::t(&f.kind)
                 },
             );
             ui.end_row();
@@ -4841,7 +4858,14 @@ impl App {
                 cmds.push(("object.rotate", json!({ "ids": [id], "axis": axis.to_string(), "angle": *angle, "center": fr.origin })));
             }
         });
-        if ui.button(crate::i18n::t("Delete hardware")).clicked() {
+        if ui
+            .button(crate::i18n::t(if is_component {
+                "Delete component"
+            } else {
+                "Delete hardware"
+            }))
+            .clicked()
+        {
             cmds.push(("object.remove", json!({ "ids": [id] })));
             self.furniture_sel = None;
         }

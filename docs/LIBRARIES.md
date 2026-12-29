@@ -160,6 +160,16 @@ In the project panel, each material and edge card has **Save to library** (`*.pu
 (`*.use` again) and, when the project copy differs, a **library copy differs** badge. New projects can start
 seeded from the library, so the first cabinet does not begin with an empty material list.
 
+## 3D components
+
+**Libraries > 3D components…** edits the global component library for appliances and other 3D models:
+GLB, self-contained glTF and OBJ files are imported with **Import 3D model…**, copied to
+~/.config/cabinetcraft/components/ and listed in components.json with their category and bounding box in
+millimetres. **Import examples** loads the CC0 samples under examples/appliances (refrigerator, microwave,
+oven, dishwasher). **Place in document** adds the selected component to the open part (as a furniture object) or
+project (as a placed room instance); components are drawn in 3D and renders and appear in the estimate, but never
+in the cut list. Formats such as 3DS or FBX are converted to GLB first (for example with Blender).
+
 ## Hardware
 
 Hinges, drawer runners and handles follow the same pattern in `hardware.json`: the catalogue is global to

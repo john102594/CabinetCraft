@@ -1794,3 +1794,26 @@ The panel to dimension must be a free panel or one added into an opening	El pane
 Pick another part as the reference	Elegí otra pieza como referencia
 The dimension value must be a finite number	El valor de la cota debe ser un número finito
 Could not apply the dimension	No se pudo aplicar la cota
+3D components…	Componentes 3D…
+3D components	Componentes 3D
+Appliances and other 3D component models: import GLB/glTF/OBJ and place them in a part or project	Electrodomésticos y otros componentes 3D: importá GLB/glTF/OBJ y colocalos en una pieza o proyecto
+Import GLB, glTF or OBJ models of appliances and other components; the files are copied into the global component library.	Importá modelos GLB, glTF u OBJ de electrodomésticos y otros componentes; los archivos se copian a la biblioteca global de componentes.
+Import 3D model…	Importar modelo 3D…
+3D models (GLB, glTF, OBJ)	Modelos 3D (GLB, glTF, OBJ)
+Import examples	Importar ejemplos
+Load the CC0 appliance samples bundled with CabinetCraft	Cargar los electrodomésticos de ejemplo CC0 incluidos con CabinetCraft
+No components yet: import a GLB/glTF/OBJ model or the bundled examples.	Todavía no hay componentes: importá un modelo GLB/glTF/OBJ o los ejemplos incluidos.
+Place in document	Colocar en el documento
+Open a part or project to place a component	Abrí una pieza o proyecto para colocar un componente
+Delete component	Eliminar componente
+Remove the component from the global library	Quitar el componente de la biblioteca global
+Component “{}”	Componente “{}”
+Component: {}	Componente: {}
+Refrigerator	Nevera
+Oven	Horno
+Microwave	Microondas
+Dishwasher	Lavavajillas
+Stove	Estufa
+Washing machine	Lavadora
+Other	Otro
+Component	Componente

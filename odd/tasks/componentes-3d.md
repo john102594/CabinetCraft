@@ -1,0 +1,23 @@
+# Componentes 3D (electrodomésticos)
+
+Objetivo: importar modelos 3D de electrodomésticos y componentes (horno, microondas, nevera, estufa, lavavajillas) a una biblioteca global y colocarlos en una pieza (.cabprt) o proyecto/ensamblaje (.cabprj). Rama: feat/appliance-3d.
+
+## Specs
+
+**S1 — Formatos e importación.** Leer GLB y glTF 2.0 con mallas, nodos con traslación/rotación/escala y buffers embebidos/datos, además de OBJ; convertir a mm con Y arriba. Importar copia el archivo a ~/.config/cabinetcraft/components/ con nombre, categoría y caja lo/hi en components.json. Formatos como 3DS/FBX se convierten a GLB.
+
+**S2 — Biblioteca y GUI.** Bibliotecas → **Componentes 3D…** lista, importa, elimina y coloca componentes; **Importar ejemplos** carga las muestras CC0 descargadas en examples/appliances (nevera, microondas, horno, lavavajillas). En una pieza se agrega como objeto de mobiliario; en un proyecto como instancia colocada en la sala; se dibuja en el viewport y en los renders, cuenta en el presupuesto y no entra en el despiece.
+
+**S3 — Comandos y pruebas.** component.list/import/remove/add; en proyecto component.add; pruebas de parseo GLB/OBJ, biblioteca, pieza y ensamblaje; docs/ayuda actualizados; fmt/clippy/tests verdes.
+
+## Tasks
+
+| T1 | S1 | inline | hecho | model3d.rs, library::read, biblioteca design/components.rs |
+| T2 | S2 | inline | hecho | Ventana Bibliotecas → Componentes 3D y colocación en pieza/ensamblaje |
+| T3 | S3 | inline | hecho | Comandos, docs, muestras CC0 y tests |
+
+## Log
+
+L1 (2026-12-28): «quiero poder agregar 3ds de componentes como horno, microondas, nevera, estufa, lavavajillas al proyecto o ensamblaje como lo hacemos?» y «Que formatos son los mas comunes que se consiguen en Internet de este tipo de elementos por ejemplo una nevera dos puertas LG mira y descarga algunos elementos e implementa la feature en una nueva rama».
+
+L2 (2026-12-28): formatos más comunes relevados: GLB/glTF (web/AR, PBR embebido), FBX (intercambio/3ds Max), OBJ (universal), 3DS (librerías antiguas de muebles), STL/STEP (impresión/CAD). Se descargaron 4 muestras CC0 de Grab3D (nevera dos puertas, microondas, horno, lavavajillas) a examples/appliances/ con SOURCES.md y LICENSE-CC0.txt. Implementado lector GLB/glTF/OBJ, biblioteca global de componentes, comandos, ventana GUI, colocación en pieza y ensamblaje (instancia con snapshot de mobiliario), viewport/plan/bounds y exportación por la cadena existente de mobiliario.

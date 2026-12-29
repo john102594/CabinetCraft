@@ -128,6 +128,22 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "{name} — delete a profile from the global library",
     ),
     (
+        "component.list",
+        "— the global 3D component library (appliances and other models)",
+    ),
+    (
+        "component.import",
+        "{path, name?, category?} — import a GLB, self-contained glTF or OBJ model into the global library, copying the file next to components.json",
+    ),
+    (
+        "component.remove",
+        "{name} — delete a component from the global library",
+    ),
+    (
+        "component.add",
+        "{name, position?: [x,y,z]} → {id} — place a library component in the project; the model's bounding-box minimum corner lands at position",
+    ),
+    (
         "method.default",
         "{name | null} — the method new cabinets and corner units use when none is chosen (null clears the mark; without one, a method named “Standard”/“Estándar” is used)",
     ),
@@ -374,7 +390,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "furniture.add",
-        "{path: a .fr3d file, position?: [x,y,z] min corner of the box, name?} → {id}. A hardware model: its holes go into the panels it touches; move it with object.move/rotate",
+        "{path: a .fr3d, GLB, glTF or OBJ model, position?: [x,y,z] min corner of the box, name?} → {id}. A hardware or 3D component model: its holes go into the panels it touches; move it with object.move/rotate",
     ),
     (
         "fastener.def",
@@ -1001,6 +1017,58 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let name = s(p, "name")?;
             let list = super::profiles::remove(name)?;
             return Ok(json!({ "profiles": list }));
+        }
+        "component.list" => {
+            return Ok(json!({ "components": super::components::load() }));
+        }
+        "component.import" => {
+            let path = s(p, "path")?;
+            let name = p.get("name").and_then(Value::as_str);
+            let category = p.get("category").and_then(Value::as_str);
+            let (component, list) =
+                super::components::import(std::path::Path::new(path), name, category)?;
+            return Ok(json!({ "component": component, "components": list }));
+        }
+        "component.remove" => {
+            let name = s(p, "name")?;
+            let list = super::components::remove(name)?;
+            return Ok(json!({ "components": list }));
+        }
+        "component.add" => {
+            let name = s(p, "name")?;
+            let component = super::components::load()
+                .into_iter()
+                .find(|c| c.name == name)
+                .ok_or_else(|| format!("no component “{name}” in the library"))?;
+            let path = super::components::model_path(&component)
+                .ok_or("no config directory for components")?;
+            let model = crate::library::read(&path)?;
+            let position: [f64; 3] = match p.get("position") {
+                None | Some(Value::Null) => [0.0; 3],
+                Some(v) => {
+                    serde_json::from_value(v.clone()).map_err(|e| format!("position: {e}"))?
+                }
+            };
+            let origin = std::array::from_fn(|k| position[k] - model.lo[k]);
+            let id = pr.next_id();
+            pr.objects.push(Object::Furniture(Furniture {
+                id,
+                name: component.name.clone(),
+                kind: if component.category.is_empty() {
+                    crate::i18n::t("Component")
+                } else {
+                    component.category.clone()
+                },
+                source: path.display().to_string(),
+                frame: Frame {
+                    origin,
+                    ..Frame::IDENTITY
+                },
+                holes: Vec::new(),
+                lo: model.lo,
+                hi: model.hi,
+            }));
+            return Ok(json!({ "id": id }));
         }
         "method.list" => {
             return Ok(json!({

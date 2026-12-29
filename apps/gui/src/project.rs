@@ -46,6 +46,15 @@ fn edit_done(r: &egui::Response) -> bool {
     r.drag_stopped() || (r.changed() && !r.dragged())
 }
 
+/// Whether a furniture source is a 3D component model (GLB/glTF/OBJ) rather than Bazis hardware.
+fn is_component_model(source: &str) -> bool {
+    std::path::Path::new(source)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .is_some_and(|e| matches!(e.as_str(), "glb" | "gltf" | "obj"))
+}
+
 /// New position for an instance dragged in 3D: the floor axes snap to the 10 mm grid used by the
 /// plan, the height follows a height drag and is kept otherwise (the viewport moves one axis).
 fn dragged_position(position: [f64; 3], delta: [f64; 3], snap: bool) -> [f64; 3] {
@@ -176,6 +185,8 @@ pub struct State {
     /// Why the wireframe preview could not be built.
     wire_error: Option<String>,
     parts: Vec<Part>,
+    /// Loaded furniture/component meshes by source path (read once).
+    meshes: std::collections::HashMap<String, std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>>,
     revision: u64,
     viewport: crate::viewport::Viewport,
     join_to: Option<u32>,
@@ -242,6 +253,7 @@ impl State {
             wire: None,
             wire_error: None,
             parts: Vec::new(),
+            meshes: std::collections::HashMap::new(),
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
             join_to: None,
@@ -397,7 +409,11 @@ impl State {
     }
 
     /// Runs a project command and returns what it answered, for the commands that create ids.
-    fn exec_value(&mut self, cmd: &str, args: serde_json::Value) -> Option<serde_json::Value> {
+    pub(crate) fn exec_value(
+        &mut self,
+        cmd: &str,
+        args: serde_json::Value,
+    ) -> Option<serde_json::Value> {
         let before = self.doc.clone();
         match assembly::execute(&mut self.doc, cmd, &args) {
             Ok(value) => {
@@ -494,17 +510,9 @@ impl State {
         self.revision += 1;
         self.plan.clear();
         for i in &self.doc.instances {
-            let mine: Vec<&Part> = self.parts.iter().filter(|p| p.owner == i.id).collect();
-            if mine.is_empty() {
+            let Ok(Some((lo, hi))) = i.bounds() else {
                 continue;
-            }
-            let lo: [f64; 3] =
-                std::array::from_fn(|k| mine.iter().map(|p| p.origin[k]).fold(f64::MAX, f64::min));
-            let hi: [f64; 3] = std::array::from_fn(|k| {
-                mine.iter()
-                    .map(|p| p.origin[k] + p.size[k])
-                    .fold(f64::MIN, f64::max)
-            });
+            };
             self.plan.push(PlanItem {
                 id: i.id,
                 lo: [lo[0], lo[2]],
@@ -528,6 +536,51 @@ impl State {
         {
             self.join_to = self.doc.instances.first().map(|i| i.id);
         }
+    }
+
+    /// 3D hardware and component views for the project viewport, with their meshes loaded once.
+    fn furniture_views(&mut self) -> Vec<crate::viewport::FurnView> {
+        let list = self.doc.furniture();
+        list.into_iter()
+            .filter(|(_, f, _)| is_component_model(&f.source))
+            .map(|(owner, f, frame)| {
+                let mesh = if let Some(m) = self.meshes.get(&f.source) {
+                    m.clone()
+                } else {
+                    let mesh = cabinetcraft_core::library::read(std::path::Path::new(&f.source))
+                        .map(|m| m.mesh)
+                        .unwrap_or_default();
+                    let mesh = std::sync::Arc::new(mesh);
+                    self.meshes.insert(f.source.clone(), mesh.clone());
+                    mesh
+                };
+                crate::viewport::FurnView {
+                    id: owner,
+                    frame,
+                    lo: f.lo,
+                    hi: f.hi,
+                    selected: self.selected == Some(owner) || self.selected_more.contains(&owner),
+                    mesh,
+                }
+            })
+            .collect()
+    }
+
+    /// Places a library component in the room, next to the current bounds, and selects it.
+    pub(crate) fn place_component(&mut self, name: &str) -> Option<u32> {
+        let position = self
+            .doc
+            .bounds()
+            .ok()
+            .flatten()
+            .map_or([0.0; 3], |(_, hi)| [hi[0] + 100.0, 0.0, 0.0]);
+        let value = self.exec_value(
+            "component.add",
+            serde_json::json!({"name": name, "position": position}),
+        )?;
+        let id = value.get("id").and_then(serde_json::Value::as_u64)? as u32;
+        self.select(Some(id));
+        Some(id)
     }
 
     fn shift_plan(&mut self, id: u32, delta: Vec2) {
@@ -728,6 +781,8 @@ impl State {
                         .selected
                         .and_then(|id| self.plan.iter().find(|p| p.id == id))
                         .map(|p| (p.lo3, p.hi3));
+                    self.viewport.furniture = self.furniture_views();
+                    self.viewport.selected_furniture = self.selection();
                     let (click, _) = self.viewport.show(
                         ui,
                         frame,
@@ -745,6 +800,15 @@ impl State {
                                     self.toggle_selection(owner);
                                 } else {
                                     self.select(Some(owner));
+                                }
+                            }
+                        }
+                        crate::viewport::Click::Furniture(id, _) => {
+                            if self.doc.instance(id).is_ok() {
+                                if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                                    self.toggle_selection(id);
+                                } else {
+                                    self.select(Some(id));
                                 }
                             }
                         }

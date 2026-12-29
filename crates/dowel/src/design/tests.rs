@@ -4096,6 +4096,64 @@ fn percent_dimension_follows_the_reference_size() {
     assert!((p.origin[1] - (left.origin[1] + 123.0)).abs() < 1e-6);
 }
 
+/// Importing a 3D component into the library and placing it adds a furniture object with the
+/// model bounds and source path; the library entry can be removed again.
+#[test]
+fn component_library_import_and_place_in_part() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples/appliances/microwave.glb");
+    if !src.is_file() {
+        return;
+    }
+    let mut s = Session::new(Project::new("Components"));
+    let name = "Test microwave";
+    let _ = s.execute("component.remove", &json!({"name": name}));
+    let imported = s
+        .execute(
+            "component.import",
+            &json!({"path": src, "name": name, "category": "Microwave"}),
+        )
+        .unwrap();
+    assert_eq!(imported["component"]["category"], json!("Microwave"));
+    let width = imported["component"]["hi"][0].as_f64().unwrap()
+        - imported["component"]["lo"][0].as_f64().unwrap();
+    assert!(width > 400.0, "width: {width}");
+    let placed = s
+        .execute(
+            "component.add",
+            &json!({"name": name, "position": [100.0, 0.0, 200.0]}),
+        )
+        .unwrap();
+    let id = placed["id"].as_u64().unwrap() as u32;
+    let list = crate::design::furniture(&s.project);
+    let (f, fr) = list
+        .iter()
+        .find(|(f, _)| f.id == id)
+        .expect("the component is a furniture object");
+    assert_eq!(f.name, name);
+    assert_eq!(f.kind, "Microwave");
+    assert!(
+        fr.origin[1].abs() < 1e-6,
+        "bottom at position: {:?}",
+        fr.origin
+    );
+    assert!(
+        crate::library::read(std::path::Path::new(&f.source)).is_ok(),
+        "the library file exists: {}",
+        f.source
+    );
+    let removed = s
+        .execute("component.remove", &json!({"name": name}))
+        .unwrap();
+    assert!(
+        removed["components"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|c| c["name"] != json!(name))
+    );
+}
+
 /// Driving dimensions by axis set one panel edge from another part edge, update the distance and
 /// remove the constraint; a new dimension without offset keeps the current position.
 #[test]
