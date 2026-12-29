@@ -32,7 +32,6 @@ impl Modify {
 
 /// What was picked in the palette this frame.
 enum Pick {
-    Add(&'static str),
     Fill(&'static str),
     Modify(Modify),
     Menu(MenuAct),
@@ -94,17 +93,6 @@ impl App {
                                 "First add a material in the “Libraries” menu — modules need it.",
                             ),
                         );
-                    }
-                    ui.separator();
-                    // Modules
-                    if bar_button(
-                        ui,
-                        can_add,
-                        Icon::PanelFree,
-                        "Free panel by two corners: click a corner, then the opposite one; its thickness is the material's",
-                        self.drawing.is_some(),
-                    ) {
-                        pick = Some(Pick::Add("panel"));
                     }
                     ui.separator();
                     // Panels and fronts into an opening
@@ -238,27 +226,18 @@ impl App {
                     }
                 });
                 match pick {
-                    Some(Pick::Add("panel")) => self.toggle_draw(),
-                    Some(Pick::Add(kind)) => self.add_object(kind),
                     Some(Pick::Fill(plane)) => self.toggle_fill(plane),
                     Some(Pick::Modify(m)) => {
                         self.fill = None;
                         self.fastening = false;
                         self.ruler = None;
                         self.guiding = None;
-                        self.drawing = None;
                         self.modify = (self.modify != Some(m)).then_some(m);
                     }
                     Some(Pick::Menu(a)) => self.menu_apply(a),
                     Some(Pick::Library) => self.show_pane(Pane::Library),
                     Some(Pick::Fasteners) => {
-                        (
-                            self.fill,
-                            self.modify,
-                            self.ruler,
-                            self.guiding,
-                            self.drawing,
-                        ) = (None, None, None, None, None);
+                        (self.fill, self.modify, self.ruler, self.guiding) = (None, None, None, None);
                         self.fastening = !self.fastening;
                     }
                     Some(Pick::Analyze) => self.analyze(),
@@ -271,14 +250,12 @@ impl App {
 
     /// Whether the active tool has a configuration panel of its own.
     pub(crate) fn tool_config_active(&self) -> bool {
-        self.drawing.is_some() || self.fill.is_some() || self.modify.is_some() || self.fastening
+        self.fill.is_some() || self.modify.is_some() || self.fastening
     }
 
     /// Body of the left-sidebar configuration panel for the active tool.
     pub(crate) fn tool_config_ui(&mut self, ui: &mut egui::Ui) {
-        if self.drawing.is_some() {
-            self.draw_params(ui);
-        } else if self.fill.is_some() {
+        if self.fill.is_some() {
             self.fill_params(ui);
         } else if self.modify.is_some() {
             self.modify_params(ui);
@@ -289,13 +266,7 @@ impl App {
 
     /// The ruler on or off; the other tools step aside.
     pub(crate) fn toggle_ruler(&mut self) {
-        (
-            self.fill,
-            self.modify,
-            self.fastening,
-            self.guiding,
-            self.drawing,
-        ) = (None, None, false, None, None);
+        (self.fill, self.modify, self.fastening, self.guiding) = (None, None, false, None);
         self.ruler = if self.ruler.is_some() {
             None
         } else {
@@ -305,13 +276,7 @@ impl App {
 
     /// The guide line tool on or off (in the front view, where it is clicked); the other tools step aside.
     pub(crate) fn toggle_guides(&mut self) {
-        (
-            self.fill,
-            self.modify,
-            self.fastening,
-            self.ruler,
-            self.drawing,
-        ) = (None, None, false, None, None);
+        (self.fill, self.modify, self.fastening, self.ruler) = (None, None, false, None);
         self.guiding = if self.guiding.is_some() || self.session.is_none() {
             None
         } else {
@@ -346,19 +311,14 @@ impl App {
         }
     }
 
-    /// Material for a new object: the last one used, the project's first, or the library's first — copied into
-    /// the project, because panels and modules only name project entries.
+    /// Material for a new object: the project's first, or the library's first — copied into the project,
+    /// because panels and modules only name project entries.
     fn default_material(&mut self) -> Option<String> {
-        let (last, first) = {
-            let Some(s) = &self.session else { return None };
-            let project = &s.project;
-            let last = self
-                .draw_material
-                .clone()
-                .filter(|m| project.materials.iter().any(|x| &x.name == m));
-            (last, project.materials.first().map(|m| m.name.clone()))
-        };
-        if let Some(name) = last.or(first) {
+        let first = self
+            .session
+            .as_ref()
+            .and_then(|s| s.project.materials.first().map(|m| m.name.clone()));
+        if let Some(name) = first {
             return Some(name);
         }
         let name = design::catalog::load_materials()
@@ -417,9 +377,38 @@ impl App {
         }
     }
 
+    /// Default configuration for adding a piece directly into an opening (right-click menu).
+    pub(crate) fn default_fill_tool(&mut self, plane: &'static str) -> Option<FillTool> {
+        let material = self.default_material()?;
+        let edge = self.default_edge();
+        Some(FillTool {
+            plane,
+            material,
+            gaps: [0.0; 4],
+            exact: false,
+            reference: if plane == "front" {
+                design::fill::FillReference::Front
+            } else {
+                design::fill::FillReference::Cabinet
+            },
+            value: 0.0,
+            width: 0.0,
+            height: 0.0,
+            percent: false,
+            count: 1,
+            typed: String::new(),
+            door_system: DoorSystem::Hinged,
+            door_leaves: DoorLeaves::Single,
+            door_mount: DoorMount::Overlay,
+            edge,
+            gap: 2.0,
+            mount: "overlay",
+            drawer_count: 3,
+        })
+    }
+
     /// Toggle the "into opening" tool and show the front view, where it is clicked.
     pub(crate) fn toggle_fill(&mut self, plane: &'static str) {
-        self.drawing = None;
         self.modify = None;
         self.fastening = false;
         self.ruler = None;
@@ -501,71 +490,6 @@ impl App {
         self.show_3d_front(false);
     }
 
-    /// The panel tool on or off: the other tools step aside; the material is the last one used or the first one.
-    pub(crate) fn toggle_draw(&mut self) {
-        (
-            self.fill,
-            self.modify,
-            self.fastening,
-            self.ruler,
-            self.guiding,
-        ) = (None, None, false, None, None);
-        self.drawing = if self.drawing.is_some() {
-            None
-        } else {
-            self.default_material()
-        };
-        if self.drawing.is_some() {
-            self.show_3d_front(true);
-        }
-    }
-
-    /// The panel tool's form: the material (its thickness is the panel's).
-    fn draw_params(&mut self, ui: &mut egui::Ui) {
-        let Some(s) = &self.session else { return };
-        let project = &s.project;
-        let mut import = None;
-        ui.strong(crate::i18n::t("Panel by two corners"));
-        crate::editors::props(ui, "draw_params", |ui| {
-            crate::editors::caption(ui, "Material");
-            if let Some(p) = crate::editors::choose_material(
-                ui,
-                "draw_mat",
-                self.drawing.as_deref(),
-                project,
-                false,
-            ) {
-                if p.import {
-                    import = p.name.clone();
-                }
-                self.drawing = p.name;
-            }
-            ui.end_row();
-        });
-        // The panel is drawn by a later click: a library entry has to be in the project by then.
-        if let Some(name) = import {
-            self.exec("material.use", json!({ "name": name }));
-        }
-        ui.weak(crate::i18n::t("Click a corner, then the opposite one; corners of parts attract the mouse. Right click or Esc — cancel."));
-    }
-
-    /// The panel tool drew a rectangle: the panel is added, selected, and the tool is done.
-    pub(crate) fn draw_at(&mut self, plane: &str, size: [f64; 2], position: [f64; 3]) {
-        let Some(material) = self.drawing.take() else {
-            return;
-        };
-        self.draw_material = Some(material.clone());
-        if let Some(id) = self
-            .exec_ret(
-                "panel.add",
-                json!({ "material": material, "plane": plane, "size": size, "position": position }),
-            )
-            .and_then(|v| v.get("id").and_then(Value::as_u64))
-        {
-            self.select_object(id as u32);
-        }
-    }
-
     /// The 3D view, turned to look from the front unless it already does (or, with `flat`, looks from the front, left
     /// or top); "4 views" already have a front one.
     pub(crate) fn show_3d_front(&mut self, flat: bool) {
@@ -581,6 +505,7 @@ impl App {
     }
 
     /// New module or panel with default dimensions; placed to the right of the modules and selected at once.
+    #[cfg(test)]
     pub(crate) fn add_object(&mut self, kind: &str) {
         // A part contains one cabinet (a corner unit is one too): the editor never adds a second one.
         if matches!(kind, "cabinet" | "wall" | "corner")

@@ -71,7 +71,9 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 
 Cabinets, corner units and countertops are **templates**: change the width and all parts are recalculated. To edit one part of a template (cut-out, fillet, own size), select it and press “Explode” — the template becomes a set of free panels.
 
-A free panel **is drawn by two corners**: the “Free panel” icon → 3D looks from the front, left or top → click the first corner, then the opposite one (part corners attract the mouse, otherwise whole millimetres). From the front it is a front panel, from the top a horizontal one, from the left a vertical one; its thickness is that of the material chosen below the palette. Right click or Esc cancels. A panel can be moved, rotated, copied as an array, mirrored. Its contour is edited in “Properties”: corner fillets and chamfers, cut-outs.
+**Right-click in the front view inside an opening** to add a Shelf, Partition, Front panel, Door or Drawers directly at that point. The piece is created in the opening under the cursor and selected; the usual fill-tool settings (material, edges) use the project defaults.
+
+Free panels come from exploded cabinets and imported Bazis models. Their contour is edited in “Properties”: corner fillets and chamfers, cut-outs. A panel can be moved, rotated, copied as an array, mirrored.
 
 ## Hardware and fasteners
 

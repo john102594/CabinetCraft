@@ -71,7 +71,9 @@ CabinetCraft diseña muebles de armario: armarios, cocinas, cómodas y estanter�
 
 Los muebles, muebles de esquina y encimeras son **plantillas**: cambia el ancho y todas las piezas se recalculan. Para editar una pieza de una plantilla (recorte, redondeo, tamaño propio), selecciónala y pulsa “Explotar” — la plantilla se convierte en un conjunto de paneles libres.
 
-Un panel libre **se dibuja con dos esquinas**: el icono “Panel libre” → la vista 3D mira desde el frontal, la izquierda o la superior → haz clic en la primera esquina y luego en la opuesta (las esquinas de las piezas atraen al ratón; si no, milímetros enteros). Desde el frontal es un panel frontal; desde la superior, uno horizontal; desde la izquierda, uno vertical; su espesor es el del material elegido debajo de la paleta. Clic derecho o Esc cancela. Un panel se puede mover, rotar, copiar como matriz y reflejar. Su contorno se edita en “Propiedades”: redondeos y chaflanes de esquina, recortes.
+**Clic derecho en la vista frontal dentro de un hueco** para añadir un Estante, Separador, Panel frontal, Puerta o Cajones directamente en ese punto. La pieza se crea en el hueco bajo el cursor y queda seleccionada; se usan los ajustes por defecto del proyecto (material, cantos).
+
+Los paneles libres provienen de muebles explotados y modelos Bazis importados. Su contorno se edita en “Propiedades”: redondeos y chaflanes de esquina, recortes. Un panel se puede mover, rotar, copiar como matriz y reflejar.
 
 ## Herrajes y fijaciones
 

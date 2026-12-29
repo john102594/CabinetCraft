@@ -1039,7 +1039,7 @@ fn free_name(base: &str, taken: &[&str]) -> String {
 }
 
 /// Right-click menu item (and the Delete key).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum MenuAct {
     Delete,
     Block,
@@ -1051,6 +1051,8 @@ enum MenuAct {
     SameMaterial,
     /// A guide line at an edge of the selection: axis and which side (false — the low one).
     Guide(usize, bool),
+    /// Add into the opening at a front-view point: plane (horizontal, vertical, front, door, drawers) and point in mm.
+    AddAt(&'static str, [f64; 2]),
 }
 
 /// Commands that delete one selected part. A tree panel goes with its contents; a template part
@@ -1510,6 +1512,7 @@ struct App {
     /// The "New material" and "New edge banding" forms are open (via the button).
     adding: (bool, bool),
     /// New panel: plane and contour dimensions.
+    #[cfg(test)]
     new_panel: (&'static str, f64, f64),
     /// "Panel into opening" mode in the front view: plane, material, gaps.
     fill: Option<FillTool>,
@@ -1586,6 +1589,8 @@ struct App {
     furniture_sel: Option<u32>,
     /// Cabinet, corner unit or countertop chosen by its row in the model tree.
     object_sel: Option<u32>,
+    /// Front-view point (mm) of the right-click that opened the context menu, when it is a viewport menu.
+    menu_point: Option<[f64; 2]>,
     /// Settings kept between launches (fastener folders, language).
     settings: settings::Settings,
     /// AI chat panel, connectors and per-document conversation memory.
@@ -1646,10 +1651,6 @@ struct App {
     guide_drag: Option<(usize, f64)>,
     /// The guide line in hand: caught on a part edge, it follows the mouse until a click.
     guide_place: Option<viewport::Placing>,
-    /// The panel tool is on, with this material: two clicks in a flat 3D view draw a panel.
-    drawing: Option<String>,
-    /// The material the panel tool used last.
-    draw_material: Option<String>,
     /// The "New cabinet" window is open.
     new_cabinet: Option<tools::NewCabinet>,
 }
@@ -1774,6 +1775,7 @@ impl Default for App {
             },
             new_edge: (crate::i18n::t("PVC 0.4"), 0.4, 19.0, false),
             adding: (false, false),
+            #[cfg(test)]
             new_panel: ("vertical", 560.0, 720.0),
             fill: None,
             modify: None,
@@ -1817,6 +1819,7 @@ impl Default for App {
             problems: None,
             furniture_sel: None,
             object_sel: None,
+            menu_point: None,
             meshes: Default::default(),
             settings,
             assistant: assistant::State::default(),
@@ -1843,8 +1846,6 @@ impl Default for App {
             guide_drag: None,
             guide_place: None,
             new_cabinet: None,
-            drawing: None,
-            draw_material: None,
             open: (false, 0.0),
             open_cache: None,
             views: [
@@ -3234,7 +3235,6 @@ impl eframe::App for App {
                 || self.fastening
                 || self.ruler.is_some()
                 || self.guiding.is_some()
-                || self.drawing.is_some()
             {
                 (
                     self.fill,
@@ -3243,8 +3243,7 @@ impl eframe::App for App {
                     self.ruler,
                     self.guiding,
                     self.guide_drag,
-                    self.drawing,
-                ) = (None, None, false, None, None, None, None);
+                ) = (None, None, false, None, None, None);
             } else {
                 self.menu_apply(MenuAct::Deselect);
             }
@@ -3505,7 +3504,6 @@ impl eframe::App for App {
             v.placing = self.guide_place.clone();
             v.fill = fill.clone();
             v.dims = dims.clone();
-            v.drawing = self.drawing.is_some();
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
@@ -4250,71 +4248,90 @@ impl App {
         let del = self.delete_targets();
         let ids = self.targets();
         let mut act = None;
-        if del.is_empty() {
+        let add_at = self.context_add_point();
+        if del.is_empty() && add_at.is_none() {
             ui.label(crate::i18n::t("Nothing selected"));
             return None;
         }
-        if ui
-            .add_enabled(
-                editable && !del.is_empty(),
-                egui::Button::new(crate::i18n::t(format!("Delete ({})", del.len())))
-                    .shortcut_text("Del"),
-            )
-            .clicked()
-        {
-            act = Some(MenuAct::Delete);
-        }
-        if ui
-            .add_enabled(
-                editable && !ids.is_empty(),
-                egui::Button::new(crate::i18n::t("Group into block")),
-            )
-            .clicked()
-        {
-            act = Some(MenuAct::Block);
-        }
-        let explodable = ids.iter().any(|&id| self.explode_cmd(id).is_some());
-        if ui.add_enabled(editable && explodable, egui::Button::new(crate::i18n::t("Explode"))).on_hover_text(crate::i18n::t("Block — contents to the project root; cabinet, corner unit, countertop — into separate panels")).clicked() {
+        if !del.is_empty() {
+            if ui
+                .add_enabled(
+                    editable && !del.is_empty(),
+                    egui::Button::new(crate::i18n::t(format!("Delete ({})", del.len())))
+                        .shortcut_text("Del"),
+                )
+                .clicked()
+            {
+                act = Some(MenuAct::Delete);
+            }
+            if ui
+                .add_enabled(
+                    editable && !ids.is_empty(),
+                    egui::Button::new(crate::i18n::t("Group into block")),
+                )
+                .clicked()
+            {
+                act = Some(MenuAct::Block);
+            }
+            let explodable = ids.iter().any(|&id| self.explode_cmd(id).is_some());
+            if ui.add_enabled(editable && explodable, egui::Button::new(crate::i18n::t("Explode"))).on_hover_text(crate::i18n::t("Block — contents to the project root; cabinet, corner unit, countertop — into separate panels")).clicked() {
             act = Some(MenuAct::Explode);
         }
-        ui.menu_button(crate::i18n::t("Guide line at the edge"), |ui| {
-            for (axis, high, label) in [
-                (0, false, "Left edge"),
-                (0, true, "Right edge"),
-                (1, false, "Bottom edge"),
-                (1, true, "Top edge"),
-                (2, false, "Back edge"),
-                (2, true, "Front edge"),
+            ui.menu_button(crate::i18n::t("Guide line at the edge"), |ui| {
+                for (axis, high, label) in [
+                    (0, false, "Left edge"),
+                    (0, true, "Right edge"),
+                    (1, false, "Bottom edge"),
+                    (1, true, "Top edge"),
+                    (2, false, "Back edge"),
+                    (2, true, "Front edge"),
+                ] {
+                    if ui
+                        .add_enabled(editable, egui::Button::new(crate::i18n::t(label)))
+                        .clicked()
+                    {
+                        act = Some(MenuAct::Guide(axis, high));
+                    }
+                }
+            });
+            ui.separator();
+            if ui
+                .add_enabled(
+                    self.selected().is_some(),
+                    egui::Button::new(crate::i18n::t("Comment with the chat…")),
+                )
+                .clicked()
+            {
+                act = Some(MenuAct::AskAi);
+            }
+            if ui
+                .button(crate::i18n::t("Select the same material"))
+                .on_hover_text(crate::i18n::t(
+                    "Every part made of the material of the clicked one",
+                ))
+                .clicked()
+            {
+                act = Some(MenuAct::SameMaterial);
+            }
+            if ui.button(crate::i18n::t("Clear selection")).clicked() {
+                act = Some(MenuAct::Deselect);
+            }
+        }
+        if let Some(at) = add_at {
+            if !del.is_empty() {
+                ui.separator();
+            }
+            for (plane, label) in [
+                ("horizontal", "Shelf into an opening"),
+                ("vertical", "Partition into an opening"),
+                ("front", "Front panel into an opening"),
+                ("door", "Door into an opening"),
+                ("drawers", "Drawers into an opening"),
             ] {
-                if ui
-                    .add_enabled(editable, egui::Button::new(crate::i18n::t(label)))
-                    .clicked()
-                {
-                    act = Some(MenuAct::Guide(axis, high));
+                if ui.button(crate::i18n::t(label)).clicked() {
+                    act = Some(MenuAct::AddAt(plane, at));
                 }
             }
-        });
-        ui.separator();
-        if ui
-            .add_enabled(
-                self.selected().is_some(),
-                egui::Button::new(crate::i18n::t("Comment with the chat…")),
-            )
-            .clicked()
-        {
-            act = Some(MenuAct::AskAi);
-        }
-        if ui
-            .button(crate::i18n::t("Select the same material"))
-            .on_hover_text(crate::i18n::t(
-                "Every part made of the material of the clicked one",
-            ))
-            .clicked()
-        {
-            act = Some(MenuAct::SameMaterial);
-        }
-        if ui.button(crate::i18n::t("Clear selection")).clicked() {
-            act = Some(MenuAct::Deselect);
         }
         if act.is_some() {
             ui.close();
@@ -4439,6 +4456,30 @@ impl App {
                 self.furniture_sel = None;
                 self.object_sel = None;
             }
+            MenuAct::AddAt(plane, at) => self.add_at(plane, at),
+        }
+    }
+
+    /// Front-view point of the open context menu when it lies in a cabinet or exploded block.
+    fn context_add_point(&self) -> Option<[f64; 2]> {
+        self.menu_point
+            .filter(|&at| self.cabinet_at(at).is_some() || self.block_at(at).is_some())
+    }
+
+    /// Adds a piece directly into the opening at the right-click point in the front view.
+    fn add_at(&mut self, plane: &'static str, at: [f64; 2]) {
+        if self.session.is_none() {
+            return;
+        }
+        let Some(tool) = self.default_fill_tool(plane) else {
+            return;
+        };
+        self.fill = Some(tool);
+        self.fill_at(at);
+        self.fill = None;
+        self.viewport.fill_hover = None;
+        for v in &mut self.views {
+            v.fill_hover = None;
         }
     }
 
@@ -6388,9 +6429,18 @@ impl App {
                 resp = None;
             }
             match c {
-                viewport::Click::Part(i) => self.select(Some(i)),
-                viewport::Click::Empty => self.select(None),
-                viewport::Click::Menu(hit) => self.menu_pick(hit),
+                viewport::Click::Part(i) => {
+                    self.menu_point = None;
+                    self.select(Some(i));
+                }
+                viewport::Click::Empty => {
+                    self.menu_point = None;
+                    self.select(None);
+                }
+                viewport::Click::Menu(hit, at) => {
+                    self.menu_point = at;
+                    self.menu_pick(hit);
+                }
                 viewport::Click::Point(p) => self.ruler_point(p, false),
                 viewport::Click::Frame(found, add) => {
                     // Ctrl+Shift adds to the selection, Shift alone replaces it.
@@ -6423,6 +6473,7 @@ impl App {
                     }
                 }
                 viewport::Click::Furniture(id, right) => {
+                    self.menu_point = None;
                     // A cabinet's leg carries the cabinet's id: the click selects the whole cabinet.
                     // Never as hardware: Delete would then remove the whole cabinet.
                     if self
@@ -6450,16 +6501,11 @@ impl App {
                     self.exec("guide.set", json!({ "index": i, "at": at }))
                 }
                 viewport::Click::ToolCancel => {
-                    (
-                        self.guiding,
-                        self.guide_drag,
-                        self.guide_place,
-                        self.fill,
-                        self.drawing,
-                    ) = (None, None, None, None, None)
+                    self.menu_point = None;
+                    (self.guiding, self.guide_drag, self.guide_place, self.fill) =
+                        (None, None, None, None)
                 }
                 viewport::Click::Fill(at) => self.fill_at(at),
-                viewport::Click::Draw(plane, size, position) => self.draw_at(plane, size, position),
                 viewport::Click::None => {}
             }
             if let Some(r) = resp {
@@ -7585,6 +7631,35 @@ mod tests {
         assert!(app.fill.is_some(), "the tool opens again only by the icon");
         app.toggle_fill("horizontal");
         assert!(app.fill.is_none(), "the icon closes it again");
+    }
+
+    /// Right-click in the front view adds the chosen piece directly at the clicked opening.
+    #[test]
+    fn context_add_at_inserts_into_the_clicked_opening() {
+        for plane in ["horizontal", "vertical", "front", "door", "drawers"] {
+            let mut app = crate::App::default();
+            app.exec(
+                "material.add",
+                json!({"name": "Chipboard 16", "thickness": 16}),
+            );
+            app.exec(
+                "cabinet.add",
+                json!({"width": 600, "height": 720, "depth": 500, "material": "Chipboard 16", "doors": 0}),
+            );
+            app.menu_point = Some([300.0, 360.0]);
+            assert!(app.context_add_point().is_some());
+            app.menu_point = Some([2000.0, 360.0]);
+            assert!(app.context_add_point().is_none());
+            let before = app.parts.as_ref().unwrap().len();
+            app.add_at(plane, [300.0, 360.0]);
+            let after = app.parts.as_ref().unwrap().len();
+            assert!(
+                after > before,
+                "{plane} added a piece into the opening ({before} → {after}), error: {:?}",
+                app.error
+            );
+            assert!(app.fill.is_none(), "{plane} leaves the fill tool off");
+        }
     }
 
     #[test]

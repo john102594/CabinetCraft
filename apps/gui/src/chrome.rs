@@ -400,13 +400,6 @@ impl App {
                         !s.project.materials.is_empty()
                             || !cabinetcraft_core::design::catalog::load_materials().is_empty()
                     });
-                if ui
-                    .add_enabled(can_add, egui::Button::new(crate::i18n::t("Free panel")))
-                    .clicked()
-                {
-                    self.toggle_draw();
-                }
-                ui.separator();
                 for (plane, label) in [
                     ("horizontal", "Shelf into an opening"),
                     ("vertical", "Partition into an opening"),

@@ -26,7 +26,6 @@ pub enum Icon {
     GrainH,
     GrainV,
     PanelF,
-    PanelFree,
     Door,
     Drawers,
     Furniture,
@@ -160,20 +159,6 @@ impl Pen<'_> {
         if plinth > 0.0 {
             self.l(x0, y1 - plinth, x1, y1 - plinth);
         }
-    }
-    /// Bar in axonometry: front face `w × h` at (x, y), depth `d` up and to the right.
-    fn boxy(&self, x: f32, y: f32, w: f32, h: f32, d: f32, c: Color32) {
-        self.rect(x, y, w, h, c);
-        self.poly(
-            &[(x, y), (x + d, y - d), (x + w + d, y - d), (x + w, y)],
-            false,
-            c,
-        );
-        self.poly(
-            &[(x + w + d, y - d), (x + w + d, y + h - d), (x + w, y + h)],
-            false,
-            c,
-        );
     }
 }
 
@@ -344,11 +329,6 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
                 _ => pen.fill_rect(6.0, 5.0, 12.0, 14.0, a.gamma_multiply(0.55)),
             }
             pen.dot(16.0, 16.0);
-        }
-        PanelFree => {
-            pen.boxy(4.0, 8.0, 13.0, 12.0, 3.0, a);
-            pen.la(18.5, 2.5, 18.5, 7.5);
-            pen.la(16.0, 5.0, 21.0, 5.0);
         }
         Door => {
             pen.carcass(4.0, 3.0, 20.0, 21.0, 0.0);

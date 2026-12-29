@@ -236,7 +236,7 @@ impl App {
         self.fill = None;
         self.modify = None;
         (self.guiding, self.guide_drag) = (None, None);
-        (self.new_cabinet, self.drawing) = (None, None);
+        self.new_cabinet = None;
         self.start = false;
         self.refresh();
         self.viewport.refit();
@@ -718,14 +718,14 @@ mod window_tests {
         for _ in 0..3 {
             run(&mut app, vec![], time);
         }
-        // The "Free panel" icon is the first in the horizontal tool bar: find the point where the mouse gets its description.
+        // The Shelf icon is the first in the horizontal tool bar: find the point where the mouse gets its description.
         let mut found = None;
         'scan: for y in (50..180).step_by(4) {
             for x in (10..1200).step_by(6) {
                 let p = egui::pos2(x as f32, y as f32);
                 run(&mut app, vec![egui::Event::PointerMoved(p)], time);
                 run(&mut app, vec![], time);
-                if crate::icons::take_hover(&ctx).is_some_and(|t| t.starts_with("Free panel")) {
+                if crate::icons::take_hover(&ctx).is_some_and(|t| t.starts_with("Shelf:")) {
                     found = Some(p);
                     break 'scan;
                 }

@@ -465,6 +465,7 @@ impl App {
             self.furniture_sel = None;
         }
         if a.menu_hit.is_some() {
+            self.menu_point = None;
             self.menu_pick(a.menu_hit);
             self.furniture_sel = None;
         }
