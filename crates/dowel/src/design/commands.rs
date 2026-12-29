@@ -266,7 +266,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.dimension",
-        "{panel, axis: x|y|z, edge?: low|high, reference, reference_edge?: low|high, offset?: mm} — set one driving dimension: the chosen edge of the panel follows that edge of the reference plus the offset; without offset it keeps the current position; replaces the dimension of the same panel, axis and edge",
+        "{panel, axis: x|y|z, edge?: low|high, reference, reference_edge?: low|high, offset?: mm, percent?: number} — set one driving dimension: the chosen edge of the panel follows that edge of the reference plus the offset; without offset it keeps the current position; percent measures from the chosen reference edge towards its opposite edge as a percentage of the reference part size along the axis and follows it when it resizes; replaces the dimension of the same panel, axis and edge",
     ),
     (
         "panel.dimension.remove",
@@ -1773,6 +1773,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     reference: reference.clone(),
                     reference_edge,
                     offset: offset[axis],
+                    percent: None,
+                    dimension: false,
                 });
             }
         }
@@ -1815,19 +1817,35 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             if target.id == panel {
                 return Err("a panel cannot take its dimension from itself".into());
             }
+            let percent = match p.get("percent") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let pct = v.as_f64().ok_or("percent: a number is required")?;
+                    if !pct.is_finite() {
+                        return Err("percent must be a finite number".into());
+                    }
+                    Some(pct)
+                }
+            };
             let offset = match p.get("offset") {
                 None | Some(Value::Null) => {
-                    let base = if reference_edge {
-                        target.origin[axis] + target.size[axis]
+                    if let Some(pct) = percent {
+                        let size = target.size[axis];
+                        let direction = if reference_edge { -1.0 } else { 1.0 };
+                        direction * pct / 100.0 * size
                     } else {
-                        target.origin[axis]
-                    };
-                    let own = if edge {
-                        me.origin[axis] + me.size[axis]
-                    } else {
-                        me.origin[axis]
-                    };
-                    own - base
+                        let base = if reference_edge {
+                            target.origin[axis] + target.size[axis]
+                        } else {
+                            target.origin[axis]
+                        };
+                        let own = if edge {
+                            me.origin[axis] + me.size[axis]
+                        } else {
+                            me.origin[axis]
+                        };
+                        own - base
+                    }
                 }
                 Some(v) => {
                     let d = v.as_f64().ok_or("offset: a number in mm is required")?;
@@ -1846,6 +1864,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 reference,
                 reference_edge,
                 offset,
+                percent,
+                dimension: true,
             });
         }
         "panel.dimension.remove" => {

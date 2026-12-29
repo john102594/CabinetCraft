@@ -53,6 +53,8 @@ pub enum Click {
     Resize([f64; 3], [f64; 3]),
     /// The ruler picked a point (a part vertex under the cursor), mm.
     Point([f64; 3]),
+    /// The smart dimension tool picked a part and the snapped vertex when the pointer was near one.
+    DimPick(usize, Option<[f64; 3]>),
     /// Shift+drag drew a frame: parts that are entirely inside it; `true` — Ctrl was held at the start (add to the selection).
     Frame(Vec<usize>, bool),
     /// The guide line tool placed a line: axis and position, mm.
@@ -688,6 +690,10 @@ pub struct Viewport {
     resize: Option<([i8; 2], Vec2)>,
     /// The ruler is on: its measurements; clicks pick part vertices.
     pub ruler: Option<Ruler>,
+    /// Smart dimension tool: clicks pick parts (and snap to vertices) instead of selecting.
+    pub dim_pick: bool,
+    /// Dimension lines drawn in every view: endpoints in project coordinates and the label.
+    pub constraint_dims: Vec<([f64; 3], [f64; 3], String)>,
     /// Guide lines of the project: drawn dashed, size handles snap to them.
     pub guides: Vec<Guide>,
     /// Fronts opening: each part's motion, how far open (0…1) and the parts that hit something.
@@ -775,6 +781,8 @@ impl Default for Viewport {
             resize: None,
             framing: None,
             ruler: None,
+            dim_pick: false,
+            constraint_dims: Vec::new(),
             guides: Vec::new(),
             opening: None,
             opening_built: None,
@@ -2060,6 +2068,11 @@ impl Viewport {
     /// Project point on screen: offset from the window center, egui points.
     /// The mesh vertex nearest to screen point `at` (relative to the view centre), closer than `px`.
     fn snap_vertex(&self, at: Vec2, px: f32) -> Option<[f64; 3]> {
+        self.snap_vertex_part(at, px).map(|(p, _)| p)
+    }
+
+    /// The mesh vertex nearest to screen point at, closer than px, with the part that owns it.
+    fn snap_vertex_part(&self, at: Vec2, px: f32) -> Option<([f64; 3], usize)> {
         // The camera basis once, not per vertex: big Bazis models have hundreds of thousands of them.
         let (_, r, u) = self.camera.basis();
         let (t, k) = (self.camera.target, 1.0 / self.camera.mm_per_px);
@@ -2081,11 +2094,11 @@ impl Viewport {
             .mesh
             .vertices
             .iter()
-            .map(pos)
-            .map(|p| (p, (screen(p) - at).length_sq()))
-            .filter(|(_, d)| *d < px * px)
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        best.map(|(p, _)| p.map(f64::from))
+            .map(|v| (v.part as usize, pos(v)))
+            .map(|(part, p)| (part, p, (screen(p) - at).length_sq()))
+            .filter(|(_, _, d)| *d < px * px)
+            .min_by(|a, b| a.2.total_cmp(&b.2));
+        best.map(|(part, p, _)| (p.map(f64::from), part))
     }
 
     fn to_screen(&self, p: [f64; 3]) -> Vec2 {
@@ -2469,6 +2482,13 @@ impl Viewport {
                     .filter(|p| rect.contains(*p))
             })
             .and_then(|h| self.snap_vertex(h - rect.center(), 10.0));
+        let dim_snap = if self.dim_pick {
+            ui.input(|i| i.pointer.hover_pos())
+                .filter(|p| rect.contains(*p))
+                .and_then(|h| self.snap_vertex_part(h - rect.center(), 12.0))
+        } else {
+            None
+        };
         if filling && let Some(at) = self.fill_preview {
             let m = self.front_pos(rect, at[0], at[1]);
             click = self.fill_ghost(&resp, rect, parts, m);
@@ -2482,6 +2502,16 @@ impl Viewport {
             && let Some(m) = ui.ctx().pointer_hover_pos()
         {
             click = self.draw_panel(ui, &resp, rect, axes, m);
+        } else if self.dim_pick {
+            if resp.clicked()
+                && let Some(pos) = resp.interact_pointer_pos()
+            {
+                if let Some((point, part)) = dim_snap {
+                    click = Click::DimPick(part, Some(point));
+                } else if let Some(Ok(i)) = self.pick(pos - rect.center()) {
+                    click = Click::DimPick(i, None);
+                }
+            }
         } else if busy {
         } else if self.ruler.is_some() {
             if resp.clicked()
@@ -2502,7 +2532,7 @@ impl Viewport {
                 None => Click::Empty,
             };
         }
-        if (self.guiding || filling || self.drawing) && resp.secondary_clicked() {
+        if (self.guiding || filling || self.drawing || self.dim_pick) && resp.secondary_clicked() {
             self.guide_drag = None;
             self.draw_from = None;
             click = Click::ToolCancel;
@@ -2519,6 +2549,7 @@ impl Viewport {
             // Not while measuring: a click on a handle would resize instead.
             (_, Some(axes), &[i])
                 if self.ruler.is_none()
+                    && !self.dim_pick
                     && !busy
                     && parts[i].id != 0
                     && parts[i].panel.is_rect() =>
@@ -3062,6 +3093,56 @@ impl Viewport {
         if let Some(r) = &self.ruler {
             let at = |p: [f64; 3]| rect.center() + self.to_screen(p);
             r.draw(&ui.painter_at(rect), false, at, snap);
+        }
+        if self.dim_pick
+            && let Some((point, _)) = dim_snap
+        {
+            let painter = ui.painter_at(rect);
+            let at = rect.center() + self.to_screen(point);
+            painter.circle(
+                at,
+                5.0,
+                Color32::from_rgb(255, 170, 60),
+                egui::Stroke::new(1.5, Color32::WHITE),
+            );
+            painter.text(
+                at + Vec2::new(8.0, -8.0),
+                egui::Align2::LEFT_BOTTOM,
+                format!(
+                    "X {}  Y {}  Z {}",
+                    crate::num(point[0]),
+                    crate::num(point[1]),
+                    crate::num(point[2])
+                ),
+                egui::FontId::proportional(12.0),
+                Color32::from_rgb(255, 205, 120),
+            );
+        }
+        if !self.constraint_dims.is_empty() {
+            let painter = ui.painter_at(rect);
+            let ink = Color32::from_rgb(245, 175, 65);
+            for (a, b, label) in &self.constraint_dims {
+                let sa = rect.center() + self.to_screen(*a);
+                let sb = rect.center() + self.to_screen(*b);
+                painter.line_segment([sa, sb], egui::Stroke::new(1.5, ink));
+                let d = sb - sa;
+                let dir = if d.length() > 0.5 {
+                    d.normalized()
+                } else {
+                    Vec2::new(0.0, 1.0)
+                };
+                let tick = Vec2::new(-dir.y, dir.x) * 4.0;
+                painter.line_segment([sa - tick, sa + tick], egui::Stroke::new(1.5, ink));
+                painter.line_segment([sb - tick, sb + tick], egui::Stroke::new(1.5, ink));
+                let mid = egui::Pos2::new((sa.x + sb.x) * 0.5, (sa.y + sb.y) * 0.5);
+                painter.text(
+                    mid + Vec2::new(6.0, -6.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    label,
+                    egui::FontId::proportional(12.0),
+                    ink,
+                );
+            }
         }
         if !self.errors.is_empty() {
             let text = format!(

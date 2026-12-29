@@ -912,6 +912,13 @@ pub struct PanelAnchor {
     /// Offset added to the reference edge, mm.
     #[serde(default)]
     pub offset: f64,
+    /// Distance as a percentage of the reference part's size along the axis, measured from the
+    /// chosen reference edge towards its opposite edge; when set it overrides offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    /// Explicit smart dimension (drawn in the views); false — automatic opening boundary anchor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dimension: bool,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -2148,12 +2155,19 @@ fn apply_panel_anchors(parts: &mut [Part], anchors: &[PanelAnchor]) -> Result<()
                 if j == i {
                     continue;
                 }
+                let size = parts[j].size[a.axis];
                 let base = if a.reference_edge {
-                    parts[j].origin[a.axis] + parts[j].size[a.axis]
+                    parts[j].origin[a.axis] + size
                 } else {
                     parts[j].origin[a.axis]
                 };
-                let val = base + a.offset;
+                let val = match a.percent {
+                    Some(pct) => {
+                        let direction = if a.reference_edge { -1.0 } else { 1.0 };
+                        base + direction * pct / 100.0 * size
+                    }
+                    None => base + a.offset,
+                };
                 if a.edge {
                     hi[a.axis] = Some(val);
                 } else {

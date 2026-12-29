@@ -41,6 +41,7 @@ enum Pick {
     Analyze,
     Script,
     Ruler,
+    Dimension,
 }
 
 /// Horizontal tool-bar button: compact icon with tooltip and active state.
@@ -236,6 +237,15 @@ impl App {
                     ) {
                         pick = Some(Pick::Ruler);
                     }
+                    if bar_button(
+                        ui,
+                        editable,
+                        Icon::Dimension,
+                        "Smart dimension: click a free panel, then its reference part along one axis (mm or %)",
+                        self.dimension.is_some(),
+                    ) {
+                        pick = Some(Pick::Dimension);
+                    }
                 });
                 match pick {
                     Some(Pick::Add("panel")) => self.toggle_draw(),
@@ -247,6 +257,7 @@ impl App {
                         self.ruler = None;
                         self.guiding = None;
                         self.drawing = None;
+                        self.dimension = None;
                         self.modify = (self.modify != Some(m)).then_some(m);
                     }
                     Some(Pick::Menu(a)) => self.menu_apply(a),
@@ -259,11 +270,13 @@ impl App {
                             self.guiding,
                             self.drawing,
                         ) = (None, None, None, None, None);
+                        self.dimension = None;
                         self.fastening = !self.fastening;
                     }
                     Some(Pick::Analyze) => self.analyze(),
                     Some(Pick::Script) => self.pick_script(),
                     Some(Pick::Ruler) => self.toggle_ruler(),
+                    Some(Pick::Dimension) => self.toggle_dimension(),
                     None => {}
                 }
             });
@@ -271,7 +284,11 @@ impl App {
 
     /// Whether the active tool has a configuration panel of its own.
     pub(crate) fn tool_config_active(&self) -> bool {
-        self.drawing.is_some() || self.fill.is_some() || self.modify.is_some() || self.fastening
+        self.drawing.is_some()
+            || self.fill.is_some()
+            || self.modify.is_some()
+            || self.fastening
+            || self.dimension.is_some()
     }
 
     /// Body of the left-sidebar configuration panel for the active tool.
@@ -284,6 +301,8 @@ impl App {
             self.modify_params(ui);
         } else if self.fastening {
             self.fastener_params(ui);
+        } else if self.dimension.is_some() {
+            self.dimension_ui(ui);
         }
     }
 
@@ -296,6 +315,7 @@ impl App {
             self.guiding,
             self.drawing,
         ) = (None, None, false, None, None);
+        self.dimension = None;
         self.ruler = if self.ruler.is_some() {
             None
         } else {
@@ -312,6 +332,7 @@ impl App {
             self.ruler,
             self.drawing,
         ) = (None, None, false, None, None);
+        self.dimension = None;
         self.guiding = if self.guiding.is_some() || self.session.is_none() {
             None
         } else {
@@ -424,6 +445,7 @@ impl App {
         self.fastening = false;
         self.ruler = None;
         self.guiding = None;
+        self.dimension = None;
         if self.fill.as_ref().is_some_and(|f| f.plane == plane) {
             self.fill = None;
             return;
@@ -510,6 +532,7 @@ impl App {
             self.ruler,
             self.guiding,
         ) = (None, None, false, None, None);
+        self.dimension = None;
         self.drawing = if self.drawing.is_some() {
             None
         } else {
@@ -683,6 +706,7 @@ impl App {
         design::methods::fill_default(cmd, &mut args);
         self.fill = None;
         self.modify = None;
+        self.dimension = None;
         // A cabinet is set up in the "New cabinet" window first.
         if matches!(kind, "cabinet" | "wall") {
             self.new_cabinet = Some(NewCabinet { args, shelves: 1 });

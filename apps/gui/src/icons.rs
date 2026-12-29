@@ -55,6 +55,7 @@ pub enum Icon {
     Gear,
     Table,
     Ruler,
+    Dimension,
     Guides,
     OpenFronts,
     CutSheet,
@@ -563,6 +564,18 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
                     pen.la(x, 8.0, x, 11.0)
                 }
             }
+        }
+        Dimension => {
+            // Two witness lines and a dimension line with arrows between them.
+            pen.l(5.0, 5.0, 5.0, 19.0);
+            pen.l(19.0, 5.0, 19.0, 19.0);
+            pen.la(5.0, 12.0, 19.0, 12.0);
+            pen.la(5.0, 12.0, 9.0, 9.0);
+            pen.la(5.0, 12.0, 9.0, 15.0);
+            pen.la(19.0, 12.0, 15.0, 9.0);
+            pen.la(19.0, 12.0, 15.0, 15.0);
+            pen.dot(5.0, 5.0);
+            pen.dot(19.0, 19.0);
         }
         Guides => {
             // A panel with a dashed vertical and horizontal line across it.

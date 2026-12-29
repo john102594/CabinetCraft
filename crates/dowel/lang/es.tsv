@@ -1774,3 +1774,17 @@ Two consecutive points are the same	Dos puntos seguidos son iguales
 Save profile	Guardar perfil
 Points: {}	Puntos: {}
 Section	Sección
+Smart dimension	Cota inteligente
+Click a free panel, then its reference part; one axis at a time.	Hacé clic en un panel libre y luego en la pieza de referencia; un eje a la vez.
+Smart dimension: click a free panel, then its reference part along one axis (mm or %)	Cota inteligente: hacé clic en un panel libre y luego en la pieza de referencia sobre un eje (mm o %)
+Panel to dimension	Panel a acotar
+Click a free panel	Hacé clic en un panel libre
+Click the reference part or point	Hacé clic en la pieza o punto de referencia
+Current	Actual
+Apply dimension	Aplicar cota
+Reset picks	Reiniciar selección
+Remove dimension	Quitar cota
+The panel to dimension must be a free panel or one added into an opening	El panel a acotar debe ser un panel libre o agregado en un hueco
+Pick another part as the reference	Elegí otra pieza como referencia
+The dimension value must be a finite number	El valor de la cota debe ser un número finito
+Could not apply the dimension	No se pudo aplicar la cota

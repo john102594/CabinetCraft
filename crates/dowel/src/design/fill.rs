@@ -583,6 +583,8 @@ fn bound_anchor(
         reference: p.key.clone(),
         reference_edge,
         offset,
+        percent: None,
+        dimension: false,
     })
 }
 

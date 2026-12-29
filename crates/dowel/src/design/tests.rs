@@ -4017,6 +4017,85 @@ fn null_main_cabinet_panel_keeps_the_cabinet_and_removes_the_board() {
     );
 }
 
+/// A dimension in percent stores a ratio of the reference part size along the axis and follows
+/// the reference when it resizes; setting a millimetre offset removes the percentage.
+#[test]
+fn percent_dimension_follows_the_reference_size() {
+    let mut s = Session::new(Project::new("Percent dimensions"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [300.0, 400.0], "position": [50.0, 300.0, 100.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let reference = format!("{cid}:left-side");
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "low", "percent": 25.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] * 0.25;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "25% of the left side: {:?} vs {expected}",
+        p.origin
+    );
+    assert_eq!(s.project.panel_anchors[0].percent, Some(25.0));
+
+    s.execute("cabinet.set", &json!({"id": cid, "height": 1000.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] * 0.25;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "a height change keeps 25%: {:?} vs {expected}",
+        p.origin
+    );
+
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "high", "percent": 10.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] - left.size[1] * 0.10;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "10% below the high edge: {:?} vs {expected}",
+        p.origin
+    );
+
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "low", "offset": 123.0}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel_anchors[0].percent, None);
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    assert!((p.origin[1] - (left.origin[1] + 123.0)).abs() < 1e-6);
+}
+
 /// Driving dimensions by axis set one panel edge from another part edge, update the distance and
 /// remove the constraint; a new dimension without offset keeps the current position.
 #[test]

@@ -13,6 +13,7 @@ mod blood_ui;
 mod catalog;
 mod chrome;
 mod connect;
+mod dimension;
 mod docs;
 mod draw_doc;
 mod editors;
@@ -1447,6 +1448,8 @@ struct App {
     new_panel: (&'static str, f64, f64),
     /// "Panel into opening" mode in the front view: plane, material, gaps.
     fill: Option<FillTool>,
+    /// Smart dimension tool: pick a free panel, then a reference part along one axis, in mm or %.
+    dimension: Option<dimension::Tool>,
     /// All open projects; the active slot (`active`) holds a placeholder, the active one itself lives in the window fields.
     docs: Vec<docs::Doc>,
     active: usize,
@@ -1780,6 +1783,7 @@ impl Default for App {
             guide_place: None,
             new_cabinet: None,
             drawing: None,
+            dimension: None,
             draw_material: None,
             open: (false, 0.0),
             open_cache: None,
@@ -3196,6 +3200,7 @@ impl eframe::App for App {
                 || self.ruler.is_some()
                 || self.guiding.is_some()
                 || self.drawing.is_some()
+                || self.dimension.is_some()
             {
                 (
                     self.fill,
@@ -3206,6 +3211,7 @@ impl eframe::App for App {
                     self.guide_drag,
                     self.drawing,
                 ) = (None, None, false, None, None, None, None);
+                self.dimension = None;
             } else {
                 self.menu_apply(MenuAct::Deselect);
             }
@@ -3454,6 +3460,7 @@ impl eframe::App for App {
                 })
                 .collect()
         });
+        let constraint_dims = self.dimension_overlays();
         for v in std::iter::once(&mut self.viewport).chain(self.views.iter_mut()) {
             v.grid = viewport::Grid {
                 on: g.on,
@@ -3467,6 +3474,8 @@ impl eframe::App for App {
             v.fill = fill.clone();
             v.dims = dims.clone();
             v.drawing = self.drawing.is_some();
+            v.dim_pick = self.dimension.is_some();
+            v.constraint_dims = constraint_dims.clone();
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
@@ -5410,16 +5419,6 @@ impl App {
                 num(p.size.1),
                 num(p.thickness)
             );
-            let references: Vec<(String, String)> = parts
-                .iter()
-                .filter(|q| q.id != fp.id && (q.owner == part.owner || !nested_panel))
-                .map(|q| {
-                    let name = format!("{} {}", q.panel.pos, q.panel.name)
-                        .trim()
-                        .to_string();
-                    (q.key.clone(), name)
-                })
-                .collect();
             let free_refs = front_oversize_refs(parts, &part);
             let free_labels: Vec<(String, String)> = parts
                 .iter()
@@ -5457,7 +5456,6 @@ impl App {
                             (p.size.0, p.size.1, p.thickness),
                             nested_panel,
                             box_position,
-                            &references,
                             &mut cmds,
                         )
                     });
@@ -6279,6 +6277,7 @@ impl App {
                 viewport::Click::Empty => self.select(None),
                 viewport::Click::Menu(hit) => self.menu_pick(hit),
                 viewport::Click::Point(p) => self.ruler_point(p, false),
+                viewport::Click::DimPick(part, point) => self.dimension_pick(part, point),
                 viewport::Click::Frame(found, add) => {
                     // Ctrl+Shift adds to the selection, Shift alone replaces it.
                     let Ok(parts) = &self.parts else { continue };
@@ -6343,7 +6342,8 @@ impl App {
                         self.guide_place,
                         self.fill,
                         self.drawing,
-                    ) = (None, None, None, None, None)
+                    ) = (None, None, None, None, None);
+                    self.dimension = None;
                 }
                 viewport::Click::Fill(at) => self.fill_at(at),
                 viewport::Click::Draw(plane, size, position) => self.draw_at(plane, size, position),
