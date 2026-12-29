@@ -38,6 +38,7 @@ mod textures;
 mod theme;
 mod theme_store;
 mod tools;
+mod updater;
 mod versions;
 mod viewport;
 
@@ -115,6 +116,7 @@ fn main() -> eframe::Result {
         .enumerate()
         .find(|(i, a)| !a.starts_with("--") && (*i == 0 || !args[i - 1].starts_with("--")))
         .map(|(_, a)| a);
+    updater::cleanup_old_files();
     let mut app = App::default();
     let pane = match tab.as_deref() {
         Some("parts") => Pane::Parts,
@@ -1558,6 +1560,8 @@ struct App {
     aux_close: Option<AuxKind>,
     /// The Open VSX theme store.
     theme_store: theme_store::State,
+    /// GitHub release check and self-update window.
+    updater: updater::State,
     /// Last time "Save as" opened its dialog, to ignore a double click.
     save_as_at: Option<std::time::Instant>,
     /// The start page is shown (instead of the work panes), like the "Start" tab in cadcraft.
@@ -1805,6 +1809,7 @@ impl Default for App {
             aux_tab: None,
             aux_close: None,
             theme_store: theme_store::State::default(),
+            updater: updater::State::default(),
             save_as_at: None,
             versions: versions::Store::new(),
             versions_win: false,
@@ -3155,6 +3160,14 @@ impl eframe::App for App {
             }
             ctx.request_repaint();
         }
+        let has_unsaved = self.has_unsaved();
+        self.updater.auto_check(
+            ctx,
+            self.settings.check_updates && self.screenshot.is_none() && !cfg!(test),
+        );
+        if self.updater.poll(ctx, has_unsaved) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
         self.quit_check(ctx);
         // Runs minimized too: a version is written even when the window has not been drawn for a while.
         self.autosave_tick(ctx);
@@ -3668,6 +3681,8 @@ impl eframe::App for App {
         self.render_settings_window(&ctx);
         self.aux_close_window(&ctx);
         self.versions_window(&ctx);
+        let has_unsaved = self.has_unsaved();
+        self.updater.window(&ctx, has_unsaved);
         if let Some(w) = &mut self.new_doc {
             match new_doc::show(&ctx, w) {
                 Some(new_doc::Outcome::Created(kind, path)) => {
@@ -3725,6 +3740,16 @@ impl App {
                 }
                 if ui.small_button(crate::i18n::t("Versions…")).on_hover_text(crate::i18n::t("Autosaved versions of the open document: list, restore and autosave settings")).clicked() {
                     self.versions_win = true;
+                }
+                let available = self.updater.available_version().map(str::to_string);
+                if let Some(version) = available {
+                    let version_label = format!("v{version}");
+                    if ui
+                        .button(egui::RichText::new(crate::i18n::t(format!("Update to {}", version_label))).strong())
+                        .clicked()
+                    {
+                        self.updater.open_window();
+                    }
                 }
                 ui.separator();
                 let (undo, redo) = (self.can_undo(), self.can_redo());
@@ -7107,6 +7132,19 @@ impl App {
             Some(false) => self.method_update = None,
             None => {}
         }
+    }
+
+    /// Any open document (part, project, drawing or render) has unsaved changes.
+    fn has_unsaved(&self) -> bool {
+        self.dirty
+            || self
+                .docs
+                .iter()
+                .enumerate()
+                .any(|(index, doc)| index != self.active && doc.dirty)
+            || [AuxKind::Project, AuxKind::Drawing, AuxKind::Render]
+                .into_iter()
+                .any(|kind| self.aux_dirty(kind))
     }
 
     /// `--screenshot file.png`: after a few frames save the window and exit.

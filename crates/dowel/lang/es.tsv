@@ -1825,3 +1825,59 @@ Other	Otro
 Component	Componente
 document	documento
 Printable PDF: cover, views, assembly drawings, despiece and cut list	PDF imprimible: portada, vistas, planos de armado, despiece y lista de corte
+Automatic updates are not supported on this platform ({} {}).	Las actualizaciones automáticas no son compatibles con esta plataforma ({} {}).
+Automatic updates need a writable CabinetCraft.app/Contents/MacOS folder. For DMG or Homebrew installs, download the update from the release page.	Las actualizaciones automáticas necesitan una carpeta CabinetCraft.app/Contents/MacOS escribible. Para instalaciones desde DMG o Homebrew, descargue la actualización desde la página de la versión.
+Check for updates…	Buscar actualizaciones…
+Check for updates on startup	Buscar actualizaciones al iniciar
+Checking for updates…	Buscando actualizaciones…
+Could not download the update: HTTP {}	No se pudo descargar la actualización: HTTP {}
+Could not download the update: {}	No se pudo descargar la actualización: {}
+Could not find the installed program: {}	No se encontró el programa instalado: {}
+Could not reach GitHub to check for updates: {}	No se pudo contactar con GitHub para buscar actualizaciones: {}
+Could not read the current version: {}	No se pudo leer la versión actual: {}
+Could not read the release list: {}	No se pudo leer la lista de versiones: {}
+Could not read the update archive: {}	No se pudo leer el archivo de actualización: {}
+Could not replace the program.	No se pudo reemplazar el programa.
+Could not replace the program: {}	No se pudo reemplazar el programa: {}
+Could not schedule the restart: {}	No se pudo programar el reinicio: {}
+Could not write the update files: {}	No se pudieron escribir los archivos de actualización: {}
+Current version: {}	Versión actual: {}
+Digest: {}	Resumen: {}
+Download and install	Descargar e instalar
+Download: {} ({})	Descarga: {} ({})
+Downloading update… {}	Descargando actualización… {}
+Downloading update… {} of {}	Descargando actualización… {} de {}
+GitHub returned HTTP {} while checking for updates.	GitHub devolvió HTTP {} al buscar actualizaciones.
+Later	Más tarde
+No release notes.	Sin notas de la versión.
+Open release page	Abrir página de la versión
+Release {} has no compatible download for this platform ({} {}). Download it from: {}	La versión {} no tiene una descarga compatible con esta plataforma ({} {}). Descárguela desde: {}
+Retry	Reintentar
+Software update	Actualización del programa
+The app checks GitHub for a newer version when it starts.	La aplicación busca una versión más reciente en GitHub al iniciarse.
+The downloaded file size does not match the expected size ({} of {} bytes).	El tamaño del archivo descargado no coincide con el esperado ({} de {} bytes).
+The installation folder is not writable ({}). Download the update manually from the release page.	La carpeta de instalación no permite escritura ({}). Descargue la actualización manualmente desde la página de la versión.
+The installer could not be started: {}	No se pudo iniciar el instalador: {}
+The installer failed or was cancelled (exit code {}).	El instalador falló o se canceló (código de salida {}).
+The installer failed or was cancelled.	El instalador falló o se canceló.
+The portable installation folder is under Program Files or is not writable; use the MSI installer from the release page.	La carpeta de instalación portátil está en Program Files o no permite escritura; use el instalador MSI de la página de la versión.
+The update archive does not contain cabinetcraft.exe.	El archivo de actualización no contiene cabinetcraft.exe.
+The update archive does not contain the CabinetCraft program.	El archivo de actualización no contiene el programa CabinetCraft.
+The update archive has an unsafe path: {}	El archivo de actualización tiene una ruta no segura: {}
+The update archive is damaged.	El archivo de actualización está dañado.
+The update archive is too large.	El archivo de actualización es demasiado grande.
+The update check stopped unexpectedly.	La búsqueda de actualizaciones se detuvo inesperadamente.
+The update download address must use HTTPS.	La dirección de descarga de la actualización debe usar HTTPS.
+The update is larger than 600 MB.	La actualización supera los 600 MB.
+The update stopped unexpectedly.	La actualización se detuvo inesperadamente.
+Update installed. Restart CabinetCraft to use it.	Actualización instalada. Reinicie CabinetCraft para usarla.
+Update installed. Save your work and restart the app.	Actualización instalada. Guarde su trabajo y reinicie la aplicación.
+Update to {}	Actualizar a {}
+Updates	Actualizaciones
+Version {} is available	La versión {} está disponible
+You are up to date (v{}).	Está al día (v{}).
+unknown size	tamaño desconocido
+Release information was not found (HTTP 404). Check your connection or whether the release repository has published releases.	No se encontró la información de la versión (HTTP 404). Compruebe su conexión o si el repositorio de versiones tiene versiones publicadas.
+GitHub rate limit reached (HTTP {}). Try again later.	Se alcanzó el límite de peticiones de GitHub (HTTP {}). Inténtelo más tarde.
+GitHub refused the request (HTTP {}). Check your connection and try again.	GitHub rechazó la solicitud (HTTP {}). Compruebe su conexión e inténtelo de nuevo.
+This copy is managed by Homebrew; run brew upgrade to update it.	Esta copia la maneja Homebrew; ejecutá brew upgrade para actualizarla.
