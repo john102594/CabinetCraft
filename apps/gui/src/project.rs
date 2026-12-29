@@ -48,6 +48,12 @@ const ROOM_MIN_ZOOM: f32 = 0.005;
 const ROOM_MAX_ZOOM: f32 = 20.0;
 const ROOM_DEFAULT_ZOOM: f32 = 0.12;
 const ROOM_FIT_MARGIN: f32 = 24.0;
+/// Smallest height the room plan keeps in very short windows.
+const PLAN_MIN_HEIGHT: f32 = 180.0;
+/// Gap kept below the plan so it never touches the panel edge.
+const PLAN_BOTTOM_MARGIN: f32 = 6.0;
+/// Height used when the surrounding layout offers no finite height (a scroll area, for example).
+const PLAN_FALLBACK_HEIGHT: f32 = 480.0;
 
 /// Box of one part in the wireframe preview: minimum and maximum corners, mm.
 type WireBox = ([f64; 3], [f64; 3]);
@@ -134,6 +140,17 @@ fn fit_room_or_default(bounds: Option<[f64; 4]>, size: Vec2) -> (f32, Vec2) {
         Some(bounds) => fit_room_view(bounds, size, ROOM_FIT_MARGIN),
         None => (ROOM_DEFAULT_ZOOM, Vec2::ZERO),
     }
+}
+
+/// Height of the room plan: all the remaining height of the Room tab below the controls, minus
+/// a small bottom margin, with a sensible minimum for very short windows.
+fn plan_height(available: f32) -> f32 {
+    let available = if available.is_finite() {
+        available
+    } else {
+        PLAN_FALLBACK_HEIGHT
+    };
+    (available - PLAN_BOTTOM_MARGIN).max(PLAN_MIN_HEIGHT)
 }
 
 /// One box per part of a part or project file, for the wireframe preview.
@@ -1607,8 +1624,27 @@ impl State {
     }
 
     fn plan(&mut self, ui: &mut egui::Ui, editing: bool) {
+        if editing {
+            ui.horizontal(|ui| {
+                ui.label(crate::i18n::t("Zoom"));
+                let mut zoom = self.zoom;
+                let changed = ui
+                    .add(egui::DragValue::new(&mut zoom).speed(0.005))
+                    .changed();
+                self.zoom = zoom.clamp(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM);
+                if changed {
+                    // A manual zoom stops the automatic fit until Fit is pressed.
+                    self.room_fit_auto = false;
+                }
+                if ui.button(crate::i18n::t("Fit")).clicked() {
+                    // Refit below once this frame's plan rect is known.
+                    self.room_fit_auto = true;
+                    self.room_fit_size = None;
+                }
+            });
+        }
         let (resp, painter) = ui.allocate_painter(
-            Vec2::new(ui.available_width(), 340.0),
+            Vec2::new(ui.available_width(), plan_height(ui.available_height())),
             Sense::click_and_drag(),
         );
         let plan_size = resp.rect.size();
@@ -1762,23 +1798,6 @@ impl State {
         }
         if resp.drag_stopped() && self.room.is_none() {
             self.refresh();
-        }
-        if editing {
-            ui.horizontal(|ui| {
-                ui.label(crate::i18n::t("Zoom"));
-                let mut zoom = self.zoom;
-                let changed = ui
-                    .add(egui::DragValue::new(&mut zoom).speed(0.005))
-                    .changed();
-                self.zoom = zoom.clamp(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM);
-                if changed {
-                    // A manual zoom stops the automatic fit until Fit is pressed.
-                    self.room_fit_auto = false;
-                }
-                if ui.button(crate::i18n::t("Fit")).clicked() {
-                    self.fit_room(plan_size);
-                }
-            });
         }
     }
 
@@ -2317,9 +2336,10 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> boo
 #[cfg(test)]
 mod tests {
     use super::{
-        DistributeAxis, ROOM_DEFAULT_ZOOM, ROOM_FIT_MARGIN, ROOM_MIN_ZOOM,
-        changed_source_signature, distribute_args, dragged_position, fit_room_or_default,
-        fit_room_view, prompt_dismissed,
+        DistributeAxis, PLAN_BOTTOM_MARGIN, PLAN_FALLBACK_HEIGHT, PLAN_MIN_HEIGHT,
+        ROOM_DEFAULT_ZOOM, ROOM_FIT_MARGIN, ROOM_MIN_ZOOM, changed_source_signature,
+        distribute_args, dragged_position, fit_room_or_default, fit_room_view, plan_height,
+        prompt_dismissed,
     };
     use cabinetcraft_core::assembly::{SourceState, SourceStatus};
     use eframe::egui::{Pos2, Vec2};
@@ -2383,6 +2403,17 @@ mod tests {
         assert_eq!(pan, Vec2::ZERO);
         let (zoom, _) = fit_room_view([0.0, 0.0, 1e9, 1e9], size, ROOM_FIT_MARGIN);
         assert_eq!(zoom, ROOM_MIN_ZOOM);
+    }
+
+    #[test]
+    fn plan_height_fills_the_tab_and_keeps_a_minimum() {
+        assert_eq!(plan_height(700.0), 700.0 - PLAN_BOTTOM_MARGIN);
+        assert_eq!(plan_height(PLAN_MIN_HEIGHT), PLAN_MIN_HEIGHT);
+        assert_eq!(plan_height(40.0), PLAN_MIN_HEIGHT);
+        assert_eq!(
+            plan_height(f32::INFINITY),
+            PLAN_FALLBACK_HEIGHT - PLAN_BOTTOM_MARGIN
+        );
     }
 
     #[test]
