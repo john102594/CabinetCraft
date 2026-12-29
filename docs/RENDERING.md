@@ -19,10 +19,11 @@ Project/Assembly
 
 ## Available now: native PNG helper (three-d)
 
-`apps/render` is a small `cabinetcraft-render` binary that loads a `.dcraft`, builds the
-same parts as the viewport and renders a studio image with three-d/OpenGL. It is a
-separate process, so the design viewport stays on wgpu and the CLI/GUI do not link
-a second windowing/OpenGL stack.
+`apps/render` is a small `cabinetcraft-render` binary that loads a `.cabprt` part (legacy
+`.dcraft` files are read the same way) or a `.cabprj` project converted to a temporary
+free-panel part project, builds the same parts and placed 3D components as the viewports
+and renders a studio image with three-d/OpenGL. It is a separate process, so the design
+viewport stays on wgpu and the CLI/GUI do not link a second windowing/OpenGL stack.
 
 - **Framing:** an orbit camera fitted to the actual vertices (not the bounding-box
   corners), so L-shaped kitchens fill the frame. Default 38° yaw, 22° pitch, 35°
@@ -45,13 +46,16 @@ a second windowing/OpenGL stack.
 
 ```sh
 cargo build -p cabinetcraft-render
-cargo run -p cabinetcraft -- render project.dcraft -o project.png \
+cargo run -p cabinetcraft -- render project.cabprt -o project.png \
   [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
   [--front | --detail] [--target x,y,z] [--zoom 2] \
   [--exposure -5..5] [--white-balance 2000..12000] [--safe-frame] [--orthographic] \
   [--environment path] [--environment-intensity 0..4] \
   [--no-shadows] [--no-ceiling]
 ```
+
+`cabinetcraft render` also accepts a `.cabprj` project and converts it to the temporary part
+project after placing its components, so the assembled room and its appliances share one picture.
 
 The GUI has the same action through **File → Export**:
 
@@ -110,6 +114,18 @@ Missing `texture_size` defaults to 1000 × 1000 mm. The texture is not copied in
 the project: moving the project to another machine keeps the paths relative and
 they must resolve there as well.
 
+### 3D components and hardware
+
+Placed component models (GLB/glTF/OBJ `Furniture` objects, such as refrigerators, ovens,
+microwaves and dishwashers) are part of the native render too. The helper reads each model's
+material groups and draws them with their own base-colour texture/factor, metallic/roughness
+texture, alpha mode (blended glass uses a transparent physical material) and UVs/normals; their
+UVs are already normalised 0..1, while panel UVs stay in millimetres and are divided by the panel
+tile. Legacy `.fr3d` hardware and cabinet legs keep the neutral hardware finish. Component
+textures are embedded in the model file, so no external image path is needed. The GUI viewports
+use the same base-colour textures (falling back to the colour factor) instead of drawing the
+models in grey.
+
 ### Views and the app dialog
 
 The helper accepts:
@@ -159,7 +175,9 @@ render setting.
 - The environment is procedural by default; an LDR equirectangular PNG/JPEG/WebP
   can replace it. `.hdr`/`.exr` decoding and on-demand HDRI download are not enabled
   yet, and there is no screen-space reflection of the product in the floor.
-- No normal/bump maps are generated from the albedo; grain is colour only.
+- No normal/bump maps are generated from the albedo; grain is colour only. Component normal
+  maps are preserved in the model and in glTF/GLB exports, but the native helper uses their base
+  colour and metallic/roughness maps only (no tangent-space normal map yet).
 - The AO pass runs on the CPU after the GPU render; it is deterministic and cheap
   at the output resolution but not a physically based GI solution. The door gap
   stays exactly the project's 2 mm; only resolution and AO make it easier to see.
@@ -175,6 +193,7 @@ The core exporters live in `crates/dowel/src/scene_export.rs`, `gltf.rs` and `ob
 - **Material colour**: `Material.color` is authoritative. OBJ/MTL writes `Kd` as the sRGB components 0..1; glTF writes `baseColorFactor` converted from sRGB to linear. The viewport role colour is only the fallback when `color` is unset.
 - **Finish**: `gloss` (0–100) maps to glTF `roughnessFactor = 1 - gloss/100` (metallic 0) and to MTL `Pr = 1 - gloss/100`, `Ns = gloss * 9` (0–900). `transparency` maps to glTF `baseColorFactor` alpha + `alphaMode: "BLEND"` and `KHR_materials_transmission` when above 0; in MTL it is `d = 1 - transparency/100`. `grain` and `texture_size` are stored in the glTF material extras and in the OBJ manifest; the panel texture orientation is already baked into the mesh UVs.
 - **Textures and UVs**: mesh UVs are millimetres; both exporters write `vt` / `TEXCOORD_0 = uv_mm / texture_size_mm` (default tile 1000 × 1000 mm) with repeat wrapping. OBJ copies existing textures into `textures/` next to the `.obj` and writes relative `map_Kd textures/<file>`; a `<stem>.materials.json` manifest maps full material name → MTL key, colour (hex + linear), texture, tile size, finish, grain and also lists instances and objects. GLB embeds the texture bytes (and `.gltf` embeds the buffer as a base64 data URI), so moving the export folder keeps every reference working.
+- **3D components**: placed component models export their own primitives with the source PBR materials (base colour factor/texture, metallic/roughness texture, alpha mode, normal texture) and their 0..1 UVs; `.gltf`/`.glb` embeds the component textures in the buffer. The Blender and Bloodshot sidecars consume that GLB, so the appliances keep their colours and textures without touching the Blender script. Legacy `.fr3d` hardware and cabinet legs keep the synthetic `hardware` material.
 - **Instance survival**: `Job::assembly` keeps the project document alongside the flattened cut/part view, so exports from the CLI, MCP and GUI do not lose instance identity or placement.
 
 ## Bloodshot sidecar (still PNG + video MP4)

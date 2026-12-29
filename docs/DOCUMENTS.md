@@ -445,7 +445,8 @@ validates the document it reads. `settings()` returns the compact JSON a backend
 The CLI and the render window produce a PNG through the external `cabinetcraft-render` helper. The render window has **Closed + open** enabled by default: it writes `<base>-closed.png` and `<base>-open.png`, forcing doors and drawers to 0 and 1; turn it off for the single picture saved in the document.
 A `.cabprt` source is rendered directly; a `.cabprj` source is converted to a temporary free-panel
 part project (`Assembly::to_part_project`) so the same helper renders the assembled room, and the
-temporary file is removed afterwards. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
+temporary file is removed afterwards. Placed 3D components keep their furniture source path in the
+conversion and the helper renders them with their own PBR materials and embedded textures. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
 balance, safe frame and the equirectangular environment map. The preset, background and
 light/material overrides stay in the document for the native renderer; without an environment the
 helper keeps its procedural studio lighting. `.hdr` and `.exr` decoding is not enabled yet. The
