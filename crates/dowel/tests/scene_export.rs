@@ -297,6 +297,65 @@ fn multi_instance_obj_keeps_groups_and_manifest_identity() {
 }
 
 #[test]
+fn glb_keeps_component_materials_textures_and_uvs() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/appliances");
+    let source = dir.join("refrigerator.glb");
+    if !source.is_file() {
+        return;
+    }
+    let mut project = Project::new("Appliance");
+    project
+        .objects
+        .push(design::Object::Furniture(design::Furniture {
+            id: 1,
+            name: "Nevera".into(),
+            kind: "Refrigerator".into(),
+            source: source.display().to_string(),
+            frame: cabinetcraft_core::geom::Frame::IDENTITY,
+            holes: Vec::new(),
+            lo: [-300.0, 0.0, -351.0],
+            hi: [300.0, 1500.0, 351.0],
+        }));
+    let scene = Scene::from_parts(Some(&project), &[], "Appliance");
+    let (json, bin) = gltf::build(&scene).unwrap();
+    assert!(!bin.is_empty());
+    let mats = json["materials"].as_array().unwrap();
+    let body = mats
+        .iter()
+        .find(|m| m["name"].as_str() == Some("refrigerator_body_pbr"))
+        .unwrap_or_else(|| panic!("component material missing: {mats:?}"));
+    assert!(
+        body["pbrMetallicRoughness"]["baseColorTexture"]
+            .get("index")
+            .is_some(),
+        "base colour texture missing: {body}"
+    );
+    assert!(
+        body["pbrMetallicRoughness"]["metallicRoughnessTexture"]
+            .get("index")
+            .is_some(),
+        "metallic/roughness texture missing: {body}"
+    );
+    let images = json["images"].as_array().unwrap();
+    assert!(
+        images
+            .iter()
+            .any(|image| image["mimeType"].as_str() == Some("image/jpeg")),
+        "embedded component images missing: {images:?}"
+    );
+    let meshes = json["meshes"].as_array().unwrap();
+    assert!(
+        meshes.iter().any(|mesh| mesh["primitives"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|prim| prim["attributes"]["TEXCOORD_0"].is_number())),
+        "component primitives must keep texture coordinates"
+    );
+    assert!(mats.len() >= 3, "component materials: {mats:?}");
+}
+
+#[test]
 fn glb_contains_every_part_and_material_with_pbr_values() {
     let dir = scratch("glb");
     let texture = dir.join("oak.png");
