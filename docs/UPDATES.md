@@ -65,10 +65,10 @@ creates or updates a GitHub Release.
 
 ### Version precondition
 
-The public releases repository starts empty. The current app reports `0.28.12`,
+The public releases repository starts empty. The current app reports `0.29.0`,
 while the old private-repo tags `v0.10.12` and `v0.8.12` were not copied. The
 updater only offers releases newer than the version running locally, so the next
-published tag must be `v0.28.13` or later (or the workspace version must be
+published tag must be newer than `v0.29.0` (or the workspace version must be
 bumped to match the tag).
 
 ## In-app updater

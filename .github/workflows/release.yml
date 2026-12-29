@@ -78,7 +78,7 @@ jobs:
           $dir = "cabinetcraft-${{ matrix.name }}"
           New-Item -ItemType Directory $dir | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/cabinetcraft.exe" $dir
-          # Render helper (three-d): launched by the GUI/CLI, must sit next to the program.
+          # Render helper (Bevy): launched by the GUI/CLI, must sit next to the program.
           Copy-Item "target/${{ matrix.target }}/release/cabinetcraft-render.exe" $dir
           # Console twin: in cmd/PowerShell `cabinetcraft` picks the .com, so command output reaches the terminal.
           Copy-Item "target/${{ matrix.target }}/release/cabinetcraft-console.exe" "$dir/cabinetcraft.com"
