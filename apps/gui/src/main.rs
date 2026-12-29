@@ -25,6 +25,7 @@ mod library;
 mod live;
 mod markdown;
 mod new_doc;
+mod profiles;
 mod project;
 mod render_doc;
 mod render_preview;
@@ -1511,6 +1512,8 @@ struct App {
     library: Library,
     /// "Model analysis": problems found (the window is open while Some).
     problems: Option<Vec<design::analysis::Problem>>,
+    /// Reusable profile library dialogs (save as profile, browse profiles).
+    profiles_ui: profiles::State,
     /// The running Bazis script and its windows.
     script: Option<ScriptWin>,
     /// Texture folder (like "File paths → Textures" in Bazis).
@@ -1747,6 +1750,7 @@ impl Default for App {
             library: Library::new(settings.library_dirs.clone()),
             script: None,
             problems: None,
+            profiles_ui: profiles::State::default(),
             furniture_sel: None,
             object_sel: None,
             meshes: Default::default(),
@@ -3506,6 +3510,10 @@ impl eframe::App for App {
         self.methods_window(&ctx);
         self.method_update_window(&ctx);
         self.catalog_windows(&ctx);
+        let profile_cmds = self.profiles_ui.windows(&ctx);
+        for (cmd, value) in profile_cmds {
+            self.exec(cmd, value);
+        }
         self.hardware_ui.window(&ctx);
         self.render_settings_window(&ctx);
         self.aux_close_window(&ctx);
@@ -5438,6 +5446,16 @@ impl App {
                         )
                     });
                 });
+            if ui
+                .button(crate::i18n::t("Save as profile…"))
+                .on_hover_text(crate::i18n::t(
+                    "Capture this free panel's contour and thickness as a reusable extruded profile",
+                ))
+                .clicked()
+            {
+                self.profiles_ui.open_save(fp, &project);
+            }
+            ui.add_space(4.0);
             if !free_refs.is_empty() || free_edit.is_some_and(|e| !e.oversize.is_empty()) {
                 let explicit = free_edit.is_some_and(|e| !e.oversize.is_empty());
                 let title = if explicit {

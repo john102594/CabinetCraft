@@ -116,6 +116,18 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "the global manufacturing methods (the library of this machine) and the default one for new cabinets",
     ),
     (
+        "profile.list",
+        "{} → {profiles}: reusable extruded profiles from the global library",
+    ),
+    (
+        "profile.add",
+        "{name, panel?: free panel id, note?, color?: [r,g,b]} — capture a free panel contour and thickness as a profile with its pivot at (0, 0), or pass {segs, thickness, material?} directly; replaces a profile with the same name",
+    ),
+    (
+        "profile.remove",
+        "{name} — delete a profile from the global library",
+    ),
+    (
         "method.default",
         "{name | null} — the method new cabinets and corner units use when none is chosen (null clears the mark; without one, a method named “Standard”/“Estándar” is used)",
     ),
@@ -939,6 +951,44 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 })
                 .collect();
             return Ok(json!({ "edges": list }));
+        }
+        "profile.list" => {
+            return Ok(json!({ "profiles": super::profiles::load() }));
+        }
+        "profile.add" => {
+            let name = s(p, "name")?;
+            let mut profile = if let Some(pid) = p.get("panel").and_then(Value::as_u64) {
+                let fp = pr
+                    .panel(pid as u32)
+                    .cloned()
+                    .ok_or_else(|| format!("no free panel {pid}"))?;
+                let thickness = pr.material(&fp.material)?.thickness;
+                let mut profile = super::Profile::from_panel(&fp, name, thickness)?;
+                if let Some(note) = p.get("note").and_then(Value::as_str) {
+                    profile.note = note.to_string();
+                }
+                if let Some(color) = p.get("color")
+                    && !color.is_null()
+                {
+                    profile.color = Some(
+                        serde_json::from_value(color.clone()).map_err(|e| format!("color: {e}"))?,
+                    );
+                }
+                profile
+            } else {
+                let mut profile: super::Profile =
+                    serde_json::from_value(p.clone()).map_err(|e| format!("profile: {e}"))?;
+                profile.name = name.to_string();
+                profile
+            };
+            profile.normalise()?;
+            let list = super::profiles::upsert(profile.clone())?;
+            return Ok(json!({ "profile": profile, "profiles": list }));
+        }
+        "profile.remove" => {
+            let name = s(p, "name")?;
+            let list = super::profiles::remove(name)?;
+            return Ok(json!({ "profiles": list }));
         }
         "method.list" => {
             return Ok(json!({

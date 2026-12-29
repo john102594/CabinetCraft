@@ -109,7 +109,7 @@ pub(crate) fn is_placeholder_name(name: &str) -> bool {
     if t.is_empty() || matches!(t, "Kitchen" | "Base 600") {
         return true;
     }
-    for prefix in ["Cabinet ", "Mueble ", "Корпус "] {
+    for prefix in ["Cabinet ", "Mueble "] {
         if let Some(rest) = t.strip_prefix(prefix)
             && rest.parse::<u32>().is_ok()
         {

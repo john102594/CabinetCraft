@@ -3789,6 +3789,61 @@ fn door_added_to_a_method_cabinet_follows_the_method_rules() {
     assert!((after.size[1] - before.size[1]).abs() < 1e-6);
 }
 
+/// Saving a free panel as a profile normalises the contour pivot to the origin and stores it in
+/// the global library; list and remove commands see the same entry.
+#[test]
+fn profile_from_panel_round_trips_in_the_library() {
+    let mut s = Session::new(Project::new("Profiles"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let pid = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "front", "size": [80.0, 40.0], "position": [10.0, 20.0, 0.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let name = "Test profile L";
+    let _ = s.execute("profile.remove", &json!({"name": name}));
+    let saved = s
+        .execute(
+            "profile.add",
+            &json!({"panel": pid, "name": name, "note": "perfil de prueba", "color": [200, 150, 100]}),
+        )
+        .unwrap();
+    let profile = &saved["profile"];
+    assert_eq!(profile["name"], json!(name));
+    assert_eq!(profile["thickness"], json!(18.0));
+    assert_eq!(profile["color"], json!([200, 150, 100]));
+    assert!(profile["material"].as_str().unwrap_or("").contains("Board"));
+    let segs: Vec<crate::contour::Seg> = serde_json::from_value(profile["segs"].clone()).unwrap();
+    let (lo, hi) = crate::contour::bounds(&segs).unwrap();
+    assert!(
+        lo[0].abs() < 1e-9 && lo[1].abs() < 1e-9,
+        "pivot at origin: {lo:?}"
+    );
+    assert!((hi[0] - 80.0).abs() < 1e-9 && (hi[1] - 40.0).abs() < 1e-9);
+
+    let list = s.execute("profile.list", &json!({})).unwrap();
+    assert!(
+        list["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == json!(name)),
+        "the profile is in the library: {list}"
+    );
+    let removed = s.execute("profile.remove", &json!({"name": name})).unwrap();
+    assert!(
+        removed["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != json!(name))
+    );
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]

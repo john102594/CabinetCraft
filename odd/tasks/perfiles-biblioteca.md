@@ -14,11 +14,13 @@ Objetivo: guardar el contorno de un panel libre como perfil extruido en la bibli
 
 ## Tasks
 
-| T1 | S1 | inline | pendiente | Módulo `profiles` en core, comandos y persistencia |
-| T2 | S2 | inline | pendiente | Diálogo Guardar como perfil con vista previa |
-| T3 | S3 | inline | pendiente | Ventana Perfiles en Bibliotecas |
-| T4 | S4 | inline | pendiente | Tests y docs |
+| T1 | S1 | inline | hecho | Módulo `profiles` en core, comandos y persistencia |
+| T2 | S2 | inline | hecho | Diálogo Guardar como perfil con vista previa |
+| T3 | S3 | inline | hecho | Ventana Perfiles en Bibliotecas |
+| T4 | S4 | inline | hecho | Tests y docs |
 
 ## Log
 
 L1 (2026-12-28): el usuario aprueba arrancar con «dibujar el perfil con paneles libres en el área de trabajo y usar “Guardar como perfil...”, tomando el contorno/espesor y llevando el pivote al origen; se previsualiza como prisma extruido en 3D y se guarda en la biblioteca».
+
+L2 (2026-12-28): implementado. `design::profiles` guarda `profiles.json` con contorno 2D normalizado al origen, espesor, material y color; comandos `profile.add/list/remove`. En la GUI, Propiedades → Panel → **Guardar como perfil…** abre el diálogo con vista previa 3D (prisma extruido, arrastrable) y Bibliotecas → **Perfiles…** lista, previsualiza y elimina. Las piezas extruidas todavía no se insertan en muebles (fase siguiente).

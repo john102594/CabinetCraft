@@ -198,6 +198,9 @@ impl App {
                     }
                 }
                 ui.separator();
+                if ui.button(crate::i18n::t("Profiles…")).clicked() {
+                    self.profiles_ui.open_library();
+                }
                 if ui
                     .button(crate::i18n::t("Manufacturing methods…"))
                     .clicked()

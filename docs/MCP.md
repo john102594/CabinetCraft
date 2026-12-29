@@ -82,6 +82,8 @@ moves the gola flag of furniture that followed the old setting when the profile 
 
 Drawer shelves and partitions accept relative references: `panel.fill {reference: "top"}` on horizontal panels measures from the cabinet top edge to the shelf top face and `reference: "right"}` on vertical panels from the right edge to the partition right face; `shelf.add {from: "top"}` and `partition.add {from: "right"}` store the same relative references for parametric pieces. `panel.anchor` also takes `edges: [low|high;3]` to anchor the high edge of an axis. Cabinet positions are their **front-left-bottom** corner (the body extends towards negative Z; the front face lies on Z = position.z); older files migrate on load. `panel.fill` panels keep edge anchors to their opening and resize when the cabinet or a shelf/partition moves; `panel.anchor {panel, reference, edge?: low|high, offset?: [dx,dy,dz]}` ties a free panel's low corner to another part's corner, and `panel.anchor.clear` removes it.
 
+Reusable profiles live in `~/.config/cabinetcraft/profiles.json`: `profile.add {name, panel?: free panel id, note?, color?}` captures a free panel contour and thickness with its pivot at (0, 0); `profile.list` and `profile.remove {name}` manage the library. In the GUI select a free panel and use Properties > Panel > Save as profile, and open Libraries > Profiles to preview the extruded prism and delete profiles.
+
 The commands are reached through the generic `command` tool. `material.*` works on boards, `edge.*` on edge
 bandings; the parameters are identical.
 

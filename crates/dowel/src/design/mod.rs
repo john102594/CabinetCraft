@@ -25,6 +25,7 @@ pub mod hardware_catalog;
 pub mod methods;
 pub mod motion;
 pub mod mount;
+pub mod profiles;
 pub mod shape;
 pub mod sliding;
 pub mod templates;
@@ -33,6 +34,7 @@ pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use hardware_catalog::{Hardware, Kind as HardwareKind};
 pub use methods::{CarcassRule, DoorRule, DrawerBottom, DrawerRule, Gola, Method, Mount, Priority};
 pub use mount::{Anchor, Cleat, MountKind};
+pub use profiles::Profile;
 pub use sliding::SlidingSystem;
 
 /// Part document extension: one parametric product (cabinet, corner unit, countertop).

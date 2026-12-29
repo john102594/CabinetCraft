@@ -1724,3 +1724,14 @@ From right	Desde derecha
 low edge	borde bajo
 high edge	borde alto
 Edge of the panel the offset is measured to: low (left, back or bottom) or high (right, front or top)	Borde del panel al que se mide el desplazamiento: bajo (izquierda, fondo o piso) o alto (derecha, frente o techo)
+Profiles…	Perfiles…
+Profiles	Perfiles
+Profile	Perfil
+Save as profile	Guardar como perfil
+Save as profile…	Guardar como perfil…
+Capture this free panel's contour and thickness as a reusable extruded profile	Toma el contorno y el espesor de este panel libre como un perfil extruido reutilizable
+Delete profile	Eliminar perfil
+No profiles saved: select a free panel and use Save as profile…	No hay perfiles guardados: seleccioná un panel libre y usá Guardar como perfil…
+No closed profile contour	El perfil no tiene un contorno cerrado
+Extruded prism preview: drag to rotate. Pivot at the section origin.	Vista previa del prisma extruido: arrastrá para rotar. Pivote en el origen de la sección.
+Extruded prism preview: drag to rotate.	Vista previa del prisma extruido: arrastrá para rotar.
