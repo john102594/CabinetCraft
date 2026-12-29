@@ -595,12 +595,15 @@ impl Assembly {
         let mut part = Project::load(&text)?;
         let hash = part.content_hash();
         part.ensure_uid();
-        let i = self.instance_mut(id)?;
-        i.snapshot = part.clone();
-        i.source.path = path;
-        i.source.uid = part.uid.clone();
-        i.source.hash = hash;
-        i.resolved()?;
+        // Validate the candidate snapshot before touching the instance: a failing override
+        // leaves the old snapshot, source hash and Changed status in place.
+        let mut candidate = self.instance(id)?.clone();
+        candidate.snapshot = part.clone();
+        candidate.source.path = path;
+        candidate.source.uid = part.uid.clone();
+        candidate.source.hash = hash;
+        candidate.resolved()?;
+        *self.instance_mut(id)? = candidate;
         Ok(())
     }
 
@@ -3037,6 +3040,45 @@ mod tests {
         assert_eq!(i.snapshot.cabinets[0].width, 650.0);
         assert_eq!(i.overrides.width, Some(500.0));
         assert_eq!(i.resolved().unwrap().cabinets[0].width, 500.0);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_sync_keeps_the_instance_unchanged_and_changed() {
+        let dir = scratch("sync-fail");
+        let file = part(&dir, 600.0);
+        let mut a = Assembly::new("Kitchen", "García");
+        let id = a.add(&file, None, [0.0, 0.0, 0.0], 0.0).unwrap();
+        execute(
+            &mut a,
+            "instance.set",
+            &json!({"id": id, "width": 500.0, "door_material": "Board"}),
+        )
+        .unwrap();
+        // The source drops the material an override still references.
+        let mut s = crate::design::Session::new(Project::new("Base 650"));
+        s.execute(
+            "material.add",
+            &json!({"name": "Oak", "thickness": 18.0, "price": 25.0}),
+        )
+        .unwrap();
+        s.execute(
+            "cabinet.add",
+            &json!({"width": 650.0, "height": 720.0, "depth": 560.0, "material": "Oak", "doors": 1, "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap();
+        crate::write(&file, s.project.save()).unwrap();
+        assert_eq!(a.source_status()[0].state, SourceState::Changed);
+        let before = a.instance(id).unwrap().clone();
+        assert!(a.sync(id).is_err());
+        assert_eq!(a.instance(id).unwrap(), &before);
+        assert_eq!(a.source_status()[0].state, SourceState::Changed);
+        assert_eq!(a.sync_all(true).unwrap(), 0);
+        assert_eq!(a.instance(id).unwrap(), &before);
+        assert_eq!(a.source_status()[0].state, SourceState::Changed);
+        assert!(execute(&mut a, "instance.sync", &json!({"id": id})).is_err());
+        assert_eq!(a.instance(id).unwrap(), &before);
+        assert_eq!(a.source_status()[0].state, SourceState::Changed);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -1000,6 +1000,12 @@ CabinetCraft part	Pieza CabinetCraft
 CabinetCraft project	Proyecto CabinetCraft
 Source parts changed ({})	Piezas de origen modificadas ({})
 Update from source	Actualizar desde el origen
+Update {} changed source parts?	¿Actualizar {} piezas modificadas en su origen?
+Update all	Actualizar todo
+Keep	Mantener
+Updated {} source parts	Se actualizaron {} piezas de origen
+Updated {} of {} changed source parts	Se actualizaron {} de {} piezas modificadas
+{} source parts could not be updated	No se pudieron actualizar {} piezas de origen
 “{}”: source {} — the embedded snapshot is used	“{}”: el origen {} — se usa la copia embebida
 Select a part to see its properties	Seleccione una pieza para ver sus propiedades
 Apply dimensions	Aplicar dimensiones
