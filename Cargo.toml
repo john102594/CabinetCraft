@@ -17,6 +17,7 @@ encoding_rs = "0.8.35"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 ureq = { version = "3.6.0", features = ["rustls"] }
+semver = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

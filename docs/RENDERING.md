@@ -114,7 +114,8 @@ The helper accepts:
 - `--white-balance 2000..12000`: colour temperature in kelvin (6500 keeps the neutral render);
 - `--safe-frame`: draw the 90 % title-safe frame over the final picture;
 - `--orthographic`: use a real orthographic camera instead of the perspective one;
-- `--environment path` and `--environment-intensity 0..4`: accepted for compatibility; the Bevy backend currently uses its procedural studio environment and prints a warning if a custom map is given;
+- `--environment path`: an equirectangular PNG/JPEG/WebP or Radiance HDR (`.hdr`) panorama replaces the studio environment; HDR values keep their linear radiance above 1.0;
+- `--environment-intensity 0..4`: environment light multiplier (1 keeps the neutral map);
 - `--no-shadows` and `--no-ceiling` to turn those off;
 - `--ss n`: accepted for compatibility (TAA replaces the old supersampling).
 
@@ -142,9 +143,9 @@ render setting.
 
 ### Known limitations
 
-- The Bevy helper uses its procedural studio environment; custom `--environment`
-  equirectangular maps are parsed but not wired into the Bevy IBL yet (a warning
-  is printed).
+- The Bevy helper converts a custom equirectangular environment to a 128 px
+  cubemap on the CPU; HDR highlights stay in float radiance. Without
+  `--environment` it uses the procedural studio environment.
 - `--ss` supersampling is accepted for compatibility, but TAA is the active
   antialiasing path; the target size is the requested width × height.
 - Screen-space reflections and SSAO are view-space techniques; reflections do not
@@ -352,7 +353,7 @@ attribution and license compliance.
 
 The Bevy helper has unit tests for white balance and tone, the safe frame, camera
 fitting and scene export/bounds. The CLI parser tests the render and `--viewer`
-flags. The GUI tests the render settings defaults and the dialog-to-helper option
-mapping. An end-to-end render was verified on a real project with the headless
+flags, environment panoramas (including HDR linear values) and the GUI render
+settings mapping. An end-to-end render was verified on a real project with the headless
 Bevy path, and the interactive viewer was verified to launch with the same scene
 preparation.

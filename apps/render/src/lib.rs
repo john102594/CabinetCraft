@@ -237,7 +237,7 @@ pub fn white_balance_gains(kelvin: u32) -> [f32; 3] {
     [gain(0), 1.0, gain(2)]
 }
 
-fn srgb_to_linear(value: u8) -> f64 {
+pub(crate) fn srgb_to_linear(value: u8) -> f64 {
     let v = f64::from(value) / 255.0;
     if v <= 0.04045 {
         v / 12.92
@@ -508,6 +508,7 @@ pub(crate) struct PreparedScene {
     pub lo: Vec3,
     pub hi: Vec3,
     pub has_room: bool,
+    pub environment_cubemap: Option<bevy::image::Image>,
     pub options: Options,
     pub camera: CameraFit,
     pub report: Report,
@@ -747,9 +748,10 @@ fn prepare_scene(
     options: &Options,
     cleanup_source: bool,
 ) -> Result<PreparedScene, String> {
-    if options.environment.is_some() {
-        eprintln!("cabinetcraft-render: --environment is not used by the Bevy studio lighting yet");
-    }
+    let environment_cubemap = match options.environment.as_deref() {
+        Some(path) => Some(bevy_scene::load_environment_cubemap(path, 128)?),
+        None => None,
+    };
     let (scene, room) = load_scene(source, options)?;
     let info = scene_bounds(&scene);
     let BoundsInfo {
@@ -871,6 +873,7 @@ fn prepare_scene(
         lo,
         hi,
         has_room: room,
+        environment_cubemap,
         options: options.clone(),
         camera: fit,
         report: Report {
@@ -1006,5 +1009,27 @@ mod tests {
             !dir.exists(),
             "temporary scene directory is removed on drop"
         );
+    }
+    #[test]
+    fn custom_ldr_environment_converts_to_a_cubemap() {
+        let dir = std::env::temp_dir().join(format!(
+            "cabinetcraft-env-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("pano.png");
+        let img = image::RgbImage::from_pixel(16, 8, image::Rgb([200, 150, 100]));
+        img.save(&path).unwrap();
+        let cube = bevy_scene::load_environment_cubemap(&path, 8).unwrap();
+        assert_eq!(cube.texture_descriptor.size.width, 8);
+        assert_eq!(cube.texture_descriptor.size.depth_or_array_layers, 6);
+        assert!(cube.data.is_some());
+        let missing = bevy_scene::load_environment_cubemap(&dir.join("missing.png"), 8);
+        assert!(missing.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -428,7 +428,7 @@ RenderDoc
 | `camera.projection` | `perspective` (default) or `orthographic` |
 | `exposure` | EV added to the lights, −5…5; 0 by default |
 | `white_balance` | colour temperature in kelvin, 2000…12000; 6500 by default |
-| `environment` | equirectangular PNG/JPEG/WebP path, resolved like `source`; loaded by the helper |
+| `environment` | equirectangular PNG/JPEG/WebP/HDR path, resolved like `source`; loaded by the helper |
 | `environment_intensity` | 0…4; 1 by default |
 | `safe_frame` | draw the title-safe frame; false by default |
 | `lights[].kind` | `sun` (direction in `at`) or `point` (position in `at`) |
@@ -449,7 +449,7 @@ temporary file is removed afterwards. Placed 3D components keep their furniture 
 conversion and the helper renders them with their own PBR materials and embedded textures. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
 balance, safe frame and the equirectangular environment map. The preset, background and
 light/material overrides stay in the document for the native renderer; without an environment the
-helper keeps its procedural studio lighting. `.hdr` and `.exr` decoding is not enabled yet. The
+helper keeps its procedural studio lighting. Radiance `.hdr` images keep float radiance; `.exr` decoding is not enabled yet. The
 render tab preview is always parallel, so a perspective document only changes the PNG.
 
 ### Render commands
@@ -618,7 +618,15 @@ Implemented in the adapters:
   the parameters (dimensions, material, doors/drawers or name/client/source) before creating the
   file. The part editor saves `.cabprt` and reads `.dcraft`. A `.cabprj` opens in its own project
   window with Instances, Room, Cut, Budget and Library tabs, a 3D preview and join buttons.
-  `.cabdraw` and `.cabredr` open in their own sheet and render windows.
+  Instances: an icon toolbar aligns the selection on X/Z/Y (2+ selected), the distribute icon opens
+  a popup to its left with axis, fixed gap, Apply and Undo (3+ selected), and right-clicking the
+  instance list groups the selection or ungroups a group. Changed source parts show one compact
+  prompt to update all or keep the embedded snapshots (with a collapsed Details list for individual
+  updates); missing or invalid sources stay as red lines. The left column keeps independent
+  scrollable instance-list and properties panes, with the Add model header above the list. Room:
+  the plan auto-fits and centres the whole room on tab entry and on rect resize until the zoom is
+  edited by hand, and the Fit button refits it. `.cabdraw` and `.cabredr` open in their own sheet and
+  render windows.
 - MCP: `assembly_new`/`open`/`save`/`command`/`parts`/`status`/`validate`, `cut_run`/`history`/
   `select`, `budget` and `library_reindex`/`search`/`tag`. `drawing_new`/`open`/`command`/`export`
   and `renderdoc_new`/`open`/`command`/`settings` work on the document files. One document is open at

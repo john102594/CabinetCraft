@@ -12,7 +12,7 @@ cask "cabinetcraft-app" do
   sha256 arm:   "$(sum macos-arm64)",
          intel: "$(sum macos-x86_64)"
 
-  url "https://github.com/john102594/CabinetCraft/releases/download/v#{version}/cabinetcraft-macos-#{arch}.tar.gz"
+  url "https://github.com/john102594/CabinetCraft-releases/releases/download/v#{version}/cabinetcraft-macos-#{arch}.tar.gz"
   name "CabinetCraft"
   desc "Cabinet furniture design: parts, sheet cutting, drilling, drawings"
   homepage "https://github.com/john102594/CabinetCraft"

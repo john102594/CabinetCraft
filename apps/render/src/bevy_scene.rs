@@ -32,7 +32,9 @@ use bevy::window::ExitCondition;
 use bevy::winit::WinitPlugin;
 use half::f16;
 
-use crate::{CameraFit, Options, PreparedScene, Tone, View, apply_tone, draw_safe_frame};
+use crate::{
+    CameraFit, Options, PreparedScene, Tone, View, apply_tone, draw_safe_frame, srgb_to_linear,
+};
 
 const CLEAR: Color = Color::srgb(0.035, 0.042, 0.055);
 const BASE_EXPOSURE: f32 = 9.5;
@@ -43,6 +45,7 @@ struct SceneSetup {
     lo: Vec3,
     hi: Vec3,
     has_room: bool,
+    environment: Option<Image>,
     options: Options,
     camera: CameraFit,
 }
@@ -54,6 +57,7 @@ impl SceneSetup {
             lo: prepared.lo,
             hi: prepared.hi,
             has_room: prepared.has_room,
+            environment: prepared.environment_cubemap.clone(),
             options: prepared.options.clone(),
             camera: prepared.camera,
         }
@@ -177,7 +181,7 @@ fn configure_camera(
     entity.insert((
         GeneratedEnvironmentMapLight {
             environment_map: env_handle,
-            intensity: 190.0,
+            intensity: 190.0 * setup.options.environment_intensity.clamp(0.0, 4.0),
             rotation: Quat::IDENTITY,
             affects_lightmapped_mesh_diffuse: true,
         },
@@ -314,7 +318,10 @@ fn spawn_scene_common(
     images: &mut Assets<Image>,
     setup: &SceneSetup,
 ) -> (Handle<Image>, bevy::asset::UntypedAssetId) {
-    let env = images.add(studio_environment_cubemap());
+    let env = images.add(match &setup.environment {
+        Some(image) => image.clone(),
+        None => studio_environment_cubemap(),
+    });
     spawn_lights(commands, setup);
     spawn_backdrop(commands, meshes, materials, setup);
     let gltf = asset_server.load(GltfAssetLabel::Scene(0).from_asset(setup.glb_name.clone()));
@@ -627,6 +634,139 @@ fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
         a[1] + (b[1] - a[1]) * t,
         a[2] + (b[2] - a[2]) * t,
     ]
+}
+
+struct Panorama {
+    width: u32,
+    height: u32,
+    pixels: Vec<[f32; 3]>,
+}
+
+fn panorama_from_bytes(bytes: &[u8], name: &str) -> Result<Panorama, String> {
+    let decoded = image::load_from_memory(bytes).map_err(|e| format!("environment {name}: {e}"))?;
+    let (width, height, pixels) = match decoded {
+        image::DynamicImage::ImageRgb32F(_) | image::DynamicImage::ImageRgba32F(_) => {
+            let rgb = decoded.to_rgb32f();
+            let (w, h) = rgb.dimensions();
+            let pixels = rgb
+                .pixels()
+                .map(|pixel| {
+                    pixel
+                        .0
+                        .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 })
+                })
+                .collect();
+            (w, h, pixels)
+        }
+        _ => {
+            let rgba = decoded.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            let pixels = rgba
+                .pixels()
+                .map(|pixel| {
+                    [
+                        srgb_to_linear(pixel.0[0]) as f32,
+                        srgb_to_linear(pixel.0[1]) as f32,
+                        srgb_to_linear(pixel.0[2]) as f32,
+                    ]
+                })
+                .collect();
+            (w, h, pixels)
+        }
+    };
+    if width == 0 || height == 0 {
+        return Err(format!("environment {name}: the image is empty"));
+    }
+    Ok(Panorama {
+        width,
+        height,
+        pixels,
+    })
+}
+
+fn panorama_texel(pano: &Panorama, x: i64, y: i64) -> [f32; 3] {
+    let width = i64::from(pano.width);
+    let height = i64::from(pano.height);
+    let x = x.rem_euclid(width) as usize;
+    let y = y.clamp(0, height - 1) as usize;
+    pano.pixels[y * pano.width as usize + x]
+}
+
+fn sample_panorama(pano: &Panorama, direction: [f32; 3]) -> [f32; 3] {
+    let length =
+        (direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2])
+            .sqrt();
+    if !length.is_finite() || length < 1e-9 {
+        return [0.0; 3];
+    }
+    let d = [
+        direction[0] / length,
+        direction[1] / length,
+        direction[2] / length,
+    ];
+    let latitude = d[1].clamp(-1.0, 1.0).asin();
+    let longitude = d[2].atan2(d[0]);
+    let u = (0.5 + longitude / std::f32::consts::TAU) * pano.width as f32 - 0.5;
+    let v = (0.5 - latitude / std::f32::consts::PI) * pano.height as f32 - 0.5;
+    let x0 = u.floor();
+    let y0 = v.floor();
+    let fx = u - x0;
+    let fy = v - y0;
+    let (x0, y0) = (x0 as i64, y0 as i64);
+    let c00 = panorama_texel(pano, x0, y0);
+    let c01 = panorama_texel(pano, x0, y0 + 1);
+    let c10 = panorama_texel(pano, x0 + 1, y0);
+    let c11 = panorama_texel(pano, x0 + 1, y0 + 1);
+    std::array::from_fn(|channel| {
+        let top = c00[channel] * (1.0 - fx) + c10[channel] * fx;
+        let bottom = c01[channel] * (1.0 - fx) + c11[channel] * fx;
+        top * (1.0 - fy) + bottom * fy
+    })
+}
+
+/// Converts an equirectangular PNG/JPEG/WebP/HDR panorama into the cubemap used by the Bevy IBL.
+pub(crate) fn load_environment_cubemap(path: &Path, size: usize) -> Result<Image, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let pano = panorama_from_bytes(&bytes, &path.display().to_string())?;
+    let size = size.max(1);
+    let mut data = Vec::with_capacity(size * size * 6 * 4 * 2);
+    for face in 0..6 {
+        for y in 0..size {
+            for x in 0..size {
+                let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+                let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+                let d = match face {
+                    0 => [1.0, -v, -u],
+                    1 => [-1.0, -v, u],
+                    2 => [u, 1.0, v],
+                    3 => [u, -1.0, -v],
+                    4 => [-u, -v, -1.0],
+                    _ => [u, -v, 1.0],
+                };
+                let rgb = sample_panorama(&pano, d);
+                for value in [rgb[0], rgb[1], rgb[2], 1.0] {
+                    data.extend_from_slice(&f16::from_f32(value).to_le_bytes());
+                }
+            }
+        }
+    }
+    Ok(Image {
+        texture_view_descriptor: Some(TextureViewDescriptor {
+            dimension: Some(TextureViewDimension::Cube),
+            ..default()
+        }),
+        ..Image::new(
+            Extent3d {
+                width: size as u32,
+                height: size as u32,
+                depth_or_array_layers: 6,
+            },
+            TextureDimension::D2,
+            data,
+            TextureFormat::Rgba16Float,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+    })
 }
 
 fn studio_env_radiance(dir: [f32; 3]) -> [f32; 3] {

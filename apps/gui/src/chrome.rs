@@ -472,6 +472,13 @@ impl App {
             });
             ui.menu_button(crate::i18n::t("Help"), |ui| {
                 if ui
+                    .button(crate::i18n::t("Check for updates…"))
+                    .clicked()
+                {
+                    self.updater.open_and_check(ui.ctx());
+                }
+                ui.separator();
+                if ui
                     .button(crate::i18n::t("How to use the program"))
                     .clicked()
                 {
@@ -985,6 +992,7 @@ impl App {
     /// The "How to use" and "About" windows.
     pub(crate) fn help_windows(&mut self, ctx: &egui::Context) {
         let before = self.settings.grid;
+        let updates_before = self.settings.check_updates;
         let mut open = self.drafting;
         let mut language = None;
         egui::Window::new(crate::i18n::t("Settings")).id(egui::Id::new("settings_window")).open(&mut open).resizable(false).show(ctx, |ui| {
@@ -1105,6 +1113,15 @@ impl App {
                 }
             });
             ui.separator();
+            ui.heading(crate::i18n::t("Updates"));
+            ui.checkbox(
+                &mut self.settings.check_updates,
+                crate::i18n::t("Check for updates on startup"),
+            );
+            ui.weak(crate::i18n::t(
+                "The app checks GitHub for a newer version when it starts.",
+            ));
+            ui.separator();
             ui.heading(crate::i18n::t("AI assistant"));
             if ui.button(crate::i18n::t("Configure AI connectors…")).clicked() {
                 self.assistant.open_settings();
@@ -1194,7 +1211,7 @@ impl App {
             crate::i18n::set_language(code);
             self.settings.save();
         }
-        if self.settings.grid != before {
+        if self.settings.grid != before || self.settings.check_updates != updates_before {
             self.settings.save();
         }
         egui::Window::new(crate::i18n::t("How to use CabinetCraft"))

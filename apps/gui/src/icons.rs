@@ -44,6 +44,16 @@ pub enum Icon {
     ViewTop,
     ViewIso,
     Fit,
+    AlignLeft,
+    AlignCenterX,
+    AlignRight,
+    AlignBack,
+    AlignCenterZ,
+    AlignFront,
+    AlignBottom,
+    AlignCenterY,
+    AlignTop,
+    Distribute,
     Quad,
     Doors,
     ModeSolid,
@@ -582,6 +592,51 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, dim: bool) {
                 pen.la(15.0, t, 15.0, t + 3.0);
                 pen.la(t, 9.0, t + 3.0, 9.0);
             }
+        }
+        AlignLeft | AlignCenterX | AlignRight => {
+            // Two bars sharing a left, centre or right guide.
+            let (guide_x, bars): (f32, [(f32, f32, f32, f32); 2]) = match icon {
+                AlignLeft => (3.5, [(3.5, 5.0, 13.5, 5.0), (3.5, 14.0, 8.0, 5.0)]),
+                AlignCenterX => (12.0, [(5.25, 5.0, 13.5, 5.0), (8.0, 14.0, 8.0, 5.0)]),
+                _ => (20.5, [(7.0, 5.0, 13.5, 5.0), (12.5, 14.0, 8.0, 5.0)]),
+            };
+            pen.la(guide_x, 2.5, guide_x, 21.5);
+            for (x, y, w, h) in bars {
+                pen.rect(x, y, w, h, b);
+            }
+        }
+        AlignBack | AlignCenterZ | AlignFront => {
+            // Two flat boxes sharing a back, centre or front guide.
+            let (guide_y, boxes): (f32, [(f32, f32, f32, f32); 2]) = match icon {
+                AlignBack => (3.5, [(3.5, 3.5, 8.0, 5.5), (12.5, 3.5, 8.0, 9.5)]),
+                AlignCenterZ => (12.0, [(3.5, 9.25, 8.0, 5.5), (12.5, 7.25, 8.0, 9.5)]),
+                _ => (20.5, [(3.5, 15.0, 8.0, 5.5), (12.5, 11.0, 8.0, 9.5)]),
+            };
+            pen.la(2.5, guide_y, 21.5, guide_y);
+            for (x, y, w, h) in boxes {
+                pen.rect(x, y, w, h, b);
+            }
+        }
+        AlignBottom | AlignCenterY | AlignTop => {
+            // Two tall boxes standing on a bottom, centre or top guide.
+            let (guide_y, boxes): (f32, [(f32, f32, f32, f32); 2]) = match icon {
+                AlignBottom => (20.5, [(4.0, 11.5, 5.5, 9.0), (14.0, 5.5, 6.5, 15.0)]),
+                AlignCenterY => (12.0, [(4.0, 7.5, 5.5, 9.0), (14.0, 4.5, 6.5, 15.0)]),
+                _ => (3.5, [(4.0, 3.5, 5.5, 9.0), (14.0, 3.5, 6.5, 15.0)]),
+            };
+            pen.la(2.5, guide_y, 21.5, guide_y);
+            for (x, y, w, h) in boxes {
+                pen.rect(x, y, w, h, b);
+            }
+        }
+        Distribute => {
+            // Three objects spread evenly along a double-headed arrow.
+            for (x, c) in [(2.5, b), (9.75, a), (17.0, b)] {
+                pen.rect(x, 4.0, 4.5, 11.0, c);
+            }
+            pen.la(2.0, 19.5, 22.0, 19.5);
+            pen.arrow_tip(2.0, 19.5, -1.0, 0.0, a);
+            pen.arrow_tip(22.0, 19.5, 1.0, 0.0, a);
         }
         Table => {
             pen.rect(3.0, 4.0, 18.0, 16.0, b);

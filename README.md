@@ -108,6 +108,7 @@ Resolve conflicts, run the checks above and keep the CabinetCraft-specific modul
 - `docs/AGENTS.md` — the OpenCode furniture-design agent (`disenador-muebles`).
 - `docs/BACKLOG.md` — feature backlog with priorities.
 - `docs/FORK.md` — upstream sync, branches and release notes.
+- `docs/UPDATES.md` — publishing releases and the in-app updater.
 - `docs/decisions/` — architecture decision records.
 - `README.upstream.md` — original dowelcraft README, kept for reference.
 
