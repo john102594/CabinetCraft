@@ -274,11 +274,8 @@ fn is_drawer(p: &Panel) -> bool {
     named(p, &["cajón", "cajon", "drawer", "caja"])
 }
 
-/// The largest standard scale (1:8 and down) at which a `w` × `h` view fits the drawing area:
-/// a 2.3 m door or a wardrobe does not fit a sheet at 1:8.
-fn sheet_scale(w: f64, h: f64) -> (&'static str, f64) {
-    const AREA_W: f64 = 250.0;
-    const AREA_H: f64 = 124.0;
+/// The largest standard scale (1:8 and down) at which a `w` × `h` view fits the drawing area.
+fn sheet_scale(w: f64, h: f64, area_w: f64, area_h: f64) -> (&'static str, f64) {
     const SCALES: [(&str, f64); 10] = [
         ("1:8", 8.0),
         ("1:10", 10.0),
@@ -292,7 +289,7 @@ fn sheet_scale(w: f64, h: f64) -> (&'static str, f64) {
         ("1:100", 100.0),
     ];
     for (label, divisor) in SCALES {
-        if w / divisor <= AREA_W && h / divisor <= AREA_H {
+        if w / divisor <= area_w && h / divisor <= area_h {
             return (label, 1.0 / divisor);
         }
     }
@@ -301,15 +298,26 @@ fn sheet_scale(w: f64, h: f64) -> (&'static str, f64) {
 
 /// The front elevation: every board seen from the front, the widths and the heights chained.
 fn front_sheet(job: &Job, number: usize, total: usize) -> String {
-    let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
-        let (_, hi) = bounds(p);
-        (w.max(hi[0]), h.max(hi[1]))
-    });
-    let (label, scale) = sheet_scale(w, h);
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for p in &job.panels {
+        let (lo, hi) = bounds(p);
+        x0 = x0.min(lo[0]);
+        x1 = x1.max(hi[0]);
+        y0 = y0.min(lo[1]);
+        y1 = y1.max(hi[1]);
+    }
+    if x0 == f64::MAX {
+        x0 = 0.0;
+        x1 = 0.0;
+        y0 = 0.0;
+        y1 = 0.0;
+    }
+    let (w, h) = (x1 - x0, y1 - y0);
+    let (left, bottom, top_limit) = (38.0, 142.0, 30.0);
+    let (label, scale) = sheet_scale(w, h, 232.0, bottom - top_limit);
     let sheet = Sheet::new(job, "Plano de armado - Frente", label, number, total);
-    let (ox, oy) = (20.0, 150.0);
-    let sx = |x: f64| ox + x * scale;
-    let sy = |y: f64| oy - y * scale;
+    let sx = |x: f64| left + (x - x0) * scale;
+    let sy = |y: f64| bottom - (y - y0) * scale;
     let mut body = String::new();
     for p in &job.panels {
         let (lo, hi) = bounds(p);
@@ -344,15 +352,15 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
         },
         0,
     );
-    let y_chain = oy + 12.0;
+    let y_chain = bottom + 10.0;
     for pair in xs.windows(2) {
         let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
         body.push_str(&dim_h(a, b, y_chain as f32, &cm(pair[1] - pair[0]), None));
     }
     body.push_str(&dim_h(
-        sx(0.0) as f32,
-        sx(w) as f32,
-        (oy + 22.0) as f32,
+        sx(x0) as f32,
+        sx(x1) as f32,
+        (bottom + 18.0) as f32,
         &cm(w),
         None,
     ));
@@ -372,7 +380,7 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(12.0, a, b, &cm(pair[1] - pair[0])));
+        body.push_str(&dim_v(26.0, a, b, &cm(pair[1] - pair[0])));
     }
     // Right chain: the fronts, the reveal and the gola gap.
     let fronts = edges(
@@ -385,16 +393,17 @@ fn front_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     let mut shown = fronts.clone();
     if !shown.is_empty() {
-        shown.push(0.0);
-        shown.push(h);
+        shown.push(y0);
+        shown.push(y1);
         shown.sort_by(f64::total_cmp);
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
+        let right_chain = (sx(x1) + 10.0) as f32;
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(82.0, a, b, &cm(pair[1] - pair[0])));
+            body.push_str(&dim_v(right_chain, a, b, &cm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(4.0, sy(h) as f32, sy(0.0) as f32, &cm(h)));
+    body.push_str(&dim_v(14.0, sy(y1) as f32, sy(y0) as f32, &cm(h)));
     body.push_str(&text(
         14.0,
         196.0,
@@ -455,14 +464,27 @@ fn dim_v(x: f32, y1: f32, y2: f32, label: &str) -> String {
 
 /// The side section through the drawer zone: depth and heights chained, the gola detailed at 1:2.
 fn section_sheet(job: &Job, number: usize, total: usize) -> String {
-    let (w, h) = job.panels.iter().fold((0.0f64, 0.0f64), |(w, h), p| {
-        let (_, hi) = bounds(p);
-        (w.max(hi[2]), h.max(hi[1]))
-    });
-    let (label, scale) = sheet_scale(w, h);
-    let (ox, oy) = (30.0, 150.0);
-    let sx = |z: f64| ox + z * scale;
-    let sy = |y: f64| oy - y * scale;
+    let (mut z0, mut z1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    for p in &job.panels {
+        let (lo, hi) = bounds(p);
+        z0 = z0.min(lo[2]);
+        z1 = z1.max(hi[2]);
+        y0 = y0.min(lo[1]);
+        y1 = y1.max(hi[1]);
+    }
+    if z0 == f64::MAX {
+        z0 = 0.0;
+        z1 = 0.0;
+        y0 = 0.0;
+        y1 = 0.0;
+    }
+    let has_gola = job.panels.iter().any(|p| name_has(p, "gola"));
+    let (left, bottom, top_limit) = (38.0, 142.0, 30.0);
+    let right_limit = if has_gola { 184.0 } else { 270.0 };
+    let (w, h) = (z1 - z0, y1 - y0);
+    let (label, scale) = sheet_scale(w, h, right_limit - left, bottom - top_limit);
+    let sx = |z: f64| left + (z - z0) * scale;
+    let sy = |y: f64| bottom - (y - y0) * scale;
     let mut body = String::new();
     let mut order: Vec<&Panel> = job.panels.iter().collect();
     order.sort_by(|a, b| bounds(a).0[2].total_cmp(&bounds(b).0[2]));
@@ -496,11 +518,18 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
         },
         2,
     );
+    let y_chain = bottom + 10.0;
     for pair in zs.windows(2) {
         let (a, b) = (sx(pair[0]) as f32, sx(pair[1]) as f32);
-        body.push_str(&dim_h(a, b, 170.0, &cm(pair[1] - pair[0]), None));
+        body.push_str(&dim_h(a, b, y_chain as f32, &cm(pair[1] - pair[0]), None));
     }
-    body.push_str(&dim_h(sx(0.0) as f32, sx(w) as f32, 180.0, &cm(w), None));
+    body.push_str(&dim_h(
+        sx(z0) as f32,
+        sx(z1) as f32,
+        (bottom + 18.0) as f32,
+        &cm(w),
+        None,
+    ));
     // Left chain: the horizontal boards and the gola; right chain: the fronts.
     // The boards across the width: the bottom, the top, the shelves and the gola floor. The bottoms
     // and walls of the drawer boxes are narrow and must not add points to the chain.
@@ -517,7 +546,7 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     for pair in ys.windows(2) {
         let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-        body.push_str(&dim_v(22.0, a, b, &cm(pair[1] - pair[0])));
+        body.push_str(&dim_v(26.0, a, b, &cm(pair[1] - pair[0])));
     }
     let fronts = edges(
         job,
@@ -529,38 +558,51 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
     );
     let mut shown = fronts.clone();
     if !shown.is_empty() {
-        shown.push(0.0);
-        shown.push(h);
+        shown.push(y0);
+        shown.push(y1);
         shown.sort_by(f64::total_cmp);
         shown.dedup_by(|a, b| (*a - *b).abs() < 0.25);
+        let right_chain = (sx(z1) + 10.0) as f32;
         for pair in shown.windows(2) {
             let (a, b) = (sy(pair[1]) as f32, sy(pair[0]) as f32);
-            body.push_str(&dim_v(100.0, a, b, &cm(pair[1] - pair[0])));
+            body.push_str(&dim_v(right_chain, a, b, &cm(pair[1] - pair[0])));
         }
     }
-    body.push_str(&dim_v(110.0, sy(h) as f32, sy(0.0) as f32, &cm(h)));
+    body.push_str(&dim_v(14.0, sy(y1) as f32, sy(y0) as f32, &cm(h)));
     body.push_str(&text(
         14.0,
-        184.0,
+        188.0,
         2.4,
         "Corte por el sector de cajones; se omite el lateral derecho. Cotas en cm.",
         false,
         110,
     ));
-    // The gola detail: the panels around it, clamped to the window, at 1:2.
-    let gola: Vec<&Panel> = job.panels.iter().filter(|p| name_has(p, "gola")).collect();
-    if !gola.is_empty() {
+    // The gola detail: one local gola cluster (its strips and nearby boards), at 1:2.
+    if let Some(anchor) = job.panels.iter().find(|p| name_has(p, "gola")) {
+        let (alo, ahi) = bounds(anchor);
+        let cluster: Vec<&Panel> = job
+            .panels
+            .iter()
+            .filter(|p| name_has(p, "gola"))
+            .filter(|p| {
+                let (a, b) = bounds(p);
+                a[2] <= ahi[2] + 150.0
+                    && b[2] >= alo[2] - 150.0
+                    && a[1] <= ahi[1] + 150.0
+                    && b[1] >= alo[1] - 150.0
+            })
+            .collect();
         let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
-        for p in &gola {
+        for p in &cluster {
             let (a, b) = bounds(p);
             for k in 0..3 {
                 lo[k] = lo[k].min(a[k]);
                 hi[k] = hi[k].max(b[k]);
             }
         }
-        let (win_z, win_y) = ((lo[2] - 45.0, hi[2] + 20.0), (lo[1] - 20.0, hi[1] + 20.0));
+        let (win_z, win_y) = ((lo[2] - 35.0, hi[2] + 25.0), (lo[1] - 18.0, hi[1] + 18.0));
         let d = 1.0 / 2.0;
-        let (dx, dy) = (200.0, 150.0);
+        let (dx, dy) = (204.0, 146.0);
         let dx_s = |z: f64| dx + (z - win_z.0) * d;
         let dy_s = |y: f64| dy - (y - win_y.0) * d;
         let (ww, wh) = ((win_z.1 - win_z.0) * d, (win_y.1 - win_y.0) * d);
@@ -585,15 +627,15 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
             false,
             0,
         ));
-        // The gola's own sizes: thicknesses and the depth of the two strips.
-        let mut strip = gola.clone();
+        // The gola's own sizes: thicknesses and the depth of the strips.
+        let mut strip = cluster.clone();
         strip.sort_by(|a, b| bounds(a).0[1].total_cmp(&bounds(b).0[1]));
         if let Some(first) = strip.first() {
             let (a, b) = bounds(first);
             body.push_str(&dim_h(
                 dx_s(a[2]) as f32,
                 dx_s(b[2]) as f32,
-                (dy + 12.0) as f32,
+                (dy + 10.0) as f32,
                 &cm(b[2] - a[2]),
                 None,
             ));
@@ -609,7 +651,7 @@ fn section_sheet(job: &Job, number: usize, total: usize) -> String {
             body.push_str(&dim_h(
                 dx_s(a[2]) as f32,
                 dx_s(b[2]) as f32,
-                (dy + 18.0) as f32,
+                (dy + 16.0) as f32,
                 &cm(b[2] - a[2]),
                 None,
             ));
@@ -653,62 +695,136 @@ fn is_priority(name: &str) -> bool {
     n.contains("lateral") || n.contains("side") || n.contains("costado") || n.contains(" lat.")
 }
 
-/// Packs every panel of a group into rows: (panel, left, top) and the top of the next row.
-fn pack(panels: &[usize], job: &Job, scale: f64, mut top: f64) -> (Vec<(usize, f64, f64)>, f64) {
-    let mut items = Vec::new();
-    let (mut x, mut row) = (14.0f64, 0.0f64);
-    for &i in panels {
-        let p = &job.panels[i];
-        let (w, h) = (p.size.0 * scale, p.size.1 * scale);
-        let label = format!(
-            "{}  {}  {} x {}",
-            job.number(i),
-            crate::i18n::t(&p.name),
-            cm(p.size.0),
-            cm(p.size.1)
-        );
-        let need = (label.chars().count() as f64 * 1.15 + 2.0).max(w);
-        // The title block fills the bottom-right corner: below its top a row may only use the narrow
-        // strip at the left of the sheet.
-        let limit = if top + row.max(h + 3.5) > 148.0 {
-            100.0
-        } else {
-            283.0
-        };
-        if x + need > limit {
-            x = 14.0;
-            top += row + 5.0;
-            row = 0.0;
-        }
-        items.push((i, x, top));
-        x += need + 6.0;
-        row = row.max(h + 3.5);
-    }
-    (items, top + row + 5.0)
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DespieceEntry {
+    /// Group heading and its top coordinate on the sheet.
+    Group(usize, f64),
+    /// Panel index, left coordinate and top coordinate.
+    Item(usize, f64, f64),
 }
 
-/// The illustrated despiece: every board flat, at one scale, numbered like the cut map.
-fn despiece(job: &Job, number: usize, total: usize) -> String {
-    let count = job.panels.len();
-    let fits = |scale: f64| {
-        let mut top = 34.0;
-        for g in 0..4 {
-            let idx: Vec<usize> = (0..count)
-                .filter(|&i| group_of(&job.panels[i].name) == g)
-                .collect();
-            if idx.is_empty() {
-                continue;
+/// Number of every panel in the cut list: panels grouped into one cut row (same size, material,
+/// edge banding and observation) share the same item number, in the order of the cut list.
+fn item_numbers(lines: &[CutLine], panel_count: usize) -> Vec<usize> {
+    let mut numbers = vec![0usize; panel_count];
+    for (_, row) in lines {
+        if let Some(row) = row {
+            for &i in &row.members {
+                if let Some(slot) = numbers.get_mut(i) {
+                    *slot = row.number;
+                }
             }
-            top += 5.0;
-            let (_, next) = pack(&idx, job, scale, top);
-            top = next;
         }
-        top <= 194.0
-    };
-    let scale = [1.0 / 15.0, 1.0 / 18.0, 1.0 / 20.0, 1.0 / 25.0, 1.0 / 30.0]
-        .into_iter()
-        .find(|s| fits(*s))
-        .unwrap_or(1.0 / 30.0);
+    }
+    numbers
+}
+
+/// Flows the boards of all groups across one or more sheets at `scale`.
+fn despiece_layout(job: &Job, scale: f64, numbers: &[usize]) -> Vec<Vec<DespieceEntry>> {
+    const LEFT: f64 = 14.0;
+    const TOP: f64 = 34.0;
+    const BOTTOM: f64 = 192.0;
+    let mut pages: Vec<Vec<DespieceEntry>> = vec![Vec::new()];
+    let mut top = TOP;
+    for g in 0..4 {
+        let idx: Vec<usize> = (0..job.panels.len())
+            .filter(|&i| group_of(&job.panels[i].name) == g)
+            .collect();
+        if idx.is_empty() {
+            continue;
+        }
+        if top + 11.0 > BOTTOM && !pages.last().is_some_and(Vec::is_empty) {
+            pages.push(Vec::new());
+            top = TOP;
+        }
+        pages
+            .last_mut()
+            .expect("a current page")
+            .push(DespieceEntry::Group(g, top));
+        top += 5.0;
+        let mut x = LEFT;
+        let mut row = 0.0f64;
+        for &i in &idx {
+            let p = &job.panels[i];
+            let (w, h) = (p.size.0 * scale, p.size.1 * scale);
+            let number = numbers.get(i).copied().unwrap_or(0);
+            let label = format!(
+                "{}  {}  {} x {}",
+                number,
+                crate::i18n::t(&p.name),
+                cm(p.size.0),
+                cm(p.size.1)
+            );
+            let need = (label.chars().count() as f64 * 1.15 + 2.0).max(w);
+            let limit = if top + row.max(h + 3.5) > 148.0 {
+                100.0
+            } else {
+                283.0
+            };
+            if x > LEFT && x + need > limit {
+                top += row + 5.0;
+                x = LEFT;
+                row = 0.0;
+            }
+            if top + h + 4.5 > BOTTOM {
+                pages.push(vec![DespieceEntry::Group(g, TOP)]);
+                top = TOP + 5.0;
+                x = LEFT;
+                row = 0.0;
+            }
+            pages
+                .last_mut()
+                .expect("a current page")
+                .push(DespieceEntry::Item(i, x, top));
+            x += need + 6.0;
+            row = row.max(h + 3.5);
+        }
+        top += row + 5.0;
+    }
+    if pages.len() > 1 && pages.last().is_some_and(Vec::is_empty) {
+        pages.pop();
+    }
+    pages
+}
+
+/// Picks the largest standard despiece scale that fits one sheet; if even 1:30 needs more room,
+/// keeps 1:30 and returns the automatic continuation sheets.
+fn despiece_pages(job: &Job, numbers: &[usize]) -> (f64, Vec<Vec<DespieceEntry>>) {
+    let scales = [
+        1.0 / 15.0,
+        1.0 / 18.0,
+        1.0 / 20.0,
+        1.0 / 25.0,
+        1.0 / 30.0,
+        1.0 / 40.0,
+        1.0 / 50.0,
+    ];
+    let mut two_sheets: Option<(f64, Vec<Vec<DespieceEntry>>)> = None;
+    let mut last = None;
+    for scale in scales {
+        let pages = despiece_layout(job, scale, numbers);
+        if pages.len() <= 1 {
+            return (scale, pages);
+        }
+        if two_sheets.is_none() && pages.len() <= 2 {
+            two_sheets = Some((scale, pages.clone()));
+        }
+        last = Some((scale, pages));
+    }
+    two_sheets
+        .or(last)
+        .unwrap_or_else(|| (1.0 / 50.0, despiece_layout(job, 1.0 / 50.0, numbers)))
+}
+
+/// One sheet of the illustrated despiece; the same board group shares its cut-list item number.
+fn despiece_page(
+    job: &Job,
+    entries: &[DespieceEntry],
+    scale: f64,
+    numbers: &[usize],
+    number: usize,
+    total: usize,
+) -> String {
     let mut body = String::new();
     body.push_str(&text(
         14.0,
@@ -718,101 +834,100 @@ fn despiece(job: &Job, number: usize, total: usize) -> String {
         false,
         120,
     ));
-    let mut top = 34.0;
-    for (g, group) in GROUPS.iter().enumerate() {
-        let idx: Vec<usize> = (0..count)
-            .filter(|&i| group_of(&job.panels[i].name) == g)
-            .collect();
-        if idx.is_empty() {
-            continue;
-        }
-        body.push_str(&text(14.0, (top + 3.0) as f32, 3.0, group, false, 90));
-        body.push_str(&format!(r##"<line x1="14" y1="{:.1}" x2="54" y2="{:.1}" stroke="#999999" stroke-width="0.2"/>"##, top + 4.6, top + 4.6));
-        top += 5.0;
-        let (items, next) = pack(&idx, job, scale, top);
-        top = next;
-        for (i, x, y) in items {
-            let p = &job.panels[i];
-            let (w, h) = (p.size.0 * scale, p.size.1 * scale);
-            let mut points = String::new();
-            for seg in &p.segs {
-                for q in crate::contour::tessellate(seg, 0.5) {
-                    points.push_str(&format!(
-                        "{:.2},{:.2} ",
-                        x + q[0] * scale,
-                        y + h - q[1] * scale
-                    ));
-                }
-            }
-            // A polyline does not stroke its closing segment: repeat the first point so the whole
-            // contour is drawn, white boards included.
-            let first = points.split(' ').next().unwrap_or("").to_string();
-            if !first.is_empty() {
-                points.push_str(&first);
-            }
-            body.push_str(&format!(
-                r##"<polyline points="{}" fill="#f6f6f6" stroke="#000000" stroke-width="{}"/>"##,
-                points.trim(),
-                if is_priority(&p.name) { 0.45 } else { 0.25 }
-            ));
-            for groove in &p.grooves {
-                let width = (groove.across[1] - groove.across[0]).abs();
-                let (a, b) = (groove.path[0], groove.path[1]);
-                if a[1].abs() < 0.5 && b[1].abs() < 0.5 {
-                    let yy = y + h - width * scale;
-                    body.push_str(&format!(
-                        r##"<line x1="{:.2}" y1="{yy:.2}" x2="{:.2}" y2="{yy:.2}" stroke="#555555" stroke-width="0.2" stroke-dasharray="0.8 0.6"/>"##,
-                        x + a[0].min(b[0]) * scale,
-                        x + a[0].max(b[0]) * scale
-                    ));
-                }
-            }
-            if h >= 9.0 && w >= 9.0 {
-                body.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="2.7" fill="#ffffff" stroke="#000000" stroke-width="0.2"/>"##, x + 4.6, y + 4.8));
-                body.push_str(&text(
-                    (x + 4.6) as f32,
-                    (y + 5.7) as f32,
-                    2.6,
-                    &job.number(i).to_string(),
-                    false,
-                    0,
-                ));
-            } else {
-                body.push_str(&text(
-                    (x + 1.5) as f32,
-                    (y + 3.2) as f32,
-                    2.4,
-                    &job.number(i).to_string(),
-                    false,
-                    0,
-                ));
-            }
-            if is_priority(&p.name) {
+    for entry in entries {
+        match *entry {
+            DespieceEntry::Group(g, top) => {
+                body.push_str(&text(14.0, (top + 3.0) as f32, 3.0, GROUPS[g], false, 90));
                 body.push_str(&format!(
-                    r##"<rect x="{:.2}" y="{:.2}" width="3.6" height="3.6" fill="#000000"/>"##,
-                    x + w - 4.4,
-                    y + 0.7
-                ));
-                body.push_str(&text(
-                    (x + w - 3.5) as f32,
-                    (y + 3.3) as f32,
-                    2.3,
-                    "P",
-                    false,
-                    255,
+                    r##"<line x1="14" y1="{:.1}" x2="54" y2="{:.1}" stroke="#999999" stroke-width="0.2"/>"##,
+                    top + 4.6,
+                    top + 4.6
                 ));
             }
-            let label = format!("{}  {}", job.number(i), crate::i18n::t(&p.name));
-            body.push_str(&text(x as f32, (y + h + 3.2) as f32, 2.4, &label, false, 0));
-            let after = (label.chars().count() as f64 * 1.25) + 1.5;
-            body.push_str(&text(
-                (x + after) as f32,
-                (y + h + 3.2) as f32,
-                2.4,
-                &format!("{} × {}", cm(p.size.0), cm(p.size.1)),
-                false,
-                128,
-            ));
+            DespieceEntry::Item(i, x, y) => {
+                let p = &job.panels[i];
+                let (w, h) = (p.size.0 * scale, p.size.1 * scale);
+                let item_no = numbers.get(i).copied().unwrap_or(0).to_string();
+                let mut points = String::new();
+                for seg in &p.segs {
+                    for q in crate::contour::tessellate(seg, 0.5) {
+                        points.push_str(&format!(
+                            "{:.2},{:.2} ",
+                            x + q[0] * scale,
+                            y + h - q[1] * scale
+                        ));
+                    }
+                }
+                // A polyline does not stroke its closing segment: repeat the first point so the whole
+                // contour is drawn, white boards included.
+                let first = points.split(' ').next().unwrap_or("").to_string();
+                if !first.is_empty() {
+                    points.push_str(&first);
+                }
+                body.push_str(&format!(
+                    r##"<polyline points="{}" fill="#f6f6f6" stroke="#000000" stroke-width="{}"/>"##,
+                    points.trim(),
+                    if is_priority(&p.name) { 0.45 } else { 0.25 }
+                ));
+                for groove in &p.grooves {
+                    let width = (groove.across[1] - groove.across[0]).abs();
+                    let (a, b) = (groove.path[0], groove.path[1]);
+                    if a[1].abs() < 0.5 && b[1].abs() < 0.5 {
+                        let yy = y + h - width * scale;
+                        body.push_str(&format!(
+                            r##"<line x1="{:.2}" y1="{yy:.2}" x2="{:.2}" y2="{yy:.2}" stroke="#555555" stroke-width="0.2" stroke-dasharray="0.8 0.6"/>"##,
+                            x + a[0].min(b[0]) * scale,
+                            x + a[0].max(b[0]) * scale
+                        ));
+                    }
+                }
+                if h >= 9.0 && w >= 9.0 {
+                    body.push_str(&format!(r##"<circle cx="{:.2}" cy="{:.2}" r="2.7" fill="#ffffff" stroke="#000000" stroke-width="0.2"/>"##, x + 4.6, y + 4.8));
+                    body.push_str(&text(
+                        (x + 4.6) as f32,
+                        (y + 5.7) as f32,
+                        2.6,
+                        &item_no,
+                        false,
+                        0,
+                    ));
+                } else {
+                    body.push_str(&text(
+                        (x + 1.5) as f32,
+                        (y + 3.2) as f32,
+                        2.4,
+                        &item_no,
+                        false,
+                        0,
+                    ));
+                }
+                if is_priority(&p.name) {
+                    body.push_str(&format!(
+                        r##"<rect x="{:.2}" y="{:.2}" width="3.6" height="3.6" fill="#000000"/>"##,
+                        x + w - 4.4,
+                        y + 0.7
+                    ));
+                    body.push_str(&text(
+                        (x + w - 3.5) as f32,
+                        (y + 3.3) as f32,
+                        2.3,
+                        "P",
+                        false,
+                        255,
+                    ));
+                }
+                let label = format!("{}  {}", item_no, crate::i18n::t(&p.name));
+                body.push_str(&text(x as f32, (y + h + 3.2) as f32, 2.4, &label, false, 0));
+                let after = (label.chars().count() as f64 * 1.25) + 1.5;
+                body.push_str(&text(
+                    (x + after) as f32,
+                    (y + h + 3.2) as f32,
+                    2.4,
+                    &format!("{} × {}", cm(p.size.0), cm(p.size.1)),
+                    false,
+                    128,
+                ));
+            }
         }
     }
     finish(
@@ -851,6 +966,10 @@ struct CutRow {
     qty: usize,
     /// Distinct piece names in the group, in order of appearance.
     names: Vec<String>,
+    /// Every panel index in the group; all share this row's item number in the drawing.
+    members: Vec<usize>,
+    /// Sequential item number shown in the cut list and on every matching board in the despiece.
+    number: usize,
 }
 
 /// A line of the cut list: a group header (`None`) or a grouped row.
@@ -887,6 +1006,7 @@ fn cut_row_name(row: &CutRow) -> String {
 /// one row with their quantity.
 fn cut_list_lines(job: &Job) -> Vec<CutLine> {
     let mut lines = Vec::new();
+    let mut next_number = 1usize;
     for (g, _) in GROUPS.iter().enumerate() {
         let mut rows: Vec<CutRow> = Vec::new();
         let mut keys: Vec<String> = Vec::new();
@@ -905,6 +1025,7 @@ fn cut_list_lines(job: &Job) -> Vec<CutLine> {
             );
             if let Some(pos) = keys.iter().position(|k| k == &key) {
                 rows[pos].qty += 1;
+                rows[pos].members.push(i);
                 if !rows[pos].names.contains(&p.name) {
                     rows[pos].names.push(p.name.clone());
                 }
@@ -914,6 +1035,8 @@ fn cut_list_lines(job: &Job) -> Vec<CutLine> {
                     panel: i,
                     qty: 1,
                     names: vec![p.name.clone()],
+                    members: vec![i],
+                    number: 0,
                 });
             }
         }
@@ -932,6 +1055,10 @@ fn cut_list_lines(job: &Job) -> Vec<CutLine> {
                 .then(pb.thickness.total_cmp(&pa.thickness))
                 .then_with(|| cut_row_name(a).cmp(&cut_row_name(b)))
         });
+        for row in &mut rows {
+            row.number = next_number;
+            next_number += 1;
+        }
         lines.push((g, None));
         lines.extend(rows.into_iter().map(|row| (g, Some(row))));
     }
@@ -967,8 +1094,9 @@ fn cut_list_pages(lines: &[CutLine]) -> Vec<Vec<CutLine>> {
 /// and observation, in the sections of the illustrated despiece. It takes as many sheets as it needs.
 fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last: bool) -> String {
     let mut body = String::new();
-    let cols = [14.0f32, 28.0, 90.0, 114.0, 138.0, 158.0, 196.0, 236.0];
+    let cols = [14.0f32, 27.0, 42.0, 96.0, 117.0, 139.0, 161.0, 197.0, 239.0];
     let heads = [
+        "Nº",
         "Cant.",
         "Pieza",
         "Largo (cm)",
@@ -999,6 +1127,7 @@ fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last
                 let p = &job.panels[row.panel];
                 let (l, w) = p.cut_size();
                 let values = [
+                    row.number.to_string(),
                     row.qty.to_string(),
                     cut_row_name(row),
                     cm(l),
@@ -1015,7 +1144,7 @@ fn cut_list_page(job: &Job, lines: &[CutLine], number: usize, total: usize, last
                         2.5,
                         value,
                         false,
-                        if k == 6 { 90 } else { 0 },
+                        if k == 7 { 90 } else { 0 },
                     ));
                 }
                 y += CUT_ROW;
@@ -1133,13 +1262,20 @@ pub fn pdf(job: &Job, options: &Options) -> Result<Vec<u8>, String> {
         )
     });
     let cards = job::cards(job, &cuts);
+    let cut_lines = cut_list_lines(job);
+    let numbers = item_numbers(&cut_lines, job.panels.len());
     let cut_pages = if options.pages.sheets {
-        cut_list_pages(&cut_list_lines(job))
+        cut_list_pages(&cut_lines)
     } else {
         Vec::new()
     };
+    let (despiece_scale, despieces) = if options.pages.sheets {
+        despiece_pages(job, &numbers)
+    } else {
+        (1.0 / 30.0, Vec::new())
+    };
     let sheets = if options.pages.sheets {
-        3 + cut_pages.len()
+        2 + despieces.len() + cut_pages.len()
     } else {
         0
     };
@@ -1166,13 +1302,24 @@ pub fn pdf(job: &Job, options: &Options) -> Result<Vec<u8>, String> {
     if options.pages.sheets {
         pages.push(front_sheet(job, number, total));
         pages.push(section_sheet(job, number + 1, total));
-        pages.push(despiece(job, number + 2, total));
+        let mut sheet_number = number + 2;
+        for entries in &despieces {
+            pages.push(despiece_page(
+                job,
+                entries,
+                despiece_scale,
+                &numbers,
+                sheet_number,
+                total,
+            ));
+            sheet_number += 1;
+        }
         let last = cut_pages.len();
         for (k, lines) in cut_pages.iter().enumerate() {
             pages.push(cut_list_page(
                 job,
                 lines,
-                number + 3 + k,
+                sheet_number + k,
                 total,
                 k + 1 == last,
             ));
@@ -1228,6 +1375,8 @@ mod tests {
                         panel: i,
                         qty: 1,
                         names: vec!["Door".into()],
+                        members: vec![i],
+                        number: 0,
                     }),
                 )
             })
@@ -1282,9 +1431,90 @@ mod tests {
             })
             .expect("a row for the two doors");
         assert_eq!(doors.qty, 2, "the two equal doors are one row");
+        assert!(doors.number >= 1, "every cut row carries an item number");
+        assert_eq!(doors.members.len(), 2, "both doors belong to the row");
+        let numbers = item_numbers(&lines, job.panels.len());
+        for &member in &doors.members {
+            assert_eq!(
+                numbers[member], doors.number,
+                "grouped boards share the cut-list item number"
+            );
+        }
         let sheet = cut_list_page(&job, &lines, 1, 1, true);
+        assert!(sheet.contains("Nº"), "the item number column header");
         assert!(sheet.contains("Cant."), "the quantity column header");
         assert!(sheet.contains(">2<"), "quantity value");
+        assert!(
+            sheet.contains(&format!(">{}</text>", doors.number)),
+            "the cut list prints the item number"
+        );
+    }
+
+    /// A large despiece automatically continues on more sheets instead of running off the page.
+    #[test]
+    fn despiece_splits_into_continuation_sheets_when_needed() {
+        let mut s = crate::design::Session::new(crate::design::Project::new("Many"));
+        s.execute(
+            "material.add",
+            &serde_json::json!({"name": "Board 16", "thickness": 16}),
+        )
+        .unwrap();
+        s.execute(
+            "cabinet.add",
+            &serde_json::json!({
+                "width": 600, "height": 720, "depth": 500, "material": "Board 16",
+                "plinth": 0, "doors": 0
+            }),
+        )
+        .unwrap();
+        let mut job = Job::from_project(s.project);
+        let base = job.panels.clone();
+        job.panels = (0..90)
+            .map(|i| {
+                let mut panel = base[i % base.len()].clone();
+                panel.pos = (i + 1).to_string();
+                panel.name = format!("Shelf {}", i + 1);
+                panel
+            })
+            .collect();
+        let lines = cut_list_lines(&job);
+        let numbers = item_numbers(&lines, job.panels.len());
+        let (scale, pages) = despiece_pages(&job, &numbers);
+        assert!(pages.len() >= 2, "the boards need continuation sheets");
+        let items = pages
+            .iter()
+            .flatten()
+            .filter(|entry| matches!(entry, DespieceEntry::Item(..)))
+            .count();
+        assert_eq!(items, job.panels.len(), "every board is drawn exactly once");
+        let first = despiece_page(&job, &pages[0], scale, &numbers, 1, pages.len() + 1);
+        assert!(first.contains("Despiece ilustrado"));
+        assert!(first.contains("Continuación") || first.contains("Hoja 1 de"));
+    }
+
+    /// A cabinet whose body extends to negative Z stays inside the side sheet.
+    #[test]
+    fn side_sheet_keeps_negative_depth_inside_the_page() {
+        let mut s = crate::design::Session::new(crate::design::Project::new("Side"));
+        s.execute(
+            "material.add",
+            &serde_json::json!({"name": "Board 16", "thickness": 16}),
+        )
+        .unwrap();
+        s.execute(
+            "cabinet.add",
+            &serde_json::json!({
+                "width": 600, "height": 720, "depth": 560, "material": "Board 16",
+                "plinth": 0, "doors": 1
+            }),
+        )
+        .unwrap();
+        let job = Job::from_project(s.project);
+        let svg = section_sheet(&job, 1, 1);
+        assert!(
+            !svg.contains("x=\"-") && !svg.contains("y=\"-"),
+            "the side view and its dimensions must not be placed at negative coordinates"
+        );
     }
 
     #[test]
