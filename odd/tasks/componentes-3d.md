@@ -19,10 +19,10 @@ Objetivo: importar modelos 3D de electrodomésticos y componentes (horno, microo
 | T1 | S1 | inline | hecho | model3d.rs, library::read, biblioteca design/components.rs |
 | T2 | S2 | inline | hecho | Ventana Bibliotecas → Componentes 3D y colocación en pieza/ensamblaje |
 | T3 | S3 | inline | hecho | Comandos, docs, muestras CC0 y tests |
-| T4 | S4 | inline | en progreso | model3d.rs/library.rs: materiales, texturas, UV/normales |
-| T5 | S4 | inline | pendiente | render helper, CLI render .cabprj y viewports GUI |
-| T6 | S5 | inline | pendiente | gltf/obj export de componentes + tests |
-| T7 | S5 | inline | pendiente | docs, render de verificación, fmt/clippy/tests completos |
+| T4 | S4 | inline | hecho | 75ff4d9 — model3d.rs/library.rs: materiales, texturas, UV/normales |
+| T5 | S4 | inline | hecho | ea51807 + f40d72d — render helper three-d, CLI render .cabprj y viewports GUI |
+| T6 | S5 | inline | hecho | c26dda2 — gltf/GLB con materiales y texturas embebidas de componentes + test; OBJ queda con material sintético |
+| T7 | S5 | inline | hecho | f728a05 — docs, render nativo/GUI/Blender verificados, fmt/clippy/tests completos verdes |
 
 ## Log
 
@@ -33,3 +33,5 @@ L2 (2026-12-28): formatos más comunes relevados: GLB/glTF (web/AR, PBR embebido
 L3 (2026-12-28): «Pero xq se ven grises los electrodomésticos eso hay que arreglarlo, pero no desde blender algo pasa que en cabinet como se ve el renderizado proppio de cabinet?» y «Corrígelo».
 
 L4 (2026-12-28): diagnóstico: `model3d::read` descarta materiales/UV/normales/texturas del GLB; `library::read` y los viewports usan solo una malla plana y la dibujan gris; `design::furniture` existe pero `apps/render` solo construye paneles con `design::build` y `mesh::build`, por lo que el render nativo de una cocina no muestra los electrodomésticos; `gltf.rs`/`obj.rs` exportan todo el mobiliario con un único material gris. Se corregirá en la cadena de CabinetCraft (núcleo, helper three-d, viewports y exportadores), no en el script de Blender.
+
+L5 (2026-12-29): implementado en rama `fix/component-materials` con commits 75ff4d9, c26dda2, ea51807, f40d72d y f728a05. `model3d` conserva primitivas, materiales PBR, texturas embebidas, UVs y normales (GLB/glTF) y MTL básico en OBJ; `library::ModelInfo` expone el modelo completo; `apps/render` dibuja `Furniture`/componentes con texturas base, metallic/roughness y vidrio transparente; CLI `render` acepta `.cabprj`; viewports GUI (pieza, proyecto y preview Render) muestran los componentes con sus texturas; `gltf`/GLB exporta materiales y texturas de componentes (Blender los hereda sin tocar el script). Verificación: cocina nativa en `/home/john1025/Documentos/Muebles/cocina-ensamblada/cocina-ensamblada-nativo.png`, preview GUI y render Blender con electrodomésticos en color; `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace` verdes. Pendiente: el exportador OBJ/MTL mantiene el material sintético `hardware` para componentes.
