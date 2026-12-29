@@ -1479,6 +1479,12 @@ struct NewMaterial {
     texture: Option<String>,
 }
 
+#[derive(Clone, Default)]
+struct LoadedFurniture {
+    mesh: std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>,
+    model: Option<std::sync::Arc<cabinetcraft_core::model3d::Model>>,
+}
+
 struct App {
     /// Our own project; none means a Bazis file is open read-only.
     session: Option<Session>,
@@ -1605,8 +1611,8 @@ struct App {
     versions: versions::Store,
     /// The "Version history" window is open.
     versions_win: bool,
-    /// Loaded fastener meshes: file → triangles.
-    meshes: std::collections::HashMap<String, std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>>,
+    /// Loaded furniture/component models by source path (meshes for picking, models for materials).
+    meshes: std::collections::HashMap<String, LoadedFurniture>,
     /// Fastener to place between panels.
     fastener_kind: String,
     /// Cam lock (Minifix) cup outside the cabinet (inside by default).
@@ -4309,34 +4315,39 @@ impl App {
             })
     }
 
-    /// Fastener model mesh by source file (read once; if it fails to read, empty and drawn as a box).
+    /// Fastener/component source by file (read once; an unreadable model stays empty).
     /// A cabinet leg's mesh, one per height (the same `Arc` every frame: the scene is not rebuilt).
-    fn leg_mesh(&mut self, h: f64) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
+    fn leg_source(&mut self, h: f64) -> LoadedFurniture {
         // "\0" — no file path starts with it.
         let key = format!("\0leg {h}");
         self.meshes
             .entry(key)
-            .or_insert_with(|| std::sync::Arc::new(design::leg_mesh(h)))
+            .or_insert_with(|| LoadedFurniture {
+                mesh: std::sync::Arc::new(design::leg_mesh(h)),
+                model: None,
+            })
             .clone()
     }
 
-    fn furniture_mesh(
-        &mut self,
-        source: &str,
-    ) -> std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>> {
+    fn furniture_source(&mut self, source: &str) -> LoadedFurniture {
+        if source.trim().is_empty() {
+            return LoadedFurniture::default();
+        }
         if let Some(m) = self.meshes.get(source) {
             return m.clone();
         }
-        let mesh = match cabinetcraft_core::library::read(std::path::Path::new(source)) {
-            Ok(m) => m.mesh,
+        let loaded = match cabinetcraft_core::library::read(std::path::Path::new(source)) {
+            Ok(model) => LoadedFurniture {
+                mesh: std::sync::Arc::new(model.mesh),
+                model: model.model.map(std::sync::Arc::new),
+            },
             Err(e) => {
                 eprintln!("[hardware] {e}");
-                Vec::new()
+                LoadedFurniture::default()
             }
         };
-        let m = std::sync::Arc::new(mesh);
-        self.meshes.insert(source.to_string(), m.clone());
-        m
+        self.meshes.insert(source.to_string(), loaded.clone());
+        loaded
     }
 
     /// The "Explode" command for an object: block, cabinet, corner module or countertop.
@@ -6439,12 +6450,12 @@ impl App {
         let boxes: Vec<viewport::FurnView> = list
             .into_iter()
             .map(|(f, frame)| {
-                let mesh = if f.source.is_empty()
+                let loaded = if f.source.is_empty()
                     && f.kind == cabinetcraft_core::i18n::bazis("library.leg")
                 {
-                    self.leg_mesh(f.hi[1])
+                    self.leg_source(f.hi[1])
                 } else {
-                    self.furniture_mesh(&f.source)
+                    self.furniture_source(&f.source)
                 };
                 viewport::FurnView {
                     id: f.id,
@@ -6452,7 +6463,9 @@ impl App {
                     lo: f.lo,
                     hi: f.hi,
                     selected: self.furniture_sel == Some(f.id),
-                    mesh,
+                    mesh: loaded.mesh,
+                    model: loaded.model,
+                    source: f.source.clone(),
                 }
             })
             .collect();
