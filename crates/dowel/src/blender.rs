@@ -440,6 +440,38 @@ fn parse_command(text: &str) -> Result<Vec<String>, String> {
     Ok(tokens)
 }
 
+/// Applies the open-front pose to the export scene. Instances without hinge models (a lift-up
+/// or fixed front) stay closed instead of swinging about a guessed edge.
+fn open_scene(scene: &mut crate::scene_export::Scene, job: &crate::job::Job) {
+    use crate::scene_export::NodeKind;
+    if let Some(assembly) = &job.assembly {
+        let hinge = crate::i18n::bazis("library.hinge");
+        for node in &mut scene.nodes {
+            if node.kind != NodeKind::Instance {
+                continue;
+            }
+            let Some(instance) = assembly.instances.iter().find(|i| i.id == node.id) else {
+                continue;
+            };
+            let Ok(resolved) = instance.resolved() else {
+                continue;
+            };
+            let has_hinges = crate::design::furniture(&resolved)
+                .iter()
+                .any(|(f, _)| f.kind == hinge);
+            if has_hinges {
+                crate::design::motion::apply_opening(&mut node.parts, &resolved, 1.0, 1.0);
+            }
+        }
+    } else if let Some(project) = &job.project {
+        for node in &mut scene.nodes {
+            if node.kind == NodeKind::Part {
+                crate::design::motion::apply_opening(&mut node.parts, project, 1.0, 1.0);
+            }
+        }
+    }
+}
+
 /// Renders with an explicit Blender command (tests, wrappers). The scratch folder is removed on
 /// success, failure and cancellation.
 pub fn render_with_command(
@@ -469,7 +501,10 @@ pub fn render_with_command(
     std::fs::write(&script_path, SCRIPT).map_err(|e| format!("{}: {e}", script_path.display()))?;
     let job = crate::job::Job::open(&request.source)
         .map_err(|e| format!("{}: {e}", request.source.display()))?;
-    let scene = crate::scene_export::Scene::from_job(&job)?;
+    let mut scene = crate::scene_export::Scene::from_job(&job)?;
+    if request.open {
+        open_scene(&mut scene, &job);
+    }
     let scene_path = scratch.path.join("scene.glb");
     crate::gltf::save_glb(&scene_path, &scene)?;
     let ext = if request.video.is_some() {

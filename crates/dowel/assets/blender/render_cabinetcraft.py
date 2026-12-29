@@ -759,7 +759,7 @@ def build_scene(req):
         wn = o.modifiers.new('WeightedNormal', 'WEIGHTED_NORMAL')
         wn.keep_sharp = True
 
-    world_h = max(2.18, mx.z + 0.35)
+    world_h = max(2.18, mx.z + 0.55)
     wall_face_y = max_y + 0.02
     if kitchen:
         front_y = min_y - 3.10
@@ -898,7 +898,10 @@ def build_scene(req):
     cam = bpy.data.objects.new('Camara', cam_data)
     bpy.context.scene.collection.objects.link(cam)
     bpy.context.scene.camera = cam
-    if kitchen or view == 'three_quarter' and height <= 1.15 and width >= 0.75:
+    base_kitchen_camera = kitchen or (
+        staging == 'auto' and view == 'three_quarter' and height <= 1.15 and width >= 0.75
+    )
+    if base_kitchen_camera:
         target = Vector((cx + 0.05, min_y + depth * 0.45, floor_z + max(0.55, mx.z * 0.75 + 0.48)))
         if view == 'three_quarter':
             dist_h = max(2.6, width * 1.30)
@@ -933,7 +936,7 @@ def build_scene(req):
     look_at(cam, target)
     return {
         'cam': cam, 'eye': eye.copy(), 'target': target.copy(), 'aspect': aspect,
-        'kitchen_or_base': kitchen or (view == 'three_quarter' and height <= 1.15 and width >= 0.75),
+        'kitchen_or_base': base_kitchen_camera,
         'staging': staging, 'world_h': z_ceil, 'floor_z': floor_z,
         'min_x': min_x, 'max_x': max_x, 'min_y': min_y, 'max_y': max_y,
     }

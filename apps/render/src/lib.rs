@@ -14,9 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy::math::{Vec3, vec3};
 use cabinetcraft_core::assembly::Assembly;
-use cabinetcraft_core::design::motion::{self, Motion};
+use cabinetcraft_core::design::motion;
 use cabinetcraft_core::design::{self, Part, Project};
-use cabinetcraft_core::geom::Frame;
 use cabinetcraft_core::gltf;
 use cabinetcraft_core::mesh;
 use cabinetcraft_core::render_doc::Projection;
@@ -165,41 +164,12 @@ impl CameraFit {
 
 /// Turns and slides the fronts of `parts` in place for the render (0 closed, 1 fully open).
 pub fn apply_opening(parts: &mut [Part], project: &Project, open_doors: f32, open_drawers: f32) {
-    let open_doors = f64::from(open_doors).clamp(0.0, 1.0);
-    let open_drawers = f64::from(open_drawers).clamp(0.0, 1.0);
-    if open_doors <= 0.0 && open_drawers <= 0.0 {
-        return;
-    }
-    let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
-    let hinges: Vec<[f64; 3]> = design::furniture(project)
-        .into_iter()
-        .filter(|(furniture, _)| furniture.kind == hinge)
-        .map(|(_, frame)| frame.origin)
-        .collect();
-    let motions = motion::motions(parts, &hinges);
-    for (part, m) in parts.iter_mut().zip(motions) {
-        let Some(m) = m else { continue };
-        let fraction = match m {
-            Motion::Swing { .. } => open_doors,
-            Motion::Slide { .. } => open_drawers,
-        };
-        if fraction <= 0.0 {
-            continue;
-        }
-        let Some(frame) = part.panel.frame else {
-            continue;
-        };
-        part.panel.frame = Some(Frame {
-            origin: motion::moved(m, fraction, frame.origin),
-            x: motion::turned(m, fraction, frame.x),
-            y: motion::turned(m, fraction, frame.y),
-            z: motion::turned(m, fraction, frame.z),
-        });
-        if let Some((lo, hi)) = part.panel.bounds() {
-            part.origin = lo;
-            part.size = std::array::from_fn(|k| hi[k] - lo[k]);
-        }
-    }
+    motion::apply_opening(
+        parts,
+        project,
+        f64::from(open_doors),
+        f64::from(open_drawers),
+    );
 }
 
 /// CPU post-processing mirroring the old helper: exposure EV, white balance in kelvin and safe frame.
