@@ -7844,3 +7844,117 @@ fn preview_validates_without_touching_the_project() {
     );
     assert_eq!(s.project.cabinets.len(), cabinets);
 }
+
+/// Switching the mount type clears the fields of the former type so they cannot linger in the UI or checks.
+#[test]
+fn switching_mount_kind_clears_fields_of_other_types() {
+    let mut s = mount_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0,
+                "material": "Mount board 18", "mount": "hanging_rail",
+                "rail": {"length": 700.0, "height": 25.0}}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let mut to_anchored = templates::mount_fields(MountKind::Anchored);
+    to_anchored["id"] = json!(id);
+    s.execute("cabinet.set", &to_anchored).unwrap();
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert_eq!(c.mount_kind(), MountKind::Anchored);
+    assert!(c.anchor.is_some(), "the active anchored fields are set");
+    assert!(
+        c.rail.is_none() && c.cleat.is_none(),
+        "the former rail is cleared: {:?} {:?}",
+        c.rail,
+        c.cleat
+    );
+
+    let mut to_standing = templates::mount_fields(MountKind::Standing);
+    to_standing["id"] = json!(id);
+    s.execute("cabinet.set", &to_standing).unwrap();
+    let c = s.project.cabinets.iter().find(|c| c.id == id).unwrap();
+    assert!(c.anchor.is_none() && c.rail.is_none() && c.cleat.is_none());
+}
+
+/// Inactive mount fields stored in an old file do not make validation fail for the active type.
+#[test]
+fn mount_validation_ignores_fields_of_inactive_types() {
+    let mut s = mount_session();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0,
+                "material": "Mount board 18", "mount": "anchored"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "cabinet.set",
+        &json!({"id": id, "rail": {"length": 0.0, "height": 0.0},
+            "cleat": {"length": 0.0, "height": 0.0}}),
+    )
+    .unwrap();
+    let checked = s.execute("mount.validate", &json!({"id": id})).unwrap();
+    assert_eq!(
+        checked["valid"], true,
+        "stale rail/cleat are ignored: {checked}"
+    );
+}
+
+/// Changing a cabinet material updates child panels that inherited the old cabinet material.
+#[test]
+fn changing_cabinet_material_updates_inherited_child_panels() {
+    let mut s = Session::new(Project::new("Child materials"));
+    for name in ["Material A", "Material B", "Material C"] {
+        s.execute("material.add", &json!({"name": name, "thickness": 15.0}))
+            .unwrap();
+    }
+    let cabinet = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 720.0, "depth": 560.0,
+                "material": "Material A"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let inherited = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Material A", "plane": "front", "size": [500.0, 500.0],
+                "position": [50.0, 50.0, 0.0], "cabinet": cabinet, "name": "Inherited child"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let custom = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Material C", "plane": "front", "size": [200.0, 200.0],
+                "position": [200.0, 100.0, 0.0], "cabinet": cabinet, "name": "Custom child"}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    s.execute(
+        "cabinet.set",
+        &json!({"id": cabinet, "material": "Material B"}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel(inherited).unwrap().material, "Material B");
+    assert_eq!(
+        s.project.panel(custom).unwrap().material,
+        "Material C",
+        "an explicit child material is kept"
+    );
+    s.execute(
+        "material.replace",
+        &json!({"from": "Material B", "to": "Material A"}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel(inherited).unwrap().material, "Material A");
+}

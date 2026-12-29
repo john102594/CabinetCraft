@@ -1239,7 +1239,12 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             let method_changed = p.get("method").is_some();
             let gola_given = p.get("gola").is_some();
             let c = cabinet_mut(pr, p, "id")?;
+            let old_material = c.material.clone();
             *c = patch(&*c, p, "id")?;
+            if c.material != old_material {
+                let new_material = c.material.clone();
+                replace_inherited_material(&mut c.parts, &old_material, &new_material);
+            }
             if p.get("partitions").is_some() && p.get("partitions_from_right").is_none() {
                 c.partitions_from_right.clear();
             }
@@ -2086,6 +2091,9 @@ fn replace(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .iter_mut()
                 .chain(c.back.iter_mut())
                 .for_each(&mut swap);
+            walk_mut(&mut c.parts, true, &|_| true, &mut |fp| {
+                swap(&mut fp.material);
+            });
         }
         for c in pr.corners.iter_mut().filter(|c| picked(c.id)) {
             swap(&mut c.material);
@@ -2142,6 +2150,17 @@ fn replace(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         });
     }
     Ok(json!({ "changed": n }))
+}
+
+/// Switches child panels that inherited the cabinet material from `from` to `to`.
+fn replace_inherited_material(objects: &mut [Object], from: &str, to: &str) {
+    for o in objects {
+        match o {
+            Object::Panel(p) if p.material == from => p.material = to.to_string(),
+            Object::Block(b) => replace_inherited_material(&mut b.children, from, to),
+            _ => {}
+        }
+    }
 }
 
 /// Tree panels that are picked (all, by their id or inside a picked block).

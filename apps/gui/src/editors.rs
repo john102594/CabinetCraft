@@ -1240,7 +1240,7 @@ pub fn cabinet_editor_at(
             mount_set(json!({ "id": id, "mount_height": v }));
         }
         ui.end_row();
-        if c.anchor.is_some() || kind == design::MountKind::Anchored {
+        if kind == design::MountKind::Anchored {
             let mut anchor = c.anchor.unwrap_or_default();
             let mut changed = false;
             caption(ui, "Anchor setback");
@@ -1269,7 +1269,7 @@ pub fn cabinet_editor_at(
                 mount_set(json!({ "id": id, "anchor": anchor }));
             }
         }
-        if c.rail.is_some() || kind == design::MountKind::HangingRail {
+        if kind == design::MountKind::HangingRail {
             let mut rail = c.rail.unwrap_or_else(design::Cleat::rail);
             let mut changed = false;
             caption(ui, "Rail length").on_hover_text(crate::i18n::t("Zero — the cabinet width"));
@@ -1294,7 +1294,7 @@ pub fn cabinet_editor_at(
                 mount_set(json!({ "id": id, "rail": rail }));
             }
         }
-        if c.cleat.is_some() || kind == design::MountKind::FrenchCleat {
+        if kind == design::MountKind::FrenchCleat {
             let mut cleat = c.cleat.unwrap_or_else(design::Cleat::french);
             let mut changed = false;
             caption(ui, "Cleat length").on_hover_text(crate::i18n::t("Zero — the cabinet width"));

@@ -1014,38 +1014,34 @@ pub fn mount_schematic(view: &View, cabinet: &CabinetInfo) -> MountSchematic {
             crate::i18n::t("Mount height"),
             cm(fixing)
         ));
-        if let Some(a) = cabinet.anchor {
-            push(format!(
-                "{} {} cm · {} {} · {} {} cm",
-                crate::i18n::t("Anchor setback"),
-                cm(a.setback),
-                crate::i18n::t("Anchor count"),
-                a.count,
-                crate::i18n::t("Anchor diameter"),
-                cm(a.diameter)
-            ));
-        }
-        if let Some(r) = cabinet.rail {
-            push(format!(
-                "{} {} cm · {} {} cm · {} {} cm",
-                crate::i18n::t("Rail length"),
-                cm(r.length),
-                crate::i18n::t("Rail height"),
-                cm(r.height),
-                crate::i18n::t("Rail offset"),
-                cm(r.offset)
-            ));
-        }
-        if let Some(c) = cabinet.cleat {
-            push(format!(
-                "{} {} cm · {} {} cm · {} {} cm",
-                crate::i18n::t("Cleat length"),
-                cm(c.length),
-                crate::i18n::t("Cleat height"),
-                cm(c.height),
-                crate::i18n::t("Cleat offset"),
-                cm(c.offset)
-            ));
+        match cabinet.mount {
+            MountKind::Anchored => {
+                if let Some(a) = cabinet.anchor {
+                    push(format!(
+                        "{} {} cm · {} {} · {} {} cm",
+                        crate::i18n::t("Anchor setback"),
+                        cm(a.setback),
+                        crate::i18n::t("Anchor count"),
+                        a.count,
+                        crate::i18n::t("Anchor diameter"),
+                        cm(a.diameter)
+                    ));
+                }
+            }
+            MountKind::HangingRail => {
+                if let Some(r) = cabinet.rail {
+                    push(format!(
+                        "{} {} cm · {} {} cm · {} {} cm",
+                        crate::i18n::t("Rail length"),
+                        cm(r.length),
+                        crate::i18n::t("Rail height"),
+                        cm(r.height),
+                        crate::i18n::t("Rail offset"),
+                        cm(r.offset)
+                    ));
+                }
+            }
+            _ => {}
         }
     }
     out

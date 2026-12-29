@@ -529,35 +529,41 @@ pub fn validate(s: &Spec) -> Vec<Issue> {
             ),
         ));
     }
-    if kind == MountKind::FrenchCleat && s.cleat.is_none() {
-        out.push(Issue::error(
-            "mount-cleat",
-            "a french cleat cabinet needs a cleat: give `cleat` or choose another mount",
-        ));
+    if kind == MountKind::FrenchCleat {
+        if s.cleat.is_none() {
+            out.push(Issue::error(
+                "mount-cleat",
+                "a french cleat cabinet needs a cleat: give `cleat` or choose another mount",
+            ));
+        }
+        if let Some(cleat) = s.cleat
+            && !cleat_bar_ok(cleat, s.width)
+        {
+            out.push(Issue::error(
+                "mount-cleat",
+                "the cleat needs a positive profile height and a length, its own or the cabinet width",
+            ));
+        }
     }
-    if kind == MountKind::HangingRail && s.rail.is_none() {
-        out.push(Issue::error(
-            "mount-rail",
-            "a hanging rail cabinet needs a rail: give `rail` or choose another mount",
-        ));
+    if kind == MountKind::HangingRail {
+        if s.rail.is_none() {
+            out.push(Issue::error(
+                "mount-rail",
+                "a hanging rail cabinet needs a rail: give `rail` or choose another mount",
+            ));
+        }
+        if let Some(rail) = s.rail
+            && !cleat_bar_ok(rail, s.width)
+        {
+            out.push(Issue::error(
+                "mount-rail",
+                "the rail needs a positive diameter and a length, its own or the cabinet width",
+            ));
+        }
     }
-    if let Some(cleat) = s.cleat
-        && !cleat_bar_ok(cleat, s.width)
+    if kind == MountKind::Anchored
+        && let Some(anchor) = s.anchor
     {
-        out.push(Issue::error(
-            "mount-cleat",
-            "the cleat needs a positive profile height and a length, its own or the cabinet width",
-        ));
-    }
-    if let Some(rail) = s.rail
-        && !cleat_bar_ok(rail, s.width)
-    {
-        out.push(Issue::error(
-            "mount-rail",
-            "the rail needs a positive diameter and a length, its own or the cabinet width",
-        ));
-    }
-    if let Some(anchor) = s.anchor {
         if !anchor.setback.is_finite() || anchor.setback < 0.0 {
             out.push(Issue::error(
                 "mount-anchor",

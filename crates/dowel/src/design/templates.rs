@@ -199,10 +199,30 @@ pub fn all() -> Vec<Template> {
 /// Mount fields a new cabinet needs, with the hardware its type assumes, so the mount validates at once.
 pub fn mount_fields(kind: MountKind) -> Value {
     match kind {
-        MountKind::Anchored => json!({ "mount": kind.as_str(), "anchor": Anchor::default() }),
-        MountKind::FrenchCleat => json!({ "mount": kind.as_str(), "cleat": Cleat::french() }),
-        MountKind::HangingRail => json!({ "mount": kind.as_str(), "rail": Cleat::rail() }),
-        _ => json!({ "mount": kind.as_str() }),
+        MountKind::Anchored => json!({
+            "mount": kind.as_str(),
+            "anchor": Anchor::default(),
+            "rail": null,
+            "cleat": null,
+        }),
+        MountKind::FrenchCleat => json!({
+            "mount": kind.as_str(),
+            "cleat": Cleat::french(),
+            "anchor": null,
+            "rail": null,
+        }),
+        MountKind::HangingRail => json!({
+            "mount": kind.as_str(),
+            "rail": Cleat::rail(),
+            "anchor": null,
+            "cleat": null,
+        }),
+        _ => json!({
+            "mount": kind.as_str(),
+            "anchor": null,
+            "rail": null,
+            "cleat": null,
+        }),
     }
 }
 
