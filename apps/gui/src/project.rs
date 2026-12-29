@@ -29,6 +29,26 @@ enum RoomTool {
     Floor,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DistributeAxis {
+    X,
+    Z,
+}
+
+impl DistributeAxis {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::X => "x",
+            Self::Z => "z",
+        }
+    }
+}
+
+const ROOM_MIN_ZOOM: f32 = 0.005;
+const ROOM_MAX_ZOOM: f32 = 20.0;
+const ROOM_DEFAULT_ZOOM: f32 = 0.12;
+const ROOM_FIT_MARGIN: f32 = 24.0;
+
 /// Box of one part in the wireframe preview: minimum and maximum corners, mm.
 type WireBox = ([f64; 3], [f64; 3]);
 
@@ -64,6 +84,56 @@ fn dragged_position(position: [f64; 3], delta: [f64; 3], snap: bool) -> [f64; 3]
         position[1] + delta[1],
         grid(position[2] + delta[2]),
     ]
+}
+
+/// Arguments for `instance.distribute`: the fixed gap is only sent when requested.
+fn distribute_args(ids: &[u32], axis: DistributeAxis, fixed: bool, gap: f64) -> serde_json::Value {
+    if fixed {
+        serde_json::json!({"ids": ids, "axis": axis.as_str(), "gap": gap})
+    } else {
+        serde_json::json!({"ids": ids, "axis": axis.as_str()})
+    }
+}
+
+/// Signature of the instances whose source changed: ids and paths, order independent.
+/// An empty signature means no changed sources.
+fn changed_source_signature(status: &[SourceStatus]) -> String {
+    let mut entries: Vec<String> = status
+        .iter()
+        .filter(|s| s.state == SourceState::Changed)
+        .map(|s| format!("{}:{}", s.instance, s.path))
+        .collect();
+    entries.sort();
+    entries.join("\n")
+}
+
+/// Whether the compact source prompt was dismissed for exactly this changed set.
+fn prompt_dismissed(signature: &str, dismissed: Option<&str>) -> bool {
+    !signature.is_empty() && dismissed == Some(signature)
+}
+
+/// Scale and pan that fit `bounds` (`[min_x, min_z, max_x, max_z]`, mm) inside `size` (px),
+/// leaving `margin` pixels on every side and centring the room on the plan rect.
+fn fit_room_view(bounds: [f64; 4], size: Vec2, margin: f32) -> (f32, Vec2) {
+    let [min_x, min_z, max_x, max_z] = bounds;
+    let width = (max_x - min_x).max(1.0) as f32;
+    let depth = (max_z - min_z).max(1.0) as f32;
+    let usable_w = (size.x - 2.0 * margin).max(1.0);
+    let usable_h = (size.y - 2.0 * margin).max(1.0);
+    let zoom = (usable_w / width)
+        .min(usable_h / depth)
+        .clamp(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM);
+    let center_x = ((min_x + max_x) * 0.5) as f32;
+    let center_z = ((min_z + max_z) * 0.5) as f32;
+    (zoom, Vec2::new(-center_x * zoom, -center_z * zoom))
+}
+
+/// Fits a non-empty room, or returns the calm default view for an empty room.
+fn fit_room_or_default(bounds: Option<[f64; 4]>, size: Vec2) -> (f32, Vec2) {
+    match bounds {
+        Some(bounds) => fit_room_view(bounds, size, ROOM_FIT_MARGIN),
+        None => (ROOM_DEFAULT_ZOOM, Vec2::ZERO),
+    }
 }
 
 /// One box per part of a part or project file, for the wireframe preview.
@@ -196,10 +266,13 @@ pub struct State {
     array_dz: f64,
     distribute_gap: f64,
     distribute_fixed: bool,
-    move_group: Option<u32>,
-    group_dx: f64,
-    group_dy: f64,
-    group_dz: f64,
+    distribute_axis: DistributeAxis,
+    /// Signature of changed sources the user chose to leave as embedded snapshots.
+    dismissed_source: Option<String>,
+    source_details_open: bool,
+    /// When true the room plan refits on entry and whenever its rect changes.
+    room_fit_auto: bool,
+    room_fit_size: Option<Vec2>,
     undo: Vec<Assembly>,
     redo: Vec<Assembly>,
 }
@@ -227,7 +300,7 @@ impl State {
                 kerf: 5.0,
                 trim: 10.0,
             },
-            zoom: 0.12,
+            zoom: ROOM_DEFAULT_ZOOM,
             pan: Vec2::ZERO,
             room: None,
             points: Vec::new(),
@@ -263,10 +336,11 @@ impl State {
             array_dz: 0.0,
             distribute_gap: 10.0,
             distribute_fixed: false,
-            move_group: None,
-            group_dx: 100.0,
-            group_dy: 0.0,
-            group_dz: 0.0,
+            distribute_axis: DistributeAxis::X,
+            dismissed_source: None,
+            source_details_open: false,
+            room_fit_auto: true,
+            room_fit_size: None,
             undo: Vec::new(),
             redo: Vec::new(),
         };
@@ -498,6 +572,15 @@ impl State {
 
     fn refresh(&mut self) {
         self.status = self.doc.source_status();
+        // A dismissal only hides the prompt for that same changed set; new changes prompt again.
+        let signature = changed_source_signature(&self.status);
+        if self
+            .dismissed_source
+            .as_deref()
+            .is_some_and(|dismissed| dismissed != signature)
+        {
+            self.dismissed_source = None;
+        }
         self.groups = self.doc.cut_groups().unwrap_or_default();
         self.budget = self.doc.budget().ok();
         self.parts = match self.doc.parts() {
@@ -581,6 +664,42 @@ impl State {
         let id = value.get("id").and_then(serde_json::Value::as_u64)? as u32;
         self.select(Some(id));
         Some(id)
+    }
+
+    /// Combined bounds `[min_x, min_z, max_x, max_z]` of walls, floors and plan boxes, mm.
+    fn room_bounds(&self) -> Option<[f64; 4]> {
+        let mut bounds: Option<[f64; 4]> = None;
+        let mut add = |x: f64, z: f64| {
+            bounds = Some(match bounds {
+                Some([x0, z0, x1, z1]) => [x0.min(x), z0.min(z), x1.max(x), z1.max(z)],
+                None => [x, z, x, z],
+            });
+        };
+        for w in &self.doc.walls {
+            for p in &w.points {
+                add(p[0], p[1]);
+            }
+        }
+        for f in &self.doc.floors {
+            for p in &f.points {
+                add(p[0], p[1]);
+            }
+        }
+        for item in &self.plan {
+            add(item.lo[0], item.lo[1]);
+            add(item.hi[0], item.hi[1]);
+        }
+        bounds
+    }
+
+    /// Fits the room to a plan rect of `size` and marks the fit as automatic.
+    fn fit_room(&mut self, size: Vec2) {
+        let bounds = self.room_bounds();
+        let (zoom, pan) = fit_room_or_default(bounds, size);
+        self.zoom = zoom;
+        self.pan = pan;
+        self.room_fit_auto = true;
+        self.room_fit_size = Some(size);
     }
 
     fn shift_plan(&mut self, id: u32, delta: Vec2) {
@@ -673,29 +792,90 @@ impl State {
             .filter(|s| s.state == SourceState::Changed)
             .cloned()
             .collect();
-        if !changed.is_empty() {
-            egui::CollapsingHeader::new(crate::i18n::t(format!(
-                "Source parts changed ({})",
-                changed.len()
-            )))
-            .default_open(true)
-            .show(ui, |ui| {
-                for s in &changed {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{} — {}", s.name, s.path));
-                        // The instance id makes each row's button unique: several instances share a name.
-                        if ui
-                            .button(crate::i18n::t(format!(
-                                "Update from source ({})",
-                                s.instance
-                            )))
-                            .clicked()
-                        {
-                            self.exec("instance.sync", serde_json::json!({"id": s.instance}));
-                        }
-                    });
+        let signature = changed_source_signature(&self.status);
+        if !changed.is_empty() && !prompt_dismissed(&signature, self.dismissed_source.as_deref()) {
+            let mut keep = false;
+            let mut update_all = false;
+            let mut toggle_details = false;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(crate::i18n::t(format!(
+                    "Update {} changed source parts?",
+                    changed.len()
+                )));
+                if ui.button(crate::i18n::t("Update all")).clicked() {
+                    update_all = true;
+                }
+                if ui.button(crate::i18n::t("Keep")).clicked() {
+                    keep = true;
+                }
+                if ui
+                    .selectable_label(self.source_details_open, crate::i18n::t("Details"))
+                    .clicked()
+                {
+                    toggle_details = true;
                 }
             });
+            if toggle_details {
+                self.source_details_open = !self.source_details_open;
+            }
+            if keep {
+                self.dismissed_source = Some(signature);
+                self.source_details_open = false;
+            } else if update_all {
+                let changed_count = changed.len();
+                if let Some(value) = self.exec_value(
+                    "instance.sync_all",
+                    serde_json::json!({"only_changed": true}),
+                ) {
+                    let updated = value
+                        .get("updated")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    let remaining = self
+                        .status
+                        .iter()
+                        .filter(|s| s.state == SourceState::Changed)
+                        .count();
+                    if updated < changed_count as u64 || remaining > 0 {
+                        self.error = Some(crate::i18n::t(format!(
+                            "Updated {} of {} changed source parts",
+                            updated, changed_count
+                        )));
+                        self.notice = None;
+                    } else {
+                        self.notice =
+                            Some(crate::i18n::t(format!("Updated {} source parts", updated)));
+                        self.error = None;
+                        self.source_details_open = false;
+                    }
+                }
+            } else if self.source_details_open {
+                egui::ScrollArea::vertical()
+                    .id_salt("source_changed_details")
+                    .max_height(120.0)
+                    .show(ui, |ui| {
+                        for s in &changed {
+                            ui.horizontal(|ui| {
+                                ui.label(format!("{} — {}", s.name, s.path));
+                                // The instance id makes each row's button unique: several instances share a name.
+                                if ui
+                                    .button(crate::i18n::t(format!(
+                                        "Update from source ({})",
+                                        s.instance
+                                    )))
+                                    .clicked()
+                                {
+                                    self.exec(
+                                        "instance.sync",
+                                        serde_json::json!({"id": s.instance}),
+                                    );
+                                }
+                            });
+                        }
+                    });
+            }
+        } else if changed.is_empty() {
+            self.source_details_open = false;
         }
         for s in self
             .status
@@ -720,11 +900,14 @@ impl State {
             .show(ui, |ui| {
                 egui::Panel::bottom("assembly_properties")
                     .resizable(true)
-                    .default_size(320.0)
-                    .size_range(140.0..=520.0)
+                    .default_size(500.0)
+                    .size_range(260.0..=800.0)
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
                             .id_salt("assembly_properties")
+                            .scroll_bar_visibility(
+                                egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                            )
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
                                 if let Some(id) = self.selected {
@@ -734,10 +917,7 @@ impl State {
                                 }
                             });
                     });
-                egui::ScrollArea::vertical()
-                    .id_salt("assembly_models_scroll")
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| self.models(ui));
+                self.models(ui);
             });
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -955,19 +1135,70 @@ impl State {
             .iter()
             .map(|i| (i.id, i.name.clone()))
             .collect();
-        for (id, name) in ids {
-            // The instance id keeps every row unique: several instances share a name.
-            let label = format!("{name} ({id})");
-            let on = self.selected == Some(id) || self.selected_more.contains(&id);
-            if ui.selectable_label(on, label).clicked() {
-                // Ctrl+click adds to the selection; a plain click keeps the old behavior.
-                if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
-                    self.toggle_selection(id);
-                } else {
-                    self.select(Some(id));
+        let list_height = ui.available_height().max(0.0);
+        egui::ScrollArea::vertical()
+            .id_salt("assembly_models_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+            .auto_shrink([false, false])
+            .max_height(list_height)
+            .show(ui, |ui| {
+                for (id, name) in ids {
+                    // The instance id keeps every row unique: several instances share a name.
+                    let label = format!("{name} ({id})");
+                    let on = self.selected == Some(id) || self.selected_more.contains(&id);
+                    let row = ui.selectable_label(on, label);
+                    if row.clicked() {
+                        // Ctrl+click adds to the selection; a plain click keeps the old behavior.
+                        if ui.input(|i| i.modifiers.command || i.modifiers.ctrl) {
+                            self.toggle_selection(id);
+                        } else {
+                            self.select(Some(id));
+                        }
+                    }
+                    if row.secondary_clicked() && !on {
+                        // Right-click selects an unselected row, but keeps a multi-selection.
+                        self.select(Some(id));
+                    }
+                    row.context_menu(|ui| {
+                        let selection = self.selection();
+                        if ui
+                            .add_enabled(
+                                !selection.is_empty(),
+                                egui::Button::new(crate::i18n::t("Group")),
+                            )
+                            .clicked()
+                        {
+                            self.exec_value("group.add", serde_json::json!({"members": selection}));
+                            ui.close();
+                        }
+                        let current = self.selection();
+                        let groups: Vec<(u32, String)> = self
+                            .doc
+                            .groups
+                            .iter()
+                            .filter(|g| g.members.iter().any(|m| current.contains(m)))
+                            .map(|g| {
+                                let name = if g.name.is_empty() {
+                                    format!("{} {}", crate::i18n::t("Group"), g.id)
+                                } else {
+                                    g.name.clone()
+                                };
+                                (g.id, name)
+                            })
+                            .collect();
+                        if !groups.is_empty() {
+                            ui.menu_button(crate::i18n::t("Ungroup"), |ui| {
+                                for (gid, name) in groups {
+                                    if ui.button(name).clicked() {
+                                        self.exec("group.remove", serde_json::json!({"id": gid}));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                    });
                 }
-            }
-        }
+            });
     }
 
     /// Picks a model in the left panel: builds its wireframe preview.
@@ -1003,53 +1234,77 @@ impl State {
         }
     }
 
-    /// Align, distribute and group movement for the current selection.
+    /// Icon toolbar for aligning and distributing the current selection.
     fn instance_tools(&mut self, ui: &mut egui::Ui) {
         let ids = self.selection();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(crate::i18n::t(format!("Selection: {}", ids.len())));
             ui.label(crate::i18n::t(
                 "Ctrl+click a part to add it to the selection",
             ));
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::t("Align"));
+            ui.separator();
             let ready = ids.len() >= 2;
-            for (edge, label) in [
-                ("left", "Left"),
-                ("center_x", "Center X"),
-                ("right", "Right"),
-                ("back", "Back"),
-                ("center_z", "Center Z"),
-                ("front", "Front"),
-                ("bottom", "Bottom"),
-                ("center_y", "Center Y"),
-                ("top", "Top"),
-            ] {
-                if ui
-                    .add_enabled(ready, egui::Button::new(crate::i18n::t(label)))
-                    .clicked()
-                {
-                    self.exec(
-                        "instance.align",
-                        serde_json::json!({"ids": ids.clone(), "edge": edge}),
-                    );
+            let groups: [[(&str, crate::icons::Icon, &str); 3]; 3] = [
+                [
+                    ("left", crate::icons::Icon::AlignLeft, "Left"),
+                    ("center_x", crate::icons::Icon::AlignCenterX, "Center X"),
+                    ("right", crate::icons::Icon::AlignRight, "Right"),
+                ],
+                [
+                    ("back", crate::icons::Icon::AlignBack, "Back"),
+                    ("center_z", crate::icons::Icon::AlignCenterZ, "Center Z"),
+                    ("front", crate::icons::Icon::AlignFront, "Front"),
+                ],
+                [
+                    ("bottom", crate::icons::Icon::AlignBottom, "Bottom"),
+                    ("center_y", crate::icons::Icon::AlignCenterY, "Center Y"),
+                    ("top", crate::icons::Icon::AlignTop, "Top"),
+                ],
+            ];
+            for (index, group) in groups.into_iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                for (edge, icon, tooltip) in group {
+                    let clicked = ui
+                        .add_enabled_ui(ready, |ui| {
+                            crate::icons::button(ui, icon, 22.0, tooltip, false)
+                        })
+                        .inner
+                        .clicked();
+                    if clicked {
+                        self.exec(
+                            "instance.align",
+                            serde_json::json!({"ids": ids.clone(), "edge": edge}),
+                        );
+                    }
                 }
             }
+            ui.separator();
+            let distribute = crate::icons::button(
+                ui,
+                crate::icons::Icon::Distribute,
+                22.0,
+                "Distribute",
+                false,
+            );
+            egui::Popup::from_toggle_button_response(&distribute)
+                .align(egui::RectAlign::LEFT)
+                .gap(6.0)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.distribute_popup(ui));
         });
+    }
+
+    /// Compact distribute popup: axis, fixed gap and Apply/Undo that keep the popup open.
+    fn distribute_popup(&mut self, ui: &mut egui::Ui) {
+        ui.set_min_width(220.0);
         ui.horizontal(|ui| {
             ui.label(crate::i18n::t("Distribute"));
-            let even = ids.len() >= 3;
-            for (axis, label) in [("x", "X"), ("z", "Z")] {
-                if ui.add_enabled(even, egui::Button::new(crate::i18n::t(label))).clicked() {
-                    let args = if self.distribute_fixed {
-                        serde_json::json!({"ids": ids.clone(), "axis": axis, "gap": self.distribute_gap})
-                    } else {
-                        serde_json::json!({"ids": ids.clone(), "axis": axis})
-                    };
-                    self.exec("instance.distribute", args);
-                }
-            }
+            ui.selectable_value(&mut self.distribute_axis, DistributeAxis::X, "X");
+            ui.selectable_value(&mut self.distribute_axis, DistributeAxis::Z, "Z");
+        });
+        ui.horizontal(|ui| {
             ui.checkbox(&mut self.distribute_fixed, crate::i18n::t("Fixed gap"));
             let fixed = self.distribute_fixed;
             ui.add_enabled_ui(fixed, |ui| {
@@ -1060,59 +1315,25 @@ impl State {
                 });
             });
         });
-        self.group_tools(ui);
-    }
-
-    /// Move every member of an explicit group, listed by `group.list` (the document's groups).
-    fn group_tools(&mut self, ui: &mut egui::Ui) {
-        let groups: Vec<(u32, String)> = self
-            .doc
-            .groups
-            .iter()
-            .map(|g| {
-                (
-                    g.id,
-                    if g.name.is_empty() {
-                        format!("Group {}", g.id)
-                    } else {
-                        g.name.clone()
-                    },
-                )
-            })
-            .collect();
-        if groups.is_empty() {
-            return;
-        }
-        if self
-            .move_group
-            .is_none_or(|id| !groups.iter().any(|(g, _)| *g == id))
-        {
-            self.move_group = groups.first().map(|(id, _)| *id);
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(crate::i18n::t("Group"));
-            let current = self.move_group.and_then(|id| groups.iter().find(|(g, _)| *g == id).map(|(_, n)| n.clone())).unwrap_or_default();
-            egui::ComboBox::from_id_salt("move_group").selected_text(current).show_ui(ui, |ui| {
-                for (id, name) in &groups {
-                    ui.selectable_value(&mut self.move_group, Some(*id), name);
-                }
-            });
-            ui.label(crate::i18n::t("Delta"));
-            for (value, axis) in [
-                (&mut self.group_dx, "X"),
-                (&mut self.group_dy, "Y"),
-                (&mut self.group_dz, "Z"),
-            ] {
-                crate::expr::add(ui, value, |d| {
-                    d.range(-10000.0..=10000.0)
-                        .speed(10.0)
-                        .prefix(format!("{} ", crate::i18n::t(axis)))
-                });
-            }
-            if ui.button(crate::i18n::t("Move group")).clicked()
-                && let Some(group) = self.move_group
+        ui.horizontal(|ui| {
+            let ids = self.selection();
+            if ui
+                .add_enabled(ids.len() >= 3, egui::Button::new(crate::i18n::t("Apply")))
+                .clicked()
             {
-                self.exec("instance.move_group", serde_json::json!({"group": group, "delta": [self.group_dx, self.group_dy, self.group_dz]}));
+                let args = distribute_args(
+                    &ids,
+                    self.distribute_axis,
+                    self.distribute_fixed,
+                    self.distribute_gap,
+                );
+                self.exec("instance.distribute", args);
+            }
+            if ui
+                .add_enabled(self.can_undo(), egui::Button::new(crate::i18n::t("Undo")))
+                .clicked()
+            {
+                self.undo();
             }
         });
     }
@@ -1390,6 +1611,10 @@ impl State {
             Vec2::new(ui.available_width(), 340.0),
             Sense::click_and_drag(),
         );
+        let plan_size = resp.rect.size();
+        if self.room_fit_auto && self.room_fit_size != Some(plan_size) {
+            self.fit_room(plan_size);
+        }
         painter.rect_filled(resp.rect, 2.0, Color32::from_gray(24));
         let center = resp.rect.center() + self.pan;
         let to = |q: [f64; 2]| {
@@ -1542,10 +1767,16 @@ impl State {
             ui.horizontal(|ui| {
                 ui.label(crate::i18n::t("Zoom"));
                 let mut zoom = self.zoom;
-                ui.add(egui::DragValue::new(&mut zoom).speed(0.005));
-                self.zoom = zoom.clamp(0.005, 20.0);
-                if ui.button(crate::i18n::t("Center")).clicked() {
-                    self.pan = Vec2::ZERO;
+                let changed = ui
+                    .add(egui::DragValue::new(&mut zoom).speed(0.005))
+                    .changed();
+                self.zoom = zoom.clamp(ROOM_MIN_ZOOM, ROOM_MAX_ZOOM);
+                if changed {
+                    // A manual zoom stops the automatic fit until Fit is pressed.
+                    self.room_fit_auto = false;
+                }
+                if ui.button(crate::i18n::t("Fit")).clicked() {
+                    self.fit_room(plan_size);
                 }
             });
         }
@@ -2016,6 +2247,7 @@ fn index_saved(path: &Path) {
 /// Shows the project window; returns true when the user asked for a Blender render.
 /// Content of the project tab.
 pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> bool {
+    let previous_tab = state.tab;
     ui.horizontal(|ui| {
         ui.selectable_value(&mut state.tab, Tab::Instances, crate::i18n::t("Instances"));
         ui.selectable_value(&mut state.tab, Tab::Room, crate::i18n::t("Room"));
@@ -2047,6 +2279,11 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> boo
             }
         });
     });
+    if state.tab == Tab::Room && previous_tab != Tab::Room {
+        // Entering the room refits the whole plan; manual zoom can still take over afterwards.
+        state.room_fit_auto = true;
+        state.room_fit_size = None;
+    }
     ui.separator();
     if let Some(e) = &state.error {
         ui.colored_label(Color32::from_rgb(230, 100, 100), e);
@@ -2079,7 +2316,13 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> boo
 
 #[cfg(test)]
 mod tests {
-    use super::dragged_position;
+    use super::{
+        DistributeAxis, ROOM_DEFAULT_ZOOM, ROOM_FIT_MARGIN, ROOM_MIN_ZOOM,
+        changed_source_signature, distribute_args, dragged_position, fit_room_or_default,
+        fit_room_view, prompt_dismissed,
+    };
+    use cabinetcraft_core::assembly::{SourceState, SourceStatus};
+    use eframe::egui::{Pos2, Vec2};
 
     #[test]
     fn drag_snaps_the_floor_axes_to_the_ten_mm_grid() {
@@ -2110,6 +2353,77 @@ mod tests {
         assert_eq!(
             dragged_position([-4.0, 0.0, -16.0], [-6.0, 0.0, 0.0], true),
             [-10.0, 0.0, -20.0]
+        );
+    }
+
+    #[test]
+    fn fit_room_view_fits_and_centers_the_room_bounds() {
+        let size = Vec2::new(600.0, 340.0);
+        let (zoom, pan) = fit_room_view([0.0, 0.0, 4000.0, 3000.0], size, 20.0);
+        assert!((zoom - 0.1).abs() < 1e-6);
+        assert!((pan.x + 200.0).abs() < 1e-3);
+        assert!((pan.y + 150.0).abs() < 1e-3);
+        let center = size / 2.0 + pan;
+        let at = |x: f32, z: f32| Pos2::new(center.x + x * zoom, center.y + z * zoom);
+        let lo = at(0.0, 0.0);
+        let hi = at(4000.0, 3000.0);
+        assert!((lo.x - 100.0).abs() < 1e-3 && (lo.y - 20.0).abs() < 1e-3);
+        assert!((hi.x - 500.0).abs() < 1e-3 && (hi.y - 320.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fit_room_view_handles_offsets_limits_and_empty_rooms() {
+        let size = Vec2::new(600.0, 340.0);
+        let (zoom, pan) = fit_room_view([1000.0, 2000.0, 3000.0, 2200.0], size, 20.0);
+        assert!((zoom - 0.28).abs() < 1e-6);
+        assert!((pan.x + 560.0).abs() < 1e-3);
+        assert!((pan.y + 588.0).abs() < 1e-3);
+        let (zoom, pan) = fit_room_or_default(None, size);
+        assert_eq!(zoom, ROOM_DEFAULT_ZOOM);
+        assert_eq!(pan, Vec2::ZERO);
+        let (zoom, _) = fit_room_view([0.0, 0.0, 1e9, 1e9], size, ROOM_FIT_MARGIN);
+        assert_eq!(zoom, ROOM_MIN_ZOOM);
+    }
+
+    #[test]
+    fn source_changed_prompt_tracks_the_changed_set_and_dismissal() {
+        fn status(instance: u32, path: &str, state: SourceState) -> SourceStatus {
+            SourceStatus {
+                instance,
+                name: format!("P{instance}"),
+                path: path.to_string(),
+                state,
+            }
+        }
+        let a = status(2, "b.cabprt", SourceState::Changed);
+        let b = status(1, "a.cabprt", SourceState::Changed);
+        let current = status(3, "c.cabprt", SourceState::Current);
+        let signature = changed_source_signature(&[a.clone(), b.clone(), current.clone()]);
+        assert_eq!(
+            signature,
+            changed_source_signature(&[b.clone(), a.clone(), current.clone()])
+        );
+        assert!(signature.contains("1:a.cabprt"));
+        assert!(signature.contains("2:b.cabprt"));
+        assert_eq!(changed_source_signature(&[current]), "");
+        let moved = status(2, "b2.cabprt", SourceState::Changed);
+        let changed = changed_source_signature(&[moved, b]);
+        assert_ne!(signature, changed);
+        assert!(!prompt_dismissed(&signature, None));
+        assert!(prompt_dismissed(&signature, Some(signature.as_str())));
+        assert!(!prompt_dismissed(&changed, Some(signature.as_str())));
+        assert!(!prompt_dismissed("", Some("")));
+    }
+
+    #[test]
+    fn distribute_args_only_send_a_gap_when_fixed() {
+        assert_eq!(
+            distribute_args(&[1, 2, 3], DistributeAxis::X, false, 25.0),
+            serde_json::json!({"ids": [1, 2, 3], "axis": "x"})
+        );
+        assert_eq!(
+            distribute_args(&[4, 5, 6], DistributeAxis::Z, true, 25.0),
+            serde_json::json!({"ids": [4, 5, 6], "axis": "z", "gap": 25.0})
         );
     }
 }

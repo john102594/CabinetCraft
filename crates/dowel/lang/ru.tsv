@@ -978,6 +978,12 @@ Budget	Смета
 Add part…	Добавить деталь…
 Source parts changed ({})	Детали источника изменены ({})
 Update from source	Обновить из источника
+Update {} changed source parts?	Обновить {} изменённых деталей источника?
+Update all	Обновить все
+Keep	Оставить
+Updated {} source parts	Обновлено деталей источника: {}
+Updated {} of {} changed source parts	Обновлено {} из {} изменённых деталей
+{} source parts could not be updated	Не удалось обновить {} деталей источника
 “{}”: source {} — the embedded snapshot is used	«{}»: источник {} — используется встроенная копия
 Select a part to see its properties	Выберите деталь, чтобы увидеть её свойства
 Apply dimensions	Применить размеры
