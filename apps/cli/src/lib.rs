@@ -56,7 +56,7 @@ Your own parts:
                                                         --draft uses the quick 800x500/32 sample preview preset
   cabinetcraft render <part.cabprt|project.cabprj> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
-                                                        PNG render (three-d); the cabinetcraft-render helper sits next to the program
+                                                        PNG render (Bevy); the cabinetcraft-render helper sits next to the program
   cabinetcraft script <part.cabprt> <script.js>         run a Bazis script on the part and save it
   cabinetcraft check <model>                            model check: overlaps, fasteners, sizes
   cabinetcraft drawings <model> [-o drawings.html|.pdf] assembly and part drawings (A4; .pdf without a browser)

@@ -1605,3 +1605,6 @@ The block has no panels.	В блоке нет панелей.
 Changing the size rescales and moves the panels of the block; board thickness stays.	Изменение размера масштабирует и перемещает панели блока; толщина плиты сохраняется.
 document	документ
 Printable PDF: cover, views, assembly drawings, despiece and cut list	Печатный PDF: обложка, виды, сборочные чертежи, деталировка и список раскроя
+Open the realistic 3D view with Bevy in a separate window	Открыть реалистичный 3D-вид Bevy в отдельном окне
+The realistic 3D view is available for parts and projects	Реалистичный 3D-вид доступен для деталей и проектов
+Open a part or project first	Сначала откройте деталь или проект

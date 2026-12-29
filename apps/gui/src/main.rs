@@ -2795,6 +2795,68 @@ impl App {
         }
     }
 
+    /// Resolves the active document to a source path for the realistic Bevy viewer.
+    /// Returns the path and whether the helper must remove it after loading (temporary source).
+    fn realistic_view_source(&mut self) -> Result<(PathBuf, bool), String> {
+        if self.aux_tab == Some(AuxKind::Project) {
+            let Some(state) = &mut self.project else {
+                return Err("no project document is open".into());
+            };
+            if state.dirty {
+                cabinetcraft_core::write(&state.path, state.doc.save())
+                    .map_err(|e| format!("{}: {e}", state.path.display()))?;
+                state.dirty = false;
+            }
+            return Ok((state.path.clone(), false));
+        }
+        if self.aux_tab.is_some() {
+            return Err(crate::i18n::t(
+                "The realistic 3D view is available for parts and projects",
+            ));
+        }
+        if let Some(path) = self.path.clone().filter(|p| design::is_part_file(p)) {
+            if self.dirty {
+                self.save_to(path.clone())?;
+            }
+            return Ok((path, false));
+        }
+        let Some(session) = &self.session else {
+            return Err(crate::i18n::t("Open a part or project first"));
+        };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = std::env::temp_dir().join(format!(
+            "cabinetcraft-realistic-{}-{nanos}.cabprt",
+            std::process::id()
+        ));
+        cabinetcraft_core::write(&tmp, session.project.save())
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        Ok((tmp, true))
+    }
+
+    /// Opens the interactive Bevy "3D realista" window for the active part or project.
+    fn open_realistic_view(&mut self) {
+        match self.realistic_view_source() {
+            Ok((source, cleanup)) => {
+                match cabinetcraft_cli::render::open_realistic_view_with_cleanup(&source, cleanup) {
+                    Ok(()) => {
+                        self.error = None;
+                        self.status = format!("3D realista: {}", source.display());
+                    }
+                    Err(e) => {
+                        if cleanup {
+                            let _ = std::fs::remove_file(&source);
+                        }
+                        self.error = Some(e);
+                    }
+                }
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
     /// Renders the open project next to its `.cabprt` with the external `cabinetcraft-render`
     /// helper. Unsaved edits are written first, so the PNG matches what is on screen.
     fn render_image(&mut self) {
@@ -3756,6 +3818,18 @@ impl App {
                 .clicked()
                 {
                     self.export_document_pdf();
+                }
+                if labeled_if(
+                    ui,
+                    document_ready,
+                    Icon::ViewIso,
+                    "3D realista",
+                    "Open the realistic 3D view with Bevy in a separate window",
+                    false,
+                )
+                .clicked()
+                {
+                    self.open_realistic_view();
                 }
                 if labeled(ui, Icon::Analyze, "Analyze", "Model analysis", false).clicked() {
                     self.analyze();

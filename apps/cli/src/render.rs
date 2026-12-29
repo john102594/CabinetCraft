@@ -1,11 +1,12 @@
-//! PNG render by the separate cabinetcraft-render helper (three-d, OpenGL).
+//! PNG render by the separate cabinetcraft-render helper (Bevy).
 //!
 //! The GUI and the CLI must not link a second windowing/OpenGL stack, so the
 //! helper is launched as a child process. It is expected next to the running
 //! program (the same target/debug or install directory).
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use cabinetcraft_core::render_doc::Projection;
 
@@ -93,33 +94,52 @@ pub fn helper() -> PathBuf {
     PathBuf::from(name)
 }
 
-/// Renders a part directly, or a project through a temporary free-panel part project.
+/// Renders a part or a project; the Bevy helper loads both formats directly.
 pub fn run_source(source: &Path, output: &Path, options: &RenderOptions) -> Result<(), String> {
-    let ext = source
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    if ext == cabinetcraft_core::design::PROJECT_EXT {
-        let text =
-            std::fs::read_to_string(source).map_err(|e| format!("{}: {e}", source.display()))?;
-        let assembly = cabinetcraft_core::assembly::Assembly::load(&text)?;
-        let part = assembly.to_part_project("Render")?;
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let tmp = std::env::temp_dir().join(format!(
-            "cabinetcraft-render-{}-{nanos}.cabprt",
-            std::process::id()
-        ));
-        cabinetcraft_core::write(&tmp, part.save())
-            .map_err(|e| format!("{}: {e}", tmp.display()))?;
-        let result = run(&tmp, output, options);
-        let _ = std::fs::remove_file(&tmp);
-        return result;
-    }
     run(source, output, options)
+}
+
+/// Arguments for the interactive realistic viewer helper.
+pub fn viewer_arguments(source: &Path, cleanup_source: bool) -> Vec<OsString> {
+    let mut args = vec![
+        source.as_os_str().to_os_string(),
+        OsString::from("--viewer"),
+    ];
+    if cleanup_source {
+        args.push(OsString::from("--cleanup-source"));
+    }
+    args
+}
+
+/// Opens the interactive Bevy "3D realista" view for a part or project in a child process.
+pub fn open_realistic_view(source: &Path) -> Result<(), String> {
+    open_realistic_view_with_cleanup(source, false)
+}
+
+/// Same as [\`open_realistic_view\`], removing a temporary source once the helper has loaded it.
+pub fn open_realistic_view_with_cleanup(source: &Path, cleanup_source: bool) -> Result<(), String> {
+    let helper = helper();
+    let mut command = Command::new(&helper);
+    command
+        .args(viewer_arguments(source, cleanup_source))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: no console flash for the helper.
+    }
+    command.spawn().map(|_| ()).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            format!(
+                "{}: not found; build the render helper with 'cargo build -p cabinetcraft-render'",
+                helper.display()
+            )
+        } else {
+            format!("{}: {e}", helper.display())
+        }
+    })
 }
 
 /// Helper arguments: everything after the project and the output path.
@@ -285,6 +305,24 @@ mod tests {
         assert_eq!(after(&tuned, "--white-balance"), Some("3200"));
         assert!(tuned.iter().any(|a| a == "--safe-frame"));
         assert!(tuned.iter().any(|a| a == "--orthographic"));
+    }
+
+    #[test]
+    fn viewer_arguments_preserve_source_and_optional_cleanup() {
+        let plain = viewer_arguments(Path::new("project.cabprj"), false);
+        assert_eq!(
+            plain,
+            vec![OsString::from("project.cabprj"), OsString::from("--viewer")]
+        );
+        let cleanup = viewer_arguments(Path::new("temp.cabprt"), true);
+        assert_eq!(
+            cleanup,
+            vec![
+                OsString::from("temp.cabprt"),
+                OsString::from("--viewer"),
+                OsString::from("--cleanup-source")
+            ]
+        );
     }
 
     #[test]
