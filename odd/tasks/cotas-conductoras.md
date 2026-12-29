@@ -1,0 +1,21 @@
+# Cotas conductoras por eje
+
+Objetivo: reemplazar la posición relativa por esquinas por una lista clara de cotas por eje sobre paneles libres, con alta, edición y borrado explícitos. Rama: `feat/driving-dimensions`.
+
+## Specs
+
+**S1 — Comandos.** `panel.dimension {panel, axis, edge?, reference, reference_edge?, offset?}` crea o reemplaza la cota de un borde del panel contra un borde de otra pieza (sin offset, conserva la posición actual). `panel.dimension.remove {panel, axis, edge?}` borra esa cota. `panel.anchor`/`panel.anchor.clear` siguen disponibles.
+
+**S2 — UI de cotas.** Propiedades → Panel muestra **Cotas**: una fila por vínculo con Eje, Borde de la pieza, referencia (selector de piezas), borde de referencia, Distancia en mm y botón Quitar; botones **+ Agregar cota** y **Quitar todas**. Desaparece la selección confusa de esquina de referencia.
+
+**S3 — Tests y docs.** Tests de alta/edición/borrado y movimiento al cambiar la distancia; ayuda/MCP actualizados; fmt/clippy/tests verdes.
+
+## Tasks
+
+| T1 | S1 | inline | pendiente | Comandos panel.dimension |
+| T2 | S2 | inline | pendiente | Sección Cotas en Propiedades |
+| T3 | S3 | inline | pendiente | Tests y docs |
+
+## Log
+
+L1 (2026-12-28): «esto del tema de la esquina de referencia no esta funcionando muy bien por que no es tan facil de saber donde que presionar vamos a impelmentar lo de las cotas mejor ademas una vez le asigno un panel copmo referencia no me deja quitarselo».
