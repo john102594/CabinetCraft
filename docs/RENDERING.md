@@ -11,51 +11,53 @@ Project/Assembly
   -> RenderRequest (backend, preset, camera, resolution, materials)
   -> RenderBackend
        -> BlenderBackend (sidecar, first implementation)
-       -> WgpuBackend  (native PBR, later)
+       -> BevyBackend  (native PBR via cabinetcraft-render)
   -> RenderResult (files, warnings)
 ```
 
 `crates/dowel` owns the export and the `RenderRequest` model. Blender is invoked as an external process; it is not linked into the application.
 
-## Available now: native PNG helper (three-d)
+## Available now: native PNG helper and 3D realista (Bevy)
 
-`apps/render` is a small `cabinetcraft-render` binary that loads a `.cabprt` part (legacy
-`.dcraft` files are read the same way) or a `.cabprj` project converted to a temporary
-free-panel part project, builds the same parts and placed 3D components as the viewports
-and renders a studio image with three-d/OpenGL. It is a separate process, so the design
-viewport stays on wgpu and the CLI/GUI do not link a second windowing/OpenGL stack.
+`apps/render` is the `cabinetcraft-render` helper, a separate process powered by Bevy 0.20.
+It loads a `.cabprt` part (legacy `.dcraft` files are read the same way) or a `.cabprj` project
+directly, exports the scene to an embedded GLB with the core exporter (project materials, textures,
+placed 3D components and the room) and renders it with Bevy's PBR pipeline. Keeping it in its own
+process leaves the egui/wgpu design viewport untouched and avoids sharing an event loop with Bevy.
 
-- **Framing:** an orbit camera fitted to the actual vertices (not the bounding-box
-  corners), so L-shaped kitchens fill the frame. Default 38° yaw, 22° pitch, 35°
-  vertical field of view, 5% air around the silhouette. When the ceiling is on,
-  the camera is lowered until it sits inside the room, so a high orbit cannot look
-  down through the slab.
-- **Quality:** PBR (`PhysicalMaterial`), Cook-Torrance GGX, ACES tone mapping,
-  sRGB output, 3× supersampling by default (2400×1500). Whites are kept below
-  clipping; only small specular highlights reach 255.
-- **Lights:** by default IBL from a procedural studio environment plus a warm key,
-  a cool fill, a rim, two large unattenuated point lights used as softboxes and a
-  warm upward bounce that lights the ceiling like a real room. An equirectangular
-  `--environment` replaces the dome; `--environment-intensity` scales it. The key
-  light owns a 4096² shadow map.
-- **Background:** a straight vertical plaster wall, a straight cream porcelain
-  floor and a thin rectangular skirting board. There is no cove and no curved
-  wall/floor transition. The optional plain ceiling closes the room from above.
-- **Window:** a winit 0.28 window with `with_visible(false)` passed to
-  `three_d::Window::from_winit_window`, so batch renders do not flash.
+- **Framing:** an orbit camera fitted to the actual vertices of the content, so L-shaped kitchens
+  fill the frame. Default 38° yaw, 22° pitch, 35° vertical field of view, 5% air around the
+  silhouette. In a project with walls and ceiling the camera is clamped inside the room so it
+  never looks through the slab from outside.
+- **Quality:** deferred PBR with metallic/roughness/normal textures, TAA, SSAO, screen-space
+  reflections, contact shadows, AgX tone mapping and bloom. Output defaults to 2400×1500; the
+  legacy `--ss` flag is accepted for compatibility while TAA handles antialiasing.
+- **Lights:** a procedural studio environment cubemap with bright softboxes for glossy metal and
+  glass reflections, plus warm key and cool fill area lights, an overhead fill, a floor bounce and
+  a shadow-casting directional sun. When the project already carries walls, floor and ceiling, they
+  are used as the room; plain parts get a studio wall, floor, skirting and optional ceiling.
+- **Post-processing:** exposure EV, white balance in kelvin and the 90 % safe frame are applied to
+  the final sRGB raster, like the previous helper.
+- **Headless PNG:** batch renders use an off-screen `Rgba16Float` render target and pump Bevy
+  without opening a window, so no window flashes during GUI/CLI renders.
+- **3D realista:** the same binary accepts `--viewer` to open an interactive 1400×900 Bevy window
+  titled "CabinetCraft · 3D realista": left drag orbits, right/middle drag pans, the wheel zooms
+  and **R** resets the framing. The GUI top-bar button **3D realista** launches it for the active
+  part or project (saving pending edits first, or using a temporary source for unsaved/read-only
+  documents).
 
 ```sh
 cargo build -p cabinetcraft-render
 cargo run -p cabinetcraft -- render project.cabprt -o project.png \
-  [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 3] \
+  [--width 2400] [--height 1500] [--view yaw,pitch] [--ss 1] \
   [--front | --detail] [--target x,y,z] [--zoom 2] \
   [--exposure -5..5] [--white-balance 2000..12000] [--safe-frame] [--orthographic] \
-  [--environment path] [--environment-intensity 0..4] \
-  [--no-shadows] [--no-ceiling]
+  [--no-shadows] [--no-ceiling] [--open-doors 0..1] [--open-drawers 0..1]
+cabinetcraft-render project.cabprj --viewer
 ```
 
-`cabinetcraft render` also accepts a `.cabprj` project and converts it to the temporary part
-project after placing its components, so the assembled room and its appliances share one picture.
+`cabinetcraft render` accepts both `.cabprt` and `.cabprj` directly; the Bevy helper preserves the
+assembled room, appliances and their PBR materials in one picture.
 
 The GUI has the same action through **File → Export**:
 
@@ -68,63 +70,37 @@ The GUI has the same action through **File → Export**:
 It saves pending edits first and reports the paths in the status bar.
 
 Both adapters look for the helper next to the running binary; `CABINETCRAFT_RENDER`
-overrides the path. The helper needs an OpenGL 3.3 context and a display server
-(Wayland or X11); offscreen EGL/headless rendering is not wired yet.
+overrides the path. The Bevy renderer needs a wgpu-capable GPU; the GUI button opens a normal
+window, while batch PNG renders use the off-screen path.
 
 ### Materials
 
-Board names map to a small palette that controls albedo, roughness and metalness:
-
-| Name contains | Look |
-| --- | --- |
-| taupe | warm taupe, roughness 0.55 |
-| blanco / white | warm off-white, matte roughness 0.50 |
-| brillante / gloss / lacado | white, roughness 0.10 |
-| mesada / counter / granito | neutral grey, roughness 0.26 |
-| nogal / walnut | dark walnut, roughness 0.46 |
-| roble / oak / madera | light oak, roughness 0.46 |
-| gris / grey | neutral grey, roughness 0.50 |
-| negro / black | near-black, roughness 0.38 |
-
-Names are matched case-insensitively. Unknown names fall back to the warm
-off-white board.
-
-A project material with an explicit `color` uses that RGB as its albedo; the
-name palette is only the fallback when the material does not name one. This is
-how a one-off colour (or a new library entry) reaches the picture. Roughness
-still follows the name (`brillante`/`gloss`/`lacado`, `satin`/`seda`), because the
-renderer does not read the material's gloss percentage yet.
+The Bevy renderer uses the materials carried by the exported GLB, i.e. the same
+core exporter data as the viewport and external exports: project material colour,
+texture, `gloss` (`roughness = 1 - gloss/100`, metallic 0) and the component
+models' own PBR base colour, normal and metallic/roughness maps. There is no
+separate renderer palette or material override in this helper.
 
 ### Textures
 
 A project material may point at an image through `texture` and define the tile
-size with `texture_size` (mm). The renderer:
-
-1. resolves the path (absolute, or relative to the `.dcraft` directory);
-2. decodes PNG, JPEG or WebP with the `image` crate;
-3. uploads it as a repeatable `CpuTexture` with linear filtering, mipmaps and
-   anisotropy;
-4. divides the millimetre UVs by the tile size, so two panels share the same
-   grain grid;
-5. multiplies the scan by an 18% palette tint, which keeps white boards neutral
-   and gives pale oak scans a little warmth;
-6. falls back to the palette and prints a warning if the file cannot be read.
-
-Missing `texture_size` defaults to 1000 × 1000 mm. The texture is not copied into
-the project: moving the project to another machine keeps the paths relative and
-they must resolve there as well.
+size with `texture_size` (mm). The core GLB exporter embeds the image and writes
+`TEXCOORD_0 = uv_mm / texture_size_mm` with repeat wrapping; Bevy samples it with
+linear filtering and mipmaps, so two panels share the same grain grid. Missing
+`texture_size` defaults to 1000 × 1000 mm. The texture is not copied into the
+project: moving the project to another machine keeps the paths relative and they
+must resolve there as well.
 
 ### 3D components and hardware
 
 Placed component models (GLB/glTF/OBJ `Furniture` objects, such as refrigerators, ovens,
-microwaves and dishwashers) are part of the native render too. The helper reads each model's
-material groups and draws them with their own base-colour texture/factor, metallic/roughness
-texture, alpha mode (blended glass uses a transparent physical material) and UVs/normals; their
-UVs are already normalised 0..1, while panel UVs stay in millimetres and are divided by the panel
-tile. Legacy `.fr3d` hardware and cabinet legs keep the neutral hardware finish. Component
-textures are embedded in the model file, so no external image path is needed. The GUI viewports
-use the same base-colour textures (falling back to the colour factor) instead of drawing the
-models in grey.
+microwaves and dishwashers) are part of the native render too. The core exporter embeds their
+primitives with the source PBR materials (base-colour texture/factor, normal texture,
+metallic/roughness texture, alpha mode and 0..1 UVs) into the scene GLB, and Bevy renders them
+directly with those materials, shadows and reflections. Legacy `.fr3d` hardware and cabinet legs
+keep the neutral hardware finish. Component textures are embedded in the model file, so no
+external image path is needed. The GUI viewports use the same base-colour textures (falling back
+to the colour factor) instead of drawing the models in grey.
 
 ### Views and the app dialog
 
@@ -138,10 +114,9 @@ The helper accepts:
 - `--white-balance 2000..12000`: colour temperature in kelvin (6500 keeps the neutral render);
 - `--safe-frame`: draw the 90 % title-safe frame over the final picture;
 - `--orthographic`: use a real orthographic camera instead of the perspective one;
-- `--environment path`: an equirectangular PNG/JPEG/WebP used as the IBL map;
-- `--environment-intensity 0..4`: environment light multiplier (1 keeps the neutral map);
+- `--environment path` and `--environment-intensity 0..4`: accepted for compatibility; the Bevy backend currently uses its procedural studio environment and prints a warning if a custom map is given;
 - `--no-shadows` and `--no-ceiling` to turn those off;
-- `--ss n` to change supersampling.
+- `--ss n`: accepted for compatibility (TAA replaces the old supersampling).
 
 The render window’s **Closed + open** option is on by default: it writes `<base>-closed.png` and
 `<base>-open.png` (doors and drawers at 0 and 1). Turn it off to write only the single picture saved
@@ -157,9 +132,9 @@ defaults to 2400×1500 with shadows and ceiling on.
 ### Edges and door gaps
 
 The core mesh has hard panel edges; the renderer does not invent bevel geometry
-or move the furniture. Crisp edges are read through 3× supersampling, the rim
-light and a contact-occlusion pass. The default 2400×1500 output plus the small
-AO radius keeps panel joints and the 2 mm door gaps visible at print size.
+or move the furniture. Crisp edges are read through TAA, the rim light, SSAO and
+contact shadows. The default 2400×1500 output plus the small AO radius keeps
+panel joints and the 2 mm door gaps visible at print size.
 
 The 2 mm gap between doors is the project geometry. The renderer does not widen
 it or draw a fake black line: changing the gap is a design decision, not a
@@ -167,22 +142,19 @@ render setting.
 
 ### Known limitations
 
-- three-d 0.19 `PhysicalMaterial` has no clearcoat channel, so lacquered boards
-  use low roughness instead of a second specular lobe.
-- three-d has no area lights or soft-shadow filtering. The studio uses
-  directional and point lights; shadow edges stay fairly crisp. The ceiling is a
-  plain slab, not a lamp with a luminous panel.
-- The environment is procedural by default; an LDR equirectangular PNG/JPEG/WebP
-  can replace it. `.hdr`/`.exr` decoding and on-demand HDRI download are not enabled
-  yet, and there is no screen-space reflection of the product in the floor.
-- No normal/bump maps are generated from the albedo; grain is colour only. Component normal
-  maps are preserved in the model and in glTF/GLB exports, but the native helper uses their base
-  colour and metallic/roughness maps only (no tangent-space normal map yet).
-- The AO pass runs on the CPU after the GPU render; it is deterministic and cheap
-  at the output resolution but not a physically based GI solution. The door gap
-  stays exactly the project's 2 mm; only resolution and AO make it easier to see.
-- With the ceiling on, tall rooms get a lower camera so the slab cannot block the
-  view. Use `--no-ceiling` (or the dialog switch) to keep a high orbit.
+- The Bevy helper uses its procedural studio environment; custom `--environment`
+  equirectangular maps are parsed but not wired into the Bevy IBL yet (a warning
+  is printed).
+- `--ss` supersampling is accepted for compatibility, but TAA is the active
+  antialiasing path; the target size is the requested width × height.
+- Screen-space reflections and SSAO are view-space techniques; reflections do not
+  include geometry outside the camera frame. Components and projects use the GLB
+  materials without any Bevy-side material override.
+- A project with walls and ceiling clamps the camera inside the room, so a high
+  orbit cannot see through the slab; use `--no-ceiling` (or the dialog switch) to
+  hide room ceilings and allow a higher orbit.
+- Batch PNG renders use an off-screen GPU target and still need a working wgpu
+  adapter; there is no software fallback.
 
 ### Scene export (glTF/GLB and OBJ/MTL)
 
@@ -201,7 +173,7 @@ The core exporters live in `crates/dowel/src/scene_export.rs`, `gltf.rs` and `ob
 `crates/dowel/src/blood.rs` is the external path-tracer bridge. It exports the scene with the #7
 GLB exporter (textures embedded) into a per-job scratch folder, runs the configured Bloodshot
 worker, parses its JSON summary, copies the result to the requested output and removes the scratch
-folder on success, failure or cancellation. There is no silent fallback to the three-d helper.
+folder on success, failure or cancellation. There is no silent fallback to the Bevy render helper.
 
 ### Configuration
 
@@ -355,7 +327,7 @@ The MCP tool returns structured output:
 
 A native `wgpu` PBR renderer can reuse the same interface:
 
-- true HDR/EXR environment (the three-d helper already loads an LDR equirectangular map);
+- true HDR/EXR environment;
 - directional/area lights and shadows;
 - SSAO, TAA, tone mapping;
 - material textures, roughness and metalness (albedo textures already work);
@@ -378,10 +350,9 @@ attribution and license compliance.
 - Determinism: geometry/materials are deterministic; the render itself may vary with samples/denoiser.
 - Performance: record render time per preset and resolution.
 
-The three-d helper has unit tests for the material palette, texture tile
-resolution, texture path resolution, PNG decoding, UV tiling, the fitted camera,
-the room-aware camera and ceiling, the detail camera, the studio dome, environment
-decoding and cube-map conversion, depth linearization, contact occlusion and the AO
-application. It does not need a GPU
-or a display for those tests. The GUI tests the render settings defaults and the
-dialog-to-helper option mapping.
+The Bevy helper has unit tests for white balance and tone, the safe frame, camera
+fitting and scene export/bounds. The CLI parser tests the render and `--viewer`
+flags. The GUI tests the render settings defaults and the dialog-to-helper option
+mapping. An end-to-end render was verified on a real project with the headless
+Bevy path, and the interactive viewer was verified to launch with the same scene
+preparation.

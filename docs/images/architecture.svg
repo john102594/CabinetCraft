@@ -144,7 +144,7 @@
 
   <rect x="800" y="880" width="280" height="112" rx="10" fill="#fdf2f8" stroke="#db2777" stroke-width="1.6"/>
   <text class="title" x="820" y="910" fill="#be185d">cabinetcraft-render</text>
-  <text class="body" x="820" y="932">proceso aparte, three-d / OpenGL</text>
+  <text class="body" x="820" y="932">proceso aparte, Bevy PBR</text>
   <text class="body" x="820" y="952">render reproducible de pieza o proyecto</text>
   <text class="body mono" x="820" y="974">PNG · tamaño, cámara, luces, materiales</text>
 

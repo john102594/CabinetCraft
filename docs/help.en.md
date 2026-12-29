@@ -4,7 +4,7 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 
 ## The window
 
-- **Top** — the icon bar (new, open, save, undo, export, PDF, analysis) and the menus “Libraries”, “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
+- **Top** — the icon bar (new, open, save, undo, export, PDF, 3D realista, analysis) and the menus “Libraries”, “File”, “Edit”, “View”, “Insert”, “Modify”, “Tools”, “Help”.
 - **Left** — the “Tools” palette (what you can create and how to change it), “Project” (materials and edge banding), “Hardware” (model library by folders).
 - **Centre** — “3D”, with the “4 windows” button: front, left, top and 3D at once (each with transparency and other modes; the corner button maximizes a window), “Parts” (table), “Cutting” (sheet maps).
 - **Right** — “Model structure” (what the item consists of) and “Properties” of the selection.
@@ -17,9 +17,13 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 3. **Shelves and partitions.** The shelf (or partition) icon in “Panels and fronts into an opening” → 3D turns to look from the front, the future shelf and its size follow the mouse → click inside an opening. The shelf goes between the nearest parts. Gaps are set below the palette. Esc exits the tool.
 4. **Doors and drawers** — the same: the door or drawers icon → click into an opening. Hinges, runners and their drilling are added automatically. When the opening belongs to a cabinet with a manufacturing method, the door follows the method's mounting and door extra, the cabinet door gap, and the cabinet's door material and door edge banding. In an open-top cabinet the opening reaches the top edge of the side panels.
 5. **Result.** “Parts” — the list with sizes and banding; “Cutting” — sheet maps. “File → Export” — cutting maps (HTML, PDF), BAZIS-Cutting project (XML), specification and estimate (CSV), drawings, .b3d model, a glTF/GLB 3D scene with PBR materials and instance hierarchy (or a glTF JSON with embedded data), and an OBJ 3D model for visualisation (Blender, 3ds Max, SketchUp Pro; a .mtl file, copied textures under textures/ and a materials manifest are written next to it, sizes in mm). The **PDF** button in the top bar writes the printable document of the active part or project with the same structure as the MCP `document_pdf` tool: cover, closed/open renders, assembly sheets, illustrated despiece, cut list and cutting maps. **Render with Blood (PNG)…** and **Animar con Blood…** call an external Bloodshot worker for path-traced stills/videos — configure `CABINETCRAFT_BLOODSHOT` or `render.blood.command` in settings.json; without it a clear error names the setting.
+
+
 6. **Cost and weight.** Set a material's “price” — **per m² or per sheet**, whichever is handier (the switch beside it; switching converts the number by the sheet area, the estimate counts the same) and “weight” (kg per 1 m² — a sheet's weight divided by its area), an edge banding's price per metre and a fastener's “Price per piece” in the “Fasteners” tool. The total “Cost … weight … kg” shows under the project name; details are in the estimate (CSV): “Price”, “Sum”, “Weight” columns and a “Total” line.
 
 ## Mouse and keys
+
+- **3D realista** (top bar): opens a separate interactive Bevy window with the active part or project — left drag orbits, right/middle drag pans, the wheel zooms and R resets the framing. **Render image (PNG)** and **Render 3 views** use the same Bevy engine as the offline native renderer.
 
 - **3D:** left drag rotates, right drag pans, the wheel zooms (out until the model is a tenth of the window). Click a part to select it; **click the same spot again** to take the part behind it (and so on round) — that is how you get a shelf behind a door or the back panel; Ctrl+click adds to the selection. **Drag a selected part** to move it along X, Y or Z (whichever the mouse follows) in whole mm; the offset is shown in the corner. Near another part's corner the moved edge snaps to it on the moved axis only, marked with a green cross and readout.
 - **Front, left, top** (keys 1–3 or “4 windows”): a selected free panel has orange handles — drag them to resize, edges snap to neighbours and guide lines; the front view writes the cabinets' width and height. There is no separate “Front view” any more: all of it is in 3D.

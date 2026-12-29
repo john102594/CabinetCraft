@@ -27,7 +27,7 @@ apps/gui            `cabinetcraft`: egui/wgpu desktop app
 apps/cli            `cabinetcraft-cli`: command-line app
 apps/mcp            `cabinetcraft-mcp`: MCP server (stdio)
 apps/console        `cabinetcraft-console`: Windows console helper
-apps/render         `cabinetcraft-render`: three-d PNG render helper (OpenGL, separate process)
+apps/render         cabinetcraft-render: Bevy PNG render helper and interactive 3D realista viewer (separate process)
 ```
 
 The core must stay independent of any UI. CLI, GUI and MCP are adapters over the same commands.
