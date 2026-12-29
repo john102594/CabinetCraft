@@ -62,7 +62,7 @@ CabinetCraft diseña muebles de armario: armarios, cocinas, cómodas y estanter�
 
 ## Estructura del modelo
 
-- El árbol del elemento: muebles (dentro — “Cuerpo”, “Paneles traseros”, “Puertas”, “Cajones”), grupos (bloques) y paneles libres. Haz clic en una pieza para seleccionarla; en el nombre de un mueble, esquinero o encimera, para editar sus propiedades (medidas, método, estantes, cajones…) en Propiedades; en el nombre de un bloque, para seleccionar todo el grupo.
+- El árbol del elemento: muebles (dentro — “Cuerpo”, “Paneles traseros”, “Puertas”, “Cajones”), grupos (bloques) y paneles libres. Haz clic en una pieza para seleccionarla; en el nombre de un mueble, esquinero o encimera, para editar sus propiedades (medidas, método, estantes, cajones…) en Propiedades; en el nombre de un bloque, para seleccionar todo el grupo y ver en Propiedades su ancho, alto y profundidad: al cambiarlos se reescalan los paneles del bloque manteniendo el espesor del tablero.
 - **El ojo** en una fila oculta o muestra una pieza o todo un grupo en 3D (las piezas ocultas permanecen en la tabla de piezas y en el despiece). “Mostrar ocultos” lo devuelve todo.
 - **Mover entre grupos:** arrastra la fila de una pieza, grupo o herraje hasta el nombre de otro grupo y se mueve allí (permanece donde está en el espacio). Mientras arrastras, un lugar al final de la lista lo saca al nivel superior. Las piezas de un mueble no se mueven — explota primero el mueble. Ctrl+Z lo deshace.
 - **Agrupar** mete la selección en un grupo que se mueve y copia como uno solo. Haz clic derecho en un grupo para renombrarlo o desagruparlo.

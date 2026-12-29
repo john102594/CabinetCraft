@@ -62,7 +62,7 @@ CabinetCraft designs cabinet furniture: wardrobes, kitchens, chests of drawers, 
 
 ## Model structure
 
-- The item tree: cabinets (inside — “Carcass”, “Back panels”, “Doors”, “Drawers”), groups (blocks) and free panels. Click a part to select it; click a cabinet, corner unit or countertop name to edit its properties (dimensions, method, shelves, drawers…) in the Properties panel; a block name selects the whole block.
+- The item tree: cabinets (inside — “Carcass”, “Back panels”, “Doors”, “Drawers”), groups (blocks) and free panels. Click a part to select it; click a cabinet, corner unit or countertop name to edit its properties (dimensions, method, shelves, drawers…) in the Properties panel; a block name selects the whole block and shows its overall width, height and depth in Properties — changing them rescales the block's panels while keeping board thickness.
 - **The eye** on a row hides or shows a part or a whole group in 3D (hidden parts stay in the parts table and cutting). “Show hidden” brings everything back.
 - **Moving between groups:** drag the row of a part, group or hardware onto another group's name and it moves there (it stays where it is in space). While dragging, a place at the bottom of the list takes it out to the top level. Cabinet parts don't move — explode the cabinet first. Ctrl+Z undoes it.
 - **Group** puts the selection into a group that moves and copies as one. Right-click a group to rename or ungroup it.

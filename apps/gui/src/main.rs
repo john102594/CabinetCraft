@@ -1199,9 +1199,35 @@ fn edge_name_for_project(project: &Project, name: Option<&str>, cmds: &mut Cmds)
     Some(name.to_string())
 }
 
+/// Block path from the project root to the panel (`None` when the panel is not in the object tree).
+fn panel_block_path(
+    objects: &[design::Object],
+    panel: u32,
+    path: &mut Vec<u32>,
+) -> Option<Vec<u32>> {
+    for o in objects {
+        match o {
+            design::Object::Panel(p) if p.id == panel => return Some(path.clone()),
+            design::Object::Block(b) => {
+                path.push(b.id);
+                if let Some(found) = panel_block_path(&b.children, panel, path) {
+                    return Some(found);
+                }
+                path.pop();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Structural parts a generated front can take an oversize against: the sides and nearest partitions
-/// sideways, and the nearest front or horizontal board above and below. Each comes with its edge axis.
-fn front_oversize_refs(parts: &[design::Part], part: &design::Part) -> Vec<(String, usize)> {
+/// sideways, and the nearest front and horizontal board above and below. Each comes with its edge axis.
+fn front_oversize_refs(
+    project: Option<&Project>,
+    parts: &[design::Part],
+    part: &design::Part,
+) -> Vec<(String, usize)> {
     use design::Kind;
     let cx = part.origin[0] + part.size[0] / 2.0;
     let cy = part.origin[1] + part.size[1] / 2.0;
@@ -1250,9 +1276,33 @@ fn front_oversize_refs(parts: &[design::Part], part: &design::Part) -> Vec<(Stri
     let x1 = x0 + part.size[0];
     let crosses = |p: &design::Part| p.origin[0] < x1 - 1.0 && p.origin[0] + p.size[0] > x0 + 1.0;
     let is_front = |p: &design::Part| matches!(p.kind, Kind::Door | Kind::Drawer);
+    let part_path = project.and_then(|pr| {
+        let mut path = Vec::new();
+        panel_block_path(&pr.objects, part.id, &mut path)
+    });
+    // Drawer boxes live in nested blocks: their bottom panels are not the structural shelves that a
+    // front takes an oversize against. A flat top-level block has path length 1 and keeps all panels.
+    let nested_sibling = |p: &design::Part| {
+        let Some(pr) = project else { return false };
+        let Some(mine) = &part_path else { return false };
+        if mine.len() < 2 || p.id == 0 {
+            return false;
+        }
+        let mut path = Vec::new();
+        panel_block_path(&pr.objects, p.id, &mut path)
+            .is_some_and(|other| other.len() >= 2 && other.last() == mine.last())
+    };
     let board = |p: &design::Part| {
         let r = role(p);
-        r == "top" || r == "bottom" || r.starts_with("shelf:") || r.starts_with("back-rail")
+        if r == "top" || r == "bottom" || r.starts_with("shelf:") || r.starts_with("back-rail") {
+            return true;
+        }
+        // Free tree panels have `tree:<id>` keys, not template role names: a horizontal body
+        // panel is a shelf/stretcher by its geometry.
+        p.id != 0
+            && p.kind == Kind::Body
+            && p.panel.frame.is_some_and(|f| f.z[1].abs() > 0.5)
+            && !nested_sibling(p)
     };
     let vertical: Vec<&design::Part> = same
         .iter()
@@ -1260,19 +1310,32 @@ fn front_oversize_refs(parts: &[design::Part], part: &design::Part) -> Vec<(Stri
         .filter(|p| crosses(p) && (is_front(p) || board(p)))
         .collect();
     let mid_y = |p: &design::Part| p.origin[1] + p.size[1] / 2.0;
-    if let Some(p) = vertical
-        .iter()
-        .filter(|p| mid_y(p) < cy - 1.0)
-        .max_by(|a, b| mid_y(a).total_cmp(&mid_y(b)))
-    {
-        add(&p.key, 1);
-    }
-    if let Some(p) = vertical
-        .iter()
-        .filter(|p| mid_y(p) > cy + 1.0)
-        .min_by(|a, b| mid_y(a).total_cmp(&mid_y(b)))
-    {
-        add(&p.key, 1);
+    for (fronts, above) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut pick: Option<&design::Part> = None;
+        for p in vertical
+            .iter()
+            .copied()
+            .filter(|p| is_front(p) == fronts && board(p) != fronts)
+        {
+            if above {
+                if mid_y(p) <= cy + 1.0 {
+                    continue;
+                }
+                if pick.is_none_or(|q| mid_y(p) < mid_y(q)) {
+                    pick = Some(p);
+                }
+            } else {
+                if mid_y(p) >= cy - 1.0 {
+                    continue;
+                }
+                if pick.is_none_or(|q| mid_y(p) > mid_y(q)) {
+                    pick = Some(p);
+                }
+            }
+        }
+        if let Some(p) = pick {
+            add(&p.key, 1);
+        }
     }
     out
 }
@@ -4828,6 +4891,71 @@ impl App {
             }
             return true;
         }
+        if let Some((name, ids)) = design::block_resize::block_info(&project, id) {
+            let bounds = self
+                .parts
+                .as_ref()
+                .ok()
+                .and_then(|parts| design::block_resize::block_bounds(parts, &ids));
+            let Some((lo, hi)) = bounds else {
+                let title = format!("{} “{}”", crate::i18n::t("Block"), name);
+                property_header(ui, &crate::i18n::t("Properties"), &title, &[], None);
+                ui.add_space(6.0);
+                ui.weak(crate::i18n::t("The block has no panels."));
+                return true;
+            };
+            let size: [f64; 3] = std::array::from_fn(|k| hi[k] - lo[k]);
+            let title = format!(
+                "{} “{}” · {}×{}×{} mm",
+                crate::i18n::t("Block"),
+                name,
+                num(size[0]),
+                num(size[1]),
+                num(size[2])
+            );
+            property_header(ui, &crate::i18n::t("Properties"), &title, &[], None);
+            ui.add_space(6.0);
+            let mut cmds: Cmds = Vec::new();
+            let vars = vec![
+                (["W", bazis("alias.W")], size[0], "width"),
+                (["H", bazis("alias.H")], size[1], "height"),
+                (["D", bazis("alias.D")], size[2], "depth"),
+            ];
+            expr::with_vars(vars, || {
+                editors::props(ui, ("block", id), |ui| {
+                    editors::caption(ui, "Name");
+                    if let Some(n) = editors::text_field(ui, ("block_name", id), &name) {
+                        cmds.push(("block.set", json!({ "id": id, "name": n })));
+                    }
+                    ui.end_row();
+                    for (key, label, value) in [
+                        ("width", "Width", size[0]),
+                        ("height", "Height", size[1]),
+                        ("depth", "Depth", size[2]),
+                    ] {
+                        editors::caption(ui, label);
+                        let mut v = value;
+                        let r = crate::expr::add(ui, &mut v, |d| {
+                            d.range(1.0..=100000.0).suffix(crate::i18n::t(" mm"))
+                        });
+                        if (r.drag_stopped() || (r.changed() && !r.dragged()))
+                            && (v - value).abs() > 0.01
+                        {
+                            cmds.push(("block.resize", json!({ "id": id, key: v })));
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.weak(crate::i18n::t(
+                "Changing the size rescales and moves the panels of the block; board thickness stays.",
+            ));
+            for (cmd, v) in cmds {
+                self.exec(cmd, v);
+            }
+            return true;
+        }
         false
     }
 
@@ -5361,7 +5489,9 @@ impl App {
                             }
                         }
                         if is_front {
-                            for (reference, axis) in front_oversize_refs(parts, &part) {
+                            for (reference, axis) in
+                                front_oversize_refs(Some(&project), parts, &part)
+                            {
                                 let role = short(&reference);
                                 oversize_row(
                                     ui,
@@ -5413,7 +5543,7 @@ impl App {
                     (q.key.clone(), name)
                 })
                 .collect();
-            let free_refs = front_oversize_refs(parts, &part);
+            let free_refs = front_oversize_refs(Some(&project), parts, &part);
             let free_labels: Vec<(String, String)> = parts
                 .iter()
                 .map(|q| {
@@ -7036,7 +7166,7 @@ mod tests {
             .iter()
             .find(|p| p.key.ends_with(":door:0"))
             .expect("a door leaf");
-        let refs = front_oversize_refs(&parts, door);
+        let refs = front_oversize_refs(Some(&project), &parts, door);
         assert!(
             refs.iter()
                 .any(|(k, a)| k.ends_with(":left-side") && *a == 0)
@@ -7049,6 +7179,152 @@ mod tests {
         assert!(
             refs.iter()
                 .any(|(k, a)| *a == 1 && (k.ends_with(":bottom") || k.contains(":shelf:")))
+        );
+    }
+
+    #[test]
+    fn free_block_front_offers_neighbor_front_and_free_shelf() {
+        let mut s = Session::new(Project::new("Free block"));
+        s.execute(
+            "material.add",
+            &json!({"name": "Board 15", "thickness": 15}),
+        )
+        .unwrap();
+        let below = s
+            .execute(
+                "panel.add",
+                &json!({"material": "Board 15", "plane": "front", "size": [600, 200],
+                    "position": [0, 0, 0], "kind": "drawer", "name": "Lower drawer"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let top = s
+            .execute(
+                "panel.add",
+                &json!({"material": "Board 15", "plane": "front", "size": [600, 200],
+                    "position": [0, 300, 0], "kind": "drawer", "name": "Top drawer"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let shelf = s
+            .execute(
+                "panel.add",
+                &json!({"material": "Board 15", "plane": "horizontal", "size": [600, 70],
+                    "position": [0, 550, -70], "name": "Shelf"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let block = s
+            .execute(
+                "block.create",
+                &json!({"ids": [below, top, shelf], "name": "Unit"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let parts = design::build(&s.project).unwrap();
+        let part = parts
+            .iter()
+            .find(|p| p.id == top)
+            .expect("the top drawer front");
+        let refs = front_oversize_refs(Some(&s.project), &parts, part);
+        assert!(
+            refs.contains(&(format!("tree:{below}"), 1)),
+            "neighboring drawer front is offered: {refs:?}"
+        );
+        assert!(
+            refs.contains(&(format!("tree:{shelf}"), 1)),
+            "free horizontal shelf is offered: {refs:?}"
+        );
+        assert!(
+            parts
+                .iter()
+                .filter(|p| p.owner == block)
+                .all(|p| p.id == 0 || p.kind != design::Kind::Back),
+            "the block owns the free panels"
+        );
+    }
+
+    #[test]
+    fn free_drawer_bottom_in_the_same_nested_block_is_not_a_shelf_reference() {
+        let mut s = Session::new(Project::new("Nested block"));
+        s.execute(
+            "material.add",
+            &json!({"name": "Board 15", "thickness": 15}),
+        )
+        .unwrap();
+        let add = |s: &mut Session,
+                   plane: &str,
+                   size: [f64; 2],
+                   pos: [f64; 3],
+                   extra: serde_json::Value| {
+            let mut args = json!({"material": "Board 15", "plane": plane, "size": size,
+                "position": pos});
+            if let (Some(obj), Some(extra)) = (args.as_object_mut(), extra.as_object()) {
+                obj.extend(extra.clone());
+            }
+            s.execute("panel.add", &args).unwrap()["id"]
+                .as_u64()
+                .unwrap() as u32
+        };
+        let below = add(
+            &mut s,
+            "front",
+            [600.0, 200.0],
+            [0.0, 0.0, 0.0],
+            json!({"kind": "drawer", "name": "Lower drawer"}),
+        );
+        let top = add(
+            &mut s,
+            "front",
+            [600.0, 200.0],
+            [0.0, 300.0, 0.0],
+            json!({"kind": "drawer", "name": "Top drawer"}),
+        );
+        let bottom = add(
+            &mut s,
+            "horizontal",
+            [560.0, 400.0],
+            [20.0, 320.0, -400.0],
+            json!({"name": "Drawer bottom"}),
+        );
+        let shelf = add(
+            &mut s,
+            "horizontal",
+            [600.0, 70.0],
+            [0.0, 550.0, -70.0],
+            json!({"name": "Shelf"}),
+        );
+        let drawer = s
+            .execute(
+                "block.create",
+                &json!({"ids": [top, bottom], "name": "Drawer"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        s.execute(
+            "block.create",
+            &json!({"ids": [below, drawer, shelf], "name": "Unit"}),
+        )
+        .unwrap();
+        let parts = design::build(&s.project).unwrap();
+        let part = parts.iter().find(|p| p.id == top).unwrap();
+        let refs = front_oversize_refs(Some(&s.project), &parts, part);
+        assert!(
+            refs.contains(&(format!("tree:{shelf}"), 1)),
+            "the structural shelf is offered: {refs:?}"
+        );
+        assert!(
+            refs.contains(&(format!("tree:{below}"), 1)),
+            "the neighboring drawer front is offered: {refs:?}"
+        );
+        assert!(
+            !refs.iter().any(|(k, _)| k == &format!("tree:{bottom}")),
+            "the drawer bottom from the same nested block is ignored: {refs:?}"
         );
     }
 

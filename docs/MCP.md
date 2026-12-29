@@ -28,7 +28,7 @@ CabinetCraft inherits dowelcraft's stdio MCP server from `apps/mcp`. The server 
 | `run_script` | Run a BAZIS-Script on the project. |
 | `window_connect` / `window_disconnect` | Work on the project open in the GUI. |
 
-The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.). `drawers.add` accepts `0` in `heights` for automatic equal fronts (one entry per drawer), and `front.resize {cabinet, front, height}` changes one drawer front and rescales the other fronts of its space. Its description no longer embeds the full command reference: `help` returns the command names by scope and, with `command`, the parameters of one command — keeping the tool list compact for every turn.
+The `command` tool is the escape hatch: it accepts the same command names as `cabinetcraft design` (`cabinet.add`, `drawers.add`, `panel.add`, `panel.set`, `object.move`, etc.). `drawers.add` accepts `0` in `heights` for automatic equal fronts (one entry per drawer), and `front.resize {cabinet, front, height}` changes one drawer front and rescales the other fronts of its space. `block.resize {id, width?, height?, depth?}` changes the overall size of a tree block: its panels move and scale along the axes while each board keeps its thickness. Its description no longer embeds the full command reference: `help` returns the command names by scope and, with `command`, the parameters of one command — keeping the tool list compact for every turn.
 
 The shared document tools work with either document open. With a `.cabprj` open, `document_pdf`,
 `export`, `render_photo`, `render_blood`, `render_blood_video`, `render_front` and `render_iso` work on the whole project.

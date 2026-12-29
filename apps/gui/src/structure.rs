@@ -10,6 +10,12 @@ use serde_json::json;
 use crate::icons::{self, Icon};
 use crate::{App, MenuAct, Sel};
 
+/// Object selected by a group row: cabinets, corners and countertops carry `object`; a project block
+/// carries `block` and shows its block dimensions editor.
+fn group_selection_object(block: Option<u32>, object: Option<u32>) -> Option<u32> {
+    object.or(block)
+}
+
 enum Row {
     Part(usize),
     Furniture(u32, String),
@@ -323,7 +329,7 @@ impl App {
                             }
                             if r.clicked() {
                                 acts.select = Some(idx.clone());
-                                acts.object = *object;
+                                acts.object = group_selection_object(*block, *object);
                                 acts.add = ui.input(|i| i.modifiers.command);
                             }
                             if let Some(b) = block {
@@ -649,5 +655,61 @@ mod tests {
             names.iter().any(|n| n == "Drawer front"),
             "drawer front missing from the tree: {names:?}"
         );
+    }
+
+    /// A project block row selects all its parts and points the Properties panel at the block itself.
+    #[test]
+    fn clicking_a_block_group_selects_the_block_object() {
+        let mut app = App::default();
+        app.exec("material.add", json!({"name": "Board 16", "thickness": 16}));
+        let panel = app
+            .exec_ret(
+                "panel.add",
+                json!({"material": "Board 16", "plane": "front", "size": [600, 400], "name": "Front"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        let block = app
+            .exec_ret(
+                "block.create",
+                json!({"ids": [panel], "name": "Mueble de baño"}),
+            )
+            .unwrap()["id"]
+            .as_u64()
+            .unwrap() as u32;
+        assert_eq!(
+            group_selection_object(Some(block), None),
+            Some(block),
+            "a block row selects the block object for Properties"
+        );
+        let rows = {
+            let parts = app.parts.as_ref().unwrap();
+            let project = &app.session.as_ref().unwrap().project;
+            tree(parts, Some(project))
+        };
+        let row = rows
+            .iter()
+            .find(|row| matches!(row, Row::Group { block: Some(b), .. } if *b == block))
+            .expect("the block row is in the tree");
+        let mut idx = Vec::new();
+        row.parts(&mut idx);
+        app.apply_structure(Acts {
+            select: Some(idx),
+            object: group_selection_object(Some(block), None),
+            ..Default::default()
+        });
+        assert_eq!(app.object_sel, Some(block));
+        assert!(
+            app.selected_block().is_some(),
+            "the whole block stays selected"
+        );
+        // Clicking a part clears the block selection so the panel properties show again.
+        app.apply_structure(Acts {
+            select: Some(vec![0]),
+            object: None,
+            ..Default::default()
+        });
+        assert_eq!(app.object_sel, None);
     }
 }

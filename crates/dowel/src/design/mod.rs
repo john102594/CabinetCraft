@@ -17,6 +17,7 @@ pub use crate::view::{Face, FrontRect, bounds, front_view, iso_view};
 
 pub mod actions;
 pub mod analysis;
+pub mod block_resize;
 pub mod catalog;
 mod commands;
 pub mod fill;

@@ -307,6 +307,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "{ids, name?} → {id} — group panels and blocks into a block",
     ),
     (
+        "block.resize",
+        "{id, width?, height?, depth?} → {width, height, depth, size} — resize a block overall: panels move and scale along the axes, board thickness stays",
+    ),
+    (
         "block.explode",
         "{id} — explode a block: its contents move to the project root",
     ),
@@ -1620,6 +1624,7 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         | "object.reparent" | "block.create" | "block.explode" => {
             return actions::command(pr, cmd, p);
         }
+        "block.resize" => return super::block_resize::command(pr, p),
         "cabinet.explode" | "corner.explode" | "countertop.explode" => {
             let skip: Vec<String> = match p.get("skip") {
                 None | Some(Value::Null) => Vec::new(),
