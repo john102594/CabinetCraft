@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub struct State {
     save: Option<SaveDraft>,
+    create: Option<CreateDraft>,
     library: Option<LibraryWindow>,
+    reload_library: bool,
     yaw: f32,
     pitch: f32,
 }
@@ -21,6 +23,39 @@ struct SaveDraft {
     thickness: f64,
     material: String,
     color: Option<[u8; 3]>,
+}
+
+/// A profile drawn from scratch in the profile library: a closed section, its thickness and name.
+struct CreateDraft {
+    name: String,
+    note: String,
+    thickness: f64,
+    material: Option<String>,
+    color: Option<[u8; 3]>,
+    materials: Vec<(String, Option<[u8; 3]>)>,
+    points: Vec<[f64; 2]>,
+    span: f64,
+    error: Option<String>,
+}
+
+impl Default for CreateDraft {
+    fn default() -> Self {
+        let materials = design::catalog::load_materials()
+            .into_iter()
+            .map(|m| (m.name, m.color))
+            .collect();
+        Self {
+            name: crate::i18n::t("Profile"),
+            note: String::new(),
+            thickness: 18.0,
+            material: None,
+            color: None,
+            materials,
+            points: Vec::new(),
+            span: 200.0,
+            error: None,
+        }
+    }
 }
 
 struct LibraryWindow {
@@ -62,10 +97,27 @@ impl State {
         });
     }
 
+    fn open_new_profile(&mut self) {
+        self.yaw = -0.65;
+        self.pitch = 0.45;
+        self.create = Some(CreateDraft::default());
+    }
+
     /// Draws the profile dialogs and returns the core commands to run.
     pub fn windows(&mut self, ctx: &egui::Context) -> Vec<(&'static str, Value)> {
         let mut cmds = Vec::new();
+        if self.reload_library {
+            self.reload_library = false;
+            let profiles = design::profiles::load();
+            if let Some(lib) = &mut self.library {
+                lib.profiles = profiles;
+                if lib.selected.is_none_or(|i| i >= lib.profiles.len()) {
+                    lib.selected = (!lib.profiles.is_empty()).then_some(0);
+                }
+            }
+        }
         self.save_window(ctx, &mut cmds);
+        self.create_window(ctx, &mut cmds);
         self.library_window(ctx, &mut cmds);
         cmds
     }
@@ -145,15 +197,200 @@ impl State {
         }
     }
 
+    fn create_window(&mut self, ctx: &egui::Context, cmds: &mut Vec<(&'static str, Value)>) {
+        if self.create.is_none() {
+            return;
+        }
+        let mut open = true;
+        let mut save = false;
+        let mut cancel = false;
+        let mut remove_last = false;
+        let mut clear = false;
+        {
+            let Some(draft) = self.create.as_mut() else {
+                return;
+            };
+            let yaw = &mut self.yaw;
+            let pitch = &mut self.pitch;
+            egui::Window::new(crate::i18n::t("New profile"))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .default_width(620.0)
+                .show(ctx, |ui| {
+                    crate::editors::props(ui, "new_profile", |ui| {
+                        crate::editors::caption(ui, "Name");
+                        ui.text_edit_singleline(&mut draft.name);
+                        ui.end_row();
+                        crate::editors::caption(ui, "Note");
+                        ui.text_edit_singleline(&mut draft.note);
+                        ui.end_row();
+                        crate::editors::caption(ui, "Thickness");
+                        crate::expr::add(ui, &mut draft.thickness, |d| {
+                            d.range(1.0..=500.0)
+                                .speed(0.5)
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        ui.end_row();
+                        crate::editors::caption(ui, "Material");
+                        let selected = draft
+                            .material
+                            .clone()
+                            .unwrap_or_else(|| crate::i18n::t("none"));
+                        let mut chosen: Option<(Option<String>, Option<[u8; 3]>)> = None;
+                        egui::ComboBox::from_id_salt("new_profile_material")
+                            .width(180.0)
+                            .selected_text(selected)
+                            .show_ui(ui, |ui| {
+                                if ui
+                                    .selectable_label(
+                                        draft.material.is_none(),
+                                        crate::i18n::t("none"),
+                                    )
+                                    .clicked()
+                                {
+                                    chosen = Some((None, None));
+                                }
+                                for (name, color) in &draft.materials {
+                                    if ui
+                                        .selectable_label(
+                                            draft.material.as_deref() == Some(name.as_str()),
+                                            name,
+                                        )
+                                        .clicked()
+                                    {
+                                        chosen = Some((Some(name.clone()), *color));
+                                    }
+                                }
+                            });
+                        if let Some((material, color)) = chosen {
+                            draft.material = material;
+                            draft.color = color;
+                        }
+                        ui.end_row();
+                    });
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(crate::i18n::t("Section")).strong());
+                    ui.weak(crate::i18n::t(
+                        "Click to add points; the outline closes from the last point to the first.",
+                    ));
+                    ui.horizontal(|ui| {
+                        ui.label(crate::i18n::t("View width, mm"));
+                        crate::expr::add(ui, &mut draft.span, |d| {
+                            d.range(40.0..=4000.0)
+                                .speed(2.0)
+                                .suffix(crate::i18n::t(" mm"))
+                        });
+                        ui.label(crate::i18n::t(format!("Points: {}", draft.points.len())));
+                        if ui
+                            .add_enabled(
+                                !draft.points.is_empty(),
+                                egui::Button::new(crate::i18n::t("Remove last")),
+                            )
+                            .clicked()
+                        {
+                            remove_last = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                !draft.points.is_empty(),
+                                egui::Button::new(crate::i18n::t("Clear")),
+                            )
+                            .clicked()
+                        {
+                            clear = true;
+                        }
+                    });
+                    section_canvas(ui, draft);
+                    let segs = polygon_segs(&draft.points);
+                    if let Some(err) = &draft.error {
+                        ui.colored_label(Color32::from_rgb(210, 80, 70), err);
+                    } else if draft.points.len() >= 3
+                        && let Err(err) = &segs
+                    {
+                        ui.weak(err);
+                    }
+                    if let Ok(segs) = &segs {
+                        preview(ui, segs, draft.color, yaw, pitch, Vec2::new(360.0, 190.0));
+                        ui.weak(crate::i18n::t(
+                            "Extruded prism preview: drag to rotate. Pivot at the section origin.",
+                        ));
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(crate::i18n::t("Save profile")).clicked() {
+                            save = true;
+                        }
+                        if ui.button(crate::i18n::t("Cancel")).clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+        }
+        if remove_last && let Some(d) = &mut self.create {
+            d.points.pop();
+            d.error = None;
+        }
+        if clear && let Some(d) = &mut self.create {
+            d.points.clear();
+            d.error = None;
+        }
+        if save {
+            let mut built: Option<Profile> = None;
+            if let Some(d) = self.create.as_mut() {
+                let name = d.name.trim().to_string();
+                match polygon_segs(&d.points) {
+                    Err(e) => d.error = Some(crate::i18n::t(e)),
+                    Ok(_) if name.is_empty() => d.error = Some(crate::i18n::t("Enter a name")),
+                    Ok(segs) => {
+                        let mut profile = Profile {
+                            name,
+                            note: d.note.trim().to_string(),
+                            segs,
+                            thickness: d.thickness,
+                            material: d.material.clone(),
+                            color: d.color,
+                        };
+                        match profile.normalise() {
+                            Ok(()) => built = Some(profile),
+                            Err(e) => d.error = Some(crate::i18n::t(e)),
+                        }
+                    }
+                }
+            }
+            if let Some(profile) = built
+                && let Ok(payload) = serde_json::to_value(&profile)
+            {
+                cmds.push(("profile.add", payload));
+                self.create = None;
+                self.reload_library = true;
+            }
+        }
+        if !open || cancel {
+            self.create = None;
+        }
+    }
+
     fn library_window(&mut self, ctx: &egui::Context, cmds: &mut Vec<(&'static str, Value)>) {
         let Some(lib) = &mut self.library else {
             return;
         };
         let mut open = true;
+        let mut start_new = false;
         egui::Window::new(crate::i18n::t("Profiles"))
             .open(&mut open)
             .default_width(620.0)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .button(crate::i18n::t("New profile…"))
+                        .on_hover_text(crate::i18n::t("Create a new profile from scratch"))
+                        .clicked()
+                    {
+                        start_new = true;
+                    }
+                });
+                ui.separator();
                 if lib.profiles.is_empty() {
                     ui.weak(crate::i18n::t(
                         "No profiles saved: select a free panel and use Save as profile…",
@@ -214,6 +451,182 @@ impl State {
         if !open {
             self.library = None;
         }
+        if start_new {
+            self.open_new_profile();
+        }
+    }
+}
+
+/// Closed contour from the points clicked in the profile editor, normalised to the origin.
+/// Returns the contour segments in canonical order, or an error for fewer than three points,
+/// repeated consecutive points or an invalid contour.
+fn polygon_segs(points: &[[f64; 2]]) -> Result<Vec<Seg>, String> {
+    if points.len() < 3 {
+        return Err("At least three points are needed for a closed profile".into());
+    }
+    let mut segs = Vec::with_capacity(points.len());
+    for i in 0..points.len() {
+        let a = points[i];
+        let b = points[(i + 1) % points.len()];
+        if (a[0] - b[0]).abs() < 1e-6 && (a[1] - b[1]).abs() < 1e-6 {
+            return Err("Two consecutive points are the same".into());
+        }
+        segs.push(Seg::Line { a, b });
+    }
+    let mut profile = Profile {
+        name: "Profile".into(),
+        thickness: 1.0,
+        segs,
+        ..Default::default()
+    };
+    profile.normalise()?;
+    Ok(profile.segs)
+}
+
+fn grid_step(span: f64) -> f64 {
+    let raw = (span / 10.0).max(0.1);
+    let mag = 10f64.powf(raw.log10().floor());
+    let norm = raw / mag;
+    let mult = if norm <= 1.0 {
+        1.0
+    } else if norm <= 2.0 {
+        2.0
+    } else if norm <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    mult * mag
+}
+
+/// 2D drawing canvas for the profile section: click to add a rounded point, right-click to remove
+/// the last one. Grid spacing follows the displayed width.
+fn section_canvas(ui: &mut egui::Ui, draft: &mut CreateDraft) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(440.0, 260.0), Sense::click());
+    let painter = ui.painter_at(rect);
+    let theme = crate::theme::current();
+    painter.rect_filled(rect, 4.0, theme.panel());
+    painter.rect_stroke(
+        rect,
+        4.0,
+        Stroke::new(1.0, theme.border()),
+        egui::StrokeKind::Inside,
+    );
+    let span = draft.span.clamp(40.0, 4000.0);
+    let scale = rect.width() as f64 / span;
+    let view_h = rect.height() as f64 / scale;
+    let to_screen = |p: [f64; 2]| -> Pos2 {
+        Pos2::new(
+            rect.left() + (p[0] * scale) as f32,
+            rect.bottom() - (p[1] * scale) as f32,
+        )
+    };
+    let from_screen = |pos: Pos2| -> [f64; 2] {
+        let u = ((pos.x - rect.left()) as f64 / scale)
+            .round()
+            .clamp(0.0, span);
+        let v = ((rect.bottom() - pos.y) as f64 / scale)
+            .round()
+            .clamp(0.0, view_h);
+        [u, v]
+    };
+    let step = grid_step(span);
+    let grid = Stroke::new(1.0, theme.border().gamma_multiply(0.45));
+    let mut u = 0.0;
+    while u <= span + 1e-6 {
+        let x = to_screen([u, 0.0]).x;
+        painter.line_segment(
+            [Pos2::new(x, rect.top()), Pos2::new(x, rect.bottom())],
+            grid,
+        );
+        u += step;
+    }
+    let mut v = 0.0;
+    while v <= view_h + 1e-6 {
+        let y = to_screen([0.0, v]).y;
+        painter.line_segment(
+            [Pos2::new(rect.left(), y), Pos2::new(rect.right(), y)],
+            grid,
+        );
+        v += step;
+    }
+    painter.text(
+        rect.left_bottom() + Vec2::new(4.0, -4.0),
+        egui::Align2::LEFT_BOTTOM,
+        format!("0 · {} × {} mm", crate::num(span), crate::num(view_h)),
+        egui::FontId::proportional(10.0),
+        theme.text_dim(),
+    );
+    if resp.clicked()
+        && let Some(pos) = resp.interact_pointer_pos()
+    {
+        let p = from_screen(pos);
+        let near_first =
+            draft.points.len() >= 3 && (pos - to_screen(draft.points[0])).length() <= 8.0;
+        let same_as_last = draft
+            .points
+            .last()
+            .is_some_and(|q| (q[0] - p[0]).abs() < 1e-6 && (q[1] - p[1]).abs() < 1e-6);
+        if !near_first && !same_as_last {
+            draft.points.push(p);
+            draft.error = None;
+        }
+    }
+    if resp.secondary_clicked() {
+        draft.points.pop();
+        draft.error = None;
+    }
+    let accent = theme.accent();
+    if draft.points.len() >= 3 && polygon_segs(&draft.points).is_ok() {
+        let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
+        for [a, b, c] in triangulate(&draft.points) {
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    to_screen(draft.points[a]),
+                    to_screen(draft.points[b]),
+                    to_screen(draft.points[c]),
+                ],
+                fill,
+                Stroke::NONE,
+            ));
+        }
+    }
+    if draft.points.len() >= 2 {
+        for i in 0..draft.points.len() {
+            let a = to_screen(draft.points[i]);
+            let b = to_screen(draft.points[(i + 1) % draft.points.len()]);
+            if i + 1 == draft.points.len() && draft.points.len() >= 3 {
+                painter.extend(egui::Shape::dashed_line(
+                    &[a, b],
+                    Stroke::new(1.3, accent),
+                    4.0,
+                    3.0,
+                ));
+            } else if i + 1 < draft.points.len() {
+                painter.line_segment([a, b], Stroke::new(1.6, accent));
+            }
+        }
+    }
+    for p in &draft.points {
+        let center = to_screen(*p);
+        painter.circle_filled(center, 3.5, accent);
+        painter.text(
+            center + Vec2::new(6.0, -10.0),
+            egui::Align2::LEFT_BOTTOM,
+            format!("{:.0},{:.0}", p[0], p[1]),
+            egui::FontId::proportional(10.0),
+            theme.text_dim(),
+        );
+    }
+    if let Some(pos) = resp.hover_pos() {
+        let p = from_screen(pos);
+        painter.text(
+            rect.right_top() + Vec2::new(-6.0, 6.0),
+            egui::Align2::RIGHT_TOP,
+            format!("{:.0}, {:.0} mm", p[0], p[1]),
+            egui::FontId::proportional(10.0),
+            theme.text_dim(),
+        );
     }
 }
 
@@ -390,4 +803,46 @@ fn signed_area(poly: &[[f64; 2]]) -> f64 {
         a += p[0] * q[1] - q[0] * p[1];
     }
     a / 2.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn polygon_points_build_a_closed_profile_section() {
+        let l_shape = [
+            [0.0, 0.0],
+            [70.0, 0.0],
+            [70.0, 10.0],
+            [10.0, 10.0],
+            [10.0, 60.0],
+            [0.0, 60.0],
+        ];
+        let segs = polygon_segs(&l_shape).unwrap();
+        assert_eq!(segs.len(), 6);
+        let profile = Profile {
+            name: "L".into(),
+            segs: segs.clone(),
+            thickness: 18.0,
+            ..Default::default()
+        };
+        let outline = profile.outline(0.5);
+        assert!(outline.len() >= 6, "closed outline: {outline:?}");
+        let (lo, hi) = contour::bounds(&segs).unwrap();
+        assert!(lo[0].abs() < 1e-9 && lo[1].abs() < 1e-9);
+        assert!((hi[0] - 70.0).abs() < 1e-9 && (hi[1] - 60.0).abs() < 1e-9);
+        assert!(polygon_segs(&[[0.0, 0.0], [10.0, 0.0]]).is_err());
+        assert!(
+            polygon_segs(&[[0.0, 0.0], [10.0, 10.0], [10.0, 0.0], [0.0, 10.0]]).is_err(),
+            "a self-intersecting bow-tie is rejected"
+        );
+    }
+
+    #[test]
+    fn grid_step_keeps_about_ten_cells() {
+        assert_eq!(grid_step(200.0), 20.0);
+        assert_eq!(grid_step(100.0), 10.0);
+        assert_eq!(grid_step(50.0), 5.0);
+    }
 }

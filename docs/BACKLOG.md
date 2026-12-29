@@ -28,7 +28,7 @@ Priority: **P0** blocks the first milestone, **P1** next, **P2** later.
 | LIB-003 | Library-first material and edge pickers | P1 | ongoing | Project entries first, then the library; a library-only entry is copied into the project on choice (`material.use`, `edge.use`) |
 | LIB-004 | Project panel library flow | P1 | todo | Save to library, Update from library, "library copy differs" badge; seed a new project from the library |
 | LIB-005 | Document the libraries | P1 | done | `docs/LIBRARIES.md`, `docs/MCP.md`, architecture, help (EN/RU), Russian UI strings |
-| MET-001 | Sub-methods and their assembly editor | P2 | todo | "Sub-methods ▸" stays a disabled placeholder until the editor exists |
+| MET-001 | Sub-methods and their assembly editor | P2 | todo | Hidden from the Libraries menu until the assembly editor exists |
 | MET-002 | Methods bound to materials | P2 | todo | A board names the manufacturing method; cabinets built from it use that method |
 
 ## Documents, workspaces and the part library

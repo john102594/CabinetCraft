@@ -146,7 +146,8 @@ The **Libraries** menu is the first menu:
   a method that furniture of the open project applies, a dialog lists the cabinets and corner units and
   asks whether to update them to the new rules: accepting replaces the project's copy (`method.apply`)
   and moves the gola flag with the method; declining keeps the old copy.
-- **Sub-methods ▸** is a disabled placeholder until the assembly editor exists.
+- **Profiles…** opens the global profile library: **New profile…** draws a closed cross-section from scratch (name, thickness, optional material) with a 3D extruded preview and saves it to profiles.json; free panels can still be saved from Properties → Panel → **Save as profile…**.
+- Sub-methods are not shown in the menu yet: they stay in the backlog until the assembly editor exists.
 
 Saving in a library window writes the library file. New, Duplicate and Delete operate on the library only; a
 project is never part of the transaction.
