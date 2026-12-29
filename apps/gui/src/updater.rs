@@ -1,5 +1,5 @@
-//! In-app updates from the public GitHub Releases repository
-//! `john102594/CabinetCraft-releases` (the source repository stays private and publishes its
+//! In-app updates from the public GitHub Releases page of
+//! `john102594/CabinetCraft` (the source repository is public and publishes its
 //! release assets here, so normal updates need no GitHub token).
 //!
 //! The check reads the releases list (newest first, prereleases included, drafts skipped) and picks
@@ -53,10 +53,10 @@ use serde::Deserialize;
 use crate::i18n::t;
 
 const RELEASES_URL: &str =
-    "https://api.github.com/repos/john102594/CabinetCraft-releases/releases?per_page=30";
-const RELEASES_PAGE: &str = "https://github.com/john102594/CabinetCraft-releases/releases";
+    "https://api.github.com/repos/john102594/CabinetCraft/releases?per_page=30";
+const RELEASES_PAGE: &str = "https://github.com/john102594/CabinetCraft/releases";
 const API_ASSETS_URL: &str =
-    "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/";
+    "https://api.github.com/repos/john102594/CabinetCraft/releases/assets/";
 const DOWNLOAD_ACCEPT: &str = "application/octet-stream";
 const TOKEN_ENV: &str = "CABINETCRAFT_GITHUB_TOKEN";
 const MAX_DOWNLOAD_SIZE: u64 = 600 * 1024 * 1024;
@@ -1949,7 +1949,7 @@ mod tests {
 
     #[test]
     fn check_fetches_releases_with_headers() {
-        let body = r#"[{"tag_name":"v0.29.0","name":"New","body":"Changes","html_url":"https://github.com/john102594/CabinetCraft-releases/releases/tag/v0.29.0","draft":false,"prerelease":true,"assets":[{"id":77,"name":"cabinetcraft-linux-x86_64.tar.gz","url":"https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/77","browser_download_url":"https://github.com/john102594/CabinetCraft-releases/releases/download/v0.29.0/cabinetcraft-linux-x86_64.tar.gz","size":1234}]}]"#;
+        let body = r#"[{"tag_name":"v0.29.0","name":"New","body":"Changes","html_url":"https://github.com/john102594/CabinetCraft/releases/tag/v0.29.0","draft":false,"prerelease":true,"assets":[{"id":77,"name":"cabinetcraft-linux-x86_64.tar.gz","url":"https://api.github.com/repos/john102594/CabinetCraft/releases/assets/77","browser_download_url":"https://github.com/john102594/CabinetCraft/releases/download/v0.29.0/cabinetcraft-linux-x86_64.tar.gz","size":1234}]}]"#;
         let (url, rx, server) = serve_once(http_response("200 OK", "", body));
         let current = Version::parse("0.28.12").unwrap();
         let result = check_releases_at(
@@ -1977,9 +1977,7 @@ mod tests {
                 assert_eq!(release.assets[0].id, Some(77));
                 assert_eq!(
                     release.assets[0].url.as_deref(),
-                    Some(
-                        "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/77"
-                    )
+                    Some("https://api.github.com/repos/john102594/CabinetCraft/releases/assets/77")
                 );
             }
             other => panic!("unexpected {other:?}"),
@@ -1988,7 +1986,7 @@ mod tests {
 
     #[test]
     fn parses_asset_api_fields_and_chooses_download_request() {
-        let json = r#"[{"tag_name":"v0.29.0","name":"New","html_url":"https://example.invalid/r","draft":false,"assets":[{"id":42,"name":"cabinetcraft-linux-x86_64.tar.gz","url":"https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/42","browser_download_url":"https://github.com/john102594/CabinetCraft-releases/releases/download/v0.29.0/cabinetcraft-linux-x86_64.tar.gz","size":1234,"digest":"sha256:abc"}]}]"#;
+        let json = r#"[{"tag_name":"v0.29.0","name":"New","html_url":"https://example.invalid/r","draft":false,"assets":[{"id":42,"name":"cabinetcraft-linux-x86_64.tar.gz","url":"https://api.github.com/repos/john102594/CabinetCraft/releases/assets/42","browser_download_url":"https://github.com/john102594/CabinetCraft/releases/download/v0.29.0/cabinetcraft-linux-x86_64.tar.gz","size":1234,"digest":"sha256:abc"}]}]"#;
         let current = Version::parse("0.28.12").unwrap();
         let release = match evaluate_releases(json, &current, "linux", "x86_64", false) {
             CheckResult::Available(release) => release,
@@ -1998,9 +1996,7 @@ mod tests {
         assert_eq!(asset.id, Some(42));
         assert_eq!(
             asset.url.as_deref(),
-            Some(
-                "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/42"
-            )
+            Some("https://api.github.com/repos/john102594/CabinetCraft/releases/assets/42")
         );
         assert_eq!(asset.digest.as_deref(), Some("sha256:abc"));
         let public = choose_download_request(asset, None);
@@ -2010,7 +2006,7 @@ mod tests {
         let private = choose_download_request(asset, Some("secret-token"));
         assert_eq!(
             private.url,
-            "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/42"
+            "https://api.github.com/repos/john102594/CabinetCraft/releases/assets/42"
         );
         assert_eq!(private.accept, "application/octet-stream");
         assert!(private.authenticated);
@@ -2024,7 +2020,7 @@ mod tests {
         let by_id = choose_download_request(&id_only, Some("secret-token"));
         assert_eq!(
             by_id.url,
-            "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/42"
+            "https://api.github.com/repos/john102594/CabinetCraft/releases/assets/42"
         );
         assert!(by_id.authenticated);
         let browser_only = Asset {
@@ -2471,8 +2467,7 @@ mod tests {
             id: Some(9),
             name: "cabinetcraft-linux-x86_64.tar.gz".into(),
             url: Some(
-                "https://api.github.com/repos/john102594/CabinetCraft-releases/releases/assets/9"
-                    .into(),
+                "https://api.github.com/repos/john102594/CabinetCraft/releases/assets/9".into(),
             ),
             browser_download_url: "https://example.invalid/a".into(),
             size: Some(10),

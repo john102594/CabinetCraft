@@ -1,8 +1,7 @@
 # A v* tag (e.g. v0.2.0) builds Linux, macOS (Apple Silicon and Intel) and Windows
-# and attaches the archives to the public releases repository (RELEASE_REPO),
-# never to this private source repository. Publishing a release from the GitHub
-# UI triggers the same build and uploads the assets.
-# Releases created by this workflow in the releases repo do not re-trigger it.
+# and attaches the archives to a GitHub Release of this public repository
+# (RELEASE_REPO defaults to github.repository). Publishing a release from the
+# GitHub UI triggers the same build and uploads the assets.
 name: Release
 
 on:
@@ -18,7 +17,7 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ github.event.release.tag_name || github.ref_name }}
-  RELEASE_REPO: ${{ vars.RELEASE_REPO || 'john102594/CabinetCraft-releases' }}
+  RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
 
 jobs:
   build:
@@ -110,17 +109,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' && startsWith(github.event.release.tag_name || github.ref_name, 'v')
     runs-on: ubuntu-latest
     env:
-      # Fine-grained PAT with Contents: read/write on the public RELEASE_REPO.
-      RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN }}
       # Fine-grained token with Contents: write on john102594/homebrew-tap; without it the formula step is skipped.
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - name: Check release token
-        run: |
-          if [ -z "$RELEASES_TOKEN" ]; then
-            echo "::error::Missing RELEASES_TOKEN secret. Create a fine-grained PAT with Contents: Read and write on $RELEASE_REPO and add it with: gh secret set RELEASES_TOKEN -R $GITHUB_REPOSITORY" >&2
-            exit 1
-          fi
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
@@ -134,17 +125,19 @@ jobs:
             : > notes.md
           fi
       - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ -s notes.md ]; then
             notes=(--notes-file notes.md)
           else
             notes=(--notes "")
           fi
-          if GH_TOKEN="$RELEASES_TOKEN" gh release view "$TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then
-            GH_TOKEN="$RELEASES_TOKEN" gh release upload "$TAG" dist/cabinetcraft-* -R "$RELEASE_REPO" --clobber
+          if gh release view "$TAG" -R "$RELEASE_REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/cabinetcraft-* -R "$RELEASE_REPO" --clobber
           else
             # --prerelease while the app is in early alpha.
-            GH_TOKEN="$RELEASES_TOKEN" gh release create "$TAG" -R "$RELEASE_REPO" --title "CabinetCraft $TAG" "${notes[@]}" --prerelease dist/cabinetcraft-*
+            gh release create "$TAG" -R "$RELEASE_REPO" --title "CabinetCraft $TAG" "${notes[@]}" --prerelease dist/cabinetcraft-*
           fi
       - name: Homebrew formula and cask
         if: env.TAP_TOKEN != ''

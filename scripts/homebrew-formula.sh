@@ -3,7 +3,7 @@
 set -euo pipefail
 version="${1#v}"
 dir="$2"
-base="https://github.com/john102594/CabinetCraft-releases/releases/download/v${version}"
+base="https://github.com/john102594/CabinetCraft/releases/download/v${version}"
 sum() { sha256sum "$dir/cabinetcraft-$1.tar.gz" | cut -d' ' -f1; }
 cat <<RUBY
 class CabinetCraft < Formula

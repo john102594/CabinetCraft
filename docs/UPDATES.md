@@ -2,25 +2,17 @@
 
 ## Distribution architecture
 
-The source repository `john102594/CabinetCraft` stays **private**. Installers
-and release assets are published to the separate **public** repository
-`john102594/CabinetCraft-releases`, which also serves as the update feed. Users
-do not need a GitHub token.
+The public source repository `john102594/CabinetCraft` publishes its own
+GitHub Releases; they are also the update feed. Users do not need a GitHub
+token, and no separate releases repository or cross-repository PAT is required.
 
 ## One-time setup (owner)
 
-- Create the public repository `john102594/CabinetCraft-releases` (already
-  created).
-- Create a fine-grained PAT with `Contents: Read and write` on
-  `john102594/CabinetCraft-releases` and add it as the `RELEASES_TOKEN` secret
-  in the private source repository:
-
-  ```sh
-  gh secret set RELEASES_TOKEN -R john102594/CabinetCraft
-  ```
-
+- The repository must be **public** so GitHub-hosted Actions runners are free.
+- No `RELEASES_TOKEN` is needed: the Release workflow creates and uploads the
+  release in the same repository with its `GITHUB_TOKEN` (`contents: write`).
 - Optional: set the repository variable `RELEASE_REPO` to override the release
-  target (defaults to `john102594/CabinetCraft-releases`).
+  target (defaults to `github.repository`).
 - Optional: the `HOMEBREW_TAP_TOKEN` secret updates the Homebrew tap when it is
   configured.
 
@@ -28,7 +20,7 @@ do not need a GitHub token.
 
 The Release workflow (`.github/workflows/release.yml`) builds the desktop app for
 Linux x86_64, macOS arm64/x86_64 and Windows x86_64, and attaches seven assets to
-the public releases repository:
+the public GitHub Release:
 
 - `cabinetcraft-linux-x86_64.tar.gz`
 - `cabinetcraft-macos-arm64.tar.gz`, `cabinetcraft-macos-arm64.dmg`
@@ -40,21 +32,21 @@ To publish a version:
 1. Bump `[workspace.package] version` in `Cargo.toml` and update
    `Cargo.lock` (for example by running `cargo check --workspace`), then commit
    the change.
-2. In the private source repository, do one of:
+2. In the public repository, do one of:
    - Push a tag `vX.Y.Z` for that commit; or
    - Create and publish a GitHub Release from the UI for that tag.
 
 Both events run the same build and release jobs. The workflow verifies that the
 tag (`vX.Y.Z`) matches the workspace version reported by
 `cargo pkgid -p cabinetcraft`; bump the version before tagging. It generates the
-release notes from the private source repository and creates or updates the
-release in `$RELEASE_REPO` with title `CabinetCraft $TAG` and the `--prerelease`
-flag while the app is in early alpha. If the release does not exist yet it runs
+release notes from the repository and creates or updates the release in
+`$RELEASE_REPO` with title `CabinetCraft $TAG` and the `--prerelease` flag
+while the app is in early alpha. If the release does not exist yet it runs
 `gh release create --prerelease`; if it already exists it uploads the freshly
 built assets with `gh release upload --clobber`, so re-runs and UI-published
 releases are idempotent. The workflow also updates the Homebrew tap when
 `HOMEBREW_TAP_TOKEN` is configured; its formula and cask download URLs point to
-`john102594/CabinetCraft-releases`.
+`john102594/CabinetCraft`.
 
 Publishing a UI release for a brand-new tag can trigger both the tag-push and
 release-published builds. Asset uploads stay idempotent (`--clobber`), but the
@@ -65,11 +57,9 @@ creates or updates a GitHub Release.
 
 ### Version precondition
 
-The public releases repository starts empty. The current app reports `0.29.0`,
-while the old private-repo tags `v0.10.12` and `v0.8.12` were not copied. The
-updater only offers releases newer than the version running locally, so the next
-published tag must be newer than `v0.29.0` (or the workspace version must be
-bumped to match the tag).
+The current app reports `0.29.0`. The updater only offers releases newer than
+the version running locally, so the next published tag must be newer than
+`v0.29.0` (or the workspace version must be bumped to match the tag).
 
 ## In-app updater
 
@@ -82,7 +72,7 @@ bumped to match the tag).
   HTTPS/GitHub transport; the app does not perform a separate hash check.
 
 The updater reads releases anonymously from the public
-`john102594/CabinetCraft-releases` repository; no token is needed for normal
+`john102594/CabinetCraft` repository; no token is needed for normal
 installations. Because releases are published as prereleases, it reads the
 releases list instead of `/latest`.
 
