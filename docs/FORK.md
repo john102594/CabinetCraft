@@ -72,6 +72,7 @@ Never add AI attribution or `Co-Authored-By` lines.
 - Tag `vX.Y.Z` when a milestone is usable.
 - Keep the upstream version in the release notes and credit dowelcraft.
 - Do not publish binaries that include GPL Blender binaries unless the distribution is GPL-compatible and reviewed.
+- See `docs/UPDATES.md` for publishing a release and how the in-app updater works.
 
 ## License and attribution
 

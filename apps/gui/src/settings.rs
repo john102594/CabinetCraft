@@ -48,6 +48,8 @@ pub struct Settings {
     pub custom_theme: Option<Tokens>,
     /// Themes downloaded from the store, available in the selector.
     pub installed_themes: Vec<InstalledTheme>,
+    /// Check GitHub for a newer release when the program starts.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -68,6 +70,7 @@ impl Default for Settings {
             theme_name: "CabinetCraft Dark".into(),
             custom_theme: None,
             installed_themes: Vec::new(),
+            check_updates: true,
         }
     }
 }
@@ -333,6 +336,22 @@ mod tests {
             ..Settings::default()
         };
         assert_eq!(s.autosave_interval().as_secs(), 60);
+    }
+
+    /// Settings written before the updater existed start with the startup check enabled.
+    #[test]
+    fn old_settings_files_get_update_check_default() {
+        assert!(Settings::default().check_updates);
+        let s: Settings = serde_json::from_str("{}").unwrap();
+        assert!(s.check_updates);
+        let s: Settings = serde_json::from_str("{\"check_updates\": false}").unwrap();
+        assert!(!s.check_updates);
+        let s = Settings {
+            check_updates: false,
+            ..Settings::default()
+        };
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!back.check_updates);
     }
 
     #[test]

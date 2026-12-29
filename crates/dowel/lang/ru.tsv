@@ -1611,3 +1611,59 @@ The block has no panels.	В блоке нет панелей.
 Changing the size rescales and moves the panels of the block; board thickness stays.	Изменение размера масштабирует и перемещает панели блока; толщина плиты сохраняется.
 document	документ
 Printable PDF: cover, views, assembly drawings, despiece and cut list	Печатный PDF: обложка, виды, сборочные чертежи, деталировка и список раскроя
+Automatic updates are not supported on this platform ({} {}).	Автоматические обновления не поддерживаются на этой платформе ({} {}).
+Automatic updates need a writable CabinetCraft.app/Contents/MacOS folder. For DMG or Homebrew installs, download the update from the release page.	Для автоматических обновлений нужна доступная для записи папка CabinetCraft.app/Contents/MacOS. Для установок из DMG или Homebrew скачайте обновление со страницы релиза.
+Check for updates…	Проверить обновления…
+Check for updates on startup	Проверять обновления при запуске
+Checking for updates…	Проверка обновлений…
+Could not download the update: HTTP {}	Не удалось скачать обновление: HTTP {}
+Could not download the update: {}	Не удалось скачать обновление: {}
+Could not find the installed program: {}	Не удалось найти установленную программу: {}
+Could not reach GitHub to check for updates: {}	Не удалось связаться с GitHub для проверки обновлений: {}
+Could not read the current version: {}	Не удалось прочитать текущую версию: {}
+Could not read the release list: {}	Не удалось прочитать список релизов: {}
+Could not read the update archive: {}	Не удалось прочитать архив обновления: {}
+Could not replace the program.	Не удалось заменить программу.
+Could not replace the program: {}	Не удалось заменить программу: {}
+Could not schedule the restart: {}	Не удалось запланировать перезапуск: {}
+Could not write the update files: {}	Не удалось записать файлы обновления: {}
+Current version: {}	Текущая версия: {}
+Digest: {}	Дайджест: {}
+Download and install	Скачать и установить
+Download: {} ({})	Загрузка: {} ({})
+Downloading update… {}	Загрузка обновления… {}
+Downloading update… {} of {}	Загрузка обновления… {} из {}
+GitHub returned HTTP {} while checking for updates.	GitHub вернул HTTP {} при проверке обновлений.
+Later	Позже
+No release notes.	Нет заметок к выпуску.
+Open release page	Открыть страницу релиза
+Release {} has no compatible download for this platform ({} {}). Download it from: {}	Для релиза {} нет подходящей загрузки для этой платформы ({} {}). Скачайте его здесь: {}
+Retry	Повторить
+Software update	Обновление программы
+The app checks GitHub for a newer version when it starts.	При запуске приложение проверяет на GitHub наличие новой версии.
+The downloaded file size does not match the expected size ({} of {} bytes).	Размер скачанного файла не совпадает с ожидаемым ({} из {} байт).
+The installation folder is not writable ({}). Download the update manually from the release page.	Папка установки недоступна для записи ({}). Скачайте обновление вручную со страницы релиза.
+The installer could not be started: {}	Не удалось запустить установщик: {}
+The installer failed or was cancelled (exit code {}).	Установщик завершился с ошибкой или был отменён (код выхода {}).
+The installer failed or was cancelled.	Установщик завершился с ошибкой или был отменён.
+The portable installation folder is under Program Files or is not writable; use the MSI installer from the release page.	Портативная папка установки находится в Program Files или недоступна для записи; используйте MSI-установщик со страницы релиза.
+The update archive does not contain cabinetcraft.exe.	Архив обновления не содержит cabinetcraft.exe.
+The update archive does not contain the CabinetCraft program.	Архив обновления не содержит программу CabinetCraft.
+The update archive has an unsafe path: {}	Архив обновления содержит небезопасный путь: {}
+The update archive is damaged.	Архив обновления повреждён.
+The update archive is too large.	Архив обновления слишком большой.
+The update check stopped unexpectedly.	Проверка обновлений неожиданно прервалась.
+The update download address must use HTTPS.	Адрес загрузки обновления должен использовать HTTPS.
+The update is larger than 600 MB.	Обновление больше 600 МБ.
+The update stopped unexpectedly.	Обновление неожиданно прервалось.
+Update installed. Restart CabinetCraft to use it.	Обновление установлено. Перезапустите CabinetCraft, чтобы его использовать.
+Update installed. Save your work and restart the app.	Обновление установлено. Сохраните работу и перезапустите приложение.
+Update to {}	Обновить до {}
+Updates	Обновления
+Version {} is available	Доступна версия {}
+You are up to date (v{}).	У вас актуальная версия (v{}).
+unknown size	неизвестный размер
+Release information was not found (HTTP 404). Check your connection or whether the release repository has published releases.	Сведения о релизе не найдены (HTTP 404). Проверьте подключение и наличие опубликованных релизов в репозитории релизов.
+GitHub rate limit reached (HTTP {}). Try again later.	Достигнут лимит запросов GitHub (HTTP {}). Повторите попытку позже.
+GitHub refused the request (HTTP {}). Check your connection and try again.	GitHub отклонил запрос (HTTP {}). Проверьте подключение и повторите попытку.
+This copy is managed by Homebrew; run brew upgrade to update it.	Эта копия управляется Homebrew; выполните brew upgrade для обновления.
