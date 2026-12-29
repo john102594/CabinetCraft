@@ -265,6 +265,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "{panel} — drop the relative anchors of a free panel",
     ),
     (
+        "panel.dimension",
+        "{panel, axis: x|y|z, edge?: low|high, reference, reference_edge?: low|high, offset?: mm} — set one driving dimension: the chosen edge of the panel follows that edge of the reference plus the offset; without offset it keeps the current position; replaces the dimension of the same panel, axis and edge",
+    ),
+    (
+        "panel.dimension.remove",
+        "{panel, axis: x|y|z, edge?: low|high} — remove one driving dimension of a free panel",
+    ),
+    (
         "panel.edge",
         "{id, segments: [edge numbers], edge: edge banding name | null, clip?: override — by default the edge banding's deduct setting decides} — edge banding on panel edges; null removes it",
     ),
@@ -1757,6 +1765,92 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         "panel.anchor.clear" => {
             let panel = idx(p, "panel")? as u32;
             pr.panel_anchors.retain(|a| a.panel != panel);
+        }
+        "panel.dimension" => {
+            let panel = idx(p, "panel")? as u32;
+            let axis = match p.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("y") => 1,
+                Some("z") => 2,
+                _ => return Err("axis: x, y or z".into()),
+            };
+            let edge = match p.get("edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            let reference = s(p, "reference")?.to_string();
+            let reference_edge = match p.get("reference_edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("reference_edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            let built = build(pr)?;
+            let me = built
+                .iter()
+                .find(|q| q.id == panel && q.id != 0)
+                .ok_or_else(|| format!("no panel {panel}"))?;
+            let target = built
+                .iter()
+                .find(|q| q.key == reference)
+                .ok_or_else(|| format!("no part “{reference}”"))?;
+            if target.id == panel {
+                return Err("a panel cannot take its dimension from itself".into());
+            }
+            let offset = match p.get("offset") {
+                None | Some(Value::Null) => {
+                    let base = if reference_edge {
+                        target.origin[axis] + target.size[axis]
+                    } else {
+                        target.origin[axis]
+                    };
+                    let own = if edge {
+                        me.origin[axis] + me.size[axis]
+                    } else {
+                        me.origin[axis]
+                    };
+                    own - base
+                }
+                Some(v) => {
+                    let d = v.as_f64().ok_or("offset: a number in mm is required")?;
+                    if !d.is_finite() {
+                        return Err("offset must be a finite number".into());
+                    }
+                    d
+                }
+            };
+            pr.panel_anchors
+                .retain(|a| !(a.panel == panel && a.axis == axis && a.edge == edge));
+            pr.panel_anchors.push(super::PanelAnchor {
+                panel,
+                axis,
+                edge,
+                reference,
+                reference_edge,
+                offset,
+            });
+        }
+        "panel.dimension.remove" => {
+            let panel = idx(p, "panel")? as u32;
+            let axis = match p.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("y") => 1,
+                Some("z") => 2,
+                _ => return Err("axis: x, y or z".into()),
+            };
+            let edge = match p.get("edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            pr.panel_anchors
+                .retain(|a| !(a.panel == panel && a.axis == axis && a.edge == edge));
         }
         "panel.remove" | "block.remove" => {
             let id = idx(p, "id")? as u32;

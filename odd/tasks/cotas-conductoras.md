@@ -12,10 +12,12 @@ Objetivo: reemplazar la posición relativa por esquinas por una lista clara de c
 
 ## Tasks
 
-| T1 | S1 | inline | pendiente | Comandos panel.dimension |
-| T2 | S2 | inline | pendiente | Sección Cotas en Propiedades |
-| T3 | S3 | inline | pendiente | Tests y docs |
+| T1 | S1 | inline | hecho | Comandos panel.dimension |
+| T2 | S2 | inline | hecho | Sección Cotas en Propiedades |
+| T3 | S3 | inline | hecho | Tests y docs |
 
 ## Log
 
 L1 (2026-12-28): «esto del tema de la esquina de referencia no esta funcionando muy bien por que no es tan facil de saber donde que presionar vamos a impelmentar lo de las cotas mejor ademas una vez le asigno un panel copmo referencia no me deja quitarselo».
+
+L2 (2026-12-28): implementado. `panel.dimension` crea/reemplaza una cota por borde y eje (sin offset conserva la posición actual) y `panel.dimension.remove` la borra; `panel.anchor.clear` sigue disponible. En Propiedades → Panel, la sección **Cotas** muestra una fila por vínculo con selector de eje, borde de la pieza, pieza de referencia, borde de referencia, distancia en mm y botón Quitar, más **+ Agregar cota** y **Quitar todas**; se retiró la selección de esquina de referencia.

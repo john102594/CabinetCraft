@@ -3918,6 +3918,78 @@ fn null_free_panel_bounds_the_opening_without_a_board() {
     assert_eq!(board.panel.thickness, 18.0);
 }
 
+/// Driving dimensions by axis set one panel edge from another part edge, update the distance and
+/// remove the constraint; a new dimension without offset keeps the current position.
+#[test]
+fn driving_dimensions_set_edit_and_remove_a_face() {
+    let mut s = Session::new(Project::new("Dimensions"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [300.0, 400.0],
+                "position": [50.0, 300.0, 100.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let top = format!("{id}:top");
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "high", "reference": top,
+            "reference_edge": "low", "offset": -70.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 712.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "high", "reference": top,
+            "reference_edge": "low", "offset": -90.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 692.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    assert_eq!(s.project.panel_anchors.len(), 1);
+
+    // A new X dimension against the left side without offset keeps the current x.
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "x", "edge": "low", "reference": format!("{id}:left-side")}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!((p.origin[0] - 50.0).abs() < 1e-6, "{:?}", p.origin);
+
+    s.execute(
+        "panel.dimension.remove",
+        &json!({"panel": panel, "axis": "y", "edge": "high"}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel_anchors.len(), 1);
+    assert_eq!(s.project.panel_anchors[0].axis, 0);
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]

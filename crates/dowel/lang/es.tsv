@@ -1736,3 +1736,19 @@ No closed profile contour	El perfil no tiene un contorno cerrado
 Extruded prism preview: drag to rotate. Pivot at the section origin.	Vista previa del prisma extruido: arrastrá para rotar. Pivote en el origen de la sección.
 Extruded prism preview: drag to rotate.	Vista previa del prisma extruido: arrastrá para rotar.
 No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line	Sin tablero: sin material y espesor 0; sigue dividiendo el espacio para estantes, cajones y frentes y se dibuja como una línea
+Driving dimensions	Cotas
+Each dimension keeps one edge of the panel at a distance from an edge of another part	Cada cota mantiene un borde del panel a una distancia de un borde de otra pieza
+No dimensions yet: add one to drive the panel from another part.	Todavía no hay cotas: agregá una para vincular el panel a otra pieza.
+Edge of the panel	Borde de la pieza
+Reference part	Pieza de referencia
+Edge of the reference part	Borde de referencia
+Edge of the reference part: low (left, back or bottom) or high (right, front or top)	Borde de la pieza de referencia: bajo (izquierda, fondo o piso) o alto (derecha, frente o techo)
+Distance	Distancia
+Distance from the reference edge to the panel edge, mm; positive towards +X, +Y or +Z	Distancia desde el borde de referencia hasta el borde de la pieza, mm; positiva hacia +X, +Y o +Z
+Remove this dimension	Quitar esta cota
+Add dimension	Agregar cota
+Add a dimension that keeps the panel where it is	Agrega una cota que conserva la posición actual del panel
+There is no other part to reference the panel to	No hay otra pieza a la cual referenciar el panel
+Every edge of the panel already has a dimension along every axis	Todos los bordes del panel ya tienen una cota en cada eje
+Remove all dimensions	Quitar todas
+Remove every dimension of the panel	Quitar todas las cotas del panel

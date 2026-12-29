@@ -645,43 +645,7 @@ pub fn panel_editor(
         }
         forget_caption(ui);
         ui.end_row();
-        let anchors: Vec<&design::PanelAnchor> = project
-            .panel_anchors
-            .iter()
-            .filter(|a| a.panel == id)
-            .collect();
-        // A simple relative placement: the three low edges follow one reference corner.
-        let simple = if anchors.len() == 3
-            && anchors.iter().all(|a| a.reference == anchors[0].reference)
-            && anchors
-                .iter()
-                .all(|a| a.reference_edge == anchors[0].reference_edge)
-        {
-            let mut offset = [0.0; 3];
-            let mut edges = [false; 3];
-            let mut seen = [false; 3];
-            let mut ok = true;
-            for a in &anchors {
-                if a.axis > 2 || seen[a.axis] {
-                    ok = false;
-                } else {
-                    seen[a.axis] = true;
-                    offset[a.axis] = a.offset;
-                    edges[a.axis] = a.edge;
-                }
-            }
-            ok.then(|| {
-                (
-                    anchors[0].reference.clone(),
-                    anchors[0].reference_edge,
-                    edges,
-                    offset,
-                )
-            })
-        } else {
-            None
-        };
-        if anchors.is_empty() {
+        if !project.panel_anchors.iter().any(|a| a.panel == id) {
             caption(
                 ui,
                 if in_cabinet {
@@ -712,116 +676,223 @@ pub fn panel_editor(
             }
             ui.end_row();
         }
-        caption(ui, "Relative position").on_hover_text(crate::i18n::t(
-            "Follow another part: the panel corner keeps this offset from the reference corner",
+    });
+    cmds.extend(picks);
+
+    let anchors: Vec<design::PanelAnchor> = project
+        .panel_anchors
+        .iter()
+        .filter(|a| a.panel == id)
+        .cloned()
+        .collect();
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(egui::RichText::new(crate::i18n::t("Driving dimensions")).strong())
+        .on_hover_text(crate::i18n::t(
+            "Each dimension keeps one edge of the panel at a distance from an edge of another part",
         ));
-        if anchors.is_empty() || simple.is_some() {
-            let mut reference = simple.as_ref().map(|(r, _, _, _)| r.clone());
-            let mut edge = simple.as_ref().is_some_and(|(_, e, _, _)| *e);
-            let mut edges = simple.as_ref().map_or([false; 3], |(_, _, e, _)| *e);
-            let mut offset = simple.as_ref().map_or([0.0; 3], |(_, _, _, o)| *o);
-            let (mut ref_changed, mut off_changed) = (false, false);
-            ui.horizontal(|ui| {
-                let selected = reference
-                    .as_ref()
-                    .and_then(|r| references.iter().find(|(k, _)| k == r))
-                    .map_or_else(
-                        || reference.clone().unwrap_or_else(|| crate::i18n::t("none")),
-                        |(_, name)| name.clone(),
-                    );
-                egui::ComboBox::from_id_salt(("panel_ref", id))
-                    .selected_text(selected)
-                    .show_ui(ui, |ui| {
+    if anchors.is_empty() {
+        ui.weak(crate::i18n::t(
+            "No dimensions yet: add one to drive the panel from another part.",
+        ));
+    }
+    for (n, a) in anchors.iter().enumerate() {
+        let mut row_cmds: Cmds = Vec::new();
+        ui.horizontal_wrapped(|ui| {
+            let mut axis = a.axis.min(2);
+            let axis_resp = egui::ComboBox::from_id_salt(("dim_axis", id, n))
+                .width(40.0)
+                .selected_text(["X", "Y", "Z"][axis])
+                .show_ui(ui, |ui| {
+                    for (k, label) in ["X", "Y", "Z"].iter().enumerate() {
+                        ui.selectable_value(&mut axis, k, *label);
+                    }
+                });
+            named(
+                ui,
+                axis_resp.response.on_hover_text(crate::i18n::t("Axis")),
+                format!("{} {}", crate::i18n::t("Axis"), n + 1),
+            );
+
+            let mut edge = a.edge;
+            let edge_resp = egui::ComboBox::from_id_salt(("dim_edge", id, n))
+                .width(84.0)
+                .selected_text(crate::i18n::t(if edge { "high edge" } else { "low edge" }))
+                .show_ui(ui, |ui| {
+                    for high in [false, true] {
+                        ui.selectable_value(
+                            &mut edge,
+                            high,
+                            crate::i18n::t(if high { "high edge" } else { "low edge" }),
+                        );
+                    }
+                });
+            named(
+                ui,
+                edge_resp.response.on_hover_text(crate::i18n::t(
+                    "Edge of the panel the offset is measured to: low (left, back or bottom) or high (right, front or top)",
+                )),
+                format!("{} {}", crate::i18n::t("Edge of the panel"), n + 1),
+            );
+            ui.label("→");
+
+            let mut reference = a.reference.clone();
+            let selected_ref = references
+                .iter()
+                .find(|(k, _)| k == &reference)
+                .map_or_else(|| reference.clone(), |(_, name)| name.clone());
+            let ref_resp = egui::ComboBox::from_id_salt(("dim_ref", id, n))
+                .width(112.0)
+                .selected_text(selected_ref)
+                .show_ui(ui, |ui| {
+                    for (key, name) in references {
                         if ui
-                            .selectable_label(reference.is_none(), crate::i18n::t("none"))
+                            .selectable_label(&reference == key, name.as_str())
                             .clicked()
-                            && reference.is_some()
                         {
-                            reference = None;
-                            ref_changed = true;
-                        }
-                        for (key, name) in references {
-                            if ui
-                                .selectable_label(reference.as_deref() == Some(key), name)
-                                .clicked()
-                                && reference.as_deref() != Some(key)
-                            {
-                                reference = Some(key.clone());
-                                ref_changed = true;
-                            }
-                        }
-                    });
-            });
-            ui.end_row();
-            if reference.is_some() {
-                caption(ui, "Reference corner");
-                ui.horizontal(|ui| {
-                    for (high, text) in [(false, "low corner"), (true, "high corner")] {
-                        if ui
-                            .selectable_label(edge == high, crate::i18n::t(text))
-                            .clicked()
-                            && edge != high
-                        {
-                            edge = high;
-                            ref_changed = true;
+                            reference = key.clone();
                         }
                     }
                 });
-                ui.end_row();
-                for (k, label) in ["Offset, X", "Offset, Y", "Offset, Z"].iter().enumerate() {
-                    caption(ui, label).on_hover_text(crate::i18n::t(
-                        "Edge of the panel the offset is measured to: low (left, back or bottom) or high (right, front or top)",
-                    ));
-                    ui.horizontal(|ui| {
-                        for (high, text) in [(false, "low edge"), (true, "high edge")] {
-                            if ui
-                                .selectable_label(edges[k] == high, crate::i18n::t(text))
-                                .clicked()
-                                && edges[k] != high
-                            {
-                                edges[k] = high;
-                                ref_changed = true;
-                            }
-                        }
-                        let mut v = offset[k];
-                        let r = crate::expr::add(ui, &mut v, |d| {
-                            d.speed(1.0)
-                                .range(-5000.0..=5000.0)
-                                .suffix(crate::i18n::t(" mm"))
-                        });
-                        if (r.drag_stopped() || (r.changed() && !r.dragged())) && v != offset[k] {
-                            offset[k] = v;
-                            off_changed = true;
-                        }
-                    });
-                    ui.end_row();
-                }
+            named(
+                ui,
+                ref_resp.response.on_hover_text(crate::i18n::t("Reference part")),
+                format!("{} {}", crate::i18n::t("Reference part"), n + 1),
+            );
+
+            let mut reference_edge = a.reference_edge;
+            let ref_edge_resp = egui::ComboBox::from_id_salt(("dim_ref_edge", id, n))
+                .width(84.0)
+                .selected_text(crate::i18n::t(if reference_edge {
+                    "high edge"
+                } else {
+                    "low edge"
+                }))
+                .show_ui(ui, |ui| {
+                    for high in [false, true] {
+                        ui.selectable_value(
+                            &mut reference_edge,
+                            high,
+                            crate::i18n::t(if high { "high edge" } else { "low edge" }),
+                        );
+                    }
+                });
+            named(
+                ui,
+                ref_edge_resp.response.on_hover_text(crate::i18n::t(
+                    "Edge of the reference part: low (left, back or bottom) or high (right, front or top)",
+                )),
+                format!("{} {}", crate::i18n::t("Edge of the reference part"), n + 1),
+            );
+
+            let mut distance = a.offset;
+            let dist_resp = crate::expr::add(ui, &mut distance, |d| {
+                d.speed(1.0)
+                    .range(-5000.0..=5000.0)
+                    .suffix(crate::i18n::t(" mm"))
+            });
+            named(
+                ui,
+                dist_resp.clone().on_hover_text(crate::i18n::t(
+                    "Distance from the reference edge to the panel edge, mm; positive towards +X, +Y or +Z",
+                )),
+                format!("{} {}", crate::i18n::t("Distance"), n + 1),
+            );
+
+            if ui
+                .small_button(crate::i18n::t("Remove"))
+                .on_hover_text(crate::i18n::t("Remove this dimension"))
+                .clicked()
+            {
+                let axis_name = ["x", "y", "z"][a.axis.min(2)];
+                row_cmds.push((
+                    "panel.dimension.remove",
+                    json!({
+                        "panel": id,
+                        "axis": axis_name,
+                        "edge": if a.edge { "high" } else { "low" },
+                    }),
+                ));
             }
-            if ref_changed || off_changed {
-                if let Some(r) = &reference {
-                    picks.push((
-                        "panel.anchor",
+            let distance_done = done(&dist_resp);
+            let shape_changed = axis != a.axis.min(2) || edge != a.edge;
+            let field_changed = reference != a.reference || reference_edge != a.reference_edge;
+            if row_cmds.is_empty()
+                && (shape_changed || field_changed || (distance_done && distance != a.offset))
+            {
+                let axes = ["x", "y", "z"];
+                if shape_changed {
+                    row_cmds.push((
+                        "panel.dimension.remove",
                         json!({
-                            "panel": id, "reference": r,
-                            "edge": if edge { "high" } else { "low" }, "offset": offset,
-                            "edges": edges.map(|high| if high { "high" } else { "low" })
+                            "panel": id,
+                            "axis": axes[a.axis.min(2)],
+                            "edge": if a.edge { "high" } else { "low" },
                         }),
                     ));
-                } else if !anchors.is_empty() {
-                    picks.push(("panel.anchor.clear", json!({ "panel": id })));
                 }
+                row_cmds.push((
+                    "panel.dimension",
+                    json!({
+                        "panel": id,
+                        "axis": axes[axis],
+                        "edge": if edge { "high" } else { "low" },
+                        "reference": reference,
+                        "reference_edge": if reference_edge { "high" } else { "low" },
+                        "offset": distance,
+                    }),
+                ));
             }
-        } else {
-            ui.horizontal(|ui| {
-                ui.weak(crate::i18n::t("Linked to the opening"));
-                if ui.small_button(crate::i18n::t("Remove link")).clicked() {
-                    picks.push(("panel.anchor.clear", json!({ "panel": id })));
-                }
-            });
-            ui.end_row();
+        });
+        cmds.extend(row_cmds);
+    }
+    ui.horizontal_wrapped(|ui| {
+        let free_slot = [false, true].into_iter().find_map(|edge| {
+            (0..3)
+                .find(|&axis| !anchors.iter().any(|a| a.axis == axis && a.edge == edge))
+                .map(|axis| (axis, edge))
+        });
+        let can_add = free_slot.is_some() && !references.is_empty();
+        let add_tip = crate::i18n::t("Add a dimension that keeps the panel where it is");
+        let no_reference = crate::i18n::t("There is no other part to reference the panel to");
+        if ui
+            .add_enabled(
+                can_add,
+                egui::Button::new(format!("+ {}", crate::i18n::t("Add dimension"))),
+            )
+            .on_hover_text(add_tip)
+            .on_disabled_hover_text(if references.is_empty() {
+                no_reference
+            } else {
+                crate::i18n::t("Every edge of the panel already has a dimension along every axis")
+            })
+            .clicked()
+            && let Some((axis, edge)) = free_slot
+            && let Some((reference, _)) = references.first()
+        {
+            let axis_name = ["x", "y", "z"][axis];
+            cmds.push((
+                "panel.dimension",
+                json!({
+                    "panel": id,
+                    "axis": axis_name,
+                    "edge": if edge { "high" } else { "low" },
+                    "reference": reference,
+                    "reference_edge": "low",
+                }),
+            ));
+        }
+        if ui
+            .add_enabled(
+                !anchors.is_empty(),
+                egui::Button::new(crate::i18n::t("Remove all dimensions")),
+            )
+            .on_hover_text(crate::i18n::t("Remove every dimension of the panel"))
+            .clicked()
+        {
+            cmds.push(("panel.anchor.clear", json!({ "panel": id })));
         }
     });
-    cmds.extend(picks);
     if ui.button(crate::i18n::t("Delete panel")).clicked() {
         cmds.push(("panel.remove", json!({ "id": id })));
     }
