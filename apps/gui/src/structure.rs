@@ -79,11 +79,12 @@ fn kind_title(k: Kind) -> &'static str {
     }
 }
 
-/// Parts owned by a template (cabinet, corner module, countertop) by role — both the generated parts
-/// and the panels, drawers and doors drawn into a cabinet opening; a single group — without subgroups.
-fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
+/// Parts owned by a template (cabinet, corner module, countertop) by role — the generated parts
+/// grouped by kind, followed by the project objects drawn into the template (blocks and free
+/// panels), so a drawer added into a cabinet keeps all of its pieces in its own block group.
+fn template_rows(parts: &[Part], objects: &[Object], owner: u32) -> Vec<Row> {
     let mine: Vec<usize> = (0..parts.len())
-        .filter(|&i| parts[i].owner == owner)
+        .filter(|&i| parts[i].owner == owner && !parts[i].key.starts_with("tree:"))
         .collect();
     let kinds: Vec<Kind> = [
         Kind::Body,
@@ -95,23 +96,26 @@ fn template_rows(parts: &[Part], owner: u32) -> Vec<Row> {
     .into_iter()
     .filter(|k| mine.iter().any(|&i| parts[i].kind == *k))
     .collect();
-    if kinds.len() <= 1 {
-        return mine.into_iter().map(Row::Part).collect();
-    }
-    kinds
-        .into_iter()
-        .map(|k| Row::Group {
-            title: kind_title(k).into(),
-            key: format!("t{owner}{k:?}"),
-            block: None,
-            object: None,
-            rows: mine
-                .iter()
-                .filter(|&&i| parts[i].kind == k)
-                .map(|&i| Row::Part(i))
-                .collect(),
-        })
-        .collect()
+    let mut rows: Vec<Row> = if kinds.len() <= 1 {
+        mine.into_iter().map(Row::Part).collect()
+    } else {
+        kinds
+            .into_iter()
+            .map(|k| Row::Group {
+                title: kind_title(k).into(),
+                key: format!("t{owner}{k:?}"),
+                block: None,
+                object: None,
+                rows: mine
+                    .iter()
+                    .filter(|&&i| parts[i].kind == k)
+                    .map(|&i| Row::Part(i))
+                    .collect(),
+            })
+            .collect()
+    };
+    rows.extend(object_rows(parts, objects));
+    rows
 }
 
 /// Project object tree (blocks as nested groups).
@@ -184,7 +188,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             key: format!("c{}", c.id),
             block: None,
             object: Some(c.id),
-            rows: template_rows(parts, c.id),
+            rows: template_rows(parts, &c.parts, c.id),
         });
     }
     for c in &pr.corners {
@@ -193,7 +197,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             key: format!("c{}", c.id),
             block: None,
             object: Some(c.id),
-            rows: template_rows(parts, c.id),
+            rows: template_rows(parts, &[], c.id),
         });
     }
     for c in &pr.countertops {
@@ -202,7 +206,7 @@ fn tree(parts: &[Part], project: Option<&Project>) -> Vec<Row> {
             key: format!("c{}", c.id),
             block: None,
             object: Some(c.id),
-            rows: template_rows(parts, c.id),
+            rows: template_rows(parts, &[], c.id),
         });
     }
     rows.extend(object_rows(parts, &pr.objects));
@@ -436,7 +440,15 @@ impl App {
             }
             None
         }
-        find(parts, &pr.objects, &sel)
+        if let Some(id) = find(parts, &pr.objects, &sel) {
+            return Some(id);
+        }
+        for c in &pr.cabinets {
+            if let Some(id) = find(parts, &c.parts, &sel) {
+                return Some(id);
+            }
+        }
+        None
     }
 
     fn apply_structure(&mut self, a: Acts) {
@@ -593,6 +605,59 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(app.object_sel, None);
+    }
+
+    /// Drawers added into a cabinet keep their block as a group: the front and box pieces stay
+    /// together instead of being split between the frame and drawer kind groups.
+    #[test]
+    fn drawer_pieces_added_into_a_cabinet_stay_in_the_drawer_block_group() {
+        let mut s = cabinet_session();
+        let id = s.project.cabinets[0].id;
+        s.execute(
+            "drawers.add",
+            &json!({"at": [300, 300], "material": "Board 16", "heights": [200], "cabinet": id}),
+        )
+        .unwrap();
+        let parts = build(&s.project).unwrap();
+        let rows = tree(&parts, Some(&s.project));
+        let cabinet = rows
+            .iter()
+            .find(|row| matches!(row, Row::Group { object: Some(o), title, .. } if *o == id && title.starts_with("Cabinet:")))
+            .expect("the cabinet group");
+        let Row::Group { rows: children, .. } = cabinet else {
+            unreachable!()
+        };
+        let names = |row: &Row| {
+            let mut idx = Vec::new();
+            row.parts(&mut idx);
+            idx.into_iter()
+                .map(|i| parts[i].panel.name.clone())
+                .collect::<Vec<_>>()
+        };
+        let drawer = children
+            .iter()
+            .find(|row| matches!(row, Row::Group { title, .. } if title.starts_with("Block: Drawers")))
+            .unwrap_or_else(|| panic!("no drawer block group: {:?}", children.iter().map(|r| match r { Row::Group { title, .. } => title.clone(), Row::Part(i) => parts[*i].panel.name.clone(), Row::Furniture(..) => "furniture".into() }).collect::<Vec<_>>()));
+        let inside = names(drawer);
+        for piece in ["Drawer front", "Drawer side", "Drawer bottom"] {
+            assert!(
+                inside.iter().any(|n| n == piece),
+                "{piece} is inside the drawer block: {inside:?}"
+            );
+        }
+        for row in children {
+            if let Row::Group { title, .. } = row
+                && title.starts_with("Frame")
+            {
+                let frame = names(row);
+                assert!(
+                    !frame
+                        .iter()
+                        .any(|n| n == "Drawer side" || n == "Drawer front"),
+                    "drawer pieces are not in the frame group: {frame:?}"
+                );
+            }
+        }
     }
 
     /// Panels and fronts drawn into a cabinet opening are children of the cabinet in the model structure.
