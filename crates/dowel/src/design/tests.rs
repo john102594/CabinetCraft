@@ -3918,6 +3918,105 @@ fn null_free_panel_bounds_the_opening_without_a_board() {
     assert_eq!(board.panel.thickness, 18.0);
 }
 
+/// A main cabinet panel marked null stays part of the same cabinet: no material, zero thickness
+/// line at its minimum face, out of the cut list, and clearing the flag brings the board back.
+#[test]
+fn null_main_cabinet_panel_keeps_the_cabinet_and_removes_the_board() {
+    let mut s = Session::new(Project::new("Null cabinet panels"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let top = format!("{cid}:top");
+    let left = format!("{cid}:left-side");
+    let before = build(&s.project).unwrap();
+    let top_before = before.iter().find(|p| p.key == top).unwrap().clone();
+    let left_before = before.iter().find(|p| p.key == left).unwrap().clone();
+    let count = before.len();
+
+    s.execute("part.set", &json!({"key": top, "null": true}))
+        .unwrap();
+    s.execute("part.set", &json!({"key": left, "null": true}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(parts.len(), count, "the cabinet still generates every part");
+    assert_eq!(s.project.cabinets.len(), 1, "the cabinet stays a cabinet");
+    assert!(
+        s.project.objects.is_empty(),
+        "no block replaces the cabinet"
+    );
+
+    let top_null = parts.iter().find(|p| p.key == top).unwrap();
+    assert!(top_null.is_null());
+    assert_eq!(top_null.panel.thickness, 0.0);
+    assert!(top_null.panel.material.is_empty());
+    assert_eq!(top_null.origin, top_before.origin);
+    assert_eq!(top_null.size[0], top_before.size[0]);
+    assert_eq!(top_null.size[1], 0.0, "zero thickness along Y");
+    assert_eq!(top_null.size[2], top_before.size[2]);
+
+    let left_null = parts.iter().find(|p| p.key == left).unwrap();
+    assert!(left_null.is_null());
+    assert_eq!(left_null.origin, left_before.origin);
+    assert_eq!(left_null.size[0], 0.0, "zero thickness along X");
+    assert_eq!(left_null.size[1], left_before.size[1]);
+    assert_eq!(left_null.size[2], left_before.size[2]);
+
+    let cut = crate::cut::consolidated(&parts);
+    assert!(
+        cut.iter().all(|g| g.thickness > 0.0),
+        "null panels stay out of the cut list: {cut:?}"
+    );
+    let mesh = crate::mesh::build(&parts, |_| false);
+    for key in [&top, &left] {
+        let idx = parts.iter().position(|p| p.key == *key).unwrap() as u32;
+        assert!(
+            mesh.lines.iter().any(|(_, _, part)| *part == idx),
+            "{key} is drawn as a line"
+        );
+        assert!(
+            mesh.vertices.iter().all(|v| v.part != idx),
+            "{key} has no solid triangles"
+        );
+    }
+
+    let loaded = Project::load(&s.project.save()).unwrap();
+    let loaded_parts = build(&loaded).unwrap();
+    assert!(
+        loaded_parts
+            .iter()
+            .find(|p| p.key == top)
+            .unwrap()
+            .is_null(),
+        "the null flag survives save and load"
+    );
+
+    s.execute("part.set", &json!({"key": top, "null": false}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let top_back = parts.iter().find(|p| p.key == top).unwrap();
+    assert!(!top_back.is_null());
+    assert_eq!(top_back.panel.thickness, top_before.panel.thickness);
+    assert!(!top_back.panel.material.is_empty());
+    assert!(
+        parts.iter().find(|p| p.key == left).unwrap().is_null(),
+        "the other null panel stays"
+    );
+
+    s.execute("part.set", &json!({"key": left, "null": false}))
+        .unwrap();
+    assert!(
+        s.project.part_edits.is_empty(),
+        "turning null off drops the empty edit"
+    );
+}
+
 /// Driving dimensions by axis set one panel edge from another part edge, update the distance and
 /// remove the constraint; a new dimension without offset keeps the current position.
 #[test]

@@ -1752,3 +1752,5 @@ There is no other part to reference the panel to	No hay otra pieza a la cual ref
 Every edge of the panel already has a dimension along every axis	Todos los bordes del panel ya tienen una cota en cada eje
 Remove all dimensions	Quitar todas
 Remove every dimension of the panel	Quitar todas las cotas del panel
+“{}” belongs to the cabinet construction: change the manufacturing method or use null panel in its properties; the cabinet always stays a cabinet	“{}” forma parte de la construcción del mueble: cambiá el método de fabricación o usá panel nulo en sus propiedades; el mueble sigue siendo mueble siempre
+“{}” belongs to the corner unit construction: change its parameters or manufacturing method; the corner unit always stays a corner unit	“{}” forma parte de la construcción del mueble esquinero: cambiá sus parámetros o el método de fabricación; el mueble esquinero sigue siendo un mueble esquinero

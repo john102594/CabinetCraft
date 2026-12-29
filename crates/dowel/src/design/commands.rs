@@ -230,7 +230,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "part.set",
-        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?} | null} — per-part overrides; null clears one. clip omitted uses the edge banding's deduct setting",
+        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?} | null, null?: true|false} — per-part overrides (material or edges set to null clears that override; clip omitted uses the edge banding's deduct setting). null marks a generated part as a null panel: no material, thickness 0, kept as a line",
     ),
     (
         "part.clear",
@@ -1500,9 +1500,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "part.set" => {
             let key = s(p, "key")?.to_string();
-            let keys: std::collections::BTreeSet<String> =
-                build(pr)?.into_iter().map(|part| part.key).collect();
-            if !keys.contains(&key) {
+            let built = build(pr)?;
+            if !built.iter().any(|part| part.key == key) {
                 return Err(format!("no part “{key}”"));
             }
             // Parse and validate before taking the mutable borrow of the stored edit.
@@ -1541,6 +1540,18 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 }
                 None => None,
             };
+            let null_panel = match p.get("null") {
+                None => None,
+                Some(v) if v.is_boolean() => Some(v.as_bool().unwrap_or(false)),
+                Some(Value::Null) => Some(false),
+                Some(_) => return Err("“null” must be true or false".into()),
+            };
+            if null_panel.is_some()
+                && let Some(part) = built.iter().find(|part| part.key == key)
+                && part.id != 0
+            {
+                return Err("null: free panels use panel.set with null".into());
+            }
             let i = match pr.part_edits.iter().position(|e| e.key == key) {
                 Some(i) => i,
                 None => {
@@ -1560,6 +1571,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
             if let Some(e) = edges {
                 edit.edges = e;
+            }
+            if let Some(n) = null_panel {
+                edit.null = n;
             }
             pr.part_edits.retain(|e| !e.is_empty());
         }

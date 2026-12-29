@@ -827,6 +827,9 @@ pub struct PartEdit {
     /// Edge banding override for this part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<EdgeSet>,
+    /// Null panel: no material and zero thickness, kept as a line and an opening boundary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
 }
 
 fn is_zero_offset(v: &[f64; 3]) -> bool {
@@ -841,6 +844,7 @@ impl PartEdit {
             && is_zero_offset(&self.offset)
             && self.material.is_none()
             && self.edges.is_none()
+            && !self.null
     }
 }
 
@@ -2086,6 +2090,39 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
     Ok(())
 }
 
+/// Turns generated parts marked null into zero-thickness, material-less lines at their minimum
+/// face: the part stays in the build as an opening boundary without a board.
+fn apply_null_edits(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits.iter().filter(|e| e.null) {
+        let Some(i) = parts.iter().position(|part| part.key == edit.key) else {
+            continue;
+        };
+        let mut panel = parts[i].panel.clone();
+        panel.material.clear();
+        panel.thickness = 0.0;
+        panel.edges.clear();
+        panel.holes.clear();
+        panel.grooves.clear();
+        let axis = (0..3)
+            .find(|&k| panel.frame.is_some_and(|f| f.z[k].abs() > 0.5))
+            .ok_or_else(|| {
+                format!(
+                    "null panel of “{}”: the part is not aligned with the project axes",
+                    edit.key
+                )
+            })?;
+        let mut size = parts[i].size;
+        size[axis] = 0.0;
+        let origin = parts[i].origin;
+        let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, origin, size)
+            .map_err(|e| format!("null panel of “{}”: {e}", edit.key))?;
+        part.id = parts[i].id;
+        part.key = parts[i].key.clone();
+        parts[i] = part;
+    }
+    Ok(())
+}
+
 /// Applies edge anchors: each anchored panel edge follows the referenced part edge plus its offset.
 /// Free panels with both edges of an axis anchored resize; one anchored edge moves the panel keeping
 /// its size. Iterates so an anchor can reference another anchored panel.
@@ -2209,6 +2246,7 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     }
     apply_part_edits(&mut parts, p, &p.part_edits)?;
     apply_oversizes(&mut parts, &p.part_edits)?;
+    apply_null_edits(&mut parts, &p.part_edits)?;
     apply_panel_anchors(&mut parts, &p.panel_anchors)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.

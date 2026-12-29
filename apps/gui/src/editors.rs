@@ -535,6 +535,12 @@ fn hardware_options(project: &Project, kind: design::HardwareKind) -> Vec<String
     names
 }
 
+/// Command payload for the free-panel null checkbox: the flag must stay a JSON boolean
+/// (json!(null) is the JSON null literal, not a variable named null).
+fn panel_null_cmd(id: u32, value: bool) -> (&'static str, Value) {
+    ("panel.set", json!({ "id": id, "null": value }))
+}
+
 /// Standalone tree panel: name, material, role, texture, position; sizes come from the contour.
 #[allow(clippy::too_many_arguments)]
 pub fn panel_editor(
@@ -559,10 +565,10 @@ pub fn panel_editor(
         caption(ui, "null panel").on_hover_text(crate::i18n::t(
             "No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line",
         ));
-        let mut null = fp.null;
-        let resp = ui.checkbox(&mut null, "");
+        let mut is_null = fp.null;
+        let resp = ui.checkbox(&mut is_null, "");
         if labelled(ui, resp).changed() {
-            set("null", json!(null));
+            picks.push(panel_null_cmd(id, is_null));
         }
         ui.end_row();
         if !fp.null {
@@ -2092,9 +2098,20 @@ pub fn contour_view(
 
 #[cfg(test)]
 mod tests {
-    use super::{drawer_heights, remove_drawer};
+    use super::{drawer_heights, panel_null_cmd, remove_drawer};
     use cabinetcraft_core::design::{self, Project, Session};
     use serde_json::json;
+
+    #[test]
+    fn null_panel_command_sends_a_boolean() {
+        let (cmd, value) = panel_null_cmd(7, true);
+        assert_eq!(cmd, "panel.set");
+        assert_eq!(value, json!({ "id": 7, "null": true }));
+        assert!(value["null"].is_boolean());
+        let (_, off) = panel_null_cmd(7, false);
+        assert_eq!(off["null"], json!(false));
+        assert!(off["null"].is_boolean());
+    }
 
     #[test]
     fn changing_the_drawer_count_rescales_the_heights() {

@@ -1352,10 +1352,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }),
             )]);
         }
-        return Ok(vec![(
-            "cabinet.explode",
-            json!({ "id": id, "skip": [role] }),
-        )]);
+        return Err(crate::i18n::t(format!(
+            "“{}” belongs to the cabinet construction: change the manufacturing method or use null panel in its properties; the cabinet always stays a cabinet",
+            part.panel.name
+        )));
     }
     if let Some(c) = project.corners.iter().find(|c| c.id == id) {
         if matches!(role, "back-x" | "back-z") {
@@ -1378,10 +1378,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }),
             )]);
         }
-        return Ok(vec![(
-            "corner.explode",
-            json!({ "id": id, "skip": [role] }),
-        )]);
+        return Err(crate::i18n::t(format!(
+            "“{}” belongs to the corner unit construction: change its parameters or manufacturing method; the corner unit always stays a corner unit",
+            part.panel.name
+        )));
     }
     if project.countertops.iter().any(|c| c.id == id) {
         return Ok(vec![("countertop.remove", json!({ "id": id }))]);
@@ -4888,6 +4888,7 @@ impl App {
                 || e.material.is_some()
                 || e.edges.is_some()
                 || !e.oversize.is_empty()
+                || e.null
         });
         let title = format!("{} {}", p.pos, p.name).trim().to_string();
         let mut breadcrumb_parts: Vec<String> = Vec::new();
@@ -5027,7 +5028,11 @@ impl App {
                 k.split_once(':')
                     .map_or_else(|| k.to_string(), |(_, r)| r.to_string())
             };
-            let material = crate::panel::material_name(&part.panel.material);
+            let material = if part.is_null() {
+                crate::i18n::t("null panel")
+            } else {
+                crate::panel::material_name(&part.panel.material).to_string()
+            };
             let edge_summary = part
                 .panel
                 .edges
@@ -5045,6 +5050,17 @@ impl App {
             .id_salt("prop_part")
             .default_open(!self.collapse_part)
             .show(ui, |ui| {
+                let mut null_panel = edit.is_some_and(|e| e.null);
+                if ui
+                    .checkbox(&mut null_panel, crate::i18n::t("null panel"))
+                    .on_hover_text(crate::i18n::t(
+                        "No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line",
+                    ))
+                    .changed()
+                {
+                    cmds.push(("part.set", json!({ "key": part.key, "null": null_panel })));
+                }
+                ui.add_space(2.0);
                 let current_offset = edit.map_or([0.0; 3], |e| e.offset);
                 let mut offset = current_offset;
                 ui.horizontal(|ui| {
@@ -7159,33 +7175,31 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_structural_part_explodes_without_it_and_a_tree_panel_takes_its_contents() {
+    fn deleting_a_structural_part_keeps_the_cabinet_and_a_tree_panel_takes_its_contents() {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
         let id = project.cabinets[0].id;
-        let top = parts.iter().find(|p| p.key == format!("{id}:top")).unwrap();
-        let cmds = delete_cmds(&project, top).unwrap();
-        assert_eq!(cmds[0].0, "cabinet.explode");
-        assert_eq!(cmds[0].1["id"], json!(id));
-        assert_eq!(cmds[0].1["skip"], json!(["top"]));
-        let mut s = Session::new(project.clone());
-        for (cmd, p) in cmds {
-            s.execute(cmd, &p).unwrap();
+        for role in ["top", "bottom", "left-side", "right-side", "plinth"] {
+            let part = parts
+                .iter()
+                .find(|p| p.key == format!("{id}:{role}"))
+                .unwrap_or_else(|| panic!("no {role} part"));
+            let err = delete_cmds(&project, part)
+                .expect_err("a structural cabinet part cannot be deleted on its own");
+            assert!(
+                err.contains(&part.panel.name),
+                "{role}: the message names the part: {err}"
+            );
         }
-        let after = design::build(&s.project).unwrap();
+        assert_eq!(project.cabinets.len(), 1, "the cabinet is still a cabinet");
+        assert!(project.objects.is_empty(), "no block replaces the cabinet");
         assert!(
-            after
+            design::build(&project)
+                .unwrap()
                 .iter()
-                .all(|p| p.panel.name != crate::i18n::t("Top panel")),
-            "the top panel is gone"
+                .any(|p| p.key == format!("{id}:top")),
+            "the top panel is still generated by the cabinet"
         );
-        assert!(
-            after
-                .iter()
-                .any(|p| p.panel.name == crate::i18n::t("Bottom")),
-            "the rest of the parts stay as independent panels"
-        );
-        assert!(s.project.cabinets.is_empty(), "the cabinet became a block");
         let mut s = Session::new(project);
         let pid = s
             .execute("panel.add", &json!({ "material": "Chipboard White 16", "plane": "front", "size": [300.0, 300.0], "position": [1000.0, 0.0, 0.0] }))

@@ -50,9 +50,9 @@ faces the reference by `delta` mm in the part's plane (positive grows, negative 
 `oversize.clear {part, reference}` restores it; the reference part is unchanged. The reference
 `<owner>:front` or `<owner>:back` moves the front or back edge of a part along Z without needing a front or
 back part to exist. Per-part overrides use
-`part.set {key, offset?, material?, edges?}` and `part.clear {key}`: `offset` translates the part in mm,
+`part.set {key, offset?, material?, edges?, null?}` and `part.clear {key}`: `offset` translates the part in mm,
 `material` picks a project board (its thickness reshapes the part across the thickness), and `edges` names
-the banded contour segments with `segments`, `clip` and `allowance`.
+the banded contour segments with `segments`, `clip` and `allowance`. Adding `null: true` to `part.set` turns a generated cabinet part into a null panel: no material, thickness 0, kept as a line and an opening boundary and left out of the cut list, while the cabinet stays a cabinet; free panels use `panel.set {id, null: true}`.
 
 ## Library commands
 
