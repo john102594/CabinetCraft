@@ -3789,6 +3789,385 @@ fn door_added_to_a_method_cabinet_follows_the_method_rules() {
     assert!((after.size[1] - before.size[1]).abs() < 1e-6);
 }
 
+/// Saving a free panel as a profile normalises the contour pivot to the origin and stores it in
+/// the global library; list and remove commands see the same entry.
+#[test]
+fn profile_from_panel_round_trips_in_the_library() {
+    let mut s = Session::new(Project::new("Profiles"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let pid = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "front", "size": [80.0, 40.0], "position": [10.0, 20.0, 0.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let name = "Test profile L";
+    let _ = s.execute("profile.remove", &json!({"name": name}));
+    let saved = s
+        .execute(
+            "profile.add",
+            &json!({"panel": pid, "name": name, "note": "perfil de prueba", "color": [200, 150, 100]}),
+        )
+        .unwrap();
+    let profile = &saved["profile"];
+    assert_eq!(profile["name"], json!(name));
+    assert_eq!(profile["thickness"], json!(18.0));
+    assert_eq!(profile["color"], json!([200, 150, 100]));
+    assert!(profile["material"].as_str().unwrap_or("").contains("Board"));
+    let segs: Vec<crate::contour::Seg> = serde_json::from_value(profile["segs"].clone()).unwrap();
+    let (lo, hi) = crate::contour::bounds(&segs).unwrap();
+    assert!(
+        lo[0].abs() < 1e-9 && lo[1].abs() < 1e-9,
+        "pivot at origin: {lo:?}"
+    );
+    assert!((hi[0] - 80.0).abs() < 1e-9 && (hi[1] - 40.0).abs() < 1e-9);
+
+    let list = s.execute("profile.list", &json!({})).unwrap();
+    assert!(
+        list["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == json!(name)),
+        "the profile is in the library: {list}"
+    );
+    let removed = s.execute("profile.remove", &json!({"name": name})).unwrap();
+    assert!(
+        removed["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != json!(name))
+    );
+}
+
+/// A null free panel has no material and zero thickness, sits as a line at the old bottom face,
+/// still bounds openings for drawers and is left out of the cut list.
+#[test]
+fn null_free_panel_bounds_the_opening_without_a_board() {
+    let mut s = Session::new(Project::new("Null panel"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let pid = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [564.0, 560.0],
+                "position": [18.0, 400.0, 0.0], "cabinet": cid}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let solid = parts.iter().find(|p| p.id == pid).unwrap();
+    assert_eq!(solid.panel.thickness, 18.0);
+    assert_eq!(solid.origin[1], 400.0);
+
+    s.execute("panel.set", &json!({"id": pid, "null": true}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let line = parts.iter().find(|p| p.id == pid).unwrap();
+    assert!(line.is_null());
+    assert_eq!(line.panel.thickness, 0.0);
+    assert!(line.panel.material.is_empty());
+    assert_eq!(line.size[1], 0.0, "zero thickness along Y");
+    assert_eq!(line.origin[1], 400.0, "line at the original bottom face");
+
+    s.execute(
+        "drawers.add",
+        &json!({"at": [300.0, 250.0], "material": "Board", "heights": [0.0], "cabinet": cid}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let drawer = parts
+        .iter()
+        .find(|p| p.kind == Kind::Drawer)
+        .expect("drawers fit into the space closed by the null panel");
+    assert!(drawer.origin[1] + drawer.size[1] <= 400.0 + 1e-6);
+
+    let cut = crate::cut::consolidated(&parts);
+    assert!(
+        cut.iter().all(|g| g.thickness > 0.0),
+        "null panels stay out of the cut list: {cut:?}"
+    );
+    let mesh = crate::mesh::build(&parts, |_| false);
+    let idx = parts.iter().position(|p| p.id == pid).unwrap() as u32;
+    assert!(
+        mesh.lines.iter().any(|(_, _, part)| *part == idx),
+        "the null panel is drawn as a line"
+    );
+    assert!(
+        mesh.vertices.iter().all(|v| v.part != idx),
+        "no solid triangles for the null panel"
+    );
+
+    s.execute("panel.set", &json!({"id": pid, "null": false}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let board = parts.iter().find(|p| p.id == pid).unwrap();
+    assert_eq!(board.panel.thickness, 18.0);
+}
+
+/// A main cabinet panel marked null stays part of the same cabinet: no material, zero thickness
+/// line at its minimum face, out of the cut list, and clearing the flag brings the board back.
+#[test]
+fn null_main_cabinet_panel_keeps_the_cabinet_and_removes_the_board() {
+    let mut s = Session::new(Project::new("Null cabinet panels"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let top = format!("{cid}:top");
+    let left = format!("{cid}:left-side");
+    let before = build(&s.project).unwrap();
+    let top_before = before.iter().find(|p| p.key == top).unwrap().clone();
+    let left_before = before.iter().find(|p| p.key == left).unwrap().clone();
+    let count = before.len();
+
+    s.execute("part.set", &json!({"key": top, "null": true}))
+        .unwrap();
+    s.execute("part.set", &json!({"key": left, "null": true}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    assert_eq!(parts.len(), count, "the cabinet still generates every part");
+    assert_eq!(s.project.cabinets.len(), 1, "the cabinet stays a cabinet");
+    assert!(
+        s.project.objects.is_empty(),
+        "no block replaces the cabinet"
+    );
+
+    let top_null = parts.iter().find(|p| p.key == top).unwrap();
+    assert!(top_null.is_null());
+    assert_eq!(top_null.panel.thickness, 0.0);
+    assert!(top_null.panel.material.is_empty());
+    assert_eq!(top_null.origin, top_before.origin);
+    assert_eq!(top_null.size[0], top_before.size[0]);
+    assert_eq!(top_null.size[1], 0.0, "zero thickness along Y");
+    assert_eq!(top_null.size[2], top_before.size[2]);
+
+    let left_null = parts.iter().find(|p| p.key == left).unwrap();
+    assert!(left_null.is_null());
+    assert_eq!(left_null.origin, left_before.origin);
+    assert_eq!(left_null.size[0], 0.0, "zero thickness along X");
+    assert_eq!(left_null.size[1], left_before.size[1]);
+    assert_eq!(left_null.size[2], left_before.size[2]);
+
+    let cut = crate::cut::consolidated(&parts);
+    assert!(
+        cut.iter().all(|g| g.thickness > 0.0),
+        "null panels stay out of the cut list: {cut:?}"
+    );
+    let mesh = crate::mesh::build(&parts, |_| false);
+    for key in [&top, &left] {
+        let idx = parts.iter().position(|p| p.key == *key).unwrap() as u32;
+        assert!(
+            mesh.lines.iter().any(|(_, _, part)| *part == idx),
+            "{key} is drawn as a line"
+        );
+        assert!(
+            mesh.vertices.iter().all(|v| v.part != idx),
+            "{key} has no solid triangles"
+        );
+    }
+
+    let loaded = Project::load(&s.project.save()).unwrap();
+    let loaded_parts = build(&loaded).unwrap();
+    assert!(
+        loaded_parts
+            .iter()
+            .find(|p| p.key == top)
+            .unwrap()
+            .is_null(),
+        "the null flag survives save and load"
+    );
+
+    s.execute("part.set", &json!({"key": top, "null": false}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let top_back = parts.iter().find(|p| p.key == top).unwrap();
+    assert!(!top_back.is_null());
+    assert_eq!(top_back.panel.thickness, top_before.panel.thickness);
+    assert!(!top_back.panel.material.is_empty());
+    assert!(
+        parts.iter().find(|p| p.key == left).unwrap().is_null(),
+        "the other null panel stays"
+    );
+
+    s.execute("part.set", &json!({"key": left, "null": false}))
+        .unwrap();
+    assert!(
+        s.project.part_edits.is_empty(),
+        "turning null off drops the empty edit"
+    );
+}
+
+/// A dimension in percent stores a ratio of the reference part size along the axis and follows
+/// the reference when it resizes; setting a millimetre offset removes the percentage.
+#[test]
+fn percent_dimension_follows_the_reference_size() {
+    let mut s = Session::new(Project::new("Percent dimensions"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [300.0, 400.0], "position": [50.0, 300.0, 100.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let reference = format!("{cid}:left-side");
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "low", "percent": 25.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] * 0.25;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "25% of the left side: {:?} vs {expected}",
+        p.origin
+    );
+    assert_eq!(s.project.panel_anchors[0].percent, Some(25.0));
+
+    s.execute("cabinet.set", &json!({"id": cid, "height": 1000.0}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] * 0.25;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "a height change keeps 25%: {:?} vs {expected}",
+        p.origin
+    );
+
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "high", "percent": 10.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    let expected = left.origin[1] + left.size[1] - left.size[1] * 0.10;
+    assert!(
+        (p.origin[1] - expected).abs() < 1e-6,
+        "10% below the high edge: {:?} vs {expected}",
+        p.origin
+    );
+
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "low", "reference": reference, "reference_edge": "low", "offset": 123.0}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel_anchors[0].percent, None);
+    let parts = build(&s.project).unwrap();
+    let left = parts.iter().find(|p| p.key == reference).unwrap();
+    let p = parts.iter().find(|p| p.id == panel as u32).unwrap();
+    assert!((p.origin[1] - (left.origin[1] + 123.0)).abs() < 1e-6);
+}
+
+/// Driving dimensions by axis set one panel edge from another part edge, update the distance and
+/// remove the constraint; a new dimension without offset keeps the current position.
+#[test]
+fn driving_dimensions_set_edit_and_remove_a_face() {
+    let mut s = Session::new(Project::new("Dimensions"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let id = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let panel = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [300.0, 400.0],
+                "position": [50.0, 300.0, 100.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let top = format!("{id}:top");
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "high", "reference": top,
+            "reference_edge": "low", "offset": -70.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 712.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "y", "edge": "high", "reference": top,
+            "reference_edge": "low", "offset": -90.0}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!(
+        (p.origin[1] + p.size[1] - 692.0).abs() < 1e-6,
+        "{:?}",
+        p.origin
+    );
+    assert_eq!(s.project.panel_anchors.len(), 1);
+
+    // A new X dimension against the left side without offset keeps the current x.
+    s.execute(
+        "panel.dimension",
+        &json!({"panel": panel, "axis": "x", "edge": "low", "reference": format!("{id}:left-side")}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let p = parts.iter().find(|q| q.id == panel).unwrap();
+    assert!((p.origin[0] - 50.0).abs() < 1e-6, "{:?}", p.origin);
+
+    s.execute(
+        "panel.dimension.remove",
+        &json!({"panel": panel, "axis": "y", "edge": "high"}),
+    )
+    .unwrap();
+    assert_eq!(s.project.panel_anchors.len(), 1);
+    assert_eq!(s.project.panel_anchors[0].axis, 0);
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]

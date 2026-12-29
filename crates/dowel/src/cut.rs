@@ -84,6 +84,9 @@ pub fn consolidated(parts: &[Part]) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     for p in parts {
         let panel = &p.panel;
+        if panel.thickness <= 0.0 {
+            continue;
+        }
         let (length, width) = panel.cut_size();
         if length <= 0.0 || width <= 0.0 {
             continue;

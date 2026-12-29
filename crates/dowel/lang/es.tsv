@@ -1730,3 +1730,67 @@ Request:	Pedido:
 Write what you want to change or ask about this part…	Escribí qué querés cambiar o preguntar sobre esta pieza…
 The block has no panels.	El bloque no tiene paneles.
 Changing the size rescales and moves the panels of the block; board thickness stays.	Cambiar el tamaño reescala y mueve los paneles del bloque; el espesor del tablero se mantiene.
+Profiles…	Perfiles…
+Profiles	Perfiles
+Profile	Perfil
+Save as profile	Guardar como perfil
+Save as profile…	Guardar como perfil…
+Capture this free panel's contour and thickness as a reusable extruded profile	Toma el contorno y el espesor de este panel libre como un perfil extruido reutilizable
+Delete profile	Eliminar perfil
+No profiles saved: select a free panel and use Save as profile…	No hay perfiles guardados: seleccioná un panel libre y usá Guardar como perfil…
+No closed profile contour	El perfil no tiene un contorno cerrado
+Extruded prism preview: drag to rotate. Pivot at the section origin.	Vista previa del prisma extruido: arrastrá para rotar. Pivote en el origen de la sección.
+Extruded prism preview: drag to rotate.	Vista previa del prisma extruido: arrastrá para rotar.
+No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line	Sin tablero: sin material y espesor 0; sigue dividiendo el espacio para estantes, cajones y frentes y se dibuja como una línea
+Driving dimensions	Cotas
+Each dimension keeps one edge of the panel at a distance from an edge of another part	Cada cota mantiene un borde del panel a una distancia de un borde de otra pieza
+No dimensions yet: add one to drive the panel from another part.	Todavía no hay cotas: agregá una para vincular el panel a otra pieza.
+Edge of the panel	Borde de la pieza
+Reference part	Pieza de referencia
+Edge of the reference part	Borde de referencia
+Edge of the reference part: low (left, back or bottom) or high (right, front or top)	Borde de la pieza de referencia: bajo (izquierda, fondo o piso) o alto (derecha, frente o techo)
+Distance	Distancia
+Distance from the reference edge to the panel edge, mm; positive towards +X, +Y or +Z	Distancia desde el borde de referencia hasta el borde de la pieza, mm; positiva hacia +X, +Y o +Z
+Remove this dimension	Quitar esta cota
+Add dimension	Agregar cota
+Add a dimension that keeps the panel where it is	Agrega una cota que conserva la posición actual del panel
+There is no other part to reference the panel to	No hay otra pieza a la cual referenciar el panel
+Every edge of the panel already has a dimension along every axis	Todos los bordes del panel ya tienen una cota en cada eje
+Remove all dimensions	Quitar todas
+Remove every dimension of the panel	Quitar todas las cotas del panel
+“{}” belongs to the cabinet construction: change the manufacturing method or use null panel in its properties; the cabinet always stays a cabinet	“{}” forma parte de la construcción del mueble: cambiá el método de fabricación o usá panel nulo en sus propiedades; el mueble sigue siendo mueble siempre
+“{}” belongs to the corner unit construction: change its parameters or manufacturing method; the corner unit always stays a corner unit	“{}” forma parte de la construcción del mueble esquinero: cambiá sus parámetros o el método de fabricación; el mueble esquinero sigue siendo un mueble esquinero
+sides	laterales
+top and bottom	superior e inferior
+top	arriba
+bottom	abajo
+strip	listón
+lip	labio
+setback	retroceso
+gap	separación
+Rear rail, mm	Listón trasero, mm
+New profile…	Nuevo perfil…
+New profile	Nuevo perfil
+Create a new profile from scratch	Creá un perfil nuevo desde cero
+Click to add points; the outline closes from the last point to the first.	Hacé clic para agregar puntos; el contorno se cierra del último punto al primero.
+Remove last	Quitar último
+View width, mm	Ancho de vista, mm
+At least three points are needed for a closed profile	Se necesitan al menos tres puntos para un perfil cerrado
+Two consecutive points are the same	Dos puntos seguidos son iguales
+Save profile	Guardar perfil
+Points: {}	Puntos: {}
+Section	Sección
+Smart dimension	Cota inteligente
+Click a free panel, then its reference part; one axis at a time.	Hacé clic en un panel libre y luego en la pieza de referencia; un eje a la vez.
+Smart dimension: click a free panel, then its reference part along one axis (mm or %)	Cota inteligente: hacé clic en un panel libre y luego en la pieza de referencia sobre un eje (mm o %)
+Panel to dimension	Panel a acotar
+Click a free panel	Hacé clic en un panel libre
+Click the reference part or point	Hacé clic en la pieza o punto de referencia
+Current	Actual
+Apply dimension	Aplicar cota
+Reset picks	Reiniciar selección
+Remove dimension	Quitar cota
+The panel to dimension must be a free panel or one added into an opening	El panel a acotar debe ser un panel libre o agregado en un hueco
+Pick another part as the reference	Elegí otra pieza como referencia
+The dimension value must be a finite number	El valor de la cota debe ser un número finito
+Could not apply the dimension	No se pudo aplicar la cota

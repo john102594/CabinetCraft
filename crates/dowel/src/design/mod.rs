@@ -26,6 +26,7 @@ pub mod hardware_catalog;
 pub mod methods;
 pub mod motion;
 pub mod mount;
+pub mod profiles;
 pub mod shape;
 pub mod sliding;
 pub mod templates;
@@ -34,6 +35,7 @@ pub use fronts::{DoorStyle, Front, FrontKind, HandleKind, HandlePosition};
 pub use hardware_catalog::{Hardware, Kind as HardwareKind};
 pub use methods::{CarcassRule, DoorRule, DrawerBottom, DrawerRule, Gola, Method, Mount, Priority};
 pub use mount::{Anchor, Cleat, MountKind};
+pub use profiles::Profile;
 pub use sliding::SlidingSystem;
 
 /// Part document extension: one parametric product (cabinet, corner unit, countertop).
@@ -612,6 +614,9 @@ pub struct FreePanel {
     /// Purpose — for coloring on views.
     #[serde(default)]
     pub kind: Kind,
+    /// Null panel: no material, zero thickness; keeps its contour as an opening boundary drawn as a line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
     /// Position relative to the parent; thickness runs along the panel's +Z.
     pub frame: Frame,
 }
@@ -823,6 +828,9 @@ pub struct PartEdit {
     /// Edge banding override for this part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edges: Option<EdgeSet>,
+    /// Null panel: no material and zero thickness, kept as a line and an opening boundary.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
 }
 
 fn is_zero_offset(v: &[f64; 3]) -> bool {
@@ -837,6 +845,7 @@ impl PartEdit {
             && is_zero_offset(&self.offset)
             && self.material.is_none()
             && self.edges.is_none()
+            && !self.null
     }
 }
 
@@ -904,6 +913,13 @@ pub struct PanelAnchor {
     /// Offset added to the reference edge, mm.
     #[serde(default)]
     pub offset: f64,
+    /// Distance as a percentage of the reference part's size along the axis, measured from the
+    /// chosen reference edge towards its opposite edge; when set it overrides offset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
+    /// Explicit smart dimension (drawn in the views); false — automatic opening boundary anchor.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dimension: bool,
 }
 
 /// A guide line across the whole model at `at` mm along `axis` (0 — X, a vertical line in the front view; 1 — Y,
@@ -1574,6 +1590,7 @@ pub fn import(
             holes: src.holes.clone(),
             grooves: src.grooves.clone(),
             kind: guess_kind(src),
+            null: false,
             frame,
         }));
     }
@@ -1646,6 +1663,11 @@ impl Part {
             origin: lo,
             size: std::array::from_fn(|k| hi[k] - lo[k]),
         })
+    }
+
+    /// A null panel has no board: zero thickness, no material; it remains an opening boundary.
+    pub fn is_null(&self) -> bool {
+        self.panel.thickness <= 0.0
     }
 
     /// Sets the stable key of a generated part.
@@ -2076,6 +2098,39 @@ fn apply_oversizes(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String>
     Ok(())
 }
 
+/// Turns generated parts marked null into zero-thickness, material-less lines at their minimum
+/// face: the part stays in the build as an opening boundary without a board.
+fn apply_null_edits(parts: &mut [Part], edits: &[PartEdit]) -> Result<(), String> {
+    for edit in edits.iter().filter(|e| e.null) {
+        let Some(i) = parts.iter().position(|part| part.key == edit.key) else {
+            continue;
+        };
+        let mut panel = parts[i].panel.clone();
+        panel.material.clear();
+        panel.thickness = 0.0;
+        panel.edges.clear();
+        panel.holes.clear();
+        panel.grooves.clear();
+        let axis = (0..3)
+            .find(|&k| panel.frame.is_some_and(|f| f.z[k].abs() > 0.5))
+            .ok_or_else(|| {
+                format!(
+                    "null panel of “{}”: the part is not aligned with the project axes",
+                    edit.key
+                )
+            })?;
+        let mut size = parts[i].size;
+        size[axis] = 0.0;
+        let origin = parts[i].origin;
+        let mut part = Part::placed(parts[i].owner, parts[i].kind, panel, origin, size)
+            .map_err(|e| format!("null panel of “{}”: {e}", edit.key))?;
+        part.id = parts[i].id;
+        part.key = parts[i].key.clone();
+        parts[i] = part;
+    }
+    Ok(())
+}
+
 /// Applies edge anchors: each anchored panel edge follows the referenced part edge plus its offset.
 /// Free panels with both edges of an axis anchored resize; one anchored edge moves the panel keeping
 /// its size. Iterates so an anchor can reference another anchored panel.
@@ -2101,12 +2156,19 @@ fn apply_panel_anchors(parts: &mut [Part], anchors: &[PanelAnchor]) -> Result<()
                 if j == i {
                     continue;
                 }
+                let size = parts[j].size[a.axis];
                 let base = if a.reference_edge {
-                    parts[j].origin[a.axis] + parts[j].size[a.axis]
+                    parts[j].origin[a.axis] + size
                 } else {
                     parts[j].origin[a.axis]
                 };
-                let val = base + a.offset;
+                let val = match a.percent {
+                    Some(pct) => {
+                        let direction = if a.reference_edge { -1.0 } else { 1.0 };
+                        base + direction * pct / 100.0 * size
+                    }
+                    None => base + a.offset,
+                };
                 if a.edge {
                     hi[a.axis] = Some(val);
                 } else {
@@ -2199,6 +2261,7 @@ pub fn build(p: &Project) -> Result<Vec<Part>, String> {
     }
     apply_part_edits(&mut parts, p, &p.part_edits)?;
     apply_oversizes(&mut parts, &p.part_edits)?;
+    apply_null_edits(&mut parts, &p.part_edits)?;
     apply_panel_anchors(&mut parts, &p.panel_anchors)?;
     drill(p, &mut parts)?;
     // Item numbers follow the part order in the project; imported parts keep their own.
@@ -2523,7 +2586,6 @@ fn objects(
                 .map_err(|e| format!("hardware {} “{}”: {e}", f.id, f.name))?,
             Object::Panel(fp) => {
                 let err = |e: String| format!("part {} “{}”: {e}", fp.id, fp.name);
-                let m = p.material(&fp.material).map_err(err)?;
                 fp.frame.check().map_err(err)?;
                 let (lo, hi) =
                     crate::contour::bounds(&fp.segs).ok_or_else(|| err("empty contour".into()))?;
@@ -2532,19 +2594,49 @@ fn objects(
                         "the contour box must start at (0, 0), it starts at {lo:?}"
                     )));
                 }
+                let material = if fp.null {
+                    None
+                } else {
+                    Some(p.material(&fp.material).map_err(err)?)
+                };
+                let mut frame = fp.frame;
+                if fp.null {
+                    // Put the zero-thickness line at the minimum face of the board it replaces.
+                    let old_t = p.material(&fp.material).map_or(0.0, |m| m.thickness);
+                    let k = (0..3)
+                        .max_by(|&a, &b| frame.z[a].abs().total_cmp(&frame.z[b].abs()))
+                        .unwrap_or(2);
+                    if frame.z[k] < -0.5 {
+                        for i in 0..3 {
+                            frame.origin[i] += frame.z[i] * old_t;
+                        }
+                    }
+                }
                 let panel = Panel {
                     name: fp.name.clone(),
                     pos: fp.pos.clone(),
                     designation: fp.designation.clone(),
-                    material: full(&m.name, &m.article),
-                    thickness: m.thickness,
+                    material: material.map_or_else(String::new, |m| full(&m.name, &m.article)),
+                    thickness: material.map_or(0.0, |m| m.thickness),
                     segs: fp.segs.clone(),
                     size: (hi[0], hi[1]),
                     texture: fp.texture,
-                    edges: fp.edges.clone(),
-                    frame: Some(parent.then(&fp.frame)),
-                    holes: fp.holes.clone(),
-                    grooves: fp.grooves.clone(),
+                    edges: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.edges.clone()
+                    },
+                    frame: Some(parent.then(&frame)),
+                    holes: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.holes.clone()
+                    },
+                    grooves: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.grooves.clone()
+                    },
                 };
                 out.push(Part {
                     id: fp.id,

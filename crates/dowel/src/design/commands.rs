@@ -116,6 +116,18 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "the global manufacturing methods (the library of this machine) and the default one for new cabinets",
     ),
     (
+        "profile.list",
+        "{} → {profiles}: reusable extruded profiles from the global library",
+    ),
+    (
+        "profile.add",
+        "{name, panel?: free panel id, note?, color?: [r,g,b]} — capture a free panel contour and thickness as a profile with its pivot at (0, 0), or pass {segs, thickness, material?} directly; replaces a profile with the same name",
+    ),
+    (
+        "profile.remove",
+        "{name} — delete a profile from the global library",
+    ),
+    (
         "method.default",
         "{name | null} — the method new cabinets and corner units use when none is chosen (null clears the mark; without one, a method named “Standard”/“Estándar” is used)",
     ),
@@ -218,7 +230,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "part.set",
-        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?} | null} — per-part overrides; null clears one. clip omitted uses the edge banding's deduct setting",
+        "{key, offset?: [dx, dy, dz], material?: name | null, edges?: {material, segments, clip?} | null, null?: true|false} — per-part overrides (material or edges set to null clears that override; clip omitted uses the edge banding's deduct setting). null marks a generated part as a null panel: no material, thickness 0, kept as a line",
     ),
     (
         "part.clear",
@@ -251,6 +263,14 @@ pub const COMMANDS: &[(&str, &str)] = &[
     (
         "panel.anchor.clear",
         "{panel} — drop the relative anchors of a free panel",
+    ),
+    (
+        "panel.dimension",
+        "{panel, axis: x|y|z, edge?: low|high, reference, reference_edge?: low|high, offset?: mm, percent?: number} — set one driving dimension: the chosen edge of the panel follows that edge of the reference plus the offset; without offset it keeps the current position; percent measures from the chosen reference edge towards its opposite edge as a percentage of the reference part size along the axis and follows it when it resizes; replaces the dimension of the same panel, axis and edge",
+    ),
+    (
+        "panel.dimension.remove",
+        "{panel, axis: x|y|z, edge?: low|high} — remove one driving dimension of a free panel",
     ),
     (
         "panel.edge",
@@ -362,7 +382,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.set",
-        "{id, name?, material?, frame?: {origin, x, y, z}, ...fields} — a panel of the object tree",
+        "{id, name?, material?, frame?: {origin, x, y, z}, null?: true, ...fields} — a panel of the object tree; null makes it a zero-thickness material-less line that still bounds openings",
     ),
     ("panel.remove", "{id}"),
     (
@@ -944,6 +964,44 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 .collect();
             return Ok(json!({ "edges": list }));
         }
+        "profile.list" => {
+            return Ok(json!({ "profiles": super::profiles::load() }));
+        }
+        "profile.add" => {
+            let name = s(p, "name")?;
+            let mut profile = if let Some(pid) = p.get("panel").and_then(Value::as_u64) {
+                let fp = pr
+                    .panel(pid as u32)
+                    .cloned()
+                    .ok_or_else(|| format!("no free panel {pid}"))?;
+                let thickness = pr.material(&fp.material)?.thickness;
+                let mut profile = super::Profile::from_panel(&fp, name, thickness)?;
+                if let Some(note) = p.get("note").and_then(Value::as_str) {
+                    profile.note = note.to_string();
+                }
+                if let Some(color) = p.get("color")
+                    && !color.is_null()
+                {
+                    profile.color = Some(
+                        serde_json::from_value(color.clone()).map_err(|e| format!("color: {e}"))?,
+                    );
+                }
+                profile
+            } else {
+                let mut profile: super::Profile =
+                    serde_json::from_value(p.clone()).map_err(|e| format!("profile: {e}"))?;
+                profile.name = name.to_string();
+                profile
+            };
+            profile.normalise()?;
+            let list = super::profiles::upsert(profile.clone())?;
+            return Ok(json!({ "profile": profile, "profiles": list }));
+        }
+        "profile.remove" => {
+            let name = s(p, "name")?;
+            let list = super::profiles::remove(name)?;
+            return Ok(json!({ "profiles": list }));
+        }
         "method.list" => {
             return Ok(json!({
                 "methods": methods::load(),
@@ -1451,9 +1509,8 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
         }
         "part.set" => {
             let key = s(p, "key")?.to_string();
-            let keys: std::collections::BTreeSet<String> =
-                build(pr)?.into_iter().map(|part| part.key).collect();
-            if !keys.contains(&key) {
+            let built = build(pr)?;
+            if !built.iter().any(|part| part.key == key) {
                 return Err(format!("no part “{key}”"));
             }
             // Parse and validate before taking the mutable borrow of the stored edit.
@@ -1492,6 +1549,18 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                 }
                 None => None,
             };
+            let null_panel = match p.get("null") {
+                None => None,
+                Some(v) if v.is_boolean() => Some(v.as_bool().unwrap_or(false)),
+                Some(Value::Null) => Some(false),
+                Some(_) => return Err("“null” must be true or false".into()),
+            };
+            if null_panel.is_some()
+                && let Some(part) = built.iter().find(|part| part.key == key)
+                && part.id != 0
+            {
+                return Err("null: free panels use panel.set with null".into());
+            }
             let i = match pr.part_edits.iter().position(|e| e.key == key) {
                 Some(i) => i,
                 None => {
@@ -1511,6 +1580,9 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
             }
             if let Some(e) = edges {
                 edit.edges = e;
+            }
+            if let Some(n) = null_panel {
+                edit.null = n;
             }
             pr.part_edits.retain(|e| !e.is_empty());
         }
@@ -1711,12 +1783,118 @@ fn apply(pr: &mut Project, cmd: &str, p: &Value) -> Result<Value, String> {
                     reference: reference.clone(),
                     reference_edge,
                     offset: offset[axis],
+                    percent: None,
+                    dimension: false,
                 });
             }
         }
         "panel.anchor.clear" => {
             let panel = idx(p, "panel")? as u32;
             pr.panel_anchors.retain(|a| a.panel != panel);
+        }
+        "panel.dimension" => {
+            let panel = idx(p, "panel")? as u32;
+            let axis = match p.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("y") => 1,
+                Some("z") => 2,
+                _ => return Err("axis: x, y or z".into()),
+            };
+            let edge = match p.get("edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            let reference = s(p, "reference")?.to_string();
+            let reference_edge = match p.get("reference_edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("reference_edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            let built = build(pr)?;
+            let me = built
+                .iter()
+                .find(|q| q.id == panel && q.id != 0)
+                .ok_or_else(|| format!("no panel {panel}"))?;
+            let target = built
+                .iter()
+                .find(|q| q.key == reference)
+                .ok_or_else(|| format!("no part “{reference}”"))?;
+            if target.id == panel {
+                return Err("a panel cannot take its dimension from itself".into());
+            }
+            let percent = match p.get("percent") {
+                None | Some(Value::Null) => None,
+                Some(v) => {
+                    let pct = v.as_f64().ok_or("percent: a number is required")?;
+                    if !pct.is_finite() {
+                        return Err("percent must be a finite number".into());
+                    }
+                    Some(pct)
+                }
+            };
+            let offset = match p.get("offset") {
+                None | Some(Value::Null) => {
+                    if let Some(pct) = percent {
+                        let size = target.size[axis];
+                        let direction = if reference_edge { -1.0 } else { 1.0 };
+                        direction * pct / 100.0 * size
+                    } else {
+                        let base = if reference_edge {
+                            target.origin[axis] + target.size[axis]
+                        } else {
+                            target.origin[axis]
+                        };
+                        let own = if edge {
+                            me.origin[axis] + me.size[axis]
+                        } else {
+                            me.origin[axis]
+                        };
+                        own - base
+                    }
+                }
+                Some(v) => {
+                    let d = v.as_f64().ok_or("offset: a number in mm is required")?;
+                    if !d.is_finite() {
+                        return Err("offset must be a finite number".into());
+                    }
+                    d
+                }
+            };
+            pr.panel_anchors
+                .retain(|a| !(a.panel == panel && a.axis == axis && a.edge == edge));
+            pr.panel_anchors.push(super::PanelAnchor {
+                panel,
+                axis,
+                edge,
+                reference,
+                reference_edge,
+                offset,
+                percent,
+                dimension: true,
+            });
+        }
+        "panel.dimension.remove" => {
+            let panel = idx(p, "panel")? as u32;
+            let axis = match p.get("axis").and_then(Value::as_str) {
+                Some("x") => 0,
+                Some("y") => 1,
+                Some("z") => 2,
+                _ => return Err("axis: x, y or z".into()),
+            };
+            let edge = match p.get("edge").and_then(Value::as_str) {
+                None | Some("low") => false,
+                Some("high") => true,
+                Some(other) => {
+                    return Err(format!("edge: “low” or “high”, not “{other}”"));
+                }
+            };
+            pr.panel_anchors
+                .retain(|a| !(a.panel == panel && a.axis == axis && a.edge == edge));
         }
         "panel.remove" | "block.remove" => {
             let id = idx(p, "id")? as u32;
@@ -1794,6 +1972,7 @@ fn explode(pr: &mut Project, id: u32, skip: &[String]) -> Result<Value, String> 
             holes: part.panel.holes,
             grooves: part.panel.grooves,
             kind: part.kind,
+            null: false,
             frame: part.panel.frame.ok_or("a part without a position")?,
         }));
     }
@@ -2367,6 +2546,9 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         /// from the cabinet's bottom-left-back corner. Excludes block.
         #[serde(default)]
         cabinet: Option<u32>,
+        /// Null panel: zero thickness, no material, drawn as a line.
+        #[serde(default)]
+        null: bool,
     }
     let a: Args = serde_json::from_value(p.clone()).map_err(|e| format!("panel: {e}"))?;
     let [sx, sy] = a.size;
@@ -2405,6 +2587,7 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         holes: Vec::new(),
         grooves: Vec::new(),
         kind: a.kind,
+        null: a.null,
         frame,
     };
     if let Some(cid) = a.cabinet {

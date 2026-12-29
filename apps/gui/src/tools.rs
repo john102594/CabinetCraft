@@ -40,6 +40,7 @@ enum Pick {
     Analyze,
     Script,
     Ruler,
+    Dimension,
 }
 
 /// Horizontal tool-bar button: compact icon with tooltip and active state.
@@ -224,6 +225,15 @@ impl App {
                     ) {
                         pick = Some(Pick::Ruler);
                     }
+                    if bar_button(
+                        ui,
+                        editable,
+                        Icon::Dimension,
+                        "Smart dimension: click a free panel, then its reference part along one axis (mm or %)",
+                        self.dimension.is_some(),
+                    ) {
+                        pick = Some(Pick::Dimension);
+                    }
                 });
                 match pick {
                     Some(Pick::Fill(plane)) => self.toggle_fill(plane),
@@ -232,17 +242,21 @@ impl App {
                         self.fastening = false;
                         self.ruler = None;
                         self.guiding = None;
+                        self.dimension = None;
                         self.modify = (self.modify != Some(m)).then_some(m);
                     }
                     Some(Pick::Menu(a)) => self.menu_apply(a),
                     Some(Pick::Library) => self.show_pane(Pane::Library),
                     Some(Pick::Fasteners) => {
-                        (self.fill, self.modify, self.ruler, self.guiding) = (None, None, None, None);
+                        (self.fill, self.modify, self.ruler, self.guiding) =
+                            (None, None, None, None);
+                        self.dimension = None;
                         self.fastening = !self.fastening;
                     }
                     Some(Pick::Analyze) => self.analyze(),
                     Some(Pick::Script) => self.pick_script(),
                     Some(Pick::Ruler) => self.toggle_ruler(),
+                    Some(Pick::Dimension) => self.toggle_dimension(),
                     None => {}
                 }
             });
@@ -250,7 +264,7 @@ impl App {
 
     /// Whether the active tool has a configuration panel of its own.
     pub(crate) fn tool_config_active(&self) -> bool {
-        self.fill.is_some() || self.modify.is_some() || self.fastening
+        self.fill.is_some() || self.modify.is_some() || self.fastening || self.dimension.is_some()
     }
 
     /// Body of the left-sidebar configuration panel for the active tool.
@@ -261,12 +275,15 @@ impl App {
             self.modify_params(ui);
         } else if self.fastening {
             self.fastener_params(ui);
+        } else if self.dimension.is_some() {
+            self.dimension_ui(ui);
         }
     }
 
     /// The ruler on or off; the other tools step aside.
     pub(crate) fn toggle_ruler(&mut self) {
         (self.fill, self.modify, self.fastening, self.guiding) = (None, None, false, None);
+        self.dimension = None;
         self.ruler = if self.ruler.is_some() {
             None
         } else {
@@ -277,6 +294,7 @@ impl App {
     /// The guide line tool on or off (in the front view, where it is clicked); the other tools step aside.
     pub(crate) fn toggle_guides(&mut self) {
         (self.fill, self.modify, self.fastening, self.ruler) = (None, None, false, None);
+        self.dimension = None;
         self.guiding = if self.guiding.is_some() || self.session.is_none() {
             None
         } else {
@@ -413,6 +431,7 @@ impl App {
         self.fastening = false;
         self.ruler = None;
         self.guiding = None;
+        self.dimension = None;
         if self.fill.as_ref().is_some_and(|f| f.plane == plane) {
             self.fill = None;
             return;
@@ -608,6 +627,7 @@ impl App {
         design::methods::fill_default(cmd, &mut args);
         self.fill = None;
         self.modify = None;
+        self.dimension = None;
         // A cabinet is set up in the "New cabinet" window first.
         if matches!(kind, "cabinet" | "wall") {
             self.new_cabinet = Some(NewCabinet { args, shelves: 1 });

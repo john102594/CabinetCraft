@@ -13,6 +13,7 @@ mod blood_ui;
 mod catalog;
 mod chrome;
 mod connect;
+mod dimension;
 mod docs;
 mod draw_doc;
 mod editors;
@@ -25,6 +26,7 @@ mod library;
 mod live;
 mod markdown;
 mod new_doc;
+mod profiles;
 mod project;
 mod render_doc;
 mod render_preview;
@@ -1418,10 +1420,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "drawers": drawers, "drawer_ids": drawer_ids }),
             )]);
         }
-        return Ok(vec![(
-            "cabinet.explode",
-            json!({ "id": id, "skip": [role] }),
-        )]);
+        return Err(crate::i18n::t(format!(
+            "“{}” belongs to the cabinet construction: change the manufacturing method or use null panel in its properties; the cabinet always stays a cabinet",
+            part.panel.name
+        )));
     }
     if let Some(c) = project.corners.iter().find(|c| c.id == id) {
         if matches!(role, "back-x" | "back-z") {
@@ -1444,10 +1446,10 @@ fn delete_cmds(project: &Project, part: &Part) -> Result<Vec<(&'static str, Valu
                 json!({ "id": id, "shelves": shelves, "shelf_ids": shelf_ids }),
             )]);
         }
-        return Ok(vec![(
-            "corner.explode",
-            json!({ "id": id, "skip": [role] }),
-        )]);
+        return Err(crate::i18n::t(format!(
+            "“{}” belongs to the corner unit construction: change its parameters or manufacturing method; the corner unit always stays a corner unit",
+            part.panel.name
+        )));
     }
     if project.countertops.iter().any(|c| c.id == id) {
         return Ok(vec![("countertop.remove", json!({ "id": id }))]);
@@ -1516,6 +1518,8 @@ struct App {
     new_panel: (&'static str, f64, f64),
     /// "Panel into opening" mode in the front view: plane, material, gaps.
     fill: Option<FillTool>,
+    /// Smart dimension tool: pick a free panel, then a reference part along one axis, in mm or %.
+    dimension: Option<dimension::Tool>,
     /// All open projects; the active slot (`active`) holds a placeholder, the active one itself lives in the window fields.
     docs: Vec<docs::Doc>,
     active: usize,
@@ -1581,6 +1585,8 @@ struct App {
     library: Library,
     /// "Model analysis": problems found (the window is open while Some).
     problems: Option<Vec<design::analysis::Problem>>,
+    /// Reusable profile library dialogs (save as profile, browse profiles).
+    profiles_ui: profiles::State,
     /// The running Bazis script and its windows.
     script: Option<ScriptWin>,
     /// Texture folder (like "File paths → Textures" in Bazis).
@@ -1817,6 +1823,7 @@ impl Default for App {
             library: Library::new(settings.library_dirs.clone()),
             script: None,
             problems: None,
+            profiles_ui: profiles::State::default(),
             furniture_sel: None,
             object_sel: None,
             menu_point: None,
@@ -1846,6 +1853,7 @@ impl Default for App {
             guide_drag: None,
             guide_place: None,
             new_cabinet: None,
+            dimension: None,
             open: (false, 0.0),
             open_cache: None,
             views: [
@@ -2272,9 +2280,34 @@ impl App {
             {
                 p.set_extension(design::PART_EXT);
             }
+            if ask
+                && let Some(stem) = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            {
+                self.adopt_document_name(stem);
+            }
             if let Err(e) = self.save_to(p.clone()) {
                 self.error = Some(e);
             }
+        }
+    }
+
+    /// When a part is saved with a new file name, default placeholder document and single-cabinet
+    /// names follow that name instead of keeping Cabinet 600.
+    fn adopt_document_name(&mut self, stem: &str) {
+        let Some(s) = &mut self.session else { return };
+        let old = s.project.name.clone();
+        let project_default = new_doc::is_placeholder_name(&old);
+        if project_default {
+            s.project.name = stem.to_string();
+        }
+        if s.project.cabinets.len() == 1
+            && (project_default || new_doc::is_placeholder_name(&s.project.cabinets[0].name))
+        {
+            s.project.cabinets[0].name = stem.to_string();
         }
     }
 
@@ -3235,6 +3268,7 @@ impl eframe::App for App {
                 || self.fastening
                 || self.ruler.is_some()
                 || self.guiding.is_some()
+                || self.dimension.is_some()
             {
                 (
                     self.fill,
@@ -3244,6 +3278,7 @@ impl eframe::App for App {
                     self.guiding,
                     self.guide_drag,
                 ) = (None, None, false, None, None, None);
+                self.dimension = None;
             } else {
                 self.menu_apply(MenuAct::Deselect);
             }
@@ -3492,6 +3527,7 @@ impl eframe::App for App {
                 })
                 .collect()
         });
+        let constraint_dims = self.dimension_overlays();
         for v in std::iter::once(&mut self.viewport).chain(self.views.iter_mut()) {
             v.grid = viewport::Grid {
                 on: g.on,
@@ -3504,6 +3540,8 @@ impl eframe::App for App {
             v.placing = self.guide_place.clone();
             v.fill = fill.clone();
             v.dims = dims.clone();
+            v.dim_pick = self.dimension.is_some();
+            v.constraint_dims = constraint_dims.clone();
         }
         self.update_opening(&ctx);
         self.help_windows(&ctx);
@@ -3547,6 +3585,10 @@ impl eframe::App for App {
         self.methods_window(&ctx);
         self.method_update_window(&ctx);
         self.catalog_windows(&ctx);
+        let profile_cmds = self.profiles_ui.windows(&ctx);
+        for (cmd, value) in profile_cmds {
+            self.exec(cmd, value);
+        }
         self.hardware_ui.window(&ctx);
         self.render_settings_window(&ctx);
         self.aux_close_window(&ctx);
@@ -5066,6 +5108,7 @@ impl App {
                 || e.material.is_some()
                 || e.edges.is_some()
                 || !e.oversize.is_empty()
+                || e.null
         });
         let title = format!("{} {}", p.pos, p.name).trim().to_string();
         let mut breadcrumb_parts: Vec<String> = Vec::new();
@@ -5205,7 +5248,11 @@ impl App {
                 k.split_once(':')
                     .map_or_else(|| k.to_string(), |(_, r)| r.to_string())
             };
-            let material = crate::panel::material_name(&part.panel.material);
+            let material = if part.is_null() {
+                crate::i18n::t("null panel")
+            } else {
+                crate::panel::material_name(&part.panel.material).to_string()
+            };
             let edge_summary = part
                 .panel
                 .edges
@@ -5223,6 +5270,17 @@ impl App {
             .id_salt("prop_part")
             .default_open(!self.collapse_part)
             .show(ui, |ui| {
+                let mut null_panel = edit.is_some_and(|e| e.null);
+                if ui
+                    .checkbox(&mut null_panel, crate::i18n::t("null panel"))
+                    .on_hover_text(crate::i18n::t(
+                        "No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line",
+                    ))
+                    .changed()
+                {
+                    cmds.push(("part.set", json!({ "key": part.key, "null": null_panel })));
+                }
+                ui.add_space(2.0);
                 let current_offset = edit.map_or([0.0; 3], |e| e.offset);
                 let mut offset = current_offset;
                 ui.horizontal(|ui| {
@@ -5574,16 +5632,6 @@ impl App {
                 num(p.size.1),
                 num(p.thickness)
             );
-            let references: Vec<(String, String)> = parts
-                .iter()
-                .filter(|q| q.id != fp.id && (q.owner == part.owner || !nested_panel))
-                .map(|q| {
-                    let name = format!("{} {}", q.panel.pos, q.panel.name)
-                        .trim()
-                        .to_string();
-                    (q.key.clone(), name)
-                })
-                .collect();
             let free_refs = front_oversize_refs(Some(&project), parts, &part);
             let free_labels: Vec<(String, String)> = parts
                 .iter()
@@ -5621,11 +5669,20 @@ impl App {
                             (p.size.0, p.size.1, p.thickness),
                             nested_panel,
                             box_position,
-                            &references,
                             &mut cmds,
                         )
                     });
                 });
+            if ui
+                .button(crate::i18n::t("Save as profile…"))
+                .on_hover_text(crate::i18n::t(
+                    "Capture this free panel's contour and thickness as a reusable extruded profile",
+                ))
+                .clicked()
+            {
+                self.profiles_ui.open_save(fp, &project);
+            }
+            ui.add_space(4.0);
             if !free_refs.is_empty() || free_edit.is_some_and(|e| !e.oversize.is_empty()) {
                 let explicit = free_edit.is_some_and(|e| !e.oversize.is_empty());
                 let title = if explicit {
@@ -6442,6 +6499,7 @@ impl App {
                     self.menu_pick(hit);
                 }
                 viewport::Click::Point(p) => self.ruler_point(p, false),
+                viewport::Click::DimPick(part, point) => self.dimension_pick(part, point),
                 viewport::Click::Frame(found, add) => {
                     // Ctrl+Shift adds to the selection, Shift alone replaces it.
                     let Ok(parts) = &self.parts else { continue };
@@ -6503,7 +6561,8 @@ impl App {
                 viewport::Click::ToolCancel => {
                     self.menu_point = None;
                     (self.guiding, self.guide_drag, self.guide_place, self.fill) =
-                        (None, None, None, None)
+                        (None, None, None, None);
+                    self.dimension = None;
                 }
                 viewport::Click::Fill(at) => self.fill_at(at),
                 viewport::Click::None => {}
@@ -7480,33 +7539,31 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_structural_part_explodes_without_it_and_a_tree_panel_takes_its_contents() {
+    fn deleting_a_structural_part_keeps_the_cabinet_and_a_tree_panel_takes_its_contents() {
         let project = wardrobe_project();
         let parts = design::build(&project).unwrap();
         let id = project.cabinets[0].id;
-        let top = parts.iter().find(|p| p.key == format!("{id}:top")).unwrap();
-        let cmds = delete_cmds(&project, top).unwrap();
-        assert_eq!(cmds[0].0, "cabinet.explode");
-        assert_eq!(cmds[0].1["id"], json!(id));
-        assert_eq!(cmds[0].1["skip"], json!(["top"]));
-        let mut s = Session::new(project.clone());
-        for (cmd, p) in cmds {
-            s.execute(cmd, &p).unwrap();
+        for role in ["top", "bottom", "left-side", "right-side", "plinth"] {
+            let part = parts
+                .iter()
+                .find(|p| p.key == format!("{id}:{role}"))
+                .unwrap_or_else(|| panic!("no {role} part"));
+            let err = delete_cmds(&project, part)
+                .expect_err("a structural cabinet part cannot be deleted on its own");
+            assert!(
+                err.contains(&part.panel.name),
+                "{role}: the message names the part: {err}"
+            );
         }
-        let after = design::build(&s.project).unwrap();
+        assert_eq!(project.cabinets.len(), 1, "the cabinet is still a cabinet");
+        assert!(project.objects.is_empty(), "no block replaces the cabinet");
         assert!(
-            after
+            design::build(&project)
+                .unwrap()
                 .iter()
-                .all(|p| p.panel.name != crate::i18n::t("Top panel")),
-            "the top panel is gone"
+                .any(|p| p.key == format!("{id}:top")),
+            "the top panel is still generated by the cabinet"
         );
-        assert!(
-            after
-                .iter()
-                .any(|p| p.panel.name == crate::i18n::t("Bottom")),
-            "the rest of the parts stay as independent panels"
-        );
-        assert!(s.project.cabinets.is_empty(), "the cabinet became a block");
         let mut s = Session::new(project);
         let pid = s
             .execute("panel.add", &json!({ "material": "Chipboard White 16", "plane": "front", "size": [300.0, 300.0], "position": [1000.0, 0.0, 0.0] }))

@@ -296,6 +296,24 @@ mod tests {
         }
     }
 
+    /// The manufacturing-method editor labels shown in the window read Spanish in the Spanish UI.
+    #[test]
+    fn method_editor_labels_are_translated_in_spanish() {
+        for (en, expected) in [
+            ("sides", "laterales"),
+            ("top and bottom", "superior e inferior"),
+            ("top", "arriba"),
+            ("bottom", "abajo"),
+            ("strip", "listón"),
+            ("lip", "labio"),
+            ("setback", "retroceso"),
+            ("gap", "separación"),
+            ("Rear rail, mm", "Listón trasero, mm"),
+        ] {
+            assert_eq!(es(en), expected, "{en}");
+        }
+    }
+
     #[test]
     fn template_matching() {
         assert_eq!(fill(&["Delete (", ")"], "Delete (12)"), Some(vec!["12"]));
