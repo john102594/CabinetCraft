@@ -181,43 +181,12 @@ impl Default for Options {
 /// drawers slide out by `open_drawers` (0 — closed, 1 — fully open). The project itself is not
 /// changed; a part that cannot be moved (no frame) stays closed.
 pub fn apply_opening(parts: &mut [Part], project: &Project, open_doors: f32, open_drawers: f32) {
-    let open_doors = f64::from(open_doors).clamp(0.0, 1.0);
-    let open_drawers = f64::from(open_drawers).clamp(0.0, 1.0);
-    if open_doors <= 0.0 && open_drawers <= 0.0 {
-        return;
-    }
-    // The same hinge models the GUI viewport uses tell a door which edge it turns about.
-    let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
-    let hinges: Vec<[f64; 3]> = design::furniture(project)
-        .into_iter()
-        .filter(|(furniture, _)| furniture.kind == hinge)
-        .map(|(_, frame)| frame.origin)
-        .collect();
-    let motions = motion::motions(parts, &hinges);
-    for (part, m) in parts.iter_mut().zip(motions) {
-        let Some(m) = m else { continue };
-        let fraction = match m {
-            Motion::Swing { .. } => open_doors,
-            Motion::Slide { .. } => open_drawers,
-        };
-        if fraction <= 0.0 {
-            continue;
-        }
-        let Some(frame) = part.panel.frame else {
-            continue;
-        };
-        // Turning the whole panel frame moves every vertex and normal the mesh builds from it.
-        part.panel.frame = Some(Frame {
-            origin: motion::moved(m, fraction, frame.origin),
-            x: motion::turned(m, fraction, frame.x),
-            y: motion::turned(m, fraction, frame.y),
-            z: motion::turned(m, fraction, frame.z),
-        });
-        if let Some((lo, hi)) = part.panel.bounds() {
-            part.origin = lo;
-            part.size = std::array::from_fn(|k| hi[k] - lo[k]);
-        }
-    }
+    motion::apply_opening(
+        parts,
+        project,
+        f64::from(open_doors),
+        f64::from(open_drawers),
+    );
 }
 
 /// What was rendered, for logs and tests.
