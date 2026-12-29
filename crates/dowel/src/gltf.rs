@@ -67,6 +67,9 @@ pub fn build(scene: &Scene) -> Result<(Value, Vec<u8>), String> {
                         b.roots.push(idx);
                     }
                 }
+                if let Some(idx) = b.hardware_node(node) {
+                    b.roots.push(idx);
+                }
             }
             NodeKind::Room => {
                 let mut children = Vec::new();
@@ -195,6 +198,8 @@ struct Builder {
     images: Vec<Value>,
     samplers: Vec<Value>,
     texture_cache: BTreeMap<String, usize>,
+    component_materials: BTreeMap<(String, usize), usize>,
+    component_textures: BTreeMap<(String, usize), usize>,
     meshes: Vec<Value>,
     nodes: Vec<Value>,
     roots: Vec<usize>,
@@ -220,6 +225,8 @@ impl Builder {
             images: Vec::new(),
             samplers: Vec::new(),
             texture_cache: BTreeMap::new(),
+            component_materials: BTreeMap::new(),
+            component_textures: BTreeMap::new(),
             meshes: Vec::new(),
             nodes: Vec::new(),
             roots: Vec::new(),
@@ -368,10 +375,67 @@ impl Builder {
     }
 
     fn hardware_node(&mut self, node: &scene_export::Node) -> Option<usize> {
+        let mut primitives: Vec<Value> = Vec::new();
         let mut positions: Vec<[f32; 3]> = Vec::new();
         let mut normals: Vec<[f32; 3]> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         for (f, frame) in &node.hardware {
+            if !f.source.is_empty()
+                && let Ok(info) = crate::library::read(Path::new(&f.source))
+                && let Some(model) = &info.model
+            {
+                for primitive in &model.primitives {
+                    if primitive.indices.len() < 3 {
+                        continue;
+                    }
+                    let material = primitive.material.and_then(|index| {
+                        model.materials.get(index).map(|material| {
+                            self.component_material(&f.source, index, material, &model.textures)
+                        })
+                    });
+                    let positions: Vec<[f32; 3]> = primitive
+                        .positions
+                        .iter()
+                        .map(|p| {
+                            let w = frame.apply(p.map(f64::from));
+                            [
+                                (w[0] / 1000.0) as f32,
+                                (w[1] / 1000.0) as f32,
+                                (w[2] / 1000.0) as f32,
+                            ]
+                        })
+                        .collect();
+                    let mut normals: Vec<[f32; 3]> = primitive
+                        .normals
+                        .iter()
+                        .map(|n| {
+                            let w = frame.dir(n.map(f64::from));
+                            let len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+                            if len < 1e-12 {
+                                [0.0, 1.0, 0.0]
+                            } else {
+                                [
+                                    (w[0] / len) as f32,
+                                    (w[1] / len) as f32,
+                                    (w[2] / len) as f32,
+                                ]
+                            }
+                        })
+                        .collect();
+                    while normals.len() < positions.len() {
+                        normals.push([0.0, 1.0, 0.0]);
+                    }
+                    let uvs = (!primitive.uvs.is_empty()).then_some(primitive.uvs.as_slice());
+                    primitives.push(self.add_primitive(
+                        &positions,
+                        &normals,
+                        uvs,
+                        &primitive.indices,
+                        material,
+                    ));
+                }
+                continue;
+            }
             let Some(mesh) = hardware_mesh(f) else {
                 continue;
             };
@@ -404,18 +468,17 @@ impl Builder {
                 indices.extend_from_slice(&[base, base + 1, base + 2]);
             }
         }
-        if indices.is_empty() {
-            return None;
+        if !indices.is_empty() {
+            let material = self.hardware_material();
+            primitives.push(self.add_primitive(
+                &positions,
+                &normals,
+                None,
+                &indices,
+                Some(material),
+            ));
         }
-        let material = self.hardware_material();
-        let mesh_index = self.add_mesh(
-            "Hardware",
-            &positions,
-            &normals,
-            None,
-            &indices,
-            Some(material),
-        );
+        let mesh_index = self.add_mesh_primitives("Hardware", primitives)?;
         let idx = self.nodes.len();
         self.nodes.push(json!({
             "name": "Hardware",
@@ -423,6 +486,99 @@ impl Builder {
             "extras": {"cabinetcraft": {"kind": "hardware"}}
         }));
         Some(idx)
+    }
+
+    /// Registers a component model material, embedding its base colour, metallic/roughness and
+    /// normal textures into the GLB (deduplicated by source path and texture index).
+    fn component_material(
+        &mut self,
+        source: &str,
+        index: usize,
+        material: &crate::model3d::Material,
+        textures: &[crate::model3d::Texture],
+    ) -> usize {
+        let key = (source.to_string(), index);
+        if let Some(&material_index) = self.component_materials.get(&key) {
+            return material_index;
+        }
+        let [r, g, b, a] = material.base_color;
+        let mut pbr = json!({
+            "baseColorFactor": [round6(r), round6(g), round6(b), round6(a)],
+            "metallicFactor": round6(material.metallic),
+            "roughnessFactor": round6(material.roughness),
+        });
+        if let Some(texture_index) = material.base_color_texture
+            && let Some(texture) = textures.get(texture_index)
+        {
+            let index = self.component_texture(source, texture_index, texture);
+            pbr["baseColorTexture"] = json!({"index": index});
+        }
+        if let Some(texture_index) = material.metallic_roughness_texture
+            && let Some(texture) = textures.get(texture_index)
+        {
+            let index = self.component_texture(source, texture_index, texture);
+            pbr["metallicRoughnessTexture"] = json!({"index": index});
+        }
+        let mut value = json!({
+            "name": clean(&material.name),
+            "pbrMetallicRoughness": pbr,
+            "doubleSided": material.double_sided,
+            "extras": {"cabinetcraft": {
+                "component_material": material.name,
+                "source": clean(source)
+            }}
+        });
+        if let Some(texture_index) = material.normal_texture
+            && let Some(texture) = textures.get(texture_index)
+        {
+            let index = self.component_texture(source, texture_index, texture);
+            value["normalTexture"] = json!({"index": index});
+        }
+        match material.alpha_mode {
+            crate::model3d::AlphaMode::Blend => {
+                value["alphaMode"] = json!("BLEND");
+            }
+            crate::model3d::AlphaMode::Mask => {
+                value["alphaMode"] = json!("MASK");
+                value["alphaCutoff"] = json!(round6(material.alpha_cutoff));
+            }
+            crate::model3d::AlphaMode::Opaque => {}
+        }
+        let material_index = self.materials.len();
+        self.materials.push(value);
+        self.component_materials.insert(key, material_index);
+        material_index
+    }
+
+    fn component_texture(
+        &mut self,
+        source: &str,
+        index: usize,
+        texture: &crate::model3d::Texture,
+    ) -> usize {
+        let key = (source.to_string(), index);
+        if let Some(&texture_index) = self.component_textures.get(&key) {
+            return texture_index;
+        }
+        let view = self.add_view(texture.bytes.as_slice(), None);
+        let image = self.images.len();
+        self.images.push(json!({
+            "bufferView": view,
+            "mimeType": texture.mime,
+            "name": clean(&texture.name)
+        }));
+        if self.samplers.is_empty() {
+            self.samplers.push(json!({
+                "magFilter": FILTER_LINEAR,
+                "minFilter": FILTER_LINEAR_MIPMAP_LINEAR,
+                "wrapS": WRAP_REPEAT,
+                "wrapT": WRAP_REPEAT
+            }));
+        }
+        let texture_index = self.textures.len();
+        self.textures.push(json!({"sampler": 0, "source": image}));
+        self.component_textures.insert(key, texture_index);
+        texture_index
     }
 
     fn hardware_material(&mut self) -> usize {
@@ -454,6 +610,29 @@ impl Builder {
         indices: &[u32],
         material: Option<usize>,
     ) -> usize {
+        let primitive = self.add_primitive(positions, normals, uvs, indices, material);
+        self.add_mesh_primitives(name, vec![primitive])
+            .expect("one primitive")
+    }
+
+    fn add_mesh_primitives(&mut self, name: &str, primitives: Vec<Value>) -> Option<usize> {
+        if primitives.is_empty() {
+            return None;
+        }
+        let idx = self.meshes.len();
+        self.meshes
+            .push(json!({"name": clean(name), "primitives": primitives}));
+        Some(idx)
+    }
+
+    fn add_primitive(
+        &mut self,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: Option<&[[f32; 2]]>,
+        indices: &[u32],
+        material: Option<usize>,
+    ) -> Value {
         let pos_view = self.add_view(&vec3_bytes(positions), Some(TARGET_ARRAY_BUFFER));
         let mut lo = [f64::MAX; 3];
         let mut hi = [f64::MIN; 3];
@@ -484,10 +663,7 @@ impl Builder {
         if let Some(m) = material {
             primitive["material"] = json!(m);
         }
-        let idx = self.meshes.len();
-        self.meshes
-            .push(json!({"name": clean(name), "primitives": [primitive]}));
-        idx
+        primitive
     }
 
     fn add_view(&mut self, data: &[u8], target: Option<u32>) -> usize {

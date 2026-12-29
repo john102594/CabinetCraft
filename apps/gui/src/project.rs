@@ -58,6 +58,12 @@ const PLAN_FALLBACK_HEIGHT: f32 = 480.0;
 /// Box of one part in the wireframe preview: minimum and maximum corners, mm.
 type WireBox = ([f64; 3], [f64; 3]);
 
+#[derive(Clone, Default)]
+struct FurnitureAsset {
+    mesh: std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>,
+    model: Option<std::sync::Arc<cabinetcraft_core::model3d::Model>>,
+}
+
 struct PlanItem {
     id: u32,
     lo: [f64; 2],
@@ -272,8 +278,8 @@ pub struct State {
     /// Why the wireframe preview could not be built.
     wire_error: Option<String>,
     parts: Vec<Part>,
-    /// Loaded furniture/component meshes by source path (read once).
-    meshes: std::collections::HashMap<String, std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>>,
+    /// Loaded furniture/component models by source path (read once).
+    meshes: std::collections::HashMap<String, FurnitureAsset>,
     revision: u64,
     viewport: crate::viewport::Viewport,
     join_to: Option<u32>,
@@ -644,15 +650,22 @@ impl State {
         list.into_iter()
             .filter(|(_, f, _)| is_component_model(&f.source))
             .map(|(owner, f, frame)| {
-                let mesh = if let Some(m) = self.meshes.get(&f.source) {
-                    m.clone()
+                let asset = if let Some(asset) = self.meshes.get(&f.source) {
+                    asset.clone()
                 } else {
-                    let mesh = cabinetcraft_core::library::read(std::path::Path::new(&f.source))
-                        .map(|m| m.mesh)
-                        .unwrap_or_default();
-                    let mesh = std::sync::Arc::new(mesh);
-                    self.meshes.insert(f.source.clone(), mesh.clone());
-                    mesh
+                    let asset =
+                        match cabinetcraft_core::library::read(std::path::Path::new(&f.source)) {
+                            Ok(model) => FurnitureAsset {
+                                mesh: std::sync::Arc::new(model.mesh),
+                                model: model.model.map(std::sync::Arc::new),
+                            },
+                            Err(error) => {
+                                eprintln!("[component] {error}");
+                                FurnitureAsset::default()
+                            }
+                        };
+                    self.meshes.insert(f.source.clone(), asset.clone());
+                    asset
                 };
                 crate::viewport::FurnView {
                     id: owner,
@@ -660,7 +673,9 @@ impl State {
                     lo: f.lo,
                     hi: f.hi,
                     selected: self.selected == Some(owner) || self.selected_more.contains(&owner),
-                    mesh,
+                    mesh: asset.mesh,
+                    model: asset.model,
+                    source: f.source.clone(),
                 }
             })
             .collect()

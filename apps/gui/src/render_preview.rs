@@ -56,6 +56,8 @@ pub struct State {
     parts: Vec<Part>,
     /// Hinge positions from the source part, for the door swing.
     hinges: Vec<[f64; 3]>,
+    /// 3D components and hardware placed in the part or project.
+    furniture: Vec<crate::viewport::FurnView>,
     /// Bumped on every load so the viewport rebuilds its mesh.
     revision: u64,
     viewport: crate::viewport::Viewport,
@@ -73,6 +75,7 @@ impl State {
             loaded: None,
             parts: Vec::new(),
             hinges: Vec::new(),
+            furniture: Vec::new(),
             revision: 0,
             viewport: crate::viewport::Viewport::default(),
             fit_mm_per_px: 0.0,
@@ -132,6 +135,7 @@ impl State {
             finite(ui.available_width(), FALLBACK_WIDTH),
             finite(ui.available_height(), FALLBACK_HEIGHT),
         );
+        self.viewport.furniture = self.furniture.clone();
         let parts: &[Part] = &self.parts;
         let revision = self.revision;
         let was_fitting = self.viewport.needs_fit();
@@ -153,9 +157,10 @@ impl State {
         // Mark it loaded first: a missing or broken file must not be retried on every frame.
         self.loaded = Some(self.source.clone());
         match load_parts(&self.source) {
-            Ok((parts, hinges)) => {
-                self.parts = parts;
-                self.hinges = hinges;
+            Ok(scene) => {
+                self.parts = scene.parts;
+                self.hinges = scene.hinges;
+                self.furniture = scene.furniture;
                 self.revision = self.revision.wrapping_add(1);
                 self.error = None;
                 // The new scene can sit anywhere: never keep the old framing.
@@ -163,6 +168,7 @@ impl State {
             }
             Err(error) => {
                 self.parts.clear();
+                self.furniture.clear();
                 self.revision = self.revision.wrapping_add(1);
                 self.error = Some(error);
             }
@@ -212,8 +218,50 @@ fn finite(value: f32, fallback: f32) -> f32 {
     }
 }
 
+/// One furniture/component entry for the preview viewport, loading its material model once.
+fn furniture_view(
+    id: u32,
+    f: &design::Furniture,
+    frame: cabinetcraft_core::geom::Frame,
+) -> crate::viewport::FurnView {
+    let (mesh, model) =
+        if f.source.is_empty() && f.kind == cabinetcraft_core::i18n::bazis("library.leg") {
+            (std::sync::Arc::new(design::leg_mesh(f.hi[1])), None)
+        } else if f.source.is_empty() {
+            (std::sync::Arc::new(Vec::new()), None)
+        } else {
+            match cabinetcraft_core::library::read(Path::new(&f.source)) {
+                Ok(info) => (
+                    std::sync::Arc::new(info.mesh),
+                    info.model.map(std::sync::Arc::new),
+                ),
+                Err(error) => {
+                    eprintln!("[preview] {error}");
+                    (std::sync::Arc::new(Vec::new()), None)
+                }
+            }
+        };
+    crate::viewport::FurnView {
+        id,
+        frame,
+        lo: f.lo,
+        hi: f.hi,
+        selected: false,
+        mesh,
+        model,
+        source: f.source.clone(),
+    }
+}
+
+/// Everything loaded from a part or project source for the preview.
+struct LoadedScene {
+    parts: Vec<Part>,
+    hinges: Vec<[f64; 3]>,
+    furniture: Vec<crate::viewport::FurnView>,
+}
+
 /// Parts of a `.cabprt`/`.dcraft` part or a `.cabprj` project, in project coordinates.
-fn load_parts(source: &str) -> Result<(Vec<Part>, Vec<[f64; 3]>), String> {
+fn load_parts(source: &str) -> Result<LoadedScene, String> {
     let source = source.trim();
     if source.is_empty() {
         return Err(crate::i18n::t(
@@ -232,16 +280,36 @@ fn load_parts(source: &str) -> Result<(Vec<Part>, Vec<[f64; 3]>), String> {
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if project {
-        Ok((Assembly::load(&text)?.parts()?, Vec::new()))
+        let assembly = Assembly::load(&text)?;
+        let parts = assembly.parts()?;
+        let furniture = assembly
+            .furniture()
+            .into_iter()
+            .map(|(_, f, frame)| furniture_view(f.id, &f, frame))
+            .collect();
+        Ok(LoadedScene {
+            parts,
+            hinges: Vec::new(),
+            furniture,
+        })
     } else {
         let project = Project::load(&text)?;
         let parts = design::build(&project)?;
+        let list = design::furniture(&project);
         let hinge = cabinetcraft_core::i18n::bazis("library.hinge");
-        let hinges = design::furniture(&project)
-            .into_iter()
+        let hinges = list
+            .iter()
             .filter(|(f, _)| f.kind == hinge)
             .map(|(_, frame)| frame.origin)
             .collect();
-        Ok((parts, hinges))
+        let furniture = list
+            .into_iter()
+            .map(|(f, frame)| furniture_view(f.id, &f, frame))
+            .collect();
+        Ok(LoadedScene {
+            parts,
+            hinges,
+            furniture,
+        })
     }
 }

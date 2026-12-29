@@ -19,6 +19,7 @@ use cabinetcraft_core::design::motion::{self, Motion};
 use cabinetcraft_core::design::{self, Material, Part, Project};
 use cabinetcraft_core::geom::Frame;
 use cabinetcraft_core::mesh;
+use cabinetcraft_core::model3d;
 use cabinetcraft_core::render_doc::Projection;
 use three_d::*;
 use winit::dpi::LogicalSize;
@@ -279,11 +280,11 @@ pub fn groups(parts: &[Part], mesh: &mesh::Mesh) -> Vec<Group> {
 }
 
 /// Bounding box of the grouped geometry, in project millimetres.
-pub fn bounds(groups: &[Group]) -> Option<(Vec3, Vec3)> {
+pub fn bounds<'a>(groups: impl IntoIterator<Item = &'a Group>) -> Option<(Vec3, Vec3)> {
     let mut lo = vec3(f32::MAX, f32::MAX, f32::MAX);
     let mut hi = vec3(f32::MIN, f32::MIN, f32::MIN);
     let mut any = false;
-    for position in groups.iter().flat_map(|g| &g.positions) {
+    for position in groups.into_iter().flat_map(|g| &g.positions) {
         lo = vec3(
             lo.x.min(position.x),
             lo.y.min(position.y),
@@ -713,6 +714,10 @@ struct Surface {
     look: Look,
     texture: Option<CpuTexture>,
     tile: [f32; 2],
+    /// Component UVs are already normalised 0..1; panel UVs are millimetres.
+    normalized_uv: bool,
+    metallic_roughness: Option<CpuTexture>,
+    transparent: bool,
 }
 
 /// Palette plus project texture for a material name.
@@ -723,6 +728,9 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
             look,
             texture: None,
             tile: DEFAULT_TEXTURE_TILE,
+            normalized_uv: false,
+            metallic_roughness: None,
+            transparent: false,
         };
     };
     // The library and the project carry the board's real colour; the name palette
@@ -741,6 +749,9 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
             look,
             texture: None,
             tile,
+            normalized_uv: false,
+            metallic_roughness: None,
+            transparent: false,
         };
     };
     let path = texture_path(project_dir, reference);
@@ -754,6 +765,9 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
             },
             texture: Some(texture),
             tile,
+            normalized_uv: false,
+            metallic_roughness: None,
+            transparent: false,
         },
         Err(error) => {
             eprintln!("cabinetcraft-render: texture for \"{name}\" skipped: {error}");
@@ -761,6 +775,9 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
                 look,
                 texture: None,
                 tile,
+                normalized_uv: false,
+                metallic_roughness: None,
+                transparent: false,
             }
         }
     }
@@ -782,6 +799,204 @@ fn texture_tint(look: Look) -> Srgba {
         channel(look.albedo.b),
         255,
     )
+}
+
+/// A drawable piece: geometry grouped by material or component primitive, with its appearance.
+struct Piece {
+    group: Group,
+    surface: Surface,
+}
+
+fn hardware_surface() -> Surface {
+    Surface {
+        look: Look {
+            albedo: Srgba::new(158, 163, 173, 255),
+            roughness: 0.6,
+            metallic: 0.0,
+        },
+        texture: None,
+        tile: DEFAULT_TEXTURE_TILE,
+        normalized_uv: true,
+        metallic_roughness: None,
+        transparent: false,
+    }
+}
+
+fn component_texture(textures: &[model3d::Texture], index: Option<usize>) -> Option<CpuTexture> {
+    let texture = textures.get(index?)?;
+    match decode_albedo(&texture.bytes, &texture.name) {
+        Ok(decoded) => Some(decoded),
+        Err(error) => {
+            eprintln!(
+                "cabinetcraft-render: component texture \"{}\" skipped: {error}",
+                texture.name
+            );
+            None
+        }
+    }
+}
+
+fn component_surface(material: &model3d::Material, textures: &[model3d::Texture]) -> Surface {
+    let alpha = (material.base_color[3].clamp(0.0, 1.0) * 255.0).round() as u8;
+    let texture = component_texture(textures, material.base_color_texture);
+    let metallic_roughness = component_texture(textures, material.metallic_roughness_texture);
+    let transparent = material.alpha_mode == model3d::AlphaMode::Blend || alpha < 255;
+    Surface {
+        look: Look {
+            albedo: Srgba::new(
+                material.solid_color[0],
+                material.solid_color[1],
+                material.solid_color[2],
+                alpha,
+            ),
+            roughness: material.roughness.clamp(0.0, 1.0) as f32,
+            metallic: material.metallic.clamp(0.0, 1.0) as f32,
+        },
+        texture,
+        tile: DEFAULT_TEXTURE_TILE,
+        normalized_uv: true,
+        metallic_roughness,
+        transparent,
+    }
+}
+
+fn transform_primitive(group_name: &str, primitive: &model3d::Primitive, frame: Frame) -> Group {
+    let positions = primitive
+        .positions
+        .iter()
+        .map(|p| {
+            let w = frame.apply(p.map(f64::from));
+            vec3(w[0] as f32, w[1] as f32, w[2] as f32)
+        })
+        .collect();
+    let normals = primitive
+        .normals
+        .iter()
+        .map(|n| {
+            let w = frame.dir(n.map(f64::from));
+            let len = (w[0] * w[0] + w[1] * w[1] + w[2] * w[2]).sqrt();
+            if len < 1e-12 {
+                vec3(0.0, 1.0, 0.0)
+            } else {
+                vec3(
+                    (w[0] / len) as f32,
+                    (w[1] / len) as f32,
+                    (w[2] / len) as f32,
+                )
+            }
+        })
+        .collect();
+    let uvs = primitive.uvs.iter().map(|uv| vec2(uv[0], uv[1])).collect();
+    Group {
+        material: group_name.to_string(),
+        positions,
+        normals,
+        uvs,
+        indices: primitive.indices.clone(),
+    }
+}
+
+fn triangles_group(
+    group_name: &str,
+    triangles: &[cabinetcraft_core::panel::Tri],
+    frame: Frame,
+) -> Option<Group> {
+    if triangles.is_empty() {
+        return None;
+    }
+    let mut group = Group {
+        material: group_name.to_string(),
+        ..Group::default()
+    };
+    for tri in triangles {
+        let w: [Vec3; 3] = tri.map(|q| {
+            let p = frame.apply(q.map(f64::from));
+            vec3(p[0] as f32, p[1] as f32, p[2] as f32)
+        });
+        let u = [w[1].x - w[0].x, w[1].y - w[0].y, w[1].z - w[0].z];
+        let v = [w[2].x - w[0].x, w[2].y - w[0].y, w[2].z - w[0].z];
+        let n = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let normal = if len < 1e-12 {
+            vec3(0.0, 1.0, 0.0)
+        } else {
+            vec3(n[0] / len, n[1] / len, n[2] / len)
+        };
+        for p in w {
+            group.indices.push(group.positions.len() as u32);
+            group.positions.push(p);
+            group.normals.push(normal);
+            group.uvs.push(vec2(0.0, 0.0));
+        }
+    }
+    Some(group)
+}
+
+/// 3D hardware and component models placed in the project, each primitive with its own material.
+fn furniture_pieces(project: &Project) -> Vec<Piece> {
+    let mut out = Vec::new();
+    let mut cache: BTreeMap<String, Option<cabinetcraft_core::library::ModelInfo>> =
+        BTreeMap::new();
+    let leg_kind = cabinetcraft_core::i18n::bazis("library.leg");
+    for (furniture, frame) in design::furniture(project) {
+        if furniture.source.is_empty() {
+            if furniture.kind == leg_kind
+                && let Some(group) =
+                    triangles_group("hardware", &design::leg_mesh(furniture.hi[1]), frame)
+            {
+                out.push(Piece {
+                    group,
+                    surface: hardware_surface(),
+                });
+            }
+            continue;
+        }
+        if !cache.contains_key(&furniture.source) {
+            let info = cabinetcraft_core::library::read(Path::new(&furniture.source)).ok();
+            cache.insert(furniture.source.clone(), info);
+        }
+        let Some(Some(info)) = cache.get(&furniture.source) else {
+            continue;
+        };
+        if let Some(model) = &info.model {
+            for primitive in &model.primitives {
+                if primitive.indices.len() < 3 {
+                    continue;
+                }
+                let material = primitive
+                    .material
+                    .and_then(|index| model.materials.get(index));
+                let (name, surface) = match material {
+                    Some(material) => (
+                        material.name.clone(),
+                        component_surface(material, &model.textures),
+                    ),
+                    None => ("component".to_string(), hardware_surface()),
+                };
+                out.push(Piece {
+                    group: transform_primitive(&name, primitive, frame),
+                    surface,
+                });
+            }
+        } else {
+            let name = if furniture.name.trim().is_empty() {
+                "hardware"
+            } else {
+                furniture.name.as_str()
+            };
+            if let Some(group) = triangles_group(name, &info.mesh, frame) {
+                out.push(Piece {
+                    group,
+                    surface: hardware_surface(),
+                });
+            }
+        }
+    }
+    out
 }
 
 /// A fitted perspective camera.
@@ -970,10 +1185,22 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
     for (index, error) in &mesh.errors {
         eprintln!("cabinetcraft-render: part {index}: {error}");
     }
-    let groups = groups(&parts, &mesh);
-    let Some((lo, hi)) = bounds(&groups) else {
+    let project_dir = project_path.parent().unwrap_or_else(|| Path::new("."));
+    let mut pieces: Vec<Piece> = groups(&parts, &mesh)
+        .into_iter()
+        .map(|group| {
+            let surface = surface(&project, project_dir, &group.material);
+            Piece { group, surface }
+        })
+        .collect();
+    pieces.extend(furniture_pieces(&project));
+    let Some((lo, hi)) = bounds(pieces.iter().map(|piece| &piece.group)) else {
         return Err("the project has no 3D parts".into());
     };
+    let points: Vec<Vec3> = pieces
+        .iter()
+        .flat_map(|piece| piece.group.positions.iter().copied())
+        .collect();
 
     let width = options.width.max(2);
     let height = options.height.max(2);
@@ -983,41 +1210,60 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
 
     let window = hidden_window(width, height)?;
     let context = window.gl();
-    let project_dir = project_path.parent().unwrap_or_else(|| Path::new("."));
     let mut textures_used = 0;
-    let mut meshes = Vec::with_capacity(groups.len());
-    for group in &groups {
-        let surface = surface(&project, project_dir, &group.material);
+    let piece_count = pieces.len();
+    let triangle_count: usize = pieces
+        .iter()
+        .map(|piece| piece.group.indices.len() / 3)
+        .sum();
+    let mut meshes = Vec::with_capacity(piece_count);
+    for piece in pieces {
+        let Piece { group, surface } = piece;
         if surface.texture.is_some() {
             textures_used += 1;
         }
-        let uvs = match surface.texture {
-            Some(_) => tile_uvs(&group.uvs, surface.tile),
-            None => group.uvs.clone(),
+        if surface.metallic_roughness.is_some() {
+            textures_used += 1;
+        }
+        let Surface {
+            look,
+            texture,
+            tile,
+            normalized_uv,
+            metallic_roughness,
+            transparent,
+        } = surface;
+        let uvs = if texture.is_some() && !normalized_uv {
+            tile_uvs(&group.uvs, tile)
+        } else {
+            group.uvs
         };
         let cpu = CpuMesh {
-            positions: Positions::F32(group.positions.clone()),
-            indices: Indices::U32(group.indices.clone()),
-            normals: Some(group.normals.clone()),
+            positions: Positions::F32(group.positions),
+            indices: Indices::U32(group.indices),
+            normals: Some(group.normals),
             uvs: Some(uvs),
             ..Default::default()
         };
         let material = CpuMaterial {
-            name: group.material.clone(),
-            albedo: surface.look.albedo,
-            albedo_texture: surface.texture,
-            roughness: surface.look.roughness,
-            metallic: surface.look.metallic,
+            name: group.material,
+            albedo: look.albedo,
+            albedo_texture: texture,
+            metallic_roughness_texture: metallic_roughness,
+            roughness: look.roughness,
+            metallic: look.metallic,
             lighting_model: LightingModel::Cook(
                 NormalDistributionFunction::TrowbridgeReitzGGX,
                 GeometryFunction::SmithSchlickGGX,
             ),
             ..Default::default()
         };
-        meshes.push(Gm::new(
-            Mesh::new(&context, &cpu),
-            PhysicalMaterial::new_opaque(&context, &material),
-        ));
+        let physical = if transparent {
+            PhysicalMaterial::new_transparent(&context, &material)
+        } else {
+            PhysicalMaterial::new_opaque(&context, &material)
+        };
+        meshes.push(Gm::new(Mesh::new(&context, &cpu), physical));
     }
 
     let center = (lo + hi) * 0.5;
@@ -1039,10 +1285,6 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
         None
     };
 
-    let points: Vec<Vec3> = groups
-        .iter()
-        .flat_map(|group| group.positions.iter().copied())
-        .collect();
     let aspect = render_width as f32 / render_height as f32;
     let (fit, fov_y) = match options.preset {
         Preset::Front => {
@@ -1298,8 +1540,8 @@ pub fn render(project_path: &Path, output: &Path, options: &Options) -> Result<R
 
     Ok(Report {
         parts: parts.len(),
-        triangles: mesh.indices.len() / 3,
-        materials: groups.len(),
+        triangles: triangle_count,
+        materials: piece_count,
         textures: textures_used,
         bounds: ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]),
     })
@@ -2173,6 +2415,55 @@ mod tests {
         assert_eq!(groups[0].indices, vec![0, 1, 2]);
         assert_eq!(groups[0].positions[0], vec3(10.0, 0.0, 0.0));
         assert_eq!((groups[1].positions.len(), groups[1].indices.len()), (3, 3));
+    }
+
+    #[test]
+    fn furniture_pieces_keep_component_materials_textures_and_uvs() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/appliances/refrigerator.glb");
+        if !source.is_file() {
+            return;
+        }
+        let mut project = Project::new("Appliance");
+        project
+            .objects
+            .push(design::Object::Furniture(design::Furniture {
+                id: 1,
+                name: "Nevera".into(),
+                kind: "Refrigerator".into(),
+                source: source.display().to_string(),
+                frame: Frame {
+                    origin: [1000.0, 0.0, 0.0],
+                    ..Frame::IDENTITY
+                },
+                holes: Vec::new(),
+                lo: [-300.0, 0.0, -351.0],
+                hi: [300.0, 1500.0, 351.0],
+            }));
+        let pieces = furniture_pieces(&project);
+        assert!(pieces.len() >= 3, "component pieces: {}", pieces.len());
+        let body = pieces
+            .iter()
+            .find(|piece| piece.group.material == "refrigerator_body_pbr")
+            .expect("body material piece");
+        assert!(
+            body.surface.texture.is_some(),
+            "base colour texture decoded"
+        );
+        assert!(
+            body.surface.metallic_roughness.is_some(),
+            "metallic/roughness texture decoded"
+        );
+        assert!(body.surface.normalized_uv, "glTF UVs stay 0..1");
+        assert!(
+            body.group.uvs.iter().any(|uv| uv.x != 0.0 || uv.y != 0.0),
+            "texture coordinates reach the renderer"
+        );
+        assert!(
+            body.group.positions.iter().any(|p| p.x > 400.0),
+            "furniture frame is applied"
+        );
+        assert!(body.group.indices.len() >= 3);
     }
 
     #[test]

@@ -54,7 +54,7 @@ Your own parts:
                                                         render with Blender Cycles (CABINETCRAFT_BLENDER or
                                                         settings.json render.blender.command; auto-detects Blender)
                                                         --draft uses the quick 800x500/32 sample preview preset
-  cabinetcraft render <part.cabprt> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
+  cabinetcraft render <part.cabprt|project.cabprj> [-o out.png] [--width 2400] [--height 1500] [--view yaw,pitch]
                                                         [--front | --detail] [--target x,y,z] [--zoom 2] [--no-shadows] [--no-ceiling]
                                                         PNG render (three-d); the cabinetcraft-render helper sits next to the program
   cabinetcraft script <part.cabprt> <script.js>         run a Bazis script on the part and save it
@@ -655,7 +655,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 environment,
                 environment_intensity,
             };
-            render::run(Path::new(path), &out, &options)?;
+            render::run_source(Path::new(path), &out, &options)?;
             println!("→ {}", out.display());
             return Ok(());
         }

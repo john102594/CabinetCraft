@@ -303,17 +303,27 @@ pub struct FurnView {
     pub hi: [f64; 3],
     pub selected: bool,
     pub mesh: std::sync::Arc<Vec<cabinetcraft_core::panel::Tri>>,
+    /// Full component model (materials, textures, UVs and normals) for GLB/glTF/OBJ placements.
+    pub model: Option<std::sync::Arc<cabinetcraft_core::model3d::Model>>,
+    /// Stable source key used to deduplicate the component's embedded textures.
+    pub source: String,
 }
 
 impl PartialEq for FurnView {
-    /// Meshes are compared by pointer: one model — one loaded mesh.
+    /// Meshes and models are compared by pointer: one model — one loaded copy.
     fn eq(&self, o: &Self) -> bool {
         self.id == o.id
             && self.frame == o.frame
             && self.lo == o.lo
             && self.hi == o.hi
             && self.selected == o.selected
+            && self.source == o.source
             && std::sync::Arc::ptr_eq(&self.mesh, &o.mesh)
+            && match (&self.model, &o.model) {
+                (None, None) => true,
+                (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+                _ => false,
+            }
     }
 }
 
@@ -424,11 +434,21 @@ fn hit(o: [f32; 3], d: [f32; 3], t: &[[f32; 3]; 3]) -> Option<f32> {
     ((0.0..=1.0).contains(&u) && v >= 0.0 && u + v <= 1.0 && dist > 0.0).then_some(dist)
 }
 
-/// How to color the scene (see `Scene::new`).
-enum Look<'a> {
-    Plain,
-    Wire,
-    Textured(&'a [(String, String, [f64; 2])]),
+/// Embedded component image used by the current scene, keyed by model source and texture index.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelTextureSlot {
+    pub key: String,
+    pub bytes: std::sync::Arc<Vec<u8>>,
+}
+
+/// How to color the scene (see `Scene::new`): panel textures by full material name, component
+/// textures after them in the same index space, and the flat role colours when not textured.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    panels: &'a [(String, String, [f64; 2])],
+    models: &'a [ModelTextureSlot],
+    panel_textures: bool,
+    wire: bool,
 }
 
 /// Color of the selected part.
@@ -671,6 +691,9 @@ pub struct Viewport {
     /// Material textures: (full material name, image path, tile mm along grain × across).
     pub textures: Vec<(String, String, [f64; 2])>,
     textures_built: Vec<(String, String, [f64; 2])>,
+    /// Component textures matching the current scene batches (indices after `textures`).
+    model_textures: Vec<ModelTextureSlot>,
+    model_textures_built: Vec<ModelTextureSlot>,
     mode_built: Option<Mode>,
     /// Dragging the selection: accumulated mouse offset (screen pixels) and the offset the scene was built with.
     dragging: Option<Vec2>,
@@ -762,6 +785,8 @@ impl Default for Viewport {
             label: None,
             textures: Vec::new(),
             textures_built: Vec::new(),
+            model_textures: Vec::new(),
+            model_textures_built: Vec::new(),
             mode_built: None,
             dragging: None,
             clicks: None,
@@ -1122,6 +1147,37 @@ impl Gpu {
         self.images[i].1.as_ref().unwrap_or(&self.white)
     }
 
+    /// Image bind group from encoded component texture bytes (read once; unreadable — white).
+    fn image_bytes(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: &str,
+        bytes: &[u8],
+    ) -> &wgpu::BindGroup {
+        if !self.images.iter().any(|(p, _)| p == key) {
+            let bg = image::load_from_memory(bytes).ok().map(|img| {
+                let rgba = img.to_rgba8();
+                upload(
+                    device,
+                    queue,
+                    &self.tex_layout,
+                    &self.sampler,
+                    rgba.width(),
+                    rgba.height(),
+                    rgba.as_raw(),
+                )
+            });
+            self.images.push((key.to_string(), bg));
+        }
+        let i = self
+            .images
+            .iter()
+            .position(|(p, _)| p == key)
+            .expect("added above");
+        self.images[i].1.as_ref().unwrap_or(&self.white)
+    }
+
     /// Textures sized to the window; on resize — new ones, under the same egui texture id.
     fn ensure_target(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
         // A window larger than the device limit (a 6K screen at 200 %) must not panic: the view renders
@@ -1252,10 +1308,12 @@ impl Scene {
         offset: [f32; 3],
         opening: Option<&Opening>,
     ) -> Scene {
-        let (textures, wire) = match look {
-            Look::Textured(t) => (Some(t), false),
-            Look::Wire => (None, true),
-            Look::Plain => (None, false),
+        let wire = look.wire;
+        let panel_texture_count = look.panels.len();
+        let textures = if look.panel_textures {
+            Some(look.panels)
+        } else {
+            None
         };
         // While the selection is being dragged it is drawn shifted by `offset`; open doors turn, drawers slide out.
         let motion = |part: usize| {
@@ -1457,39 +1515,148 @@ impl Scene {
             }
             sorted.extend_from_slice(&m.indices[3 * t..3 * t + 3]);
         }
-        // Fittings with a mesh — their own triangles (metal gray, selected — orange), no image.
+        // Fittings and components: material-aware primitives with their embedded textures, or
+        // the neutral hardware mesh for legacy .fr3d fittings. Triangles are appended in batches
+        // keyed by image index (panel textures first, then model textures).
+        fn push_batch(
+            batches: &mut Vec<(Option<usize>, std::ops::Range<u32>)>,
+            key: Option<usize>,
+            start: u32,
+            end: u32,
+        ) {
+            if end <= start {
+                return;
+            }
+            match batches.last_mut() {
+                Some((last, range)) if *last == key && range.end == start => range.end = end,
+                _ => batches.push((key, start..end)),
+            }
+        }
         let mut furn_tris = Vec::new();
         let mut next = m.vertices.len() as u32;
-        let start = sorted.len() as u32;
         for f in furniture.iter().filter(|f| !f.mesh.is_empty()) {
-            let c = if f.selected {
-                [SELECTED[0], SELECTED[1], SELECTED[2], 1.0]
-            } else {
-                [0.62, 0.64, 0.68, 1.0]
-            };
-            for t in f.mesh.iter() {
-                let w: cabinetcraft_core::panel::Tri =
-                    t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
-                let (a, b) = (
-                    std::array::from_fn::<f32, 3, _>(|k| w[1][k] - w[0][k]),
-                    std::array::from_fn::<f32, 3, _>(|k| w[2][k] - w[0][k]),
-                );
-                let n = [
-                    a[1] * b[2] - a[2] * b[1],
-                    a[2] * b[0] - a[0] * b[2],
-                    a[0] * b[1] - a[1] * b[0],
-                ];
-                let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
-                for p in w {
-                    push_vertex_uv(&mut tris, p, n.map(|v| v / l), c, [0.0; 2]);
-                    sorted.push(next);
-                    next += 1;
-                    for k in 0..3 {
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
+            if let Some(model) = &f.model {
+                for primitive in &model.primitives {
+                    if primitive.indices.len() < 3 {
+                        continue;
                     }
+                    let material = primitive
+                        .material
+                        .and_then(|index| model.materials.get(index));
+                    let (texture, color) = if f.selected {
+                        (None, [SELECTED[0], SELECTED[1], SELECTED[2], 1.0])
+                    } else if let Some(material) = material {
+                        let texture = material.base_color_texture.and_then(|index| {
+                            let key = format!("{}\u{0}{index}", f.source);
+                            look.models
+                                .iter()
+                                .position(|slot| slot.key == key)
+                                .map(|position| panel_texture_count + position)
+                        });
+                        if texture.is_some() {
+                            (texture, [1.0, 1.0, 1.0, 1.0])
+                        } else {
+                            let c = material.solid_color;
+                            (
+                                None,
+                                [
+                                    f32::from(c[0]) / 255.0,
+                                    f32::from(c[1]) / 255.0,
+                                    f32::from(c[2]) / 255.0,
+                                    1.0,
+                                ],
+                            )
+                        }
+                    } else {
+                        (None, [0.62, 0.64, 0.68, 1.0])
+                    };
+                    let batch_start = sorted.len() as u32;
+                    for tri in primitive.indices.as_chunks::<3>().0 {
+                        let mut world = [[0.0f32; 3]; 3];
+                        let mut world_normals = [[0.0f32; 3]; 3];
+                        let mut valid = true;
+                        for corner in 0..3 {
+                            let Some(&index) = tri.get(corner) else {
+                                valid = false;
+                                break;
+                            };
+                            let Some(position) = primitive.positions.get(index as usize) else {
+                                valid = false;
+                                break;
+                            };
+                            let w = f.frame.apply(position.map(f64::from));
+                            world[corner] = [w[0] as f32, w[1] as f32, w[2] as f32];
+                            let normal = primitive
+                                .normals
+                                .get(index as usize)
+                                .copied()
+                                .unwrap_or([0.0, 1.0, 0.0]);
+                            let n = f.frame.dir(normal.map(f64::from));
+                            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+                            world_normals[corner] = [
+                                (n[0] / len) as f32,
+                                (n[1] / len) as f32,
+                                (n[2] / len) as f32,
+                            ];
+                        }
+                        if !valid {
+                            continue;
+                        }
+                        for corner in 0..3 {
+                            let index = tri[corner] as usize;
+                            let uv = primitive.uvs.get(index).copied().unwrap_or([0.0, 0.0]);
+                            push_vertex_uv(
+                                &mut tris,
+                                world[corner],
+                                world_normals[corner],
+                                color,
+                                uv,
+                            );
+                            sorted.push(next);
+                            next += 1;
+                            for k in 0..3 {
+                                lo[k] = lo[k].min(world[corner][k]);
+                                hi[k] = hi[k].max(world[corner][k]);
+                            }
+                        }
+                        furn_tris.push((world, f.id));
+                    }
+                    let batch_end = sorted.len() as u32;
+                    push_batch(&mut batches, texture, batch_start, batch_end);
                 }
-                furn_tris.push((w, f.id));
+            } else {
+                let c = if f.selected {
+                    [SELECTED[0], SELECTED[1], SELECTED[2], 1.0]
+                } else {
+                    [0.62, 0.64, 0.68, 1.0]
+                };
+                let batch_start = sorted.len() as u32;
+                for t in f.mesh.iter() {
+                    let w: cabinetcraft_core::panel::Tri =
+                        t.map(|p| f.frame.apply(p.map(f64::from)).map(|v| v as f32));
+                    let (a, b) = (
+                        std::array::from_fn::<f32, 3, _>(|k| w[1][k] - w[0][k]),
+                        std::array::from_fn::<f32, 3, _>(|k| w[2][k] - w[0][k]),
+                    );
+                    let n = [
+                        a[1] * b[2] - a[2] * b[1],
+                        a[2] * b[0] - a[0] * b[2],
+                        a[0] * b[1] - a[1] * b[0],
+                    ];
+                    let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1e-12);
+                    for p in w {
+                        push_vertex_uv(&mut tris, p, n.map(|v| v / l), c, [0.0; 2]);
+                        sorted.push(next);
+                        next += 1;
+                        for k in 0..3 {
+                            lo[k] = lo[k].min(p[k]);
+                            hi[k] = hi[k].max(p[k]);
+                        }
+                    }
+                    furn_tris.push((w, f.id));
+                }
+                let batch_end = sorted.len() as u32;
+                push_batch(&mut batches, None, batch_start, batch_end);
             }
         }
         // Holes: red cylinders of their diameter and depth (a confirmat — ⌀8 through the side and ⌀5 into the edge);
@@ -1498,6 +1665,7 @@ impl Scene {
         for v in &m.vertices {
             shown[v.part as usize] = true;
         }
+        let holes_start = sorted.len() as u32;
         for (i, p) in parts.iter().enumerate().filter(|(i, _)| shown[*i]) {
             let Some(f) = p.panel.frame else { continue };
             for h in &p.panel.holes {
@@ -1514,13 +1682,8 @@ impl Scene {
                 }
             }
         }
-        let end = sorted.len() as u32;
-        if end > start {
-            match batches.last_mut() {
-                Some((None, r)) if r.end == start => r.end = end,
-                _ => batches.push((None, start..end)),
-            }
-        }
+        let holes_end = sorted.len() as u32;
+        push_batch(&mut batches, None, holes_start, holes_end);
         let index_bytes: Vec<u8> = sorted.iter().flat_map(|i| i.to_le_bytes()).collect();
         let buf = |data: &[u8], usage| {
             // wgpu doesn't create an empty buffer — put at least 4 bytes.
@@ -1546,6 +1709,24 @@ impl Scene {
             hi,
         }
     }
+}
+
+/// Deduplicated embedded component textures in furniture order, keyed by source path and index.
+fn furniture_texture_slots(furniture: &[FurnView]) -> Vec<ModelTextureSlot> {
+    let mut out = Vec::new();
+    for f in furniture {
+        let Some(model) = &f.model else { continue };
+        for (index, texture) in model.textures.iter().enumerate() {
+            let key = format!("{}\u{0}{index}", f.source);
+            if !out.iter().any(|slot: &ModelTextureSlot| slot.key == key) {
+                out.push(ModelTextureSlot {
+                    key,
+                    bytes: texture.bytes.clone(),
+                });
+            }
+        }
+    }
+    out
 }
 
 impl Viewport {
@@ -2213,19 +2394,22 @@ impl Viewport {
             self.selected = None;
         }
         let textured = self.mode == Mode::Textured;
+        let model_textures = furniture_texture_slots(&self.furniture);
         self.prepare_snap(parts, selected, &skip);
         let offset = self.drag_offset().map(|v| v as f32);
         if self.offset_built != offset
             || self.selected.as_deref() != Some(selected)
             || self.furniture_built != self.furniture
             || self.textures_built != self.textures
+            || self.model_textures_built != model_textures
             || self.mode_built != Some(self.mode)
             || self.opening_built != self.opening
         {
-            let look = match self.mode {
-                Mode::Textured => Look::Textured(&self.textures),
-                Mode::Wire => Look::Wire,
-                Mode::Solid | Mode::Hidden | Mode::XRay => Look::Plain,
+            let look = Look {
+                panels: &self.textures,
+                models: &model_textures,
+                panel_textures: textured,
+                wire: self.mode == Mode::Wire,
             };
             self.scene = Some(Scene::new(
                 &rs.device,
@@ -2242,8 +2426,10 @@ impl Viewport {
             self.selected = Some(selected.to_vec());
             self.furniture_built = self.furniture.clone();
             self.textures_built = self.textures.clone();
+            self.model_textures_built = model_textures.clone();
             self.mode_built = Some(self.mode);
         }
+        self.model_textures = model_textures;
 
         let (rect, resp) =
             ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -2704,6 +2890,9 @@ impl Viewport {
                 gpu.image(&rs.device, &rs.queue, path);
             }
         }
+        for slot in &self.model_textures {
+            gpu.image_bytes(&rs.device, &rs.queue, &slot.key, &slot.bytes);
+        }
         rs.queue.write_buffer(&gpu.uniforms, 0, &u);
         {
             let (f, r, up) = cam.basis();
@@ -2812,7 +3001,21 @@ impl Viewport {
                     pass.set_pipeline(&gpu.solid);
                     pass.set_vertex_buffer(0, scene.tris.slice(..));
                     pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..scene.index_count, 0, 0..1);
+                    for (tex, range) in &scene.batches {
+                        let group = match tex {
+                            None => &gpu.white,
+                            Some(i) if *i < self.textures.len() => {
+                                gpu.image_ref(&self.textures[*i].1)
+                            }
+                            Some(i) => self
+                                .model_textures
+                                .get(i - self.textures.len())
+                                .map_or(&gpu.white, |slot| gpu.image_ref(&slot.key)),
+                        };
+                        pass.set_bind_group(1, group, &[]);
+                        pass.draw_indexed(range.clone(), 0, 0..1);
+                    }
+                    pass.set_bind_group(1, &gpu.white, &[]);
                     pass.set_vertex_buffer(0, scene.lines.slice(..));
                     if self.mode == Mode::Hidden {
                         // shortcut: hidden edges as a light solid line, not dashed.
@@ -2828,9 +3031,16 @@ impl Viewport {
                     pass.set_vertex_buffer(0, scene.tris.slice(..));
                     pass.set_index_buffer(scene.indices.slice(..), wgpu::IndexFormat::Uint32);
                     for (tex, range) in &scene.batches {
-                        let group = tex
-                            .and_then(|i| self.textures.get(i))
-                            .map_or(&gpu.white, |(_, path, _)| gpu.image_ref(path));
+                        let group = match tex {
+                            None => &gpu.white,
+                            Some(i) if *i < self.textures.len() => {
+                                gpu.image_ref(&self.textures[*i].1)
+                            }
+                            Some(i) => self
+                                .model_textures
+                                .get(i - self.textures.len())
+                                .map_or(&gpu.white, |slot| gpu.image_ref(&slot.key)),
+                        };
                         pass.set_bind_group(1, group, &[]);
                         pass.draw_indexed(range.clone(), 0, 0..1);
                     }
@@ -3386,6 +3596,37 @@ mod tests {
             ruler_text([10.0, 0.0, 0.0], [0.0, 0.0, 0.25]),
             "10 mm  (ΔX 10, ΔZ 0.3)"
         );
+    }
+
+    #[test]
+    fn component_textures_are_shared_by_source_and_index() {
+        let texture = |name: &str| cabinetcraft_core::model3d::Texture {
+            name: name.into(),
+            mime: "image/png".into(),
+            bytes: std::sync::Arc::new(vec![1, 2, 3]),
+        };
+        let model = std::sync::Arc::new(cabinetcraft_core::model3d::Model {
+            textures: vec![texture("base"), texture("metal")],
+            ..Default::default()
+        });
+        let view = |id, source: &str| FurnView {
+            id,
+            frame: cabinetcraft_core::geom::Frame::IDENTITY,
+            lo: [0.0; 3],
+            hi: [100.0; 3],
+            selected: false,
+            mesh: std::sync::Arc::new(Vec::new()),
+            model: Some(model.clone()),
+            source: source.into(),
+        };
+        let slots =
+            furniture_texture_slots(&[view(1, "a.glb"), view(2, "a.glb"), view(3, "b.glb")]);
+        assert_eq!(slots.len(), 4);
+        assert_eq!(slots[0].key, "a.glb\u{0}0");
+        assert_eq!(slots[1].key, "a.glb\u{0}1");
+        assert_eq!(slots[2].key, "b.glb\u{0}0");
+        assert_eq!(slots[3].key, "b.glb\u{0}1");
+        assert!(std::sync::Arc::ptr_eq(&slots[0].bytes, &slots[2].bytes));
     }
 
     /// Zooming out goes 1-2-5: step 10 → 20 → 50 → 100 mm.
