@@ -21,6 +21,8 @@ pub struct ModelInfo {
     pub hi: [f64; 3],
     /// Model mesh (baskets, runners, hinges) for 3D, mm.
     pub mesh: Vec<Tri>,
+    /// Full 3D component model (materials, textures, UVs and normals) for GLB/glTF/OBJ files.
+    pub model: Option<crate::model3d::Model>,
 }
 
 pub fn read(path: &Path) -> Result<ModelInfo, String> {
@@ -33,13 +35,14 @@ pub fn read(path: &Path) -> Result<ModelInfo, String> {
         let model = crate::model3d::read(path)?;
         return Ok(ModelInfo {
             path: path.to_path_buf(),
-            name: model.name,
+            name: model.name.clone(),
             kind: "3D model".into(),
             thumbnail: None,
             holes: Vec::new(),
             lo: model.lo,
             hi: model.hi,
-            mesh: model.triangles,
+            mesh: model.triangles.clone(),
+            model: Some(model),
         });
     }
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -96,6 +99,7 @@ pub fn read(path: &Path) -> Result<ModelInfo, String> {
         lo,
         hi,
         mesh,
+        model: None,
     })
 }
 
