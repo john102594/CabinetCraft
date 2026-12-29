@@ -331,6 +331,7 @@ pub fn door(pr: &mut Project, p: &Value) -> Result<Value, String> {
             holes: Vec::new(),
             grooves: Vec::new(),
             kind: Kind::Door,
+            null: false,
             frame,
         }));
         // Hinges: on a double door each leaf on its own side, otherwise as chosen.
@@ -488,6 +489,7 @@ pub fn drawers(pr: &mut Project, p: &Value) -> Result<Value, String> {
             holes: Vec::new(),
             grooves: Vec::new(),
             kind,
+            null: false,
             frame,
         }));
         next += 1;

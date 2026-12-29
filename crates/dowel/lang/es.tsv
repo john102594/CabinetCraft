@@ -1735,3 +1735,4 @@ No profiles saved: select a free panel and use Save as profile…	No hay perfile
 No closed profile contour	El perfil no tiene un contorno cerrado
 Extruded prism preview: drag to rotate. Pivot at the section origin.	Vista previa del prisma extruido: arrastrá para rotar. Pivote en el origen de la sección.
 Extruded prism preview: drag to rotate.	Vista previa del prisma extruido: arrastrá para rotar.
+No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line	Sin tablero: sin material y espesor 0; sigue dividiendo el espacio para estantes, cajones y frentes y se dibuja como una línea

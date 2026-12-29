@@ -370,7 +370,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     (
         "panel.set",
-        "{id, name?, material?, frame?: {origin, x, y, z}, ...fields} — a panel of the object tree",
+        "{id, name?, material?, frame?: {origin, x, y, z}, null?: true, ...fields} — a panel of the object tree; null makes it a zero-thickness material-less line that still bounds openings",
     ),
     ("panel.remove", "{id}"),
     (
@@ -1834,6 +1834,7 @@ fn explode(pr: &mut Project, id: u32, skip: &[String]) -> Result<Value, String> 
             holes: part.panel.holes,
             grooves: part.panel.grooves,
             kind: part.kind,
+            null: false,
             frame: part.panel.frame.ok_or("a part without a position")?,
         }));
     }
@@ -2393,6 +2394,9 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         /// from the cabinet's bottom-left-back corner. Excludes block.
         #[serde(default)]
         cabinet: Option<u32>,
+        /// Null panel: zero thickness, no material, drawn as a line.
+        #[serde(default)]
+        null: bool,
     }
     let a: Args = serde_json::from_value(p.clone()).map_err(|e| format!("panel: {e}"))?;
     let [sx, sy] = a.size;
@@ -2431,6 +2435,7 @@ fn panel_add(pr: &mut Project, p: &Value) -> Result<Value, String> {
         holes: Vec::new(),
         grooves: Vec::new(),
         kind: a.kind,
+        null: a.null,
         frame,
     };
     if let Some(cid) = a.cabinet {

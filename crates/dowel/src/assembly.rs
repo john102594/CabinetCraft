@@ -701,6 +701,7 @@ impl Assembly {
                 holes: part.panel.holes,
                 grooves: part.panel.grooves,
                 kind: part.kind,
+                null: false,
                 frame,
             }));
         }

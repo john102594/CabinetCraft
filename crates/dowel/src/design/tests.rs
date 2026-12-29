@@ -3844,6 +3844,80 @@ fn profile_from_panel_round_trips_in_the_library() {
     );
 }
 
+/// A null free panel has no material and zero thickness, sits as a line at the old bottom face,
+/// still bounds openings for drawers and is left out of the cut list.
+#[test]
+fn null_free_panel_bounds_the_opening_without_a_board() {
+    let mut s = Session::new(Project::new("Null panel"));
+    s.execute("material.add", &json!({"name": "Board", "thickness": 18.0}))
+        .unwrap();
+    let cid = s
+        .execute(
+            "cabinet.add",
+            &json!({"width": 600.0, "height": 800.0, "depth": 560.0, "material": "Board", "position": [0.0, 0.0, 560.0]}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let pid = s
+        .execute(
+            "panel.add",
+            &json!({"material": "Board", "plane": "horizontal", "size": [564.0, 560.0],
+                "position": [18.0, 400.0, 0.0], "cabinet": cid}),
+        )
+        .unwrap()["id"]
+        .as_u64()
+        .unwrap() as u32;
+    let parts = build(&s.project).unwrap();
+    let solid = parts.iter().find(|p| p.id == pid).unwrap();
+    assert_eq!(solid.panel.thickness, 18.0);
+    assert_eq!(solid.origin[1], 400.0);
+
+    s.execute("panel.set", &json!({"id": pid, "null": true}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let line = parts.iter().find(|p| p.id == pid).unwrap();
+    assert!(line.is_null());
+    assert_eq!(line.panel.thickness, 0.0);
+    assert!(line.panel.material.is_empty());
+    assert_eq!(line.size[1], 0.0, "zero thickness along Y");
+    assert_eq!(line.origin[1], 400.0, "line at the original bottom face");
+
+    s.execute(
+        "drawers.add",
+        &json!({"at": [300.0, 250.0], "material": "Board", "heights": [0.0], "cabinet": cid}),
+    )
+    .unwrap();
+    let parts = build(&s.project).unwrap();
+    let drawer = parts
+        .iter()
+        .find(|p| p.kind == Kind::Drawer)
+        .expect("drawers fit into the space closed by the null panel");
+    assert!(drawer.origin[1] + drawer.size[1] <= 400.0 + 1e-6);
+
+    let cut = crate::cut::consolidated(&parts);
+    assert!(
+        cut.iter().all(|g| g.thickness > 0.0),
+        "null panels stay out of the cut list: {cut:?}"
+    );
+    let mesh = crate::mesh::build(&parts, |_| false);
+    let idx = parts.iter().position(|p| p.id == pid).unwrap() as u32;
+    assert!(
+        mesh.lines.iter().any(|(_, _, part)| *part == idx),
+        "the null panel is drawn as a line"
+    );
+    assert!(
+        mesh.vertices.iter().all(|v| v.part != idx),
+        "no solid triangles for the null panel"
+    );
+
+    s.execute("panel.set", &json!({"id": pid, "null": false}))
+        .unwrap();
+    let parts = build(&s.project).unwrap();
+    let board = parts.iter().find(|p| p.id == pid).unwrap();
+    assert_eq!(board.panel.thickness, 18.0);
+}
+
 /// Manufacturing methods: the priority decides who runs the full height, and the gola dimensions come from the
 /// method, not from constants.
 #[test]

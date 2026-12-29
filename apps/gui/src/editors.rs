@@ -556,55 +556,70 @@ pub fn panel_editor(
             set("name", json!(n));
         }
         ui.end_row();
-        caption(ui, "Material");
-        if let Some(p) = choose_material(ui, ("pm", id), Some(&fp.material), project, false) {
-            push_pick(&mut picks, "panel.set", id, "material", false, p);
+        caption(ui, "null panel").on_hover_text(crate::i18n::t(
+            "No board: no material, thickness 0; still divides the space for shelves, drawers and fronts and is drawn as a line",
+        ));
+        let mut null = fp.null;
+        let resp = ui.checkbox(&mut null, "");
+        if labelled(ui, resp).changed() {
+            set("null", json!(null));
         }
         ui.end_row();
-        caption(ui, "Grain direction");
-        let current = match fp.texture {
-            Texture::Horizontal => Texture::Horizontal,
-            Texture::Vertical => Texture::Vertical,
-            Texture::Default => {
-                if size.1 > size.0 {
-                    Texture::Vertical
-                } else {
-                    Texture::Horizontal
+        if !fp.null {
+            caption(ui, "Material");
+            if let Some(p) = choose_material(ui, ("pm", id), Some(&fp.material), project, false) {
+                push_pick(&mut picks, "panel.set", id, "material", false, p);
+            }
+            ui.end_row();
+            caption(ui, "Grain direction");
+            let current = match fp.texture {
+                Texture::Horizontal => Texture::Horizontal,
+                Texture::Vertical => Texture::Vertical,
+                Texture::Default => {
+                    if size.1 > size.0 {
+                        Texture::Vertical
+                    } else {
+                        Texture::Horizontal
+                    }
                 }
+            };
+            let mut chosen = None;
+            ui.horizontal(|ui| {
+                if icons::button(
+                    ui,
+                    Icon::GrainH,
+                    22.0,
+                    "Horizontal grain",
+                    current == Texture::Horizontal,
+                )
+                .clicked()
+                    && fp.texture != Texture::Horizontal
+                {
+                    chosen = Some(Texture::Horizontal);
+                }
+                if icons::button(
+                    ui,
+                    Icon::GrainV,
+                    22.0,
+                    "Vertical grain",
+                    current == Texture::Vertical,
+                )
+                .clicked()
+                    && fp.texture != Texture::Vertical
+                {
+                    chosen = Some(Texture::Vertical);
+                }
+            });
+            forget_caption(ui);
+            if let Some(tex) = chosen {
+                set("texture", json!(tex));
             }
-        };
-        let mut chosen = None;
-        ui.horizontal(|ui| {
-            if icons::button(
-                ui,
-                Icon::GrainH,
-                22.0,
-                "Horizontal grain",
-                current == Texture::Horizontal,
-            )
-            .clicked()
-                && fp.texture != Texture::Horizontal
-            {
-                chosen = Some(Texture::Horizontal);
-            }
-            if icons::button(
-                ui,
-                Icon::GrainV,
-                22.0,
-                "Vertical grain",
-                current == Texture::Vertical,
-            )
-            .clicked()
-                && fp.texture != Texture::Vertical
-            {
-                chosen = Some(Texture::Vertical);
-            }
-        });
-        forget_caption(ui);
-        if let Some(tex) = chosen {
-            set("texture", json!(tex));
+            ui.end_row();
+        } else {
+            caption(ui, "Material");
+            ui.weak(crate::i18n::t("none"));
+            ui.end_row();
         }
-        ui.end_row();
         caption(ui, "Dimensions");
         if fp.segs.len() == 4 {
             ui.horizontal(|ui| {

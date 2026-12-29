@@ -270,6 +270,16 @@ pub fn build(parts: &[Part], skip: impl Fn(&Part) -> bool) -> Mesh {
         };
         let t = part.panel.thickness;
         let w = |p: [f64; 2], z: f64| f.apply([p[0], p[1], z]).map(|v| v as f32);
+        if t <= 1e-9 {
+            // A null panel has no board: draw only its contour line at the section plane.
+            let pi = pi as u32;
+            for ring in &base {
+                let (pts, k) = (&ring.pts, ring.pts.len());
+                m.lines
+                    .extend((0..k).map(|i| (w(pts[i], 0.0), w(pts[(i + 1) % k], 0.0), pi)));
+            }
+            continue;
+        }
         let n = |v: [f64; 3]| f.dir(v).map(|v| v as f32);
         let pi = pi as u32;
         // Grooves that open on a face: the front when they reach the thickness, the back when they start at zero.

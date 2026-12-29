@@ -613,6 +613,9 @@ pub struct FreePanel {
     /// Purpose — for coloring on views.
     #[serde(default)]
     pub kind: Kind,
+    /// Null panel: no material, zero thickness; keeps its contour as an opening boundary drawn as a line.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub null: bool,
     /// Position relative to the parent; thickness runs along the panel's +Z.
     pub frame: Frame,
 }
@@ -1575,6 +1578,7 @@ pub fn import(
             holes: src.holes.clone(),
             grooves: src.grooves.clone(),
             kind: guess_kind(src),
+            null: false,
             frame,
         }));
     }
@@ -1647,6 +1651,11 @@ impl Part {
             origin: lo,
             size: std::array::from_fn(|k| hi[k] - lo[k]),
         })
+    }
+
+    /// A null panel has no board: zero thickness, no material; it remains an opening boundary.
+    pub fn is_null(&self) -> bool {
+        self.panel.thickness <= 0.0
     }
 
     /// Sets the stable key of a generated part.
@@ -2524,7 +2533,6 @@ fn objects(
                 .map_err(|e| format!("hardware {} “{}”: {e}", f.id, f.name))?,
             Object::Panel(fp) => {
                 let err = |e: String| format!("part {} “{}”: {e}", fp.id, fp.name);
-                let m = p.material(&fp.material).map_err(err)?;
                 fp.frame.check().map_err(err)?;
                 let (lo, hi) =
                     crate::contour::bounds(&fp.segs).ok_or_else(|| err("empty contour".into()))?;
@@ -2533,19 +2541,49 @@ fn objects(
                         "the contour box must start at (0, 0), it starts at {lo:?}"
                     )));
                 }
+                let material = if fp.null {
+                    None
+                } else {
+                    Some(p.material(&fp.material).map_err(err)?)
+                };
+                let mut frame = fp.frame;
+                if fp.null {
+                    // Put the zero-thickness line at the minimum face of the board it replaces.
+                    let old_t = p.material(&fp.material).map_or(0.0, |m| m.thickness);
+                    let k = (0..3)
+                        .max_by(|&a, &b| frame.z[a].abs().total_cmp(&frame.z[b].abs()))
+                        .unwrap_or(2);
+                    if frame.z[k] < -0.5 {
+                        for i in 0..3 {
+                            frame.origin[i] += frame.z[i] * old_t;
+                        }
+                    }
+                }
                 let panel = Panel {
                     name: fp.name.clone(),
                     pos: fp.pos.clone(),
                     designation: fp.designation.clone(),
-                    material: full(&m.name, &m.article),
-                    thickness: m.thickness,
+                    material: material.map_or_else(String::new, |m| full(&m.name, &m.article)),
+                    thickness: material.map_or(0.0, |m| m.thickness),
                     segs: fp.segs.clone(),
                     size: (hi[0], hi[1]),
                     texture: fp.texture,
-                    edges: fp.edges.clone(),
-                    frame: Some(parent.then(&fp.frame)),
-                    holes: fp.holes.clone(),
-                    grooves: fp.grooves.clone(),
+                    edges: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.edges.clone()
+                    },
+                    frame: Some(parent.then(&frame)),
+                    holes: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.holes.clone()
+                    },
+                    grooves: if fp.null {
+                        Vec::new()
+                    } else {
+                        fp.grooves.clone()
+                    },
                 };
                 out.push(Part {
                     id: fp.id,
