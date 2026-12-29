@@ -35,7 +35,9 @@ a second windowing/OpenGL stack.
 - **Lights:** by default IBL from a procedural studio environment plus a warm key,
   a cool fill, a rim, two large unattenuated point lights used as softboxes and a
   warm upward bounce that lights the ceiling like a real room. An equirectangular
-  `--environment` replaces the dome; `--environment-intensity` scales it. The key
+  `--environment` replaces the dome; `--environment-intensity` scales it. PNG, JPEG,
+  WebP and Radiance `.hdr` panoramas load; HDR keeps float radiance above 1.0 so
+  windows and softboxes drive specular highlights instead of clipping. The key
   light owns a 4096² shadow map.
 - **Background:** a straight vertical plaster wall, a straight cream porcelain
   floor and a thin rectangular skirting board. There is no cove and no curved
@@ -87,9 +89,10 @@ off-white board.
 
 A project material with an explicit `color` uses that RGB as its albedo; the
 name palette is only the fallback when the material does not name one. This is
-how a one-off colour (or a new library entry) reaches the picture. Roughness
-still follows the name (`brillante`/`gloss`/`lacado`, `satin`/`seda`), because the
-renderer does not read the material's gloss percentage yet.
+how a one-off colour (or a new library entry) reaches the picture. A material
+with an explicit `gloss` percentage (0–100 %, 0 = matt) uses that finish directly:
+roughness is `1 − gloss/100`, floored at 0.06. Without a percentage, roughness
+follows the name (`brillante`/`brillo`/`gloss`/`lacado`, `satin`/`seda`).
 
 ### Textures
 
@@ -122,7 +125,7 @@ The helper accepts:
 - `--white-balance 2000..12000`: colour temperature in kelvin (6500 keeps the neutral render);
 - `--safe-frame`: draw the 90 % title-safe frame over the final picture;
 - `--orthographic`: use a real orthographic camera instead of the perspective one;
-- `--environment path`: an equirectangular PNG/JPEG/WebP used as the IBL map;
+- `--environment path`: an equirectangular PNG/JPEG/WebP or Radiance `.hdr` used as the IBL map;
 - `--environment-intensity 0..4`: environment light multiplier (1 keeps the neutral map);
 - `--no-shadows` and `--no-ceiling` to turn those off;
 - `--ss n` to change supersampling.
@@ -156,9 +159,10 @@ render setting.
 - three-d has no area lights or soft-shadow filtering. The studio uses
   directional and point lights; shadow edges stay fairly crisp. The ceiling is a
   plain slab, not a lamp with a luminous panel.
-- The environment is procedural by default; an LDR equirectangular PNG/JPEG/WebP
-  can replace it. `.hdr`/`.exr` decoding and on-demand HDRI download are not enabled
-  yet, and there is no screen-space reflection of the product in the floor.
+- The environment is procedural by default; an equirectangular PNG/JPEG/WebP or
+  Radiance `.hdr` can replace it (HDR keeps float radiance above 1.0). `.exr` decoding
+  and on-demand HDRI download are not enabled yet, and there is no screen-space
+  reflection of the product in the floor.
 - No normal/bump maps are generated from the albedo; grain is colour only.
 - The AO pass runs on the CPU after the GPU render; it is deterministic and cheap
   at the output resolution but not a physically based GI solution. The door gap

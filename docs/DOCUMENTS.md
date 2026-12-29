@@ -428,7 +428,7 @@ RenderDoc
 | `camera.projection` | `perspective` (default) or `orthographic` |
 | `exposure` | EV added to the lights, −5…5; 0 by default |
 | `white_balance` | colour temperature in kelvin, 2000…12000; 6500 by default |
-| `environment` | equirectangular PNG/JPEG/WebP path, resolved like `source`; loaded by the helper |
+| `environment` | equirectangular PNG/JPEG/WebP/HDR path, resolved like `source`; loaded by the helper |
 | `environment_intensity` | 0…4; 1 by default |
 | `safe_frame` | draw the title-safe frame; false by default |
 | `lights[].kind` | `sun` (direction in `at`) or `point` (position in `at`) |
@@ -448,7 +448,7 @@ part project (`Assembly::to_part_project`) so the same helper renders the assemb
 temporary file is removed afterwards. The helper consumes the size, camera and projection, shadows, ceiling, opening, exposure, white
 balance, safe frame and the equirectangular environment map. The preset, background and
 light/material overrides stay in the document for the native renderer; without an environment the
-helper keeps its procedural studio lighting. `.hdr` and `.exr` decoding is not enabled yet. The
+helper keeps its procedural studio lighting. Radiance `.hdr` images keep float radiance; `.exr` decoding is not enabled yet. The
 render tab preview is always parallel, so a perspective document only changes the PNG.
 
 ### Render commands

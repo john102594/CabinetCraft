@@ -5,11 +5,12 @@
 //! render target, then writes a PNG. Materials are grouped from the same
 //! design::build + mesh::build pipeline the other adapters use.
 //!
-//! An optional equirectangular environment (PNG, JPEG or WebP) replaces the procedural studio
-//! dome as the image-based light. The panorama is converted to a cube map on the CPU, so the
-//! conversion is deterministic and tested without a GPU, and three-d builds the irradiance and
-//! prefilter maps from it. A document without an environment keeps the studio dome and renders
-//! exactly as before.
+//! An optional equirectangular environment (PNG, JPEG, WebP or Radiance HDR `.hdr`) replaces the
+//! procedural studio dome as the image-based light. The panorama is converted to a cube map on the
+//! CPU, so the conversion is deterministic and tested without a GPU, and three-d builds the
+//! irradiance and prefilter maps from it. HDR images keep their float radiance, so highlights
+//! above 1.0 reach the lighting and reflections instead of being clipped to 8-bit brightness. A
+//! document without an environment keeps the studio dome and renders exactly as before.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -144,7 +145,8 @@ pub struct Options {
     pub white_balance: u32,
     /// Draws the 90 % safe frame over the final picture.
     pub safe_frame: bool,
-    /// Equirectangular environment image (PNG, JPEG or WebP); none keeps the procedural studio.
+    /// Equirectangular environment image (PNG, JPEG, WebP or `.hdr`); none keeps the procedural
+    /// studio.
     pub environment: Option<PathBuf>,
     /// Multiplier on the image-based light, 0…4; 1 leaves the studio dome as it is.
     pub environment_intensity: f32,
@@ -310,6 +312,7 @@ pub struct Look {
 pub fn material_look(material: &str) -> Look {
     let name = material.to_lowercase();
     let gloss = name.contains("brillante")
+        || name.contains("brillo")
         || name.contains("gloss")
         || name.contains("lacado")
         || name.contains("laca");
@@ -363,6 +366,12 @@ pub fn material_look(material: &str) -> Look {
         roughness,
         metallic: 0.0,
     }
+}
+
+/// GGX roughness from a material's 0–100 % gloss: a fully matt board is 1.0, a mirror-like
+/// lacquer floors at 0.06 so highlights stay finite. `gloss` 0 means the palette roughness.
+pub fn gloss_roughness(gloss: f64) -> Option<f32> {
+    (gloss > 0.0).then(|| (1.0 - (gloss / 100.0) as f32).clamp(0.06, 1.0))
 }
 
 /// Tile size in mm for a project material; invalid or missing sizes fall back to
@@ -475,6 +484,51 @@ impl Equirectangular {
     }
 }
 
+/// An equirectangular HDR environment: linear-light RGB floats, row 0 at the zenith, longitude
+/// wrapped at ±180°. Radiance `.hdr` images decode here so highlights stay brighter than 1.0 for
+/// the image-based light instead of being clipped by an 8-bit stage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HdrEquirectangular {
+    pub width: u32,
+    pub height: u32,
+    /// Row-major RGB radiance, `width * height` texels.
+    pub rgb: Vec<[f32; 3]>,
+}
+
+impl HdrEquirectangular {
+    /// Checks that the texel count matches the dimensions before the sampler reads it.
+    pub fn new(width: u32, height: u32, rgb: Vec<[f32; 3]>) -> Result<Self, String> {
+        if width == 0 || height == 0 {
+            return Err("environment: the image is empty".into());
+        }
+        let expected = width as usize * height as usize;
+        if rgb.len() != expected {
+            return Err(format!(
+                "environment: expected {expected} RGB texels for {width} × {height}, got {}",
+                rgb.len()
+            ));
+        }
+        Ok(Self { width, height, rgb })
+    }
+
+    /// A decoded float image; its rows are already top-down, which is the panorama's convention.
+    pub fn from_rgb32f(image: &image::Rgb32FImage) -> Self {
+        let (width, height) = image.dimensions();
+        Self {
+            width,
+            height,
+            rgb: image.pixels().map(|pixel| pixel.0).collect(),
+        }
+    }
+}
+
+/// A decoded equirectangular environment: 8-bit display-referred texels or float HDR radiance.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EnvironmentImage {
+    Ldr(Equirectangular),
+    Hdr(HdrEquirectangular),
+}
+
 /// Faces in the order three-d expects them: +X, -X, +Y, -Y, +Z, -Z.
 const CUBE_SIDES: [CubeSide; 6] = [
     CubeSide::Right,
@@ -552,16 +606,100 @@ pub fn equirectangular_to_cube(image: &Equirectangular, size: u32) -> [Vec<[u8; 
     CUBE_SIDES.map(|side| panorama_face(image, side, size))
 }
 
-/// Decodes PNG, JPEG or WebP bytes into a panorama; an undecodable file is reported by name.
+/// One HDR texel with horizontal wrap and vertical clamp; non-finite or negative radiance is
+/// cleaned so a corrupt pixel cannot poison the lighting.
+fn hdr_environment_texel(image: &HdrEquirectangular, x: i64, y: i64) -> [f32; 4] {
+    let width = i64::from(image.width);
+    let height = i64::from(image.height);
+    let x = x.rem_euclid(width) as usize;
+    let y = y.clamp(0, height - 1) as usize;
+    let [r, g, b] = image.rgb[y * width as usize + x];
+    [
+        if r.is_finite() { r.max(0.0) } else { 0.0 },
+        if g.is_finite() { g.max(0.0) } else { 0.0 },
+        if b.is_finite() { b.max(0.0) } else { 0.0 },
+        1.0,
+    ]
+}
+
+/// Samples a float panorama along `direction` with bilinear filtering in linear light. The
+/// mapping matches the 8-bit sampler: +X is the middle of the picture and +Y is its top row.
+pub fn sample_hdr_equirectangular(image: &HdrEquirectangular, direction: Vec3) -> [f32; 4] {
+    let length = direction.magnitude();
+    if !length.is_finite() || length < 1e-9 {
+        return [0.0, 0.0, 0.0, 1.0];
+    }
+    let d = direction / length;
+    let latitude = d.y.clamp(-1.0, 1.0).asin();
+    let longitude = d.z.atan2(d.x);
+    let u = (0.5 + longitude / std::f32::consts::TAU) * image.width as f32 - 0.5;
+    let v = (0.5 - latitude / std::f32::consts::PI) * image.height as f32 - 0.5;
+    let x0 = u.floor();
+    let y0 = v.floor();
+    let fx = u - x0;
+    let fy = v - y0;
+    let (x0, y0) = (x0 as i64, y0 as i64);
+    let corners = [
+        hdr_environment_texel(image, x0, y0),
+        hdr_environment_texel(image, x0, y0 + 1),
+        hdr_environment_texel(image, x0 + 1, y0),
+        hdr_environment_texel(image, x0 + 1, y0 + 1),
+    ];
+    std::array::from_fn(|channel| {
+        let top = corners[0][channel] * (1.0 - fx) + corners[2][channel] * fx;
+        let bottom = corners[1][channel] * (1.0 - fx) + corners[3][channel] * fx;
+        top * (1.0 - fy) + bottom * fy
+    })
+}
+
+/// One HDR cube-map face, row 0 at the top of the face, sampled from the panorama.
+fn hdr_panorama_face(image: &HdrEquirectangular, side: CubeSide, size: u32) -> Vec<[f32; 4]> {
+    let size = size.max(1);
+    (0..size * size)
+        .map(|index| {
+            let x = index % size;
+            let y = index / size;
+            let u = 2.0 * (x as f32 + 0.5) / size as f32 - 1.0;
+            let v = 2.0 * (y as f32 + 0.5) / size as f32 - 1.0;
+            sample_hdr_equirectangular(image, cube_direction(side, u, v))
+        })
+        .collect()
+}
+
+/// The six float cube-map faces of an HDR panorama in three-d's side order.
+pub fn hdr_equirectangular_to_cube(image: &HdrEquirectangular, size: u32) -> [Vec<[f32; 4]>; 6] {
+    CUBE_SIDES.map(|side| hdr_panorama_face(image, side, size))
+}
+
+/// Decodes PNG, JPEG or WebP bytes into an 8-bit panorama; an undecodable file is reported by
+/// name.
 pub fn decode_environment(bytes: &[u8], name: &str) -> Result<Equirectangular, String> {
+    match decode_panorama(bytes, name)? {
+        EnvironmentImage::Ldr(image) => Ok(image),
+        EnvironmentImage::Hdr(_) => Err(format!(
+            "environment {name}: an HDR image needs the panorama loader"
+        )),
+    }
+}
+
+/// Decodes PNG, JPEG, WebP or Radiance HDR bytes into a panorama. Float HDR images stay in linear
+/// radiance; the other formats keep their 8-bit RGBA texels.
+pub fn decode_panorama(bytes: &[u8], name: &str) -> Result<EnvironmentImage, String> {
     let image = image::load_from_memory(bytes).map_err(|e| format!("environment {name}: {e}"))?;
-    Ok(Equirectangular::from_rgba(&image.to_rgba8()))
+    match image {
+        image::DynamicImage::ImageRgb32F(_) | image::DynamicImage::ImageRgba32F(_) => Ok(
+            EnvironmentImage::Hdr(HdrEquirectangular::from_rgb32f(&image.to_rgb32f())),
+        ),
+        _ => Ok(EnvironmentImage::Ldr(Equirectangular::from_rgba(
+            &image.to_rgba8(),
+        ))),
+    }
 }
 
 /// Loads an equirectangular environment from disk; the error names the file.
-pub fn load_environment(path: &Path) -> Result<Equirectangular, String> {
+pub fn load_environment(path: &Path) -> Result<EnvironmentImage, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("environment {}: {e}", path.display()))?;
-    decode_environment(&bytes, &path.display().to_string())
+    decode_panorama(&bytes, &path.display().to_string())
 }
 
 /// Ambient (image-based) light strength: the studio dome's level scaled by the document's
@@ -591,6 +729,11 @@ fn surface(project: &Project, project_dir: &Path, name: &str) -> Surface {
     // is only the fallback for materials that do not name one.
     if let Some([r, g, b]) = material.color {
         look.albedo = Srgba::new(r, g, b, 255);
+    }
+    // An explicit finish percentage in the material library overrides the name palette;
+    // materials without one keep the palette roughness.
+    if let Some(roughness) = gloss_roughness(material.gloss) {
+        look.roughness = roughness;
     }
     let tile = texture_tile(material.texture_size);
     let Some(reference) = material.texture.as_deref() else {
@@ -1892,19 +2035,54 @@ fn environment_texture(name: &str, size: u32, texels: Vec<[u8; 4]>) -> CpuTextur
 /// Uploads a panorama as a three-d cube map. The CPU conversion keeps the result independent of
 /// the GPU the helper runs on; three-d then derives the irradiance and prefilter maps from it for
 /// [`AmbientLight::new_with_environment`].
-fn environment_cube(context: &Context, image: &Equirectangular, size: u32) -> TextureCubeMap {
+fn hdr_environment_texture(name: &str, size: u32, texels: Vec<[f32; 4]>) -> CpuTexture {
+    CpuTexture {
+        name: name.to_owned(),
+        data: TextureData::RgbaF32(texels),
+        width: size,
+        height: size,
+        min_filter: Interpolation::Linear,
+        mag_filter: Interpolation::Linear,
+        mipmap: Some(Mipmap {
+            filter: Interpolation::Linear,
+            max_levels: u32::MAX,
+            max_ratio: 8,
+        }),
+        wrap_s: Wrapping::ClampToEdge,
+        wrap_t: Wrapping::ClampToEdge,
+    }
+}
+
+fn environment_cube(context: &Context, image: &EnvironmentImage, size: u32) -> TextureCubeMap {
     let size = size.max(1);
-    let [right, left, top, bottom, front, back] = equirectangular_to_cube(image, size);
-    let face = |texels: Vec<[u8; 4]>| environment_texture("environment", size, texels);
-    TextureCubeMap::new(
-        context,
-        &face(right),
-        &face(left),
-        &face(top),
-        &face(bottom),
-        &face(front),
-        &face(back),
-    )
+    match image {
+        EnvironmentImage::Ldr(image) => {
+            let [right, left, top, bottom, front, back] = equirectangular_to_cube(image, size);
+            let face = |texels: Vec<[u8; 4]>| environment_texture("environment", size, texels);
+            TextureCubeMap::new(
+                context,
+                &face(right),
+                &face(left),
+                &face(top),
+                &face(bottom),
+                &face(front),
+                &face(back),
+            )
+        }
+        EnvironmentImage::Hdr(image) => {
+            let [right, left, top, bottom, front, back] = hdr_equirectangular_to_cube(image, size);
+            let face = |texels: Vec<[f32; 4]>| hdr_environment_texture("environment", size, texels);
+            TextureCubeMap::new(
+                context,
+                &face(right),
+                &face(left),
+                &face(top),
+                &face(bottom),
+                &face(front),
+                &face(back),
+            )
+        }
+    }
 }
 
 fn studio_environment(context: &Context) -> TextureCubeMap {
@@ -2032,6 +2210,8 @@ mod tests {
         let gloss = material_look("Blanco brillante");
         assert!(gloss.roughness < white.roughness);
         assert!(gloss.roughness <= 0.15);
+        let lacquer = material_look("Taupe alto brillo");
+        assert!(lacquer.roughness <= 0.15, "alto brillo reads as gloss");
         assert!(
             stone.roughness < taupe.roughness,
             "stone is glossier than taupe"
@@ -2058,6 +2238,32 @@ mod tests {
         // A material that does not name a colour keeps the palette guess.
         let white = surface(&session.project, Path::new("."), "Blanco 15").look;
         assert!(white.albedo.r.min(white.albedo.g).min(white.albedo.b) > 200);
+    }
+
+    #[test]
+    fn gloss_percentage_sets_ggx_roughness() {
+        assert_eq!(gloss_roughness(0.0), None);
+        assert_eq!(gloss_roughness(-5.0), None);
+        assert!((gloss_roughness(85.0).unwrap() - 0.15).abs() < 1e-6);
+        assert_eq!(gloss_roughness(100.0), Some(0.06));
+        assert_eq!(gloss_roughness(150.0), Some(0.06));
+
+        let mut session = design::Session::new(Project::new("Finish"));
+        session
+            .execute(
+                "material.add",
+                &serde_json::json!({
+                    "name": "Laca taller",
+                    "thickness": 18.0,
+                    "gloss": 85,
+                }),
+            )
+            .unwrap();
+        let lacquer = surface(&session.project, Path::new("."), "Laca taller").look;
+        assert!((lacquer.roughness - 0.15).abs() < 1e-6);
+        // Without an explicit percentage, the palette roughness is kept.
+        let taupe = surface(&session.project, Path::new("."), "Taupe 18").look;
+        assert!((taupe.roughness - 0.55).abs() < 1e-6);
     }
 
     #[test]
@@ -2600,6 +2806,83 @@ mod tests {
             sample_equirectangular(&image, direction),
             sample_equirectangular(&image, direction)
         );
+    }
+
+    #[test]
+    fn hdr_panorama_keeps_float_radiance_and_orientation() {
+        let (width, height) = (16u32, 8u32);
+        let mut rgb = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                let sky = 4.0 * (1.0 - y as f32 / (height - 1) as f32) + 0.25;
+                rgb.push([x as f32 * 8.0 + 100.0, sky, 0.5]);
+            }
+        }
+        let image = HdrEquirectangular::new(width, height, rgb).unwrap();
+        let size = 9;
+        let faces = hdr_equirectangular_to_cube(&image, size);
+        assert_eq!(faces, hdr_equirectangular_to_cube(&image, size));
+        assert!(
+            faces
+                .iter()
+                .all(|face| face.len() == (size * size) as usize)
+        );
+        let centre = ((size / 2) * size + size / 2) as usize;
+        assert!(
+            faces[2][centre][1] > 4.0,
+            "the top face keeps highlights above 1: {:?}",
+            faces[2][centre]
+        );
+        assert!(
+            faces[3][centre][1] < 0.5,
+            "the bottom face sees the nadir: {:?}",
+            faces[3][centre]
+        );
+        assert!(
+            faces[4][centre][0] > faces[0][centre][0],
+            "+Z is three quarters across"
+        );
+        assert!(
+            faces[0][centre][0] > faces[5][centre][0],
+            "-Z is one quarter across"
+        );
+        assert!(faces[0] != faces[1]);
+        let direction = vec3(0.3, 0.5, -0.8);
+        assert_eq!(
+            sample_hdr_equirectangular(&image, direction),
+            sample_hdr_equirectangular(&image, direction)
+        );
+        // Broken texels are sanitised instead of poisoning the radiance.
+        let cleaned =
+            HdrEquirectangular::new(2, 1, vec![[-1.0, f32::NAN, f32::INFINITY], [2.0, 3.0, 4.0]])
+                .unwrap();
+        let sampled = sample_hdr_equirectangular(&cleaned, vec3(1.0, 0.0, 0.0));
+        assert!(sampled.iter().all(|v| v.is_finite() && *v >= 0.0));
+        assert!(HdrEquirectangular::new(4, 4, vec![[0.0; 3]; 3]).is_err());
+    }
+
+    #[test]
+    fn hdr_files_decode_into_float_panoramas() {
+        let pixels = [
+            image::Rgb([4.0_f32, 2.0, 0.5]),
+            image::Rgb([0.25, 1.5, 8.0]),
+        ];
+        let mut hdr = Cursor::new(Vec::new());
+        image::codecs::hdr::HdrEncoder::new(&mut hdr)
+            .encode(&pixels, 2, 1)
+            .unwrap();
+        let decoded = decode_panorama(hdr.get_ref(), "studio.hdr").unwrap();
+        let EnvironmentImage::Hdr(image) = decoded else {
+            panic!("HDR bytes should decode as a float panorama");
+        };
+        assert_eq!((image.width, image.height), (2, 1));
+        assert!(
+            image.rgb[0][0] > 3.5 && image.rgb[1][2] > 7.0,
+            "float highlights survive: {:?}",
+            image.rgb
+        );
+        // The LDR-only loader refuses HDR bytes instead of clipping them.
+        assert!(decode_environment(hdr.get_ref(), "studio.hdr").is_err());
     }
 
     #[test]

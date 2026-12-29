@@ -261,7 +261,7 @@ Drawing sheets also carry `layers` (named, visible), `title_block` (`standard`, 
 `none`) and `print_scale` (0.1…10); see `docs/DOCUMENTS.md`. `view.add` and `view.set` accept
 `kind: mount` for a French-cleat/rail/rod section and `cabinet_dimensions: true` on a front view to
 dimension shelf heights and partition positions. Render documents carry an optional
-equirectangular `environment` (PNG/JPEG/WebP) and `environment_intensity`.
+equirectangular `environment` (PNG/JPEG/WebP/HDR) and `environment_intensity`.
 
 ## Principles
 
