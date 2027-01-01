@@ -81,6 +81,17 @@ texture, `gloss` (`roughness = 1 - gloss/100`, metallic 0) and the component
 models' own PBR base colour, normal and metallic/roughness maps. There is no
 separate renderer palette or material override in this helper.
 
+### Portable asset paths
+
+Material `texture` paths, component model sources and source part paths can be
+stored relative (`texturas/…`, `componentes/…` next to the project, or the
+component library folder). On load the core resolves every reference against,
+in order: the CabinetCraft install folder (next to the executable) and its
+`components`/`componentes` folders, the document folder, the config component
+library (`~/.config/cabinetcraft` on Linux, `%APPDATA%\cabinetcraft` on Windows)
+and the working folder. A path written on another OS is matched by its trailing
+folders and file name, so the same project opens on Linux, macOS and Windows.
+
 ### Textures
 
 A project material may point at an image through `texture` and define the tile

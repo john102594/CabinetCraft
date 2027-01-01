@@ -7,6 +7,7 @@
 //! placed instance stays frozen otherwise.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -336,7 +337,7 @@ pub struct RunPart {
 }
 
 /// Project document.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Assembly {
     pub format: String,
     pub name: String,
@@ -365,6 +366,26 @@ pub struct Assembly {
     /// Estimate price overrides: `board:Name`, `edge:Name`, `hardware:Name`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub prices: BTreeMap<String, f64>,
+    /// Folder of the project file, used to resolve relative source part paths. Not saved.
+    #[serde(skip)]
+    pub base_dir: Option<PathBuf>,
+}
+
+impl PartialEq for Assembly {
+    fn eq(&self, other: &Self) -> bool {
+        self.format == other.format
+            && self.name == other.name
+            && self.client == other.client
+            && self.notes == other.notes
+            && self.instances == other.instances
+            && self.walls == other.walls
+            && self.floors == other.floors
+            && self.groups == other.groups
+            && self.ceiling == other.ceiling
+            && self.run_parts == other.run_parts
+            && self.cut == other.cut
+            && self.prices == other.prices
+    }
 }
 
 impl Assembly {
@@ -382,7 +403,18 @@ impl Assembly {
             run_parts: Vec::new(),
             cut: crate::cut::History::default(),
             prices: BTreeMap::new(),
+            base_dir: None,
         }
+    }
+
+    /// Folder of the file the project was loaded from: relative source part paths resolve there.
+    pub fn set_base_dir(&mut self, dir: Option<PathBuf>) {
+        self.base_dir = dir;
+    }
+
+    /// Resolves a stored source or asset path against the project folder and the portable roots.
+    pub fn resolve_path(&self, stored: &str) -> PathBuf {
+        crate::assets::resolve(stored, self.base_dir.as_deref())
     }
 
     pub fn load(json: &str) -> Result<Self, String> {
@@ -581,7 +613,10 @@ impl Assembly {
 
     /// Compares each embedded snapshot with its source file.
     pub fn source_status(&self) -> Vec<SourceStatus> {
-        self.instances.iter().map(source_status).collect()
+        self.instances
+            .iter()
+            .map(|i| source_status(i, self.base_dir.as_deref()))
+            .collect()
     }
 
     /// Replaces an instance snapshot from its source, keeping the overrides.
@@ -591,7 +626,9 @@ impl Assembly {
         if path.is_empty() {
             return Err("this instance has no source file: it is a snapshot only".into());
         }
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?;
+        let resolved = crate::assets::resolve(&path, self.base_dir.as_deref());
+        let text = std::fs::read_to_string(&resolved)
+            .map_err(|e| format!("{}: {e}", resolved.display()))?;
         let mut part = Project::load(&text)?;
         let hash = part.content_hash();
         part.ensure_uid();
@@ -869,11 +906,12 @@ pub struct SourceStatus {
     pub state: SourceState,
 }
 
-fn source_status(i: &Instance) -> SourceStatus {
+fn source_status(i: &Instance, base_dir: Option<&Path>) -> SourceStatus {
+    let resolved = crate::assets::resolve(&i.source.path, base_dir);
     let state = if i.source.path.is_empty() {
         SourceState::Snapshot
     } else {
-        match std::fs::read_to_string(&i.source.path) {
+        match std::fs::read_to_string(&resolved) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => SourceState::Missing,
             Err(_) => SourceState::Invalid,
             Ok(text) => match Project::load(&text) {
@@ -891,7 +929,11 @@ fn source_status(i: &Instance) -> SourceStatus {
     SourceStatus {
         instance: i.id,
         name: i.name.clone(),
-        path: i.source.path.clone(),
+        path: if i.source.path.is_empty() {
+            String::new()
+        } else {
+            resolved.to_string_lossy().into_owned()
+        },
         state,
     }
 }
@@ -1510,6 +1552,11 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
             let path = design::components::model_path(&component)
                 .ok_or("no config directory for components")?;
             let model = crate::library::read(&path)?;
+            let source = if component.file.is_empty() {
+                path.display().to_string()
+            } else {
+                component.file.clone()
+            };
             let position = vec3(args.get("position")).unwrap_or([0.0; 3]);
             let rotation = args.get("rotation").and_then(Value::as_f64).unwrap_or(0.0);
             let mut snapshot = Project::new(&component.name);
@@ -1525,7 +1572,7 @@ pub fn execute(p: &mut Assembly, command: &str, args: &Value) -> Result<Value, S
                     } else {
                         component.category.clone()
                     },
-                    source: path.display().to_string(),
+                    source,
                     frame: Frame::IDENTITY,
                     holes: Vec::new(),
                     lo: model.lo,

@@ -124,6 +124,16 @@ fn prompt_dismissed(signature: &str, dismissed: Option<&str>) -> bool {
     !signature.is_empty() && dismissed == Some(signature)
 }
 
+/// Owner id of the ceiling slab, hidden from the Instances 3D preview: with the roof on, the
+/// closed room hides the kitchen from the default axonometric view.
+fn ceiling_owner(doc: &Assembly) -> Option<u32> {
+    doc.ceiling.as_ref().map(|c| c.id)
+}
+
+fn hides_ceiling(ceiling_id: Option<u32>, part_owner: u32) -> bool {
+    ceiling_id == Some(part_owner)
+}
+
 /// Scale and pan that fit `bounds` (`[min_x, min_z, max_x, max_z]`, mm) inside `size` (px),
 /// leaving `margin` pixels on every side and centring the room on the plan rect.
 fn fit_room_view(bounds: [f64; 4], size: Vec2, margin: f32) -> (f32, Vec2) {
@@ -303,7 +313,8 @@ pub struct State {
 impl State {
     pub fn open(path: &Path) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let doc = Assembly::load(&text)?;
+        let mut doc = Assembly::load(&text)?;
+        doc.set_base_dir(path.parent().map(std::path::Path::to_path_buf));
         let mut s = State {
             doc,
             path: path.to_path_buf(),
@@ -646,24 +657,25 @@ impl State {
 
     /// 3D hardware and component views for the project viewport, with their meshes loaded once.
     fn furniture_views(&mut self) -> Vec<crate::viewport::FurnView> {
+        let base = self.path.parent().map(std::path::Path::to_path_buf);
         let list = self.doc.furniture();
         list.into_iter()
             .filter(|(_, f, _)| is_component_model(&f.source))
             .map(|(owner, f, frame)| {
+                let resolved = cabinetcraft_core::assets::resolve(&f.source, base.as_deref());
                 let asset = if let Some(asset) = self.meshes.get(&f.source) {
                     asset.clone()
                 } else {
-                    let asset =
-                        match cabinetcraft_core::library::read(std::path::Path::new(&f.source)) {
-                            Ok(model) => FurnitureAsset {
-                                mesh: std::sync::Arc::new(model.mesh),
-                                model: model.model.map(std::sync::Arc::new),
-                            },
-                            Err(error) => {
-                                eprintln!("[component] {error}");
-                                FurnitureAsset::default()
-                            }
-                        };
+                    let asset = match cabinetcraft_core::library::read(&resolved) {
+                        Ok(model) => FurnitureAsset {
+                            mesh: std::sync::Arc::new(model.mesh),
+                            model: model.model.map(std::sync::Arc::new),
+                        },
+                        Err(error) => {
+                            eprintln!("[component] {error}");
+                            FurnitureAsset::default()
+                        }
+                    };
                     self.meshes.insert(f.source.clone(), asset.clone());
                     asset
                 };
@@ -995,13 +1007,14 @@ impl State {
                         .map(|p| (p.lo3, p.hi3));
                     self.viewport.furniture = self.furniture_views();
                     self.viewport.selected_furniture = self.selection();
+                    let ceiling_id = ceiling_owner(&self.doc);
                     let (click, _) = self.viewport.show(
                         ui,
                         frame,
                         &self.parts,
                         self.revision,
                         &selected_parts,
-                        |_| false,
+                        |part| hides_ceiling(ceiling_id, part.owner),
                     );
                     match click {
                         crate::viewport::Click::Part(i) => {
@@ -2352,9 +2365,9 @@ pub fn panel(ui: &mut egui::Ui, frame: &eframe::Frame, state: &mut State) -> boo
 mod tests {
     use super::{
         DistributeAxis, PLAN_BOTTOM_MARGIN, PLAN_FALLBACK_HEIGHT, PLAN_MIN_HEIGHT,
-        ROOM_DEFAULT_ZOOM, ROOM_FIT_MARGIN, ROOM_MIN_ZOOM, changed_source_signature,
-        distribute_args, dragged_position, fit_room_or_default, fit_room_view, plan_height,
-        prompt_dismissed,
+        ROOM_DEFAULT_ZOOM, ROOM_FIT_MARGIN, ROOM_MIN_ZOOM, ceiling_owner, changed_source_signature,
+        distribute_args, dragged_position, fit_room_or_default, fit_room_view, hides_ceiling,
+        plan_height, prompt_dismissed,
     };
     use cabinetcraft_core::assembly::{SourceState, SourceStatus};
     use eframe::egui::{Pos2, Vec2};
@@ -2459,6 +2472,24 @@ mod tests {
         assert!(prompt_dismissed(&signature, Some(signature.as_str())));
         assert!(!prompt_dismissed(&changed, Some(signature.as_str())));
         assert!(!prompt_dismissed("", Some("")));
+    }
+
+    #[test]
+    fn instances_preview_hides_only_the_ceiling_slab() {
+        let mut doc = cabinetcraft_core::assembly::Assembly::new("Kitchen room", "");
+        assert_eq!(ceiling_owner(&doc), None);
+        assert!(!hides_ceiling(ceiling_owner(&doc), 4));
+        doc.ceiling = Some(cabinetcraft_core::assembly::Ceiling {
+            id: 4,
+            name: "Techo".into(),
+            height: 2300.0,
+            thickness: 20.0,
+            material: String::new(),
+        });
+        let id = ceiling_owner(&doc);
+        assert_eq!(id, Some(4));
+        assert!(hides_ceiling(id, 4));
+        assert!(!hides_ceiling(id, 5));
     }
 
     #[test]

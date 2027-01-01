@@ -245,7 +245,9 @@ pub fn project_build(path: &Path, spec: &Value) -> Result<Value, String> {
         ));
     }
     let mut asm = if path.is_file() {
-        Assembly::load(&read(path)?)?
+        let mut loaded = Assembly::load(&read(path)?)?;
+        loaded.set_base_dir(path.parent().map(Path::to_path_buf));
+        loaded
     } else {
         let name = spec
             .get("name")
@@ -406,7 +408,8 @@ pub fn scene(path: &Path) -> Result<Value, String> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(design::PROJECT_EXT))
     {
-        let asm = Assembly::load(&text)?;
+        let mut asm = Assembly::load(&text)?;
+        asm.set_base_dir(path.parent().map(Path::to_path_buf));
         let mut instances = Vec::new();
         for i in &asm.instances {
             instances.push(json!({

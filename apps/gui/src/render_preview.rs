@@ -280,7 +280,8 @@ fn load_parts(source: &str) -> Result<LoadedScene, String> {
     }
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if project {
-        let assembly = Assembly::load(&text)?;
+        let mut assembly = Assembly::load(&text)?;
+        assembly.set_base_dir(path.parent().map(std::path::Path::to_path_buf));
         let parts = assembly.parts()?;
         let furniture = assembly
             .furniture()

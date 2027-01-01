@@ -46,6 +46,24 @@ pub struct Scene {
     pub materials: Vec<Material>,
 }
 
+/// Rewrites material textures and component model sources in `scene` to portable resolved
+/// paths: relative references and paths written on another OS are looked up next to the
+/// CabinetCraft executable (install folder), the document folder (`document_dir`) and the
+/// config component library. Call before exporting or rendering a scene loaded from disk.
+pub fn resolve_asset_paths(scene: &mut Scene, document_dir: Option<&std::path::Path>) {
+    for material in &mut scene.materials {
+        material.texture = material
+            .texture
+            .as_deref()
+            .map(|texture| crate::assets::resolve_string(texture, document_dir));
+    }
+    for node in &mut scene.nodes {
+        for (furniture, _) in &mut node.hardware {
+            furniture.source = crate::assets::resolve_string(&furniture.source, document_dir);
+        }
+    }
+}
+
 /// Full material name as stored in `Panel::material` (`name\rarticle`).
 pub fn material_full(m: &Material) -> String {
     design::full(&m.name, &m.article)

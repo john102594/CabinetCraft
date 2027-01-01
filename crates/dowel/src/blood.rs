@@ -425,7 +425,8 @@ pub fn render_with_command(
     let scratch = Scratch::new()?;
     let job = crate::job::Job::open(&request.source)
         .map_err(|e| format!("{}: {e}", request.source.display()))?;
-    let scene = crate::scene_export::Scene::from_job(&job)?;
+    let mut scene = crate::scene_export::Scene::from_job(&job)?;
+    crate::scene_export::resolve_asset_paths(&mut scene, request.source.parent());
     let scene_path = scratch.path.join("scene.glb");
     crate::gltf::save_glb(&scene_path, &scene)?;
     let ext = if request.video.is_some() {

@@ -48,7 +48,8 @@ impl Job {
         {
             let text =
                 String::from_utf8(data).map_err(|_| format!("{}: not UTF-8", path.display()))?;
-            let assembly = crate::assembly::Assembly::load(&text)?;
+            let mut assembly = crate::assembly::Assembly::load(&text)?;
+            assembly.set_base_dir(path.parent().map(std::path::Path::to_path_buf));
             let part_name = if assembly.name.is_empty() {
                 name
             } else {

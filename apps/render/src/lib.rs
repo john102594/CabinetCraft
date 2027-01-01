@@ -19,7 +19,7 @@ use cabinetcraft_core::design::{self, Part, Project};
 use cabinetcraft_core::gltf;
 use cabinetcraft_core::mesh;
 use cabinetcraft_core::render_doc::Projection;
-use cabinetcraft_core::scene_export::{Node, NodeKind, Scene};
+use cabinetcraft_core::scene_export::{Node, NodeKind, Scene, resolve_asset_paths};
 
 /// Output width, pixels.
 pub const DEFAULT_WIDTH: u32 = 2400;
@@ -677,7 +677,9 @@ fn load_scene(source: &Path, options: &Options) -> Result<(Scene, bool), String>
         .unwrap_or_default()
         .to_ascii_lowercase();
     if ext == design::PROJECT_EXT {
-        let assembly = Assembly::load(&text).map_err(|e| format!("{}: {e}", source.display()))?;
+        let mut assembly =
+            Assembly::load(&text).map_err(|e| format!("{}: {e}", source.display()))?;
+        assembly.set_base_dir(source.parent().map(std::path::Path::to_path_buf));
         if options.open_doors > 0.0 || options.open_drawers > 0.0 {
             let part = assembly.to_part_project("Render")?;
             let mut parts = design::build(&part)?;
@@ -687,6 +689,7 @@ fn load_scene(source: &Path, options: &Options) -> Result<(Scene, bool), String>
             if !options.ceiling {
                 strip_ceiling(&mut scene);
             }
+            resolve_asset_paths(&mut scene, source.parent());
             return Ok((scene, room));
         }
         let mut scene = Scene::from_assembly(&assembly)?;
@@ -694,6 +697,7 @@ fn load_scene(source: &Path, options: &Options) -> Result<(Scene, bool), String>
         if !options.ceiling {
             strip_ceiling(&mut scene);
         }
+        resolve_asset_paths(&mut scene, source.parent());
         Ok((scene, room))
     } else {
         let project = Project::load(&text).map_err(|e| format!("{}: {e}", source.display()))?;
@@ -709,6 +713,7 @@ fn load_scene(source: &Path, options: &Options) -> Result<(Scene, bool), String>
         if !options.ceiling {
             strip_ceiling(&mut scene);
         }
+        resolve_asset_paths(&mut scene, source.parent());
         Ok((scene, room))
     }
 }

@@ -661,7 +661,11 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "obj" => {
             let job = Job::open(Path::new(path))?;
-            let scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            let mut scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            cabinetcraft_core::scene_export::resolve_asset_paths(
+                &mut scene,
+                Path::new(path).parent(),
+            );
             let count: usize = scene.nodes.iter().map(|n| n.parts.len()).sum();
             let out = opt(args, "-o")
                 .map(PathBuf::from)
@@ -672,7 +676,11 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "gltf" | "glb" => {
             let job = Job::open(Path::new(path))?;
-            let scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            let mut scene = cabinetcraft_core::scene_export::Scene::from_job(&job)?;
+            cabinetcraft_core::scene_export::resolve_asset_paths(
+                &mut scene,
+                Path::new(path).parent(),
+            );
             let count: usize = scene.nodes.iter().map(|n| n.parts.len()).sum();
             let out = opt(args, "-o")
                 .map(PathBuf::from)

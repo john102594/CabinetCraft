@@ -502,6 +502,7 @@ pub fn render_with_command(
     let job = crate::job::Job::open(&request.source)
         .map_err(|e| format!("{}: {e}", request.source.display()))?;
     let mut scene = crate::scene_export::Scene::from_job(&job)?;
+    crate::scene_export::resolve_asset_paths(&mut scene, request.source.parent());
     if request.open {
         open_scene(&mut scene, &job);
     }

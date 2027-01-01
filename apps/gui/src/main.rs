@@ -2113,7 +2113,12 @@ impl App {
             self.settings.save();
         }
         let Some((target, path)) = picked else { return };
-        let path = path.map(|p| p.display().to_string());
+        let doc_dir = self
+            .path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
+        let path = path.map(|p| cabinetcraft_core::assets::portable_string(&p, doc_dir.as_deref()));
         match target {
             textures::Target::New => self.new_material.texture = path,
             textures::Target::Material(name) => {
@@ -3125,9 +3130,25 @@ impl App {
             } else {
                 cabinetcraft_core::scene_export::Scene::from_job(&self.job)
             };
-            let result = scene.and_then(|scene| match what {
-                "obj" => cabinetcraft_core::obj::save_scene(&p, &scene),
-                _ => cabinetcraft_core::gltf::save(&p, &scene),
+            let document_dir = if self.aux_tab == Some(AuxKind::Project) {
+                self.project
+                    .as_ref()
+                    .and_then(|state| state.path.parent().map(std::path::Path::to_path_buf))
+            } else {
+                self.path
+                    .as_deref()
+                    .and_then(std::path::Path::parent)
+                    .map(std::path::Path::to_path_buf)
+            };
+            let result = scene.and_then(|mut scene| {
+                cabinetcraft_core::scene_export::resolve_asset_paths(
+                    &mut scene,
+                    document_dir.as_deref(),
+                );
+                match what {
+                    "obj" => cabinetcraft_core::obj::save_scene(&p, &scene),
+                    _ => cabinetcraft_core::gltf::save(&p, &scene),
+                }
             });
             match result {
                 Ok(()) => self.status = format!("Saved: {}", p.display()),
@@ -4435,7 +4456,9 @@ impl App {
         if let Some(m) = self.meshes.get(source) {
             return m.clone();
         }
-        let loaded = match cabinetcraft_core::library::read(std::path::Path::new(source)) {
+        let base = self.path.as_deref().and_then(std::path::Path::parent);
+        let resolved = cabinetcraft_core::assets::resolve(source, base);
+        let loaded = match cabinetcraft_core::library::read(&resolved) {
             Ok(model) => LoadedFurniture {
                 mesh: std::sync::Arc::new(model.mesh),
                 model: model.model.map(std::sync::Arc::new),
@@ -6570,6 +6593,11 @@ impl App {
             .collect();
         let refit = self.viewport.needs_fit();
         // Material textures: full name "Name\rArticle" → image and tile.
+        let doc_dir = self
+            .path
+            .as_deref()
+            .and_then(std::path::Path::parent)
+            .map(std::path::Path::to_path_buf);
         let textures: Vec<(String, String, [f64; 2])> = self
             .session
             .as_ref()
@@ -6583,11 +6611,11 @@ impl App {
                         } else {
                             format!("{}\r{}", m.name, m.article)
                         };
-                        Some((
-                            full,
-                            m.texture.clone()?,
-                            m.texture_size.unwrap_or([1000.0, 1000.0]),
-                        ))
+                        let texture = cabinetcraft_core::assets::resolve_string(
+                            m.texture.as_deref()?,
+                            doc_dir.as_deref(),
+                        );
+                        Some((full, texture, m.texture_size.unwrap_or([1000.0, 1000.0])))
                     })
                     .collect()
             })

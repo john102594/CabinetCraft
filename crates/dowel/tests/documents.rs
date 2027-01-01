@@ -477,6 +477,30 @@ fn library_indexes_searches_and_metadata() {
 }
 
 #[test]
+fn relative_source_path_resolves_from_the_project_folder() {
+    let scratch = Scratch::new("relative-source");
+    write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);
+    let mut a = Assembly::new("Kitchen", "");
+    let id = a
+        .add(&scratch.file("base.cabprt"), None, [0.0, 0.0, 0.0], 0.0)
+        .unwrap();
+    a.instance_mut(id).unwrap().source.path = "base.cabprt".into();
+    // Without the project folder the relative path does not exist.
+    assert_eq!(a.source_status()[0].state, SourceState::Missing);
+    a.set_base_dir(Some(scratch.path().to_path_buf()));
+    assert_eq!(a.source_status()[0].state, SourceState::Current);
+    write_part(&scratch.file("base.cabprt"), "Base 600", 650.0);
+    assert_eq!(a.source_status()[0].state, SourceState::Changed);
+    a.sync(id).unwrap();
+    assert_eq!(a.source_status()[0].state, SourceState::Current);
+    assert_eq!(
+        a.instance(id).unwrap().source.path,
+        "base.cabprt",
+        "syncing keeps the portable relative path"
+    );
+}
+
+#[test]
 fn cut_run_takes_the_engine() {
     let scratch = Scratch::new("cut-engine");
     let file = write_part(&scratch.file("base.cabprt"), "Base 600", 600.0);

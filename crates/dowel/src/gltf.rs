@@ -296,7 +296,13 @@ impl Builder {
         };
         let bytes = match std::fs::read(path) {
             Ok(b) if !b.is_empty() => b,
-            _ => return Ok(None),
+            _ => {
+                let resolved = crate::assets::resolve(path, None);
+                match std::fs::read(&resolved) {
+                    Ok(b) if !b.is_empty() => b,
+                    _ => return Ok(None),
+                }
+            }
         };
         let view = self.add_view(&bytes, None);
         let image = self.images.len();
@@ -380,8 +386,9 @@ impl Builder {
         let mut normals: Vec<[f32; 3]> = Vec::new();
         let mut indices: Vec<u32> = Vec::new();
         for (f, frame) in &node.hardware {
+            let source_path = crate::assets::resolve(&f.source, None);
             if !f.source.is_empty()
-                && let Ok(info) = crate::library::read(Path::new(&f.source))
+                && let Ok(info) = crate::library::read(&source_path)
                 && let Some(model) = &info.model
             {
                 for primitive in &model.primitives {

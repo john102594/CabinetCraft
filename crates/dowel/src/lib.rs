@@ -1,6 +1,7 @@
 //! CabinetCraft core: reading Bazis-Mebelshchik models, parts list, sheet cutting.
 
 pub mod assembly;
+pub mod assets;
 pub mod b3d;
 // Render sidecars: Bloodshot worker and Blender Cycles.
 pub mod blender;

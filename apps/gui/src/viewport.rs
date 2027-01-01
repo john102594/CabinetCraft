@@ -1125,18 +1125,21 @@ impl Gpu {
         path: &str,
     ) -> &wgpu::BindGroup {
         if !self.images.iter().any(|(p, _)| p == path) {
-            let bg = image::open(path).ok().map(|img| {
-                let rgba = img.to_rgba8();
-                upload(
-                    device,
-                    queue,
-                    &self.tex_layout,
-                    &self.sampler,
-                    rgba.width(),
-                    rgba.height(),
-                    rgba.as_raw(),
-                )
-            });
+            let bg = image::open(path)
+                .or_else(|_| image::open(cabinetcraft_core::assets::resolve(path, None)))
+                .ok()
+                .map(|img| {
+                    let rgba = img.to_rgba8();
+                    upload(
+                        device,
+                        queue,
+                        &self.tex_layout,
+                        &self.sampler,
+                        rgba.width(),
+                        rgba.height(),
+                        rgba.as_raw(),
+                    )
+                });
             self.images.push((path.to_string(), bg));
         }
         let i = self
