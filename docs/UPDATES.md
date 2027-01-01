@@ -57,9 +57,9 @@ creates or updates a GitHub Release.
 
 ### Version precondition
 
-The current app reports `0.29.0`. The updater only offers releases newer than
+The current app reports `0.29.1`. The updater only offers releases newer than
 the version running locally, so the next published tag must be newer than
-`v0.29.0` (or the workspace version must be bumped to match the tag).
+`v0.29.1` (or the workspace version must be bumped to match the tag).
 
 ## In-app updater
 
